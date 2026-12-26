@@ -18,10 +18,7 @@ def section(source: str, start: str, end: str) -> str:
     return start + source.split(start, 1)[1].split(end, 1)[0]
 
 
-@pytest.mark.skipif(
-    sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
-)
-def test_native_ax_actions_window_identity_selection_and_reported_actions(tmp_path: Path) -> None:
+def ax_program() -> str:
     source = lifecycle.SOURCE.read_text()
     actual = "\n".join(
         [
@@ -33,7 +30,7 @@ def test_native_ax_actions_window_identity_selection_and_reported_actions(tmp_pa
             section(
                 source, "private let axMaxStringLength =", "private let axTreeFrameworkMarkers:"
             ),
-            section(source, "private struct AXEntry {", "/// Raw ids"),
+            section(source, "private var axEnabledPids:", "private func fnv1a("),
             section(source, "private func fnv1a(", "private func axFrameworkHint("),
             section(source, "private func axPickWindow(", "// NSString ranges"),
             section(source, "private func axSelectionRange(", "// MARK: - Capture indicator"),
@@ -60,11 +57,16 @@ import CoreFoundation
 import CoreGraphics
 import ApplicationServices
 enum OpError: Error { case bad(String) }
-struct NSRunningApplication {
+final class NSRunningApplication {
     let localizedName: String?
     let bundleIdentifier: String?
     let processIdentifier: pid_t
-    let isTerminated = false
+    var isTerminated = false
+    init(localizedName: String?, bundleIdentifier: String?, processIdentifier: pid_t) {
+        self.localizedName = localizedName
+        self.bundleIdentifier = bundleIdentifier
+        self.processIdentifier = processIdentifier
+    }
 }
 class NSWorkspace {
     static let shared = NSWorkspace()
@@ -89,8 +91,6 @@ var mutations = [String]()
 var selectedRange: CFRange?
 var batchReads = 0
 var elementWindowReads = 0
-private var axElementTable: [Int: AXEntry] = [:]
-private var axNextElementID = 100
 func axFrameworkHint(_ app: NSRunningApplication) -> String { "" }
 /// Each capture-badge request: the pid, and how many mutations had run by then.
 var axHolds: [(pid: Int, mutationsBefore: Int)] = []
@@ -167,7 +167,7 @@ func reset() {
 }
 func install(_ element: AXUIElement = elementRef) {
     let values: [AnyObject?] = freshValues.map { $0 }
-    axElementTable = [7: AXEntry(element: element, sig: axSignature(role: axString(values[0]),
+    axElementTables[9001] = [7: AXEntry(element: element, sig: axSignature(role: axString(values[0]),
         values: values), window: windowRef)]
 }
 func request(_ action: String, _ extra: [String: Any] = [:]) -> [String: Any] {
@@ -190,6 +190,13 @@ func refused(_ action: String, _ extra: [String: Any] = [:], containing: String)
     precondition(mutations.isEmpty)
 }
 """
+    return harness + actual
+
+
+@pytest.mark.skipif(
+    sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
+)
+def test_native_ax_actions_window_identity_selection_and_reported_actions(tmp_path: Path) -> None:
     checks = r"""
 precondition(CFEqual(windowRef, windowRef) && !CFEqual(windowRef, otherWindow))
 let originalApp = NSWorkspace.shared.runningApplications[0]
@@ -244,7 +251,7 @@ try stale("perform_action", ["native_action": "AXIncrement"])
 precondition(batchReads == 0)
 reset(); freshValues[2] = "Changed editor" as NSString
 try stale("select_text", ["text": "text"])
-reset(); axElementTable = [:]
+reset(); axElementTables = [:]
 try stale("perform_action", ["native_action": "AXIncrement"])
 reset(); offered = ["AXCustomApplicationAction"]
 let performed = try axAct(request("perform_action", ["native_action": "AXCustomApplicationAction"]))
@@ -282,7 +289,7 @@ precondition(elementWindowReads == 0)
 print("native AX action contract passed")
 """
     program = tmp_path / "actions.swift"
-    program.write_text(harness + actual + checks)
+    program.write_text(ax_program() + checks)
     result = run_bounded(["swift", str(program)], timeout=60, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "native AX action contract passed"

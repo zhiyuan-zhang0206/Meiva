@@ -604,3 +604,46 @@ def retire_env(tmp_path: Path, *, port: int = 9223) -> tuple[Path, Path]:
     sock = lifecycle.base.paths.permissions_helper_socket(home, port)
     sock.parent.mkdir(parents=True)
     return agents, sock
+
+
+def test_overlay_wire_checks_the_running_helper_before_show_and_hide(
+    fake_helper: HelperStarter,
+) -> None:
+    seen: list[dict[str, object]] = []
+    capability: dict[str, object] = {}
+    replies = {
+        "ping": capability,
+        "overlay_show": {"shown": True, "window_id": 42, "expires_in": 1.5},
+        "overlay_hide": {"hidden": False},
+    }
+
+    def handler(req: dict[str, object]) -> dict[str, object]:
+        seen.append(req)
+        return {"id": req["id"], "ok": True, "result": replies[str(req["method"])]}
+
+    helper = PermissionsHelperClient(fake_helper(handler))
+    with pytest.raises(PermissionsHelperError, match="control_overlay_v1"):
+        _ = helper.overlay_show("Editor", ttl_seconds=1.5)
+    capability["control_overlay_v1"] = False
+    with pytest.raises(PermissionsHelperError, match="control_overlay_v1"):
+        _ = helper.overlay_hide()
+    assert [req["method"] for req in seen] == ["ping", "ping"]
+    capability["control_overlay_v1"] = True
+    for scope in ("app", "screen"):
+        shown = (
+            helper.overlay_show("Editor", ttl_seconds=1.5, scope="app")
+            if scope == "app"
+            else helper.overlay_show("Editor", ttl_seconds=1.5)
+        )
+        assert shown == replies["overlay_show"]
+        assert seen[-2]["method"] == "ping"
+        assert seen[-1] == {
+            "id": 1,
+            "method": "overlay_show",
+            "label": "Editor",
+            "ttl_seconds": 1.5,
+            "scope": scope,
+        }
+    assert helper.overlay_hide() == replies["overlay_hide"]
+    assert seen[-2]["method"] == "ping"
+    assert seen[-1] == {"id": 1, "method": "overlay_hide"}

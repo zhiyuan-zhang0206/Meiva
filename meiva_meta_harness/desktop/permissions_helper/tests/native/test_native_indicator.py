@@ -137,6 +137,7 @@ _CHECKS = r"""
 // ---- Which window an input lands on --------------------------------------------------------
 // Front to back, as CGWindowListCopyWindowInfo returns them.
 windowRows = [
+    row(901, Int(getpid()), layer: 25, 0, 0, 3000, 2000),  // the click-through overlay
     row(900, 50, layer: 101, 100, 100, 50, 50),     // a popup menu over the windows below
     row(42, 77, layer: 0, 0, 0, 500, 400),
     row(43, 77, layer: 0, 0, 0, 300, 300),          // behind 42

@@ -150,6 +150,8 @@ var monitorStarts = 0
 var monitorStops = 0
 func startHeldMouseMonitor() { monitorStarts += 1 }
 func stopHeldMouseMonitor() { monitorStops += 1 }
+var overlayStops = 0
+func stopControlOverlay() { overlayStops += 1 }
 var abortStops = 0
 @discardableResult func stopCaptureIndicator() -> Bool { abortStops += 1; return true }
 """
@@ -185,7 +187,7 @@ func holdIndicatorForInput(_ method: String, _ req: [String: Any]) {
 }
 func requestHelperShutdown(runDir: String) throws -> [String: Any] { [:] }
 """
-    for name in stubbed:
+    for name in [*stubbed, "overlayShow", "overlayHide"]:
         stubs += (
             f"func {name}(_ req: [String: Any]) throws -> [String: Any] "
             "{ stubCalls += 1; return [:] }\n"

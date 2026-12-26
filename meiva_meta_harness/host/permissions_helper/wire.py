@@ -15,6 +15,7 @@ class PingResult(TypedDict):
     preflight_screen: bool  # Screen Recording grant held
     ax_trusted: bool  # Accessibility grant held
     ax_tree_v1: NotRequired[bool]  # the helper serves `ax_tree`
+    ax_pid_tables_v1: NotRequired[bool]  # independent element tables per process
     ax_act_v1: NotRequired[bool]  # the helper serves `ax_act`
     ax_act_v2: NotRequired[bool]  # reported actions and exact text selection
     ax_target_v1: NotRequired[bool]  # explicit process selection and observed-PID actions
@@ -23,6 +24,7 @@ class PingResult(TypedDict):
     capture_indicator_v1: NotRequired[
         bool
     ]  # marks the window each input lands on; serves `indicator_stop`
+    control_overlay_v1: NotRequired[bool]  # overlay_show / overlay_hide
     clipboard_v1: NotRequired[bool]  # serves `clipboard_read` / `clipboard_write`
     request_grants_v1: NotRequired[bool]
     mouse_hold_v1: NotRequired[
@@ -32,6 +34,16 @@ class PingResult(TypedDict):
 
 class IndicatorStopResult(TypedDict):
     stopped: bool  # False when no indicator stream was running
+
+
+class OverlayShowResult(TypedDict):
+    shown: bool
+    window_id: int
+    expires_in: float
+
+
+class OverlayHideResult(TypedDict):
+    hidden: bool
 
 
 class ScreencaptureResult(TypedDict):

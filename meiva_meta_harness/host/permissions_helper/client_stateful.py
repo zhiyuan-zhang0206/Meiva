@@ -28,6 +28,8 @@ from .wire import (
     MouseReleaseAllResult,
     MouseUpResult,
     MoveResult,
+    OverlayHideResult,
+    OverlayShowResult,
     PingResult,
     RequestGrantsResult,
     ScreencaptureResult,
@@ -84,6 +86,12 @@ class StatefulCalls:
 
     @overload
     def call(self, method: Literal["indicator_stop"], **args: object) -> IndicatorStopResult: ...
+
+    @overload
+    def call(self, method: Literal["overlay_show"], **args: object) -> OverlayShowResult: ...
+
+    @overload
+    def call(self, method: Literal["overlay_hide"], **args: object) -> OverlayHideResult: ...
 
     @overload
     def call(self, method: Literal["list_apps"], **args: object) -> AppsResult: ...

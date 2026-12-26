@@ -583,9 +583,64 @@ func signalSession(_ req: [String: Any]) throws -> [String: Any] {
     return ["sent": kill(exactPID, signalValue) == 0]
 }
 
-/// Capture a screen region to a PNG file via the system screencapture tool.
-/// screencapture runs as a child of this launchd-parented process, so it
-/// inherits this binary's Screen Recording grant.
+// MARK: - Region capture
+
+/// Capture a screen region without the control overlay. Display rectangles
+/// are in global top-left points. Sample each intersection
+/// in local points at its own backing scale, including displays above or left of main.
+@available(macOS 14.0, *)
+private func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage {
+    let content: SCShareableContent = try captureCallback { completion in
+        SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: false, completionHandler: completion)
+    }
+    guard let overlay = content.windows.first(where: { Int($0.windowID) == overlayID }) else {
+        throw OpError.bad("cannot exclude the control overlay from region capture")
+    }
+    var tiles: [(frame: CGRect, image: CGImage)] = []
+    var extent = CGRect.null
+    var outputScale: CGFloat = 0
+    for display in content.displays {
+        let bounds = CGDisplayBounds(display.displayID)
+        let frame = region.intersection(bounds)
+        if frame.isEmpty { continue }
+        guard display.frame == bounds else { throw OpError.bad("display geometry changed during capture") }
+        let filter = SCContentFilter(display: display, excludingWindows: [overlay])
+        let scale = CGFloat(filter.pointPixelScale)
+        guard scale.isFinite, scale > 0 else { throw OpError.bad("invalid display scale") }
+        let configuration = SCStreamConfiguration()
+        configuration.sourceRect = frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
+        configuration.width = Int((frame.width * scale).rounded())
+        configuration.height = Int((frame.height * scale).rounded())
+        configuration.showsCursor = false
+        let image: CGImage = try captureCallback { completion in
+            SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration,
+                                             completionHandler: completion)
+        }
+        tiles.append((frame, image))
+        extent = extent.union(frame)
+        outputScale = max(outputScale, scale)
+    }
+    guard let first = tiles.first else { throw OpError.bad("region does not intersect a display") }
+    if tiles.count == 1 { return first.image }
+
+    // A PNG has one coordinate scale. Preserve the densest tile, clip to the
+    // visible extent, and leave gaps between displays transparent.
+    guard let context = CGContext(data: nil, width: Int((extent.width * outputScale).rounded()),
+                                  height: Int((extent.height * outputScale).rounded()), bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { throw OpError.bad("could not allocate region image") }
+    context.scaleBy(x: outputScale, y: outputScale)
+    for (frame, image) in tiles {
+        // A bitmap context's origin is at the bottom left.
+        context.draw(image, in: CGRect(x: frame.minX - extent.minX, y: extent.maxY - frame.maxY,
+                                       width: frame.width, height: frame.height))
+    }
+    guard let image = context.makeImage() else { throw OpError.bad("could not compose region image") }
+    return image
+}
+
+/// The system tool inherits this helper's grant but cannot exclude the panel.
 func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
     guard let x = req["x"] as? Int, let y = req["y"] as? Int,
           let w = req["w"] as? Int, let h = req["h"] as? Int,
@@ -594,6 +649,18 @@ func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
 
     guard CGPreflightScreenCaptureAccess() else {
         throw OpError.bad("Screen Recording grant missing for region capture")
+    }
+    guard w > 0, h > 0 else { throw OpError.bad("region dimensions must be positive") }
+    if let id = activeOverlayID() {
+        guard #available(macOS 14.0, *) else {
+            throw OpError.bad("region capture with a control overlay requires macOS 14 or later")
+        }
+        let image = try filteredRegion(CGRect(x: x, y: y, width: w, height: h), overlayID: id)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        guard let png = bitmap.representation(using: .png, properties: [:])
+        else { throw OpError.bad("could not encode region PNG") }
+        try png.write(to: URL(fileURLWithPath: path), options: .atomic)
+        return ["path": path, "bytes": png.count]
     }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
@@ -657,7 +724,7 @@ func listWindows(_ req: [String: Any]) throws -> [String: Any] {
     var windows: [[String: Any]] = []
     for window in inventory {
         guard (window[kCGWindowLayer as String] as? Int) == 0,
-              let pid = window[kCGWindowOwnerPID as String] as? Int,
+              let pid = window[kCGWindowOwnerPID as String] as? Int, pid != Int(getpid()),
               let id = window[kCGWindowNumber as String] as? Int,
               let rawBounds = window[kCGWindowBounds as String] as? [String: Any],
               let bounds = CGRect(dictionaryRepresentation: rawBounds as CFDictionary),
@@ -724,7 +791,7 @@ private func captureCallback<T>(_ start: (@escaping (T?, Error?) -> Void) -> Voi
 
 /// The shareable window with this window-server ID, only when it belongs to `pid`.
 private func ownedWindow(in content: SCShareableContent, id: Int, pid: Int) throws -> SCWindow {
-    guard let window = content.windows.first(where: {
+    guard pid != Int(getpid()), let window = content.windows.first(where: {
         Int($0.windowID) == id && Int($0.owningApplication?.processID ?? 0) == pid
     }) else { throw OpError.bad("window target is stale or does not belong to the requested PID") }
     return window
@@ -854,6 +921,133 @@ func requestGrants(_ req: [String: Any]) throws -> [String: Any] {
         "screen_recording": CGPreflightScreenCaptureAccess(),
         "accessibility": AXIsProcessTrusted(),
     ]
+}
+
+// MARK: - Control overlay
+
+final class OverlayView: NSView {
+    static let orange = NSColor(srgbRed: 237/255, green: 135/255, blue: 85/255, alpha: 1)
+    var label = ""
+    var badgeTop: CGFloat = 0
+
+    override func draw(_ dirtyRect: NSRect) {
+        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 3), xRadius: 14, yRadius: 14)
+        border.lineWidth = 3
+        border.setLineDash([10, 6], count: 2, phase: 0)
+        Self.orange.setStroke()
+        border.stroke()
+
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            .foregroundColor: NSColor.white, .paragraphStyle: style,
+        ]
+        let text = label.components(separatedBy: .newlines).joined(separator: " ") as NSString
+        let size = text.size(withAttributes: attributes)
+        let width = min(ceil(size.width) + 40, bounds.width - 32)
+        let pill = NSRect(x: floor(bounds.midX - width/2), y: badgeTop - 32, width: width, height: 32)
+        NSColor(srgbRed: 41/255, green: 40/255, blue: 36/255, alpha: 0.94).setFill()
+        NSBezierPath(roundedRect: pill, xRadius: 16, yRadius: 16).fill()
+        Self.orange.setFill()
+        NSBezierPath(ovalIn: NSRect(x: pill.minX + 12, y: pill.midY - 4, width: 8, height: 8)).fill()
+        text.draw(in: NSRect(x: pill.minX + 27, y: floor(pill.midY - size.height/2),
+                             width: width - 40, height: ceil(size.height)), withAttributes: attributes)
+    }
+}
+
+/// The panel remains shareable to human observers. Only the helper's own captures exclude it.
+final class ControlOverlay: NSPanel {
+    private let badge = OverlayView()
+    private var expiry: Timer?
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    init() {
+        super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        ignoresMouseEvents = true
+        hidesOnDeactivate = false
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        animationBehavior = .none
+        contentView = badge
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+
+    @objc private func screenChanged() {
+        if isVisible { _ = layoutOnMainDisplay() }
+    }
+
+    private func layoutOnMainDisplay() -> Bool {
+        let main = CGMainDisplayID()
+        guard let screen = NSScreen.screens.first(where: {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == main
+        }) else { return false }
+        setFrame(screen.frame, display: false)
+        badge.badgeTop = min(screen.visibleFrame.maxY, screen.frame.maxY - screen.safeAreaInsets.top)
+            - screen.frame.minY - 12
+        badge.needsDisplay = true
+        return true
+    }
+
+    func show(label: String, seconds: Double) throws {
+        guard layoutOnMainDisplay() else { throw OpError.bad("main display unavailable") }
+        badge.label = label
+        orderFrontRegardless()
+        displayIfNeeded()
+        expiry?.invalidate()
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in self?.hide() }
+        RunLoop.main.add(timer, forMode: .common)
+        expiry = timer
+    }
+
+    @discardableResult
+    func hide() -> Bool {
+        expiry?.invalidate()
+        expiry = nil
+        let visible = isVisible
+        orderOut(nil)
+        return visible
+    }
+}
+
+private var controlOverlay: ControlOverlay?
+
+func overlayShow(_ req: [String: Any]) throws -> [String: Any] {
+    try rejectUnknownFields(req, allowed: ["label", "ttl_seconds", "scope"])
+    guard let label = (req["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+          (1...160).contains(label.count) else { throw OpError.bad("label must contain 1 to 160 characters") }
+    let seconds = try inputNumber(req, "ttl_seconds")
+    guard (1...3600).contains(seconds) else { throw OpError.bad("ttl_seconds must be in 1...3600") }
+    guard let scope = (req["scope"] ?? "screen") as? String, ["screen", "app"].contains(scope)
+    else { throw OpError.bad("scope must be screen or app") }
+    let panel = controlOverlay ?? ControlOverlay()
+    controlOverlay = panel
+    try panel.show(label: label, seconds: seconds)
+    return ["shown": true, "window_id": panel.windowNumber, "expires_in": seconds]
+}
+
+func overlayHide(_ req: [String: Any]) throws -> [String: Any] {
+    try rejectUnknownFields(req, allowed: [])
+    return ["hidden": controlOverlay?.hide() ?? false]
+}
+
+/// The held-button monitor must never wait for AppKit while holding the mouse lock.
+func stopControlOverlay() {
+    if Thread.isMainThread { controlOverlay?.hide() }
+    else { DispatchQueue.main.async { controlOverlay?.hide() } }
+}
+
+private func activeOverlayID() -> Int? {
+    guard let panel = controlOverlay, panel.isVisible else { return nil }
+    return panel.windowNumber
 }
 
 /// Strict JSON input primitives shared by the atomic input operations.
@@ -1125,6 +1319,7 @@ func heldMouseTick(now: Date = Date()) {
     do { try cornerFailsafe() } catch let abort as UserAbort {
         // The badge goes with the stop, as it does for a refused action.
         stopCaptureIndicator()
+        stopControlOverlay()
         autoReleaseLocked(reason: "failsafe", why: "the mouse was parked at the top-left corner",
                           at: abort.position, now: now)
         return
@@ -1597,11 +1792,43 @@ private struct AXEntry {
     let window: AXUIElement
 }
 
-/// Raw ids ("1", "2", ...) of the last walks; the client maps them to its own
-/// stable ids through each node's fingerprint. An unscoped walk replaces the
-/// table, a scoped one adds to it.
-private var axElementTable: [Int: AXEntry] = [:]
+/// Raw IDs stay unique across apps. Keep the last 16 apps walked and four full
+/// walks per app so repeated scoped reads cannot retain AX references forever.
+private let axTableLimit = 16
+private let axWalkLimit = 2000
+private let axEntryLimit = 4 * axWalkLimit
+private var axElementTables: [pid_t: [Int: AXEntry]] = [:]
+private var axTableOwners: [NSRunningApplication] = []
 private var axNextElementID = 1
+
+private func dropAXTable(_ pid: pid_t) {
+    axElementTables.removeValue(forKey: pid)
+    axEnabledPids.remove(pid)
+}
+
+/// Retain the original application objects: a new process can reuse a dead PID.
+private func pruneAXTables() {
+    axTableOwners.removeAll { owner in
+        guard owner.isTerminated else { return false }
+        dropAXTable(owner.processIdentifier)
+        return true
+    }
+}
+
+private func recordAXWalk(_ app: NSRunningApplication) {
+    let pid = app.processIdentifier
+    axTableOwners.removeAll { $0.processIdentifier == pid }
+    axTableOwners.append(app)
+    if axTableOwners.count > axTableLimit {
+        dropAXTable(axTableOwners.removeFirst().processIdentifier)
+    }
+    if let count = axElementTables[pid]?.count, count > axEntryLimit {
+        let oldest = axElementTables[pid]!.keys.sorted().prefix(count - axEntryLimit)
+        for id in oldest {
+            axElementTables[pid]?.removeValue(forKey: id)
+        }
+    }
+}
 
 private func fnv1a(_ text: String) -> String {
     var hash: UInt64 = 0xcbf29ce484222325
@@ -1769,8 +1996,9 @@ private func axSelectedRunningApp(_ req: [String: Any]) throws -> NSRunningAppli
 /// walk) breadth-first and return the raw node list.
 func axTree(_ req: [String: Any]) throws -> [String: Any] {
     let app = try axSelectedRunningApp(req)
+    pruneAXTables()
     let appName = req["app"] as? String ?? app.localizedName ?? app.bundleIdentifier ?? String(app.processIdentifier)
-    let maxNodes = max(1, min(Int(numericDouble(req["max_nodes"]) ?? 600), 2000))
+    let maxNodes = max(1, min(Int(numericDouble(req["max_nodes"]) ?? 600), axWalkLimit))
     let maxDepth = max(1, min(Int(numericDouble(req["max_depth"]) ?? 14), 40))
     let budget = max(0.05, min((numericDouble(req["budget_ms"]) ?? 1500) / 1000, 10))
     let messagingTimeout = Float(max(0.05, min((numericDouble(req["timeout_ms"]) ?? 400) / 1000, 5)))
@@ -1795,9 +2023,10 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     let root: AXUIElement
     let originalWindow: AXUIElement
     let scopeFingerprint = req["scope_fp"] as? String
-    if let scopeID = numericDouble(req["scope"]).map({ Int($0) }) {
-        guard let scopedEntry = axElementTable[scopeID]
-        else { throw OpError.bad("unknown scope \(scopeID): the element table was replaced by a later walk") }
+    if req["scope"] != nil {
+        let scopeID = try inputInteger(req, "scope", lower: 1, upper: Int.max)
+        guard let scopedEntry = axElementTables[app.processIdentifier]?[scopeID]
+        else { throw OpError.bad("unknown scope \(scopeID): expired or does not belong to \(appName)") }
         let scoped = scopedEntry.element
         originalWindow = scopedEntry.window
         guard scopeFingerprint != nil else { throw OpError.bad("a scoped ax_tree needs scope_fp") }
@@ -1807,8 +2036,9 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
         AXUIElementSetMessagingTimeout(scoped, messagingTimeout)
         root = scoped
     } else {
-        axElementTable.removeAll()
+        axElementTables[app.processIdentifier] = [:]
         guard let window = picked.window else {
+            recordAXWalk(app)
             meta.merge(["nodes": [Any](), "visited": 0, "truncated": false, "timed_out": false,
                         "unreadable": 0, "elapsed_ms": 0]) { $1 }
             return meta
@@ -1835,7 +2065,8 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
         let role = axString(values[0])
         let id = axNextElementID
         axNextElementID += 1
-        axElementTable[id] = AXEntry(element: element, sig: axSignature(role: role, values: values), window: originalWindow)
+        axElementTables[app.processIdentifier]?[id] = AXEntry(
+            element: element, sig: axSignature(role: role, values: values), window: originalWindow)
 
         // Path fingerprint: parent fingerprint + role + discriminator + the
         // ordinal among same-keyed siblings. It survives value edits and
@@ -1884,6 +2115,7 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
         }
         for child in children { queue.append((child, id, fingerprint, depth + 1)) }
     }
+    recordAXWalk(app)
     meta.merge([
         "nodes": nodes, "visited": nodes.count, "truncated": truncated, "timed_out": timedOut,
         "unreadable": unreadable, "elapsed_ms": Int(Date().timeIntervalSince(started) * 1000),
@@ -1972,7 +2204,8 @@ func axAct(_ req: [String: Any]) throws -> [String: Any] {
         ? selectedRunningApp(["pid": req["pid"]!]) : axSelectedRunningApp(["app": appName])
     let timeout = Float(max(0.1, min((numericDouble(req["timeout_ms"]) ?? 2000) / 1000, 10)))
     let stale: [String: Any] = ["stale": true, "completed": false]
-    guard let entry = axElementTable[rawID] else { return stale }
+    pruneAXTables()
+    guard let entry = axElementTables[app.processIdentifier]?[rawID] else { return stale }
     var elementPid: pid_t = 0
     guard AXUIElementGetPid(entry.element, &elementPid) == .success, elementPid == app.processIdentifier
     else { return stale }
@@ -2087,7 +2320,7 @@ private func onScreenWindows() -> [OnScreenWindow] {
     guard let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
     return rows.compactMap { row in
         guard let layer = row[kCGWindowLayer as String] as? Int,
-              let pid = row[kCGWindowOwnerPID as String] as? Int,
+              let pid = row[kCGWindowOwnerPID as String] as? Int, pid != Int(getpid()),
               let id = row[kCGWindowNumber as String] as? Int,
               let rawBounds = row[kCGWindowBounds as String] as? [String: Any],
               let bounds = CGRect(dictionaryRepresentation: rawBounds as CFDictionary),
@@ -2373,6 +2606,7 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         case "ping":
             result = ["pong": true, "pid": Int(getpid()),
                       "ax_tree_v1": true, "ax_act_v1": true, "ax_act_v2": true, "ax_target_v1": true, "native_input_v1": true, "corner_failsafe_v1": true, "capture_indicator_v1": true, "clipboard_v1": true, "mouse_hold_v1": true, "request_grants_v1": true,
+                      "control_overlay_v1": true, "ax_pid_tables_v1": true,
                       "preflight_screen": CGPreflightScreenCaptureAccess(),
                       "ax_trusted": AXIsProcessTrusted()]
         case "request_grants": result = try requestGrants(req)
@@ -2396,6 +2630,8 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         case "ax_act": result = try axAct(req)
         case "clipboard_read": result = try clipboardRead(req)
         case "clipboard_write": result = try clipboardWrite(req)
+        case "overlay_show": result = try overlayShow(req)
+        case "overlay_hide": result = try overlayHide(req)
         case "indicator_stop": result = try indicatorStop(req)
         case "window_info": result = try windowInfo(req)
         case "session_info": result = sessionInfo()
@@ -2418,6 +2654,7 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         // The user stopped Meiva: the capture badge goes before the refusal is reported, and a
         // button Meiva holds comes up under the parked pointer.
         stopCaptureIndicator()
+        stopControlOverlay()
         releaseHeldMouseForStop(at: abort.position)
         return ["id": id as Any, "ok": false, "error": userAbortMessage, "error_code": "user_abort"]
     } catch let OpError.bad(msg) {
@@ -2587,39 +2824,32 @@ func serve() {
 
     // Accepting and connection IO run off the main thread so one slow command can never
     // starve another connection; the main thread only executes automation work, one item at a time.
+    let app = NSApplication.shared
+    app.setActivationPolicy(.accessory)
     let acceptor = Thread { acceptLoop(listenFD: fd) }
     acceptor.name = "meiva.permissions-helper.accept"
     acceptor.start()
-    automationQueue.runForever()
+    app.run()
 }
 
 final class AutomationQueue {
-    private let signal = DispatchSemaphore(value: 0)
-    private let guardLock = NSLock()
-    private var pending: [() -> Void] = []
+    private let serial = DispatchQueue(label: "meiva.automation")
 
-    /// Run `work` on the main thread and wait for its result.
+    /// Serialize on the connection side. A nested run loop can then service AppKit and
+    /// main-queue capture completions, but never another automation request. Run the work
+    /// outside the main queue's own drain: libdispatch will not re-enter that queue.
     func run(_ work: @escaping () -> [String: Any]) -> [String: Any] {
-        let done = DispatchSemaphore(value: 0)
-        var result: [String: Any] = [:]
-        guardLock.lock()
-        pending.append {
-            result = work()
-            done.signal()
-        }
-        guardLock.unlock()
-        signal.signal()
-        done.wait()
-        return result
-    }
-
-    func runForever() -> Never {
-        while true {
-            signal.wait()
-            guardLock.lock()
-            let item = pending.removeFirst()
-            guardLock.unlock()
-            item()
+        serial.sync {
+            let done = DispatchSemaphore(value: 0)
+            var result: [String: Any] = [:]
+            DispatchQueue.main.async {
+                RunLoop.main.perform {
+                    result = work()
+                    done.signal()
+                }
+            }
+            done.wait()
+            return result
         }
     }
 }

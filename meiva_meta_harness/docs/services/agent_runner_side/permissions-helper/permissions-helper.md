@@ -36,6 +36,43 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
   socket name limit before signing or native registration. The entry builds the `BuildEnv`/`InstallEnv`
   it runs in ([Permissions Helper — launchd ownership and a fixed signing identity](launchd-and-stable-signing.md)).
 
+## Control overlay and screenshots
+
+On helpers advertising `ping.control_overlay_v1`, call
+`overlay_show(label, ttl_seconds=..., scope="screen")` to identify the controller.
+The trimmed label must contain 1 to 160 characters. The timeout must be a finite
+number from 1 to 3600 seconds. Both accepted scopes, `screen` and `app`, mark
+the main display. A renewal updates the same panel and replaces its deadline.
+The reply contains `shown`, `window_id` and `expires_in`. `overlay_hide()` reports
+whether it hid a visible panel in `hidden`. Expiry and both corner stop paths
+also hide the panel. The system capture badge has its own `indicator_stop`.
+
+The main AppKit loop runs as an accessory. The dashed orange panel takes no
+focus or pointer events and remains shareable for people observing the Mac.
+Window discovery and input targeting skip the helper's own windows. Connections
+serialize automation before scheduling it on the main loop, so capture callbacks
+can run while a request waits without starting another request.
+
+While the panel is visible, `screencapture_region` requires macOS 14 or later.
+ScreenCaptureKit excludes the panel by window ID. If exclusion fails, the
+request fails without writing an unfiltered image. With no panel the helper
+uses the system capture tool. `screencapture_window` still targets one specific
+window. Region coordinates are global logical points. Filtered captures clip to
+the visible extent, sample each display in local points at its backing scale and
+compose a spanning PNG at the highest participating scale, with transparent gaps.
+The result still contains the PNG path and byte count.
+
+## Accessibility element lifetime
+
+`ping.ax_pid_tables_v1` means an unscoped `ax_tree` replaces only the selected
+process's element table, including when that process has no window. Scoped
+walks add entries. Both scoped queries and `ax_act` resolve the raw ID within
+that process. IDs increase across processes for the helper's lifetime. To bound
+retained references the helper keeps the 16 most recently walked processes and
+up to 8,000 newest entries per process (four maximum-size walks). Terminated
+processes are pruned on subsequent AX calls. Refresh the tree after eviction or
+a stale result.
+
 ## Child sessions across helper restarts
 
 The helper owns one durable child table at `<socket>.children.json` (mode
