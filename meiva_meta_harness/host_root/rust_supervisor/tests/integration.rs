@@ -740,8 +740,17 @@ fn stage_activate_rollback_and_bridge_retarget() {
         format!(r#"{{"release_id":"{REL_B}","drain_timeout_s":0.0}}"#).as_bytes(),
     );
     assert_eq!(code, 200, "{body}");
+    // `exit_flag` is set right after `request.respond(...)` returns so the reply flushes first.
+    let mut signaled = false;
+    for _ in 0..100 {
+        if env.server.should_exit() {
+            signaled = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
     assert!(
-        env.server.should_exit(),
+        signaled,
         "activating another commit must trigger graceful self-exit after replying"
     );
     let act: Value = serde_json::from_str(&body).expect("json");
