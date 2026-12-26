@@ -289,7 +289,7 @@ class _Forest:
 def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str, object]:
     value = row.model_dump(
         mode="json",
-        exclude={"worker", "descendants", "worker_observations"},
+        exclude={"worker", "descendants", "worker_observations", "has_live_background"},
     )
     listed = forest.below(agent)
     if listed:

@@ -45,6 +45,15 @@ describe("DescendantTree hover card", () => {
     vi.useRealTimers();
   });
 
+  it("keeps a waiting descendant active without adding an activity icon", () => {
+    const card = openCard({
+      ...HELPER, liveness: "active", hasLiveBackground: true,
+      shellsCount: 0, schedulesCount: 0, shells: [], schedules: [],
+    });
+    expect(within(card).getByText("Active")).toBeTruthy();
+    expect(screen.getByTestId("descendant-tree").querySelector(".agent-row-pill svg")).toBeNull();
+  });
+
   it("names what a descendant without a conversation started", () => {
     const card = within(openCard(HELPER));
     expect(card.getByText("2 running shells")).toBeTruthy();

@@ -67,9 +67,6 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly steps?: AgentStepsSnapshot;
   readonly shells?: readonly LiveShell[];
   readonly schedules?: readonly LiveSchedule[];
-  /** Where the Agent runs and by what: the place of its own schedules. */
-  readonly machine?: string;
-  readonly harness?: string;
   readonly descendants?: readonly DescendantNode[];
   /** Every active descendant, as the Host counts them: the one number shown for them, here and on the
    *  sidebar row. `descendants` may list fewer. */
@@ -100,8 +97,6 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   steps,
   shells = NO_SHELLS,
   schedules = NO_SCHEDULES,
-  machine,
-  harness,
   descendants = NO_DESCENDANTS,
   descendantCount = 0,
   pendingMessages = NO_PENDING,
@@ -321,12 +316,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
             />
           )}
           {open && activeTab === "schedules" && (
-            <SchedulesDockPanel
-              ref={activityRef}
-              schedules={schedules}
-              machine={machine}
-              harness={harness}
-            />
+            <SchedulesDockPanel ref={activityRef} schedules={schedules} />
           )}
           {open && activeTab === "pending" && (
             <PendingDockPanel items={queuedPending} host={host} />

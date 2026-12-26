@@ -196,8 +196,8 @@ describe("UnifiedComposerDock", () => {
     expect(screen.queryByTestId("dock-tab-schedules")).toBeNull();
     fireEvent.click(screen.getByTestId("dock-tab-descendants"));
     const tree = screen.getByTestId("descendant-tree");
-    expect(within(tree).getByTitle("1 running shell")).toBeTruthy();
-    expect(within(tree).getByTitle("2 active schedules")).toBeTruthy();
+    expect(within(tree).getByText("1 running shell").className).toContain("sr-only");
+    expect(within(tree).getByText("2 active schedules").className).toContain("sr-only");
 
     rerender(<UnifiedComposerDock agentId={AGENT_A} shells={[makeShell(1)]} descendants={[busy]} descendantCount={1} />);
     expect(screen.getByTestId("dock-tab-shells").getAttribute("aria-label")).toBe("1 running shell");

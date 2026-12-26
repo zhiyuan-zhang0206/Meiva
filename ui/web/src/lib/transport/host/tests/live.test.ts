@@ -195,7 +195,7 @@ describe("live Chat transport", () => {
       status: "running", trigger_kind: "cron", interval_seconds: null,
       cron_expr: null, run_at: null, timezone: null, next_launch_at: null,
     };
-    const row = { ...live, has_live_background: true, active_schedules: [platform, harness] };
+    const row = { ...live, active_schedules: [platform, harness] };
     expect(readLiveRoster({ agents: [row], unavailable_hosts: [] })).toEqual([row]);
     expect(readLiveRoster({ agents: [live], unavailable_hosts: [] })).toEqual([live]);
     for (const invalid of [

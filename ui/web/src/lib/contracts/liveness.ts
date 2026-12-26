@@ -31,7 +31,6 @@ export function isAgentActive(
     | "active"
     | "liveness"
     | "status"
-    | "has_live_background"
     | "active_shells_count"
     | "active_schedules"
     | "active_schedules_count"
@@ -41,7 +40,7 @@ export function isAgentActive(
 ): boolean {
   if (agent.active != null) return agent.active;
   if (agent.liveness != null) return agent.liveness === "working" || agent.liveness === "active";
-  if (isAgentWorking(agent) || agent.has_live_background) return true;
+  if (isAgentWorking(agent)) return true;
   return (agent.active_shells_count ?? agent.shells?.length ?? 0) > 0 ||
     (agent.active_schedules_count ?? agent.active_schedules?.length ?? 0) > 0 ||
     (agent.active_descendants_count ?? 0) > 0;
@@ -52,13 +51,12 @@ export function agentLivenessState(
     readonly liveness?: AgentLivenessState | null;
     readonly working?: boolean | null;
     readonly active?: boolean | null;
-    readonly has_live_background?: boolean | null;
     readonly status?: LiveAgentStatus | null;
   },
 ): AgentLivenessState | undefined {
   if (agent.liveness != null) return agent.liveness;
   if (agent.working === true) return "working";
-  if (agent.active === true || agent.has_live_background) return "active";
+  if (agent.active === true) return "active";
   if (agent.working === false) {
     return agent.active === false || agent.status === "idling" ? "idle" : undefined;
   }

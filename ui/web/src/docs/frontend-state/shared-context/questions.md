@@ -30,23 +30,21 @@ indicators or warning/accent colors in the dock bar):
 2. **Steps** (`ListChecks`) — always shows `Steps <done>/<total>` in both
    collapsed and expanded states. The multi-line objective renders above the
    steps list with no `"Goal"` prefix, full wrapping, and compact padding.
-3. **Background Shells** (`SquareTerminal`) — each shell shows its command,
-   source (Host or harness), and elapsed time when known. Other background work
-   has a static hourglass in the sidebar and the descendants tree.
+3. **Background Shells** (`SquareTerminal`) — read-only commands with elapsed
+   time when known. Only running background shells contribute to this tab.
 4. **Descendants** (`Bot`) — the tree of active descendants
    (`components/agents/descendant-tree.tsx`), with the sidebar's rows.
-5. **Schedules** (`Clock`) — each row shows its name, source, status and any
-   pause or error reason. A known trigger and next launch are distinct from the
-   observation expiry. An observation alone has no implied launch time.
+5. **Schedules** (`Clock`) — read-only names, cadence, running state and pause
+   or error reasons. A next launch comes from `next_launch_at`. The separately
+   labeled `expires_at` can be the only time shown when the trigger is unknown.
 
-The three activity tabs take their icon, name and order from the sidebar row's
-icons (`AGENT_ACTIVITIES`), show an icon and a count, and are there only while
-they have something to show. Shells and schedules are the Agent's own; what a
-descendant started counts on that descendant's row of the tree. A harness's own
-sub-agent has no conversation to open, so the hover card of its row lists the names
-of its shells and schedules; a touch screen shows only the icons. This is the one
-place that lists an Agent's activity: the sidebar's activity icons, and those of
-a row in the tree, select that Agent and open the dock on the matching tab. In a
+The three activity tabs share the sidebar's icons and order
+(`AGENT_ACTIVITIES`). Each appears only when its count is positive. Shells
+and schedules belong to the Agent that started them. Their provider stays
+internal. Clicking an activity icon selects its Agent and expands that tab,
+even after a manual collapse. The icons have no hover previews. A sub-agent
+without a conversation has passive icons and its name's hover card lists
+its shells and schedules. In a
 dock narrower than 28rem with more than two tabs, the other tabs drop their names
 too, so that all tabs fit on one line, and the question actions take a line of
 their own above them.

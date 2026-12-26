@@ -407,7 +407,6 @@ export interface components {
             shells?: components["schemas"]["LiveShell"][] | null;
             active_shells_count: number;
             active_schedules_count: number;
-            has_live_background?: boolean | null;
             working?: boolean | null;
             active?: boolean | null;
             liveness?: components["schemas"]["AgentLivenessState"] | null;

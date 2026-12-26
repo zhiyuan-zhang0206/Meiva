@@ -2920,17 +2920,6 @@
             "title": "Active Schedules Count",
             "type": "integer"
           },
-          "has_live_background": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Has Live Background"
-          },
           "working": {
             "anyOf": [
               {

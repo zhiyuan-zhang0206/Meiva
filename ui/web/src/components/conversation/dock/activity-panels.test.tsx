@@ -14,13 +14,23 @@ const observed: LiveSchedule = {
 };
 
 it("labels the observation deadline and never invents a launch or a cadence", () => {
-  renderWithProviders(<SchedulesDockPanel schedules={[observed]} harness="antigravity" />, { wallNow });
+  renderWithProviders(<SchedulesDockPanel schedules={[observed]} />, { wallNow });
   const panel = screen.getByRole("region", { name: "Schedules" });
-  expect(panel.textContent).toContain("Antigravity");
-  expect(panel.textContent).toContain("observed");
-  expect(panel.textContent).not.toContain("once");
+  expect(panel.querySelector("li")?.textContent).toBe("Watch changesexpires in 24h");
+  expect(panel.querySelector("li")?.title).toBe("Watch changes");
   expect(panel.querySelectorAll("time")).toHaveLength(1);
   expect(panel.querySelector("time")?.textContent).toBe("expires in 24h");
+});
+
+it.each([
+  ["2026-12-21T12:03:00Z", "in 3m"],
+  [null, "Trigger unknown"],
+])("uses the known time or a short fallback for an unknown trigger at %s", (next_launch_at, label) => {
+  renderWithProviders(
+    <SchedulesDockPanel schedules={[{ ...observed, expires_at: null, next_launch_at }]} />,
+    { wallNow },
+  );
+  expect(screen.getByRole("listitem").textContent).toBe(observed.name + label);
 });
 
 it("shows actual run state, cadence, next fire and expiry in read-only rows", () => {
@@ -28,7 +38,7 @@ it("shows actual run state, cadence, next fire and expiry in read-only rows", ()
     ...observed, source: "platform", external_id: null, expires_at: null, trigger_kind: "every", interval_seconds: 600,
   } as const;
   renderWithProviders(
-    <SchedulesDockPanel harness="claude_code" schedules={[
+    <SchedulesDockPanel schedules={[
       { ...host, id: 1, name: "Build", status: "running" },
       { ...host, id: 2, name: "Archive", status: "paused", next_launch_at: "2026-12-21T12:09:00Z" },
       { ...host, id: 3, name: "Fetch", status: "error", last_error: "Timed out" },
@@ -37,17 +47,19 @@ it("shows actual run state, cadence, next fire and expiry in read-only rows", ()
     { wallNow },
   );
   const panel = within(screen.getByRole("region", { name: "Schedules" }));
-  expect(panel.getAllByText("Host")).toHaveLength(3);
+  for (const item of panel.getAllByRole("listitem")) {
+    expect(item.title + item.textContent).not.toMatch(/Host|Claude Code|Antigravity|Codex|Harness/i);
+  }
   expect(panel.getByText("running").parentElement?.querySelector(".working-ring")).toBeTruthy();
   expect(panel.getAllByTestId("working-ring")).toHaveLength(1);
   expect(panel.getByText("paused").closest("li")?.querySelector("time")).toBeNull();
   expect(panel.getByText("error").closest("li")?.textContent).toContain("Timed out");
-  const cron = within(panel.getByText("Claude Code").closest("li")!);
+  const cron = within(panel.getByText("Watch changes").closest("li")!);
   for (const text of ["every 5m", "in 3m", "expires in 24h"]) expect(cron.getByText(text)).toBeTruthy();
   expect(panel.queryByRole("button")).toBeNull();
 });
 
-it("shows shell source and elapsed time without controls or a made-up duration", () => {
+it("shows only the command and known elapsed time in shell rows", () => {
   const task = { kind: "shell", status: "running", inspectable: false } as const;
   renderWithProviders(
     <ShellsDockPanel shells={[
@@ -57,8 +69,8 @@ it("shows shell source and elapsed time without controls or a made-up duration",
     { wallNow },
   );
   const panel = within(screen.getByRole("region", { name: "Background Shells" }));
-  expect(panel.getByText("Host").closest("li")?.textContent).toBe("lintHost");
-  expect(panel.getByText("Codex").closest("li")?.textContent).toContain("3m");
+  expect(panel.getByText("lint").closest("li")?.textContent).toBe("lint");
+  expect(panel.getByText("watch").closest("li")?.textContent).toBe("watch3m");
   expect(panel.queryByRole("button")).toBeNull();
 });
 
@@ -81,7 +93,7 @@ it.each([
   ["2026-12-21T11:59:45Z", "expired just now"],
 ])("describes an observation ending at %s as %s", (expires_at, label) => {
   renderWithProviders(
-    <SchedulesDockPanel schedules={[{ ...observed, expires_at }]} harness="antigravity" />,
+    <SchedulesDockPanel schedules={[{ ...observed, expires_at }]} />,
     { wallNow },
   );
   const stamp = screen.getByRole("region", { name: "Schedules" }).querySelector("time");
@@ -91,7 +103,7 @@ it.each([
 
 it("omits an invalid observation expiry while retaining the schedule", () => {
   renderWithProviders(
-    <SchedulesDockPanel schedules={[{ ...observed, expires_at: "invalid" }]} harness="antigravity" />,
+    <SchedulesDockPanel schedules={[{ ...observed, expires_at: "invalid" }]} />,
     { wallNow },
   );
   const panel = screen.getByRole("region", { name: "Schedules" });

@@ -716,6 +716,6 @@ def test_visible_row_preserves_unlisted_background_after_foreground_ends() -> No
         has_live_background=True,
     )
     (row,) = visible_roster({_ROOT_211: waiting}, ())
-    assert row["has_live_background"] is True
+    assert "has_live_background" not in row
     assert (row["working"], row["active"], row["liveness"]) == (False, True, "active")
     assert "shells" not in row and "active_shells_count" not in row

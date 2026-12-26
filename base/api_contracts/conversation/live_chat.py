@@ -270,7 +270,6 @@ class _LiveRosterAgent[RuntimeHarness, Status](_Wire):
     shells: tuple[LiveShell, ...] | None = Field(default=None, exclude_if=_unset)
     active_shells_count: int = Field(default=0, ge=0, exclude_if=_zero)
     active_schedules_count: int = Field(default=0, ge=0, exclude_if=_zero)
-    has_live_background: bool | None = Field(default=None, exclude_if=_unset)
     working: bool | None = Field(default=None, exclude_if=_unset)
     active: bool | None = Field(default=None, exclude_if=_unset)
     liveness: AgentLivenessState | None = Field(default=None, exclude_if=_unset)
@@ -311,6 +310,7 @@ class LiveUserAgent(_LiveRosterAgent[Harness, Literal["running", "idling"]]):
     """Hosted activity including the observations used to build the visible roster."""
 
     alias: ConfirmedSeq | None = None
+    has_live_background: bool | None = Field(default=None, exclude_if=_unset)
     worker: LiveDescendant | None = Field(default=None, exclude_if=_unset)
     worker_observations: tuple[WorkerObservation, ...] | None = Field(
         default=None, exclude_if=_unset

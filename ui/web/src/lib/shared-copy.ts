@@ -9,7 +9,6 @@ export const STATUS_UNREAD = "Unread message";
 export const STATUS_OPEN_QUESTION = "Waiting for your answer";
 export const SEARCH_AGENTS = "Search agents";
 export const STATUS_PANEL_UPDATING = "Status is updating";
-export const SOURCE_HARNESS = "Harness";
 export const FILES_PATH = "Path";
 export const FILES_EMPTY_FOLDER = "Empty folder";
 export const FILES_SHARED_CONTEXT = "Shared context";

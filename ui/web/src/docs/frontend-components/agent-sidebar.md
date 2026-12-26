@@ -191,23 +191,16 @@ keeps its own fixed column. A row with none of the three renders no activity cel
 6px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
 padding after the working slot. The attention mark (`AttentionMark`) is absolutely
 placed right of the ring, so it shifts nothing whether or not it shows.
-Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)). The `Bot` badge shows the Host's **`active_descendants_count`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. It counts every active descendant at any depth, visible child rows and hidden or harness-internal ones alike, and the composer dock shows the same number for the Agent. Background Shells and Schedules cover only what the row's Agent started itself, as the dock's tabs do. They render icon-only and keep their exact counts in hover/accessibility labels (`title`, `aria-label`, `sr-only`).
-They select the agent and open the composer dock on the matching tab, once
-the live snapshot has it. The row renders the clock only when the
-Agent's Host reports active schedules in the live roster. On fine pointers,
-the activity icons share the row's 400 ms hover delay and 300 ms warm window.
-SquareTerminal represents actual background shells only. A row with unlisted
-background work and no shells uses a static Hourglass in the same slot. It
-opens a read-only explanation on hover and has no associated dock action.
-The Bot previews the active children. The Clock marks paused or failing
-schedules with a small red dot. Its preview and the dock use the same rows,
-identifying Host or the responsible harness alongside the name. A schedule's
-own ring marks a running script. Its agent's working slot remains independent.
-A launch time comes only from `next_launch_at`. An observation with no known
-trigger reads `observed`, with its `expires_at` explicitly labeled as expiry.
-Clicking the clock
-selects that Agent, closes the mobile drawer when present and opens the dock on
-Schedules. Receiving a machine schedule's work does not add a clock.
+Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)). The `Bot` badge shows the Host's **`active_descendants_count`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. It counts every active descendant at any depth, visible child rows and hidden or harness-internal ones alike, and the composer dock shows the same number for the Agent. Background Shells and Schedules cover only what the row's Agent started itself, as the dock's tabs do. Their exact counts remain accessible through button labels or screen-reader text.
+The three icons have no hover previews, titles or status dots. Clicking one
+selects that Agent, closes the mobile drawer if open, and expands the matching
+composer dock tab, including after a manual collapse. Agent names keep their
+own hover cards. An Agent waiting on other background work can remain Active
+with no activity icons. Only actual background shells show SquareTerminal.
+A machine schedule delivering work to an Agent does not give it a Clock.
+The dock shows schedule state, reasons, the next launch when known and a
+separately labeled expiry. A running schedule has its own ring there.
+
 On the sidebar row itself, a pending visual in Sunset Orange
 (`--meiva-sunset-orange`, `#ED8755`) says why the row asks for the user: an open
 question renders a drawn `6px × 10px` question mark with the bar's round ends, on the bar's axis

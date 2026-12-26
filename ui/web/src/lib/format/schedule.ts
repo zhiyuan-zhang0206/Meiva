@@ -47,8 +47,8 @@ export function formatCronFrequency(expr: string | null | undefined): string {
   return expr.trim();
 }
 
-export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string {
-  if (schedule.trigger_kind === null) return "observed";
+export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string | null {
+  if (schedule.trigger_kind === null) return null;
   if (schedule.trigger_kind === "at") return "once";
   if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
     return `every ${formatInterval(schedule.interval_seconds)}`;
@@ -60,7 +60,6 @@ export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string {
 }
 
 export function scheduleTriggerLabel(schedule: ScheduleTriggerLike): string {
-  if (schedule.trigger_kind === null) return "Trigger unknown";
   if (schedule.trigger_kind === "cron" && schedule.cron_expr) {
     return `cron ${schedule.cron_expr}`;
   }
@@ -70,5 +69,5 @@ export function scheduleTriggerLabel(schedule: ScheduleTriggerLike): string {
   if (schedule.trigger_kind === "at" && schedule.run_at) {
     return `at ${schedule.run_at}`;
   }
-  return formatScheduleFrequency(schedule);
+  return formatScheduleFrequency(schedule) ?? "Trigger unknown";
 }

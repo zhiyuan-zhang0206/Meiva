@@ -4,8 +4,8 @@
 // supplies (send asks the timeline to stay with a follower, handleSend errors
 // bubble to toast, composerMode tri-state). No module is replaced.
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
-import { act, fireEvent, screen } from "@testing-library/react";
-import { useState, type ComponentProps } from "react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
+import { useCallback, useState, type ComponentProps } from "react";
 import { ApiProvider, useLiveChatView } from "@/lib/transport/transport-context";
 import { createHostApi } from "@/lib/transport/host/api";
 import type { HttpTransport } from "@/lib/transport/transport";
@@ -15,7 +15,7 @@ import { AgentSidebar } from "@/components/agent-sidebar";
 import type { NewAgentView } from "@/components/new-agent";
 import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
-import type { LiveConversationLink } from "@/lib/contracts/types";
+import type { AgentUuid, LiveConversationLink } from "@/lib/contracts/types";
 import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX } from "@/lib/layout/breakpoint";
 import { fakeBrowser } from "@/test-support/browser";
 import { HeaderBar } from "@/components/shell/header-bar";
@@ -418,5 +418,93 @@ describe("New Agent address", () => {
 
     expect(browser.actions.pushed).toHaveLength(1);
     expect(browser.actions.replaced).toEqual([]);
+  });
+});
+
+describe("Sidebar activity icons", () => {
+  const roster = [
+    {
+      agent: "0190a000-0000-7000-8000-00000045a101", alias: "101", label: "Alpha",
+      node: "fixture-node", harness: "claude_code", active: true, working: false, liveness: "active",
+    },
+    {
+      agent: "0190a000-0000-7000-8000-00000045a102", alias: "202", label: "Beta",
+      node: "fixture-node", harness: "codex",
+      shells: [{
+        task_id: "harness:test-shell", kind: "shell", source: "harness", harness: "codex",
+        status: "running", label: "pnpm dev", inspectable: false,
+      }],
+      active_schedules: [{
+        id: 7, external_id: null, source: "platform", name: "Heartbeat check", status: "scheduled",
+        trigger_kind: "every", interval_seconds: 600, cron_expr: null, run_at: null,
+        timezone: null, next_launch_at: "2026-12-26T07:10:00Z",
+      }],
+      descendants: [{
+        source: "harness", external_id: "worker-b", label: "Helper worker", status: "running",
+        harness: "claude_code", node: "fixture-node", display_to_user: false, working: true,
+        active_shells_count: 0, active_schedules_count: 0, active_descendants_count: 0,
+      }],
+    },
+  ] as const satisfies readonly LiveConversationLink[];
+
+  function DockConnectedHome() {
+    useConversationSelection(roster);
+    const activeId = useStore((state) => state.activeId);
+    const setActiveId = useStore((state) => state.setActiveId);
+    const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
+    const selectAgent = useCallback((agent: AgentUuid) => {
+      setActiveId(agent);
+      setMobileSidebarOpen(false);
+    }, [setActiveId, setMobileSidebarOpen]);
+    const props = homePageProps();
+    const row = roster.find((agent) => Number(agent.alias) === activeId || agent.agent === activeId);
+    const continuation = row && makeContinuation({
+      agent: row.agent, address: Number(row.alias), label: row.label, inspector: row,
+    });
+    return (
+      <HomePageView {...props} store={{ ...props.store, setActiveId, selectAgent }}
+        AgentSidebar={AgentSidebar} liveAgents={roster} selectedAddress={activeId} continuation={continuation} />
+    );
+  }
+
+  function renderAgent(alias: number) {
+    useStore.setState({ activeId: null, creatingAgent: false, mobileSidebarOpen: false, searchQuery: "" });
+    const browser = fakeBrowser({ href: `/?agent_id=${alias}`, media: {
+      [`(min-width: ${BREAKPOINT_MD_PX}px)`]: true,
+      [`(min-width: ${BREAKPOINT_LG_PX}px)`]: true,
+    } });
+    wrap(<BrowserProvider browser={browser}><DockConnectedHome /></BrowserProvider>);
+    expect(useStore.getState().activeId).toBe(alias);
+    return browser;
+  }
+
+  describe.each([
+    ["shells", "1 running shell", "pnpm dev"],
+    ["descendants", "1 active descendant", "Helper worker"],
+    ["schedules", "1 active schedule", "Heartbeat check"],
+  ])("%s", (section, name, content) => {
+    function openFromSidebar() {
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("open");
+      expect(screen.getByTestId(`dock-tab-${section}`).getAttribute("aria-selected")).toBe("true");
+      expect(within(screen.getByTestId(`dock-panel-${section}`)).getByText(content)).toBeTruthy();
+    }
+
+    it("selects another agent and opens the matching panel", () => {
+      const browser = renderAgent(101);
+      expect(screen.queryByTestId("composer-dock")).toBeNull();
+      openFromSidebar();
+      expect(useStore.getState().activeId).toBe(202);
+      expect(new URL(browser.href()).search).toBe("?agent_id=202");
+    });
+
+    it("opens the selected agent's collapsed dock, including after manual collapse", () => {
+      renderAgent(202);
+      expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
+      openFromSidebar();
+      fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+      expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
+      openFromSidebar();
+    });
   });
 });
