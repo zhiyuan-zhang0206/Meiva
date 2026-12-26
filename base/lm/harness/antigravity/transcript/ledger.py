@@ -165,10 +165,19 @@ def _add_entries(
             # A completed planner step supersedes any earlier transient error in this turn.
             state.failed_offset = None
             state.failure = None
-            if not row.row.get("tool_calls"):
+            if _closes_turn(state, row.row):
                 _emit_turn_end(entries, state, row.offset, TurnEndReason.COMPLETED)
     elif kind == "ERROR_MESSAGE":
         state.failed_offset = row.offset
+
+
+def _closes_turn(state: _State, row: Mapping[str, object]) -> bool:
+    if row.get("tool_calls"):
+        return False
+    if state.origin != "cli":
+        return True
+    text = row.get("content")
+    return isinstance(text, str) and bool(text.strip())
 
 
 type _Sink = tuple[list[AnyEntry], dict[str, _State], list[str]]

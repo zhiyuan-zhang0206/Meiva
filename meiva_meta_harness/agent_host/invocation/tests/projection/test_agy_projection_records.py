@@ -6,8 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from base.lm.harness.antigravity.mapping import OutputProjection
+from base.lm.harness.antigravity.transcript import agy_ledger
 from base.lm.harness.antigravity.transcript.input_store import inputs_path, text_sha256
-from base.lm.harness.antigravity.transcript.snapshot import transcript_paths
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_paths
 from meiva_meta_harness.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
@@ -474,3 +476,181 @@ def test_agy_background_failed_planner_recovers_without_gap(tmp_path: Path) -> N
     _ = write_agy(path, rows)
     reply, _ = _agy_reply(home, None)
     assert reply == "MEIVA_HIDE_FROM_USER\nbackground done"
+
+
+def test_agy_background_multi_notice_and_blank_planner_match_live_record_start(
+    tmp_path: Path,
+) -> None:
+    home, _, path, _ = _agy_env(tmp_path)
+    second_notice: dict[str, object] = {
+        "step_index": 3,
+        "type": "SYSTEM_MESSAGE",
+        "source": "SYSTEM",
+        "status": "DONE",
+        "content": (
+            "<SYSTEM_MESSAGE>\n"
+            f"[Message] timestamp=2026-12-12T12:00:01Z sender={AGY_SESSION}/task-2 priority=normal "
+            f'content=Task id "{AGY_SESSION}/task-2" finished with result: Command exited with code 0.\n'
+            "</SYSTEM_MESSAGE>"
+        ),
+        "created_at": "2026-12-12T12:00:01Z",
+    }
+    first_notice: dict[str, object] = {
+        **_agy_system_notice_row(step=0),
+        "content": (
+            "<SYSTEM_MESSAGE>\n"
+            f"[Message] timestamp=2026-12-12T12:00:00Z sender={AGY_SESSION}/task-1 priority=normal "
+            "content=timer wake\n"
+            "</SYSTEM_MESSAGE>"
+        ),
+    }
+    rows: list[dict[str, object]] = [
+        first_notice,
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": "",
+            "tool_calls": [{"name": "schedule", "args": {"DurationSeconds": 1500}}],
+            "input_tokens": 10,
+            "output_tokens": 5,
+            "created_at": "2026-12-12T12:00:00Z",
+        },
+        {
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": "",
+            "input_tokens": 5,
+            "output_tokens": 0,
+            "created_at": "2026-12-12T12:00:01Z",
+        },
+        second_notice,
+        dict(agy_planner_row("MEIVA_HIDE_FROM_USER\nhandled both", step=4)),
+    ]
+    offsets = write_agy(path, rows)
+    analysis, scan = scan_agy_record(home, AGY_SESSION, (), now=NOW, writer_alive=False)
+    assert analysis is not None and not scan.gaps
+    (observed,) = scan.turns
+    assert observed.status is ProjectedTurnStatus.COMPLETED
+    assert observed.result.provider_turn_id == f"agy-background:{offsets[0]}"
+    assert len(agy_ledger(analysis.rows, ())) == 1
+
+    snapshot = TranscriptSnapshot(rows, tuple(offsets))
+    projection = OutputProjection(0)
+    [live_reply] = list(projection.background_replies(snapshot, AGY_SESSION, _NoChildren()))
+    assert f"agy-background:{live_reply.record_start}" == observed.result.provider_turn_id
+    assert [extra.sender for extra in live_reply.extra_notices] == [f"{AGY_SESSION}/task-2"]
+
+
+class _NoChildren:
+    def is_child(self, conversation_id: str, child_id: str) -> bool:
+        _ = (conversation_id, child_id)
+        return False
+
+
+def _notice_row(
+    step: int, sender: str, content: str, ts: str = "2026-12-12T12:00:00Z"
+) -> dict[str, object]:
+    return {
+        "step_index": step,
+        "type": "SYSTEM_MESSAGE",
+        "source": "SYSTEM",
+        "status": "DONE",
+        "content": (
+            "<SYSTEM_MESSAGE>\n"
+            f"[Message] timestamp={ts} sender={sender} priority=normal content={content}\n"
+            "</SYSTEM_MESSAGE>"
+        ),
+        "created_at": ts,
+    }
+
+
+def test_agy_background_failure_then_new_notice_reopens_matching_record_start(
+    tmp_path: Path,
+) -> None:
+    home, _, path, _ = _agy_env(tmp_path)
+    rows: list[dict[str, object]] = [
+        _notice_row(0, f"{AGY_SESSION}/task-1", "first"),
+        _agy_failed_planner_row(step=1),
+        _agy_error_row("Quota exceeded.", step=2),
+        _notice_row(3, f"{AGY_SESSION}/task-2", "second", "2026-12-12T12:00:02Z"),
+        dict(agy_planner_row("MEIVA_HIDE_FROM_USER\nsecond reply", step=4)),
+    ]
+    offsets = write_agy(path, rows)
+    analysis, scan = scan_agy_record(home, AGY_SESSION, (), now=NOW, writer_alive=False)
+    assert analysis is not None and not scan.gaps
+    second_turn = next(t for t in scan.turns if t.status is ProjectedTurnStatus.COMPLETED)
+    assert second_turn.result.provider_turn_id == f"agy-background:{offsets[3]}"
+
+    [live_reply] = list(
+        OutputProjection(0).background_replies(
+            TranscriptSnapshot(rows, tuple(offsets)), AGY_SESSION, _NoChildren()
+        )
+    )
+    assert f"agy-background:{live_reply.record_start}" == second_turn.result.provider_turn_id
+    assert live_reply.notice.sender == f"{AGY_SESSION}/task-2"
+    assert live_reply.extra_notices == ()
+
+
+def test_agy_background_transient_error_recovered_by_done_planner_stays_on_first_notice(
+    tmp_path: Path,
+) -> None:
+    home, _, path, _ = _agy_env(tmp_path)
+    rows: list[dict[str, object]] = [
+        _notice_row(0, f"{AGY_SESSION}/task-1", "first"),
+        _agy_error_row("API error (attempt 1): reset", step=1),
+        {
+            "step_index": 2,
+            "type": "PLANNER_RESPONSE",
+            "source": "MODEL",
+            "status": "DONE",
+            "content": "",
+            "tool_calls": [{"name": "schedule", "args": {"DurationSeconds": 60}}],
+            "input_tokens": 10,
+            "output_tokens": 4,
+            "created_at": "2026-12-12T12:00:01Z",
+        },
+        _notice_row(3, f"{AGY_SESSION}/task-2", "second", "2026-12-12T12:00:02Z"),
+        dict(agy_planner_row("MEIVA_HIDE_FROM_USER\nrecovered both", step=4)),
+    ]
+    offsets = write_agy(path, rows)
+    analysis, scan = scan_agy_record(home, AGY_SESSION, (), now=NOW, writer_alive=False)
+    assert analysis is not None and not scan.gaps
+    (observed,) = scan.turns
+    assert observed.result.provider_turn_id == f"agy-background:{offsets[0]}"
+
+    [live_reply] = list(
+        OutputProjection(0).background_replies(
+            TranscriptSnapshot(rows, tuple(offsets)), AGY_SESSION, _NoChildren()
+        )
+    )
+    assert f"agy-background:{live_reply.record_start}" == observed.result.provider_turn_id
+    assert [extra.sender for extra in live_reply.extra_notices] == [f"{AGY_SESSION}/task-2"]
+
+
+def test_agy_background_foreign_opening_notice_then_owned_task_matches_record_start(
+    tmp_path: Path,
+) -> None:
+    home, _, path, _ = _agy_env(tmp_path)
+    rows: list[dict[str, object]] = [
+        _notice_row(0, "foreign-sender", "external note"),
+        _notice_row(1, f"{AGY_SESSION}/task-2", "real task wake", "2026-12-12T12:00:01Z"),
+        dict(agy_planner_row("MEIVA_HIDE_FROM_USER\nreal reply", step=2)),
+    ]
+    offsets = write_agy(path, rows)
+    analysis, scan = scan_agy_record(home, AGY_SESSION, (), now=NOW, writer_alive=False)
+    assert analysis is not None and not scan.gaps
+    (observed,) = scan.turns
+    assert observed.result.provider_turn_id == f"agy-background:{offsets[0]}"
+
+    [live_reply] = list(
+        OutputProjection(0).background_replies(
+            TranscriptSnapshot(rows, tuple(offsets)), AGY_SESSION, _NoChildren()
+        )
+    )
+    assert f"agy-background:{live_reply.record_start}" == observed.result.provider_turn_id
+    assert live_reply.notice.sender == "foreign-sender"
+    assert [extra.sender for extra in live_reply.extra_notices] == [f"{AGY_SESSION}/task-2"]

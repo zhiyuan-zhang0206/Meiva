@@ -98,15 +98,29 @@ class BackgroundState:
         return self if commands is self.commands else replace(self, commands=commands)
 
     def observe_launched_schedule(
-        self, task_id: str, params: Mapping[str, object]
+        self,
+        task_id: str,
+        params: Mapping[str, object],
+        *,
+        now: float | None = None,
+        detached: bool = False,
     ) -> tuple[BackgroundState, bool]:
-        schedules, matched = self.schedules.bind_task_id(task_id, params)
+        if detached:
+            if now is None:
+                raise ValueError("now is required when registering a detached schedule")
+            schedules, matched = self.schedules.register_detached_schedule(task_id, params, now=now)
+        else:
+            schedules, matched = self.schedules.bind_task_id(task_id, params)
         return (
             self if schedules is self.schedules else replace(self, schedules=schedules)
         ), matched
 
     def observe_completed_command(self, task_id: str) -> BackgroundState:
         commands = self.commands.close_task(task_id)
+        return self if commands is self.commands else replace(self, commands=commands)
+
+    def observe_command_notice(self, sender: str, prompt: str, *, now: float) -> BackgroundState:
+        commands = self.commands.observe_notice(sender, prompt, now=now)
         return self if commands is self.commands else replace(self, commands=commands)
 
     def reconcile_subagent_descendants(

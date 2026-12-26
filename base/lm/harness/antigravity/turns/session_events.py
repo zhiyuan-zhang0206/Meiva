@@ -6,6 +6,7 @@ from functools import partial
 
 from base.api_contracts.harness.arp.events import (
     ContextUsage,
+    HarnessCause,
     InterruptConfirmed,
     ToolUse,
 )
@@ -184,6 +185,16 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             row_index=reply.notice_row,
             timer_prompt=reply.timer_prompt,
         )
+        for index, extra in enumerate(reply.extra_notices):
+            row_index = (
+                reply.extra_notice_rows[index] if index < len(reply.extra_notice_rows) else None
+            )
+            self._background.observe_notice(
+                extra.sender,
+                extra.prompt,
+                row_index=row_index,
+                timer_prompt=extra.prompt if extra.cause is HarnessCause.SCHEDULED_WAKE else None,
+            )
 
     def _tool_update(
         self,
@@ -324,9 +335,11 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
         turn, self._prompt_turn = self._prompt_turn, None
         if turn is not None:
             turn.finished.set()
+            rows = self.transcript().rows
+            self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)
             if self._projection is not None:
                 # agy also streams an error as reply text; the next turn must not take it.
-                turn.close_projection(self._projection, self.transcript().rows)
+                turn.close_projection(self._projection, rows)
         self._fail_active(exc)
         self._recycle_idle_peer()
 

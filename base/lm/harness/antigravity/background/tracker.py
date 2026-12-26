@@ -155,9 +155,13 @@ class BackgroundTracker:
         if self._state is not before:
             self._updated()
 
-    def observe_launched_schedule(self, task_id: str, params: Mapping[str, object]) -> bool:
+    def observe_launched_schedule(
+        self, task_id: str, params: Mapping[str, object], *, detached: bool = False
+    ) -> bool:
         before = self._state
-        self._state, matched = before.observe_launched_schedule(task_id, params)
+        self._state, matched = before.observe_launched_schedule(
+            task_id, params, now=self._now(), detached=detached
+        )
         if self._state is not before:
             self._updated()
         return matched
@@ -165,6 +169,12 @@ class BackgroundTracker:
     def observe_completed_command(self, task_id: str) -> None:
         before = self._state
         self._state = before.observe_completed_command(task_id)
+        if self._state is not before:
+            self._updated()
+
+    def observe_command_notice(self, sender: str, prompt: str) -> None:
+        before = self._state
+        self._state = before.observe_command_notice(sender, prompt, now=self._now())
         if self._state is not before:
             self._updated()
 

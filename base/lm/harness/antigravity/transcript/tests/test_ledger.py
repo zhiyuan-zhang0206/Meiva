@@ -257,3 +257,19 @@ def test_background_turn_failed_planner_then_error_then_done_excludes_failed_pla
     assert turn.pending_failure is False
     assert turn.failure_detail is None
     assert turn.planner_offsets == (rows[3].offset,)
+
+
+def test_background_turn_blank_intermediate_planner_does_not_close_turn_early() -> None:
+    rows = _rows(
+        [
+            _system_notice(),
+            _planner(""),
+            _planner("background done"),
+        ]
+    )
+
+    (turn,) = agy_ledger(rows, ())
+
+    assert turn.turn.status is LedgerStatus.COMPLETED
+    assert turn.planner_offsets == (rows[1].offset, rows[2].offset)
+    assert turn.end == rows[2].end
