@@ -80,24 +80,19 @@ checks and bypasses none of them (the repository allows it since 2026-11-03). Do
 
 ### Local checks before a push
 
-Four layers check a change, each in one place, and none repeats another:
-
-1. **pre-commit** runs the fast, file-scoped hooks (ruff, the lints, repository gates) on what
-   you commit.
-2. **pre-push** re-runs those over the branch contribution (`merge-base(origin/main, HEAD)..HEAD`),
-   type-checks only the changed Python files with BasedPyright, and runs `meizel`. A full-repository
-   BasedPyright or pytest never runs at push time.
+1. **pre-commit** runs fast checks such as Ruff, file hygiene and secret scanning on staged files.
+2. **pre-push** runs repository lints, including `lint-code-structure`, and
+   [`meizel check --changed`](#locality-gate-meizel) on matching files. BasedPyright checks
+   Python files changed in `merge-base(origin/main, HEAD)..HEAD`.
 3. **Tests, hand-picked.** Run the test files or node IDs that cover what you changed; see
    [testing](conventions/testing.md).
 4. **CI** runs the required PR checks and every test of the sides you changed. Whole-tree
    BasedPyright runs nightly on `main`.
 
-**The pre-merge structure gate.** The default pre-commit stage does not run
-`lint-code-structure` (file and function line caps, directory entry caps, complexity
-ceiling) or the full `meizel` check: they sit in the `manual` stage. CI's `backend structure`
-job runs that stage (`.github/workflows/ci.yml`, "Run pre-commit structural gates"), and its
-`locality` job runs the full `meizel` check on every PR, also one that changes only `ui/web`.
-A change that passed only the default stage can still fail there.
+**The pre-merge structure gate.** For backend changes, the `backend structure` job in
+[CI](../.github/workflows/ci.yml) runs structural hooks from the default and `manual`
+stages. CI runs the full dependency check separately in `locality`, including for
+PRs that change only `ui/web`.
 
 ### A host that also serves production
 
@@ -113,13 +108,11 @@ On such a host run only:
    `pre-commit run lint-code-structure --hook-stage manual --files <changed>`.
 3. `.venv/bin/python scripts/content_lint/check_doc_references.py` for changed docs.
 
-Never run `--all-files`, a whole `--hook-stage manual` (with or without `--files`: on a branch
-with deleted or renamed paths `lint-prepush-artifact-freshness` fans out into many
-`--all-files` runs, and a bare manual `--all-files` recurses in a worktree), a full `meizel
-check`, or a full pytest or eslint. CI owns them. Then push and wait for the pull request's own
-CI `backend structure` job (it runs the manual stage) to be green before you merge:
-`gh pr merge --auto` waits only for the required checks, and `backend structure` is not one of
-them, so auto-merge alone can land a red change. Read `gh pr checks <n>`, then merge.
+Leave `--all-files`, the whole `manual` stage and full runs of `meizel check`, pytest and
+ESLint to CI. Even with `--files`, the manual stage includes `prepush-branch-checks`,
+which dispatches an all-files run. After pushing, use `gh pr checks <n>` to verify the
+PR's checks before merging. For backend changes, `PR CI result` requires the backend
+job to pass, which in turn requires `backend structure`.
 
 Stop only processes you started, by the PID you recorded or your own process group. Never
 `pkill -f <pattern>` or `killall` on any host: a pattern match can kill a live agent's
@@ -157,8 +150,18 @@ describes fresh database schemas and one-off maintenance procedures.
 
 `python -m meizel check` judges every first-party dependency against the
 `meizel.toml` manifests (see [the checker](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/checker.md)).
-A commit runs `check --changed` on the staged files, a push and every PR run the whole
-`check`, and CI also compares recorded debt with the base branch.
+The [hook configuration](../.pre-commit-config.yaml) starts checking locality at pre-push.
+
+- **Pre-push** runs `meizel-check-changed` for Python, shell, TOML and YAML files.
+  `meizel check --changed` checks facts from the selected files, every manifest
+  and the global role lists.
+- **Manual** runs `meizel-check-changed` and adds
+  [`meizel-check-full`](../scripts/hooks/prepush-meizel.sh). This second hook
+  checks the full graph when the branch changes Python files or a `meizel.toml`,
+  including deletions and renames. For other shell, TOML or YAML changes it uses
+  `--changed`. It skips branches with no matching changes.
+- **CI** runs `meizel check` on the whole tree in `locality` for every non-draft PR
+  and compares recorded debt with the base using `meizel debt diff --on-growth=fail`.
 
 Directories that still carry recorded debt are ratchet: the recorded
 violations pass, anything new fails, and the debt may only shrink
@@ -167,7 +170,8 @@ violations pass, anything new fails, and the debt may only shrink
 - Fix a violation instead of recording it. Move the code, use the public door,
   inject the collaborator, or declare the edge in the manifest of the directory
   where the two sides meet.
-- After a rebase or a move, run `python -m meizel check`, then `python -m meizel
+- After a rebase or a move, check the full graph with `python -m meizel check`
+  (use CI on [production hosts](#a-host-that-also-serves-production)), then run `python -m meizel
   sync --declare` for `undeclared-edge` and `not-exported` (it declares only the
   legal new dependencies of your changed files and prunes stale ones). An edge
   that closes a cycle, a private name, an underscore module or a restricted form

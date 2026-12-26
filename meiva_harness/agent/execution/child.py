@@ -94,6 +94,18 @@ def _install_signal_handlers() -> None:
     signal.signal(signal.SIGTERM, _raise_timeout_error)
 
 
+# meiva:note
+# Only the main thread runs Python signal handlers. A signal delivered to a helper
+# can leave the main thread blocked in a syscall. Block before start so the new
+# thread inherits the mask even before it enters run().
+def _start_helper_thread(thread: threading.Thread) -> None:
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM})
+    try:
+        thread.start()
+    finally:
+        _ = signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def _arm_watchdog(timeout_s: float) -> None:
     from meiva_harness.agent.execution.domain import KILL_GRACE_S
 
@@ -104,9 +116,8 @@ def _arm_watchdog(timeout_s: float) -> None:
         os._exit(WATCHDOG_EXIT_CODE)
 
     timer = threading.Timer(delay, _timeout)
-
     timer.daemon = True
-    timer.start()
+    _start_helper_thread(timer)
 
 
 # meiva:note
@@ -540,7 +551,7 @@ def die_with_host() -> None:
     devnull = os.open(os.devnull, os.O_RDONLY)
     os.dup2(devnull, 0)
     os.close(devnull)
-    _HostDeathWatch(control).start()
+    _start_helper_thread(_HostDeathWatch(control))
 
 
 def run_as_entry() -> None:
