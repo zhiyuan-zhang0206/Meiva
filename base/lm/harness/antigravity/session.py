@@ -16,7 +16,11 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
-from base.lm.harness.antigravity.background import BackgroundState
+from base.lm.harness.antigravity.background import (
+    SCHEDULE_TOOL,
+    BackgroundState,
+    parent_schedule_tasks,
+)
 from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.mapping import (
@@ -32,9 +36,11 @@ from base.lm.harness.antigravity.session_ops import (
     SessionOperations,
     fetch_descendants,
 )
+from base.lm.harness.antigravity.trajectory import RunStatus, Trajectory, live_step_status
 from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
     log_prompt,
+    received_keys,
 )
 from base.lm.harness.antigravity.transcript.snapshot import (
     PrefixReader,
@@ -69,8 +75,35 @@ from base.lm.harness.session import (
     SessionTotals,
 )
 from base.lm.harness.session.transcript.record_file import RecordPrefix
+from base.log import logger
 
 TRANSCRIPT_POLL_SECONDS = 0.5
+
+
+def _trajectory_allows_schedule_detach(
+    trajectory: Trajectory,
+    *,
+    expected_last_step: int,
+    schedule_steps: frozenset[int],
+) -> bool:
+    if trajectory.status is not RunStatus.IDLE:
+        return False
+    steps = trajectory.steps
+    if not steps or trajectory.num_steps != len(steps):
+        return False
+    live = [step for step in steps if live_step_status(step.status)]
+    if not live:
+        return False
+    if any(
+        step.kind != "CORTEX_STEP_TYPE_GENERIC" or step.index not in schedule_steps for step in live
+    ):
+        return False
+    last = steps[-1]
+    return (
+        last.index == expected_last_step
+        and last.kind == "CORTEX_STEP_TYPE_PLANNER_RESPONSE"
+        and last.status == "CORTEX_STEP_STATUS_DONE"
+    )
 
 
 class AgySession(SessionOperations):
@@ -102,6 +135,8 @@ class AgySession(SessionOperations):
         self._transport_failed = self._recycle_when_idle = self._resume_projection = False
         self._ended = False
         self._retirement: asyncio.Task[None] | None = None
+        self._detach_task: asyncio.Task[None] | None = None
+        self._detach_warned_turn: str | None = None
         # The transport whose processes may still run, until a close of it succeeds.
         self._unclosed: AgyTransport | None = None
         self._prompt_turn: PromptTurn | None = None
@@ -495,21 +530,161 @@ class AgySession(SessionOperations):
             if self._transport is not transport or not await transport.acp.watch_stdout():
                 return
             transport.observe_children()
+            latest_transcript: TranscriptSnapshot | None = None
             if self._session_id is not None:
-                transcript = await asyncio.to_thread(
+                latest_transcript = await asyncio.to_thread(
                     self._subagents.read_transcript, self._session_id
                 )
                 if self._transport is not transport or not self._ledger.accepts(generation):
                     return
-                self._observe_compaction(transcript)
+                self._observe_compaction(latest_transcript)
             self._watch_output()
             turn = self._prompt_turn
             if turn is not None:
                 unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
-                transcript = self._subagents.changed_parent(self._session_id, turn, retry=unacked)
-                if transcript is not None:
-                    self._release_record(turn, transcript)
-                self._observe_parent_activity(turn, transcript.rows if transcript else None)
+                changed = self._subagents.changed_parent(
+                    self._session_id,
+                    turn,
+                    retry=unacked or self._background.has_unbound_timer,
+                )
+                if changed is not None:
+                    self._release_record(turn, changed)
+                self._observe_parent_activity(turn, changed.rows if changed else None)
+                self._maybe_detach_schedule_turn(transport, turn, changed or latest_transcript)
+
+    # meiva:note
+    # On agy 1.6.4, an armed `schedule(DurationSeconds=...)` step stays RUNNING and keeps
+    # `session/prompt` open even after the planner reply completes and `GetCascadeTrajectory`
+    # reports CASCADE_RUN_STATUS_IDLE. Verify both transcript and live trajectory before
+    # releasing the foreground turn into `BackgroundKind.SCHEDULE` without sending
+    # `session/cancel` (which kills the timer on agy 1.6.4).
+    # meiva:link base/lm/harness/antigravity/docs/antigravity.md
+    def _turn_ready_to_detach(self, turn: PromptTurn) -> bool:
+        return (
+            self._prompt_turn is turn
+            and turn.stop_reason is None
+            and not turn.ticket.interrupt_requested
+            and bool(turn.requests)
+            and bool(turn.keys)
+            and not self._closed
+            and not self._background.has_unbound_timer
+        )
+
+    def _only_bound_schedule_tools_open(self) -> frozenset[str] | None:
+        timer_tool_ids = self._background.open_timer_tool_ids
+        timer_task_ids = self._background.open_timer_task_ids
+        open_calls = self._tools.calls
+        if not timer_tool_ids or not timer_task_ids or not open_calls:
+            return None
+        if any(
+            call.use.name != SCHEDULE_TOOL or tool_id not in timer_tool_ids
+            for tool_id, call in open_calls.items()
+        ):
+            return None
+        return timer_task_ids
+
+    @staticmethod
+    def _transcript_ends_answered(turn: PromptTurn, transcript: TranscriptSnapshot) -> bool:
+        rows = transcript.rows
+        if (
+            not rows
+            or rows[-1].get("type") != "PLANNER_RESPONSE"
+            or rows[-1].get("status") != "DONE"
+            or rows[-1].get("tool_calls")
+        ):
+            return False
+        return (
+            turn.keys[-1] in received_keys(rows[turn.transcript_offset :], turn.keys)
+            and turn.unanswered_from(transcript) is None
+        )
+
+    def _schedule_detach_candidate(
+        self, turn: PromptTurn, transcript: TranscriptSnapshot
+    ) -> tuple[int, frozenset[int]] | None:
+        if not self._turn_ready_to_detach(turn):
+            return None
+        timer_task_ids = self._only_bound_schedule_tools_open()
+        if timer_task_ids is None or not self._transcript_ends_answered(turn, transcript):
+            return None
+        rows = transcript.rows
+        last_step = rows[-1].get("step_index")
+        if type(last_step) is not int:
+            return None
+        schedule_steps = frozenset(
+            step_index
+            for task_id, step_index, _, _ in parent_schedule_tasks(rows)
+            if task_id in timer_task_ids
+        )
+        return (last_step, schedule_steps) if schedule_steps else None
+
+    def _maybe_detach_schedule_turn(
+        self,
+        transport: AgyTransport,
+        turn: PromptTurn,
+        transcript: TranscriptSnapshot | None,
+    ) -> None:
+        if (
+            (self._detach_task is not None and not self._detach_task.done())
+            or not self._background.has_open_timer
+            or self._background.has_unbound_timer
+            or not self._turn_ready_to_detach(turn)
+            or self._only_bound_schedule_tools_open() is None
+            or transcript is None
+        ):
+            return
+        candidate = self._schedule_detach_candidate(turn, transcript)
+        if candidate is None:
+            return
+        expected_last_step, schedule_steps = candidate
+        request = turn.latest
+        self._detach_task = self._spawn(
+            self._check_schedule_detach(
+                transport, turn, request, expected_last_step, schedule_steps
+            )
+        )
+
+    async def _check_schedule_detach(
+        self,
+        transport: AgyTransport,
+        turn: PromptTurn,
+        request: int,
+        expected_last_step: int,
+        schedule_steps: frozenset[int],
+    ) -> None:
+        try:
+            trajectory = await transport.trajectory()
+        except (OSError, RuntimeError, ValueError) as exc:
+            if self._detach_warned_turn != turn.ticket.turn_id:
+                self._detach_warned_turn = turn.ticket.turn_id
+                logger.warning(
+                    "Could not verify agy trajectory before detaching schedule timer: {}", exc
+                )
+            return
+        if not _trajectory_allows_schedule_detach(
+            trajectory, expected_last_step=expected_last_step, schedule_steps=schedule_steps
+        ):
+            return
+        transcript = await asyncio.to_thread(self.transcript)
+        if (
+            self._transport is not transport
+            or self._prompt_turn is not turn
+            or turn.latest != request
+        ):
+            return
+        if self._schedule_detach_candidate(turn, transcript) != (
+            expected_last_step,
+            schedule_steps,
+        ):
+            return
+        self._release_record(turn, transcript)
+        projection = self._projection
+        if projection is not None and projection.pending:
+            return
+        if projection is None:
+            self._finish_turn(turn, "end_turn", transcript)
+            return
+        turn.record_stop("end_turn")
+        self._replay(turn, projection, transcript)
 
     def _watch_output(self) -> None:
         projection, turn = self._projection, self._prompt_turn

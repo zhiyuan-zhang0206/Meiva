@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from base.lm.harness.antigravity.background import UNBOUNDED_SCHEDULE_SECONDS, Schedules
+from base.lm.harness.antigravity.background import (
+    UNBOUNDED_SCHEDULE_SECONDS,
+    Schedules,
+    parent_schedule_tasks,
+)
 from base.lm.harness.session import BackgroundKind
 
 NOW = 1_794_329_400.0
@@ -276,3 +280,81 @@ def test_conditional_timer_evicts_on_early_wakeup_and_floors_are_isolated_per_tu
     assert (
         uncond.finish_turn("t1", now=0, monotonic_now=mono).silence_floor_monotonic(("t1",)) is None
     )
+
+
+def test_parent_schedule_tasks_filters_to_schedule_launch_rows() -> None:
+    rows: list[dict[str, object]] = [
+        {
+            "step_index": 1,
+            "type": "PLANNER_RESPONSE",
+            "status": "DONE",
+            "tool_calls": [
+                {
+                    "name": "schedule",
+                    "args": {"DurationSeconds": "10", "Prompt": '"ping-one"'},
+                },
+                {
+                    "name": "run_command",
+                    "args": {"CommandLine": "sleep 10"},
+                },
+            ],
+        },
+        {
+            "step_index": 2,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "content": (
+                "Created At: 2026-12-26T12:00:00+08:00\n"
+                "Tool is running as a background task with task id: conv-1/task-2\n"
+                "Task Description: Timer: 10s, Prompt: ping-one\n"
+            ),
+        },
+        {
+            "step_index": 3,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "RUNNING",
+            "content": (
+                "Created At: 2026-12-26T12:00:00+08:00\n"
+                "Tool is running as a background task with task id: conv-1/task-3\n"
+            ),
+        },
+    ]
+    [(task_id, step_index, args, _)] = parent_schedule_tasks(rows)
+    assert (task_id, step_index) == ("conv-1/task-2", 2)
+    assert args == {"DurationSeconds": "10", "Prompt": '"ping-one"'}
+
+
+def test_bind_task_id_supports_stringified_args_detach_and_kill() -> None:
+    work = Schedules(reply_wait_seconds=30).tool_used(
+        "call-1",
+        "schedule",
+        {"DurationSeconds": 10, "Prompt": "ping-one"},
+        turn_id="turn-1",
+        monotonic_now=100.0,
+    )
+    assert work.has_open_timer and work.has_unbound_timer
+    args: dict[str, object] = {"DurationSeconds": "10", "Prompt": '"ping-one"'}
+    work, matched = work.bind_task_id("conv-1/task-2", args)
+    assert matched and not work.has_unbound_timer
+    assert work.open_timer_tool_ids == frozenset({"call-1"})
+    assert work.open_timer_task_ids == frozenset({"conv-1/task-2"})
+    assert work.bind_task_id("conv-1/task-2", args) == (work, True)
+
+    detached = work.finish_turn("turn-1", now=NOW, monotonic_now=100.0)
+    [item] = detached.pending_at(NOW + 1)
+    assert (item.kind, item.item_id) == (BackgroundKind.SCHEDULE, "conv-1/task-2")
+    assert detached.reply_deadline(NOW + 1) is None
+
+    # A tool_call_update(completed) with no rawOutput still transitions to reply wait.
+    waiting = detached.tool_returned("call-1", is_error=False, now=NOW + 10, content="")
+    assert waiting.reply_deadline(NOW + 10) == NOW + 40
+    assert not waiting.reply_finished("conv-1/task-2", "ping-one", now=NOW + 13).has_detached
+
+    # Kill removes the transcript-bound detached timer immediately and leaves trailing update a no-op.
+    killed = detached.tool_used(
+        "k1", "manage_task", {"Action": "kill", "TaskId": "conv-1/task-2"}, turn_id="turn-2"
+    ).tool_returned("k1", is_error=False, now=NOW + 2, content="")
+    assert not killed.has_detached
+    assert killed.tool_returned("call-1", is_error=False, now=NOW + 2, content="") is killed

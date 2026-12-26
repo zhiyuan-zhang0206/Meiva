@@ -196,6 +196,7 @@ class SessionOperations(SessionEvents):
             limit=self.config.max_buffered_events,
             on_command=self._background.observe_launched_command,
             on_command_done=self._background.observe_completed_command,
+            on_schedule=self._background.observe_launched_schedule,
         )
         for row_index, notice in resolved:
             self._background.on_wakeup(turn.ticket.turn_id)

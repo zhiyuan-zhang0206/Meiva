@@ -71,6 +71,22 @@ class BackgroundTracker:
     def timer_ids(self) -> frozenset[str]:
         return self._state.schedules.timer_ids
 
+    @property
+    def has_open_timer(self) -> bool:
+        return self._state.schedules.has_open_timer
+
+    @property
+    def has_unbound_timer(self) -> bool:
+        return self._state.schedules.has_unbound_timer
+
+    @property
+    def open_timer_tool_ids(self) -> frozenset[str]:
+        return self._state.schedules.open_timer_tool_ids
+
+    @property
+    def open_timer_task_ids(self) -> frozenset[str]:
+        return self._state.schedules.open_timer_task_ids
+
     def blocks_prompt(self, *, draining_echo: bool) -> bool:
         return self._state.schedules.blocks_prompt(self._now(), draining_echo=draining_echo)
 
@@ -138,6 +154,13 @@ class BackgroundTracker:
         self._state = before.observe_launched_command(task_id, params, content, now=now)
         if self._state is not before:
             self._updated()
+
+    def observe_launched_schedule(self, task_id: str, params: Mapping[str, object]) -> bool:
+        before = self._state
+        self._state, matched = before.observe_launched_schedule(task_id, params)
+        if self._state is not before:
+            self._updated()
+        return matched
 
     def observe_completed_command(self, task_id: str) -> None:
         before = self._state

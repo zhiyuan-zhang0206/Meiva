@@ -14,6 +14,7 @@ from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.lm.harness.antigravity.tests.fake_schedule import HeldScheduleState
 from base.lm.harness.antigravity.tests.fake_turns import (
     cancel_prompt,
     foreground_after_cancel,
@@ -54,51 +55,66 @@ def steps_after(request: object) -> bytes:
     return json.dumps({"steps": steps[offset:]}).encode()
 
 
-class LocalRPC(BaseHTTPRequestHandler):
-    def do_POST(self) -> None:
-        if self.headers.get("X-Codeium-Csrf-Token") != os.environ.get(
-            "ANTIGRAVITY_SERVER_CSRF_TOKEN"
-        ):
-            self.send_error(403)
-            return
-        if self.path.endswith("/GetAllCascadeTrajectories"):
-            fixture = Path("trajectories.json")
-            payload = fixture.read_bytes() if fixture.exists() else b'{"trajectorySummaries":{}}'
-        elif self.path.endswith("/GetCascadeTrajectory"):
-            request = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
-            target = request.get("cascadeId") if is_object_dict(request) else None
-            if not isinstance(target, str):
-                self.send_error(400)
-                return
-            control = Path("rpc-control")
-            if control.is_dir():
-                (control / f"seen-{target}").touch()
-                if (control / f"block-{target}").exists():
-                    gate = threading.Event()
-                    after_release(control / f"release-{target}", gate.set)
-                    _ = gate.wait(10)
-                parent = control / f"parent-after-{target}"
-                if parent.exists():
-                    _ = parent.replace("trajectory.json")
-            fixture = Path("trajectory.json" if target == SID else f"trajectory-{target}.json")
-            payload = (
-                fixture.read_bytes()
-                if fixture.exists()
-                else b'{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{}}'
-            )
-        elif self.path.endswith("/GetCascadeTrajectorySteps"):
-            request = object_of(json.loads, self.rfile.read(int(self.headers["Content-Length"])))
-            payload = steps_after(request)
-        else:
-            payload = b"{}"
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        with contextlib.suppress(BrokenPipeError, ConnectionResetError):
-            _ = self.wfile.write(payload)
+def _trajectory_payload(target: str, held_schedule: HeldScheduleState | None) -> bytes:
+    if held_schedule is not None and target == SID:
+        return held_schedule.trajectory_bytes()
+    fixture = Path("trajectory.json" if target == SID else f"trajectory-{target}.json")
+    return (
+        fixture.read_bytes()
+        if fixture.exists()
+        else b'{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{}}'
+    )
 
-    def log_message(self, format: str, *args: object) -> None:
-        pass
+
+def _make_rpc_handler(held_schedule: HeldScheduleState | None) -> type[BaseHTTPRequestHandler]:
+    class LocalRPC(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            if self.headers.get("X-Codeium-Csrf-Token") != os.environ.get(
+                "ANTIGRAVITY_SERVER_CSRF_TOKEN"
+            ):
+                self.send_error(403)
+                return
+            if self.path.endswith("/GetAllCascadeTrajectories"):
+                fixture = Path("trajectories.json")
+                payload = (
+                    fixture.read_bytes() if fixture.exists() else b'{"trajectorySummaries":{}}'
+                )
+            elif self.path.endswith("/GetCascadeTrajectory"):
+                request = object_of(
+                    json.loads, self.rfile.read(int(self.headers["Content-Length"]))
+                )
+                target = request.get("cascadeId") if is_object_dict(request) else None
+                if not isinstance(target, str):
+                    self.send_error(400)
+                    return
+                control = Path("rpc-control")
+                if control.is_dir():
+                    (control / f"seen-{target}").touch()
+                    if (control / f"block-{target}").exists():
+                        gate = threading.Event()
+                        after_release(control / f"release-{target}", gate.set)
+                        _ = gate.wait(10)
+                    parent = control / f"parent-after-{target}"
+                    if parent.exists():
+                        _ = parent.replace("trajectory.json")
+                payload = _trajectory_payload(target, held_schedule)
+            elif self.path.endswith("/GetCascadeTrajectorySteps"):
+                request = object_of(
+                    json.loads, self.rfile.read(int(self.headers["Content-Length"]))
+                )
+                payload = steps_after(request)
+            else:
+                payload = b"{}"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            with contextlib.suppress(BrokenPipeError, ConnectionResetError):
+                _ = self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    return LocalRPC
 
 
 def finish_steer(request: int, transcript: Path) -> None:
@@ -328,6 +344,16 @@ def _request_id(data: Mapping[str, object]) -> int:
     return request
 
 
+def _handle_held_prompt(
+    held_schedule: HeldScheduleState, request: int, command: str
+) -> tuple[int, None]:
+    if command.startswith("held-arm"):
+        held_schedule.arm(request, command)
+    else:
+        held_schedule.followup(request, command)
+    return request, None
+
+
 def handle_prompt(
     transcript: Path,
     data: Mapping[str, object],
@@ -443,8 +469,13 @@ def replay_timer_on_load() -> None:
     update("usage_update", used=3, size=10)
 
 
-def cancel_or_exit(transcript: Path, original: int | None) -> int | None:
+def cancel_or_exit(
+    transcript: Path, original: int | None, held_schedule: HeldScheduleState | None = None
+) -> int | None:
     reactive_exit()
+    if held_schedule is not None:
+        held_schedule.cancel()
+        return None
     if original is not None and "--test-ignore-cancel" not in sys.argv:
         cancel_prompt(transcript, original)
         return None
@@ -481,6 +512,7 @@ def _dispatch_frame(
     transcript: Path,
     original: int | None,
     permission_prompt: int | None,
+    held_schedule: HeldScheduleState | None = None,
 ) -> tuple[Path, int | None, int | None]:
     method = data.get("method")
     request = data.get("id")
@@ -496,9 +528,14 @@ def _dispatch_frame(
     elif method == "session/set_model":
         _handle_set_model(data, request)
     elif method == "session/cancel":
-        original = cancel_or_exit(transcript, original)
+        original = cancel_or_exit(transcript, original, held_schedule)
     elif method == "session/prompt":
-        original, permission_prompt = handle_prompt(transcript, data, original)
+        if held_schedule is not None and prompt_text(data).startswith("held-"):
+            original, permission_prompt = _handle_held_prompt(
+                held_schedule, _request_id(data), prompt_text(data)
+            )
+        else:
+            original, permission_prompt = handle_prompt(transcript, data, original)
     elif request == "collision-receipt":
         Path("collision-receipt-read").touch()
     elif request in ("unresolved-stop", "foreground-stop"):
@@ -512,7 +549,10 @@ def main() -> None:
     home = Path(os.environ["HOME"])
     transcript = transcript_file(home, SID)
     transcript.parent.mkdir(parents=True, exist_ok=True)
-    peer = ThreadingHTTPServer(("127.0.0.1", 0), LocalRPC)
+    held_schedule = (
+        HeldScheduleState(transcript) if "--test-hold-schedule-prompt" in sys.argv else None
+    )
+    peer = ThreadingHTTPServer(("127.0.0.1", 0), _make_rpc_handler(held_schedule))
     threading.Thread(target=peer.serve_forever, daemon=True).start()
     original: int | None = None
     permission_prompt: int | None = None
@@ -521,7 +561,7 @@ def main() -> None:
         assert is_object_dict(data)
         record(Path("frames.jsonl"), data)
         transcript, original, permission_prompt = _dispatch_frame(
-            data, transcript, original, permission_prompt
+            data, transcript, original, permission_prompt, held_schedule
         )
 
 

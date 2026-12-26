@@ -176,6 +176,7 @@ class PromptTurn:
     announced_spawns: set[str] = field(default_factory=set[str])
     announced_commands: set[str] = field(default_factory=set[str])
     completed_commands: set[str] = field(default_factory=set[str])
+    announced_schedules: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None
     keys: list[str] = field(default_factory=list[str])
     output_after_input_keys: set[str] = field(default_factory=set[str])

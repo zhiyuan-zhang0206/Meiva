@@ -275,7 +275,26 @@ native notice and reply offsets and planner usage when available. Both buffered
 and live starts point the graph to the exact reply row, even when the timeline
 reader has already passed it. The graph presents the transcript and applies the
 normal reply visibility policy.
-A future timer still allows foreground input. A due or triggered timer keeps
+A future timer still allows foreground input. Empirically on `agy` 1.6.4, an armed
+`schedule(DurationSeconds=...)` call emits `tool_call` with `status: "in_progress"` (no
+`tool_call_update` while armed), writes a `GENERIC` `RUNNING` row carrying the task ID
+(`<sessionId>/task-<step_index>`), and keeps `session/prompt` open even after the final
+`PLANNER_RESPONSE` (`DONE`) and `GetCascadeTrajectory` reporting `CASCADE_RUN_STATUS_IDLE`
+until the timer fires (or a newer prompt supersedes the request). The adapter binds the task ID
+from that `GENERIC` `RUNNING` row and, once the transcript ends with a terminal
+`PLANNER_RESPONSE` (`DONE`) for the latest input, every open tool call is a bound timed
+`schedule`, no unbound timer remains, and `GetCascadeTrajectory` confirms
+`CASCADE_RUN_STATUS_IDLE` with `numTotalSteps == len(steps)`, matching final `step_index`
+(real long transcripts can omit internal steps, so row count can trail `numTotalSteps`),
+and live steps restricted solely to those bound `GENERIC` `schedule` steps, releases the foreground turn into
+`BackgroundKind.SCHEDULE` without sending `session/cancel` (which kills the timer on `agy`
+1.6.4). A subsequent `session/prompt` sent while the timer is armed immediately causes `agy`
+1.6.4 to return `end_turn` for the superseded request while keeping the timer alive; the
+adapter ignores that late result, keeps tracking the armed timer across turns, and projects the
+timer's eventual `SYSTEM_MESSAGE` wakeup and `PLANNER_RESPONSE` (including whitespace-trimmed
+leading `\n\n` echo matching) through `IdleReplies`. Note that `agy` 1.6.4 was also observed not
+to cancel `TimerCondition: "any"` early on a subsequent user `session/prompt`, so early
+cancellation is never assumed without a tool result or notice. A due or triggered timer keeps
 the process alive and can hold the start of a new prompt until its reply
 deadline. Steering an active prompt continues during that wait. Unanswered
 timer notices stay provisional across steer markers so planner rows on
