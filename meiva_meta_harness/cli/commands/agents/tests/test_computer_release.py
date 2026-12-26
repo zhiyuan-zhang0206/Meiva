@@ -56,15 +56,27 @@ def _released(holder: object) -> bytes:
     return json.dumps({"ok": True, "result": {"content": [{"text": payload}]}}).encode()
 
 
-def test_the_release_is_forced_and_names_the_agent_that_held_the_screen(
-    short_tmp: Path, capsys: pytest.CaptureFixture[str]
+_FIRST = "00000000-0000-4000-8000-000000000001"
+_SECOND = "00000000-0000-4000-8000-000000000002"
+
+
+@pytest.mark.parametrize(
+    ("released", "message"),
+    [
+        (_FIRST, f"released desktop control from agent {_FIRST}"),
+        ([_FIRST, _SECOND], f"released desktop control from agents {_FIRST}, {_SECOND}"),
+        (None, "desktop was free (no holder)"),
+    ],
+)
+def test_force_release_reports_each_holder(
+    short_tmp: Path, capsys: pytest.CaptureFixture[str], released: object, message: str
 ) -> None:
-    with daemon(short_tmp, _released(305)) as requests:
+    with daemon(short_tmp, _released(released)) as requests:
         assert cmd_computer_release(home=short_tmp) == 0
     assert requests == [
         {"id": 1, "method": "call_tool", "tool": "release_control", "args": {"force": True}}
     ]
-    assert capsys.readouterr().out == "released the screen from agent 305\n"
+    assert capsys.readouterr().out == message + "\n"
 
 
 def test_a_daemon_that_is_not_listening_is_a_one_line_refusal(
@@ -84,6 +96,7 @@ def test_a_daemon_that_is_not_listening_is_a_one_line_refusal(
             json.dumps({"ok": False, "error": "no such tool"}).encode(),
             "release failed: no such tool",
         ),
+        (_released([_FIRST, 305]), "computer-mcp daemon returned an unexpected release payload"),
         (_released("305"), "computer-mcp daemon returned an unexpected release payload"),
     ],
 )

@@ -10,15 +10,12 @@ per-machine daemon (the `meiva_meta_harness/desktop/computer` module family: `mc
   (`meiva_meta_harness.desktop.permissions_helper`), the only process holding the macOS TCC
   screen-recording / accessibility grants — no new code path touches
   CGEvent / screencapture directly;
-- actions are serialized machine-wide (one asyncio lock around execute), the
-  same serial choice browser-mcp made for the browser — the desktop is one
-  shared screen;
-- every action is audited as a `computer_action` event (outcome ok / error)
-  — facts for later review, nothing is refused here;
-- screen ownership is coordinated (Phase 2): one holder at a time with a
-  renewable lease (600s), FIFO queue for peers (30s wait),
-  explicit `release_control`, and a user kick via `meiva computer release`;
-  resource coordination, not governance (who may act is a peer convention);
+- independent callers can observe the desktop and operate different apps
+  concurrently. The daemon serializes each caller's local actions to keep
+  that caller's observations and input in order;
+- a successful write takes or renews control of one app process or the
+  entire screen for 180 seconds of inactivity. Conflicts fail immediately;
+- identified actions emit a `computer_action` audit event on the executing host;
 - `snapshot(include_ocr=true)` recognizes screen text (macOS Vision, zh-Hans +
   en) with physical-pixel boxes — soft-failing to `ocr: []` + `ocr_error`
   rather than breaking the snapshot.
@@ -30,7 +27,7 @@ boundary.
 
 The sidecar runs where its launchd unit is installed; `host_deploy` restarts it
 with the release. The daemon answers a lock-free `ping` that never
-round-trips to the helper or takes the action lock, and its loop watchdog dumps
+round-trips to the helper or waits for a caller, and its loop watchdog dumps
 thread stacks and exits for launchd to restart when the event loop is silent.
 
 Entry-owned image and database: [Computer MCP process composition](process-composition.md).
@@ -42,7 +39,7 @@ agent execute_code
   -> mcp-daemon                          [meiva_meta_harness/entrypoints/mcp_server.py, shared="computer_use"]
   -> meiva/mcps/computer.py (direct dial, per-connection socket)
   -> meiva_meta_harness/desktop/computer/{mcp_daemon,execute,ocr_text,screen,errors}.py
-                                         [serialize + audit + execute]
+                                         [route + check leases + execute + audit]
   -> meiva_meta_harness/host/permissions_helper/client  [the TCC grant-holder]
 ```
 `agent_id` rides the request envelope (`meiva/mcps/__init__.py` stamps it from
@@ -86,27 +83,51 @@ The `computer-mcp` launchd spec supplies `--machine-name` (it also accepts
 `--meiva-home` and `--socket`, which default from `MEIVA_HOME` and its run directory)
 on its command line
 ([launch flags](../../../../desktop/browser/docs/operations.md#launch-flags)); the
-lease, queue, idle, stall and drain windows below are the constants of
+idle lease, stall and drain windows are the constants of
 `COMPUTER_USE_CONFIG` (`meiva_meta_harness/desktop/computer/config.py`), and the local
 permissions helper is dialed on the fixed `permissions_helper` port whenever
 its capability probe passes.
 
 The computer MCP sidecar takes its environment from the sidecar recipe.
 
-## Screen ownership (Phase 2)
-The desktop is one shared screen; multi-step flows must not interleave. The
-first action on an idle screen implicitly acquires ownership; every action
-renews the holder's lease (`computer_use_lease_s`, 600s); a holder that
-stops acting loses ownership when the lease expires. While someone else
-holds the screen, a request queues FIFO up to `computer_use_queue_timeout_s`
-(30s) and then fails with a readable `screen busy` error — retry after
-`release_control` or the lease expiry. `priority="high"` (any tool arg) jumps
-the queue — FIFO among highs — so a P0 task is not blocked behind a normal
-task's whole session. `release_control` hands the screen to
-the next waiter; `meiva computer release` (CLI) force-kicks any holder (user
-last resort, logged but not audited — no agent identity). The action lock
-still serializes individual executions underneath; ownership decides WHO may
-act, the lock decides WHEN.
+## Desktop control
+
+| Access | Operations | Effect |
+| --- | --- | --- |
+| Read | `snapshot`, `find_text`, `list_apps`, `list_windows`, `window_info`, `session_info`, `frontmost_app`, `cursor_position`, `clipboard_read`, `ax_tree` | No lease or renewal. A peer's app lease protects its PID against `ax_tree` because a walk can replace live element IDs. |
+| App | `ax_act` on an `eN` with `press`, `set_value`, `select_text` or `perform_action` except `AXRaise` | Exclusive on the caller's observed PID. Different PIDs can have different owners. |
+| Screen | `click`, `click_text`, `drag`, `mouse_down`, `mouse_up`, `move`, `scroll`, `type_text`, `key`, `focus_app`, `clipboard_write`, plus `ax_act` on `px:N` or with `focus`, `show_menu` or `AXRaise` | Exclusive against every other agent's screen and app leases. |
+
+Even background accessibility actions can open dialogs or activate apps. A screen
+owner therefore excludes peer app writes, and any peer app write excludes screen
+control. A caller can upgrade all its own app leases to a single screen lease.
+Subsequent app writes renew that screen lease. Reads remain available during
+screen control, including accessibility walks.
+
+Each successful write resets the affected idle deadline to 180 seconds
+(`computer_use_lease_s`). A conflicting write returns `screen busy` immediately
+with the host when known, scope, holders, remaining idle time and coordination
+guidance. Local aliases and labels come from an optional one-second
+`lookup_caller` on `desktop-peer.sock`, cached for 60 seconds. Forwarded requests
+carry the caller metadata and source host. Identity display falls back to the
+agent UUID. See [control overlay](observation-frames.md#control-overlay).
+
+### Switching hosts and releasing control
+
+Omit `host` for local execution. A remote call travels through the local
+`desktop-peer.sock` and authenticated `/peer/desktop-mcp` route. The originating
+daemon permits an agent to control only one host at a time, checking before
+local execution or forwarding. Observations can target any host. Use
+`release_control(host="peer")` on the held host before writing elsewhere.
+A successful release or a `not the holder` reply clears that host's record.
+An unreachable host leaves the record in place until release or idle expiry.
+
+Writes and normal releases require an agent UUID. `release_control()` frees
+all of that agent's leases and any held button on the chosen host.
+`meiva computer release` sends `force=true` locally, clearing all owners even
+without an agent identity. The result's `released` field is null, one UUID
+string or a list of distinct UUID strings. A user stop also clears control.
+Anonymous observations are allowed.
 
 ## Loop liveness (the wedge guardrail)
 A wedged sync call stops the daemon from serving, answering probes and

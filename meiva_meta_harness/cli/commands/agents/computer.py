@@ -3,7 +3,7 @@
 #
 # - `meiva computer list [--json]`: the local desktop with its computer-mcp, browser-mcp and
 #   screen-lease state.
-# - `meiva computer release`: user force-release of the screen lease.
+# - `meiva computer release`: user force-release of all local control leases.
 
 from __future__ import annotations
 
@@ -148,7 +148,7 @@ def cmd_computer_list(
 
 
 # meiva:note
-# Force-release the screen from its current holder. `home` is the one the invocation settled
+# Release every screen and app lease. `home` is the one the invocation settled
 # on; the daemon's socket lives under it.
 def cmd_computer_release(*, home: Path) -> int:
     sock_path = str(computer_mcp_socket(home))
@@ -191,13 +191,30 @@ def cmd_computer_release(*, home: Path) -> int:
                 result = None
         case _:
             result = None
+    return _report_release(result)
+
+
+def _report_release(result: JsonValue) -> int:
     match result:
-        case {"released": None}:
-            print("screen was free (no holder)")
-            return 0
-        case {"released": int(released)} if not isinstance(released, bool):
-            print(f"released the screen from agent {released}")
-            return 0
-        case _:
-            print("computer-mcp daemon returned an unexpected release payload", file=sys.stderr)
+        case {"mouse_release_error": str(error)}:
+            print(f"mouse not released: {error}", file=sys.stderr)
             return 1
+        case {"released": None}:
+            print("desktop was free (no holder)")
+            return 0
+        case {"released": str(holder)}:
+            holders: list[JsonValue] = [holder]
+        case {"released": [first, *rest]}:
+            holders = [first, *rest]
+        case _:
+            holders = []
+    try:
+        agents = [str(UUID(uid)) for uid in holders if isinstance(uid, str)]
+    except ValueError:
+        agents = []
+    if not agents or len(agents) != len(holders):
+        print("computer-mcp daemon returned an unexpected release payload", file=sys.stderr)
+        return 1
+    noun = "agent" if len(agents) == 1 else "agents"
+    print(f"released desktop control from {noun} {', '.join(agents)}")
+    return 0

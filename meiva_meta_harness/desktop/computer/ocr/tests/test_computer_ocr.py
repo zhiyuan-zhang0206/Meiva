@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import os
 import stat
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -52,7 +54,7 @@ def test_parses_tsv_lines_zh_en(tmp_path: Path) -> None:
         "\u4f60\u597d\u4e16\u754c\t10.0\t20.0\t100.0\t30.0\nHello\t200.5\t400.25\t80.0\t20.0\n"
     )
     binary = _script(tmp_path / "ocr", f'cat "{out_file}"')
-    items = ocr_image("/tmp/x.png", binary=binary, swiftc=None, home=meiva_home())  # noqa: S108
+    items = ocr_image(tmp_path / "x.png", binary=binary, swiftc=None, home=meiva_home())
     assert items == [
         {"text": "\u4f60\u597d\u4e16\u754c", "x": 10.0, "y": 20.0, "w": 100.0, "h": 30.0},
         {"text": "Hello", "x": 200.5, "y": 400.25, "w": 80.0, "h": 20.0},
@@ -62,13 +64,13 @@ def test_parses_tsv_lines_zh_en(tmp_path: Path) -> None:
 def test_nonzero_exit_raises(tmp_path: Path) -> None:
     binary = _script(tmp_path / "ocr", 'echo "boom" >&2\nexit 1')
     with pytest.raises(OcrError, match="boom"):
-        ocr_image("/tmp/x.png", binary=binary, swiftc=None, home=meiva_home())  # noqa: S108
+        ocr_image(tmp_path / "x.png", binary=binary, swiftc=None, home=meiva_home())
 
 
 def test_timeout_raises(tmp_path: Path) -> None:
     binary = _script(tmp_path / "ocr", "sleep 5")
     with pytest.raises(OcrError, match="timed out"):
-        ocr_image("/tmp/x.png", binary=binary, swiftc=None, timeout=0.05, home=meiva_home())  # noqa: S108
+        ocr_image(tmp_path / "x.png", binary=binary, swiftc=None, timeout=0.05, home=meiva_home())
 
 
 def test_swiftc_failure_raises(tmp_path: Path) -> None:
@@ -76,7 +78,7 @@ def test_swiftc_failure_raises(tmp_path: Path) -> None:
     compiler = _script(tmp_path / "swiftc", 'echo "compile error" >&2\nexit 1')
     with pytest.raises(OcrError, match="compile error"):
         ocr_image(
-            "/tmp/x.png",  # noqa: S108
+            tmp_path / "x.png",
             binary=bin_path,
             source=src_path,
             swiftc=str(compiler),
@@ -87,4 +89,32 @@ def test_swiftc_failure_raises(tmp_path: Path) -> None:
 def test_none_swiftc_does_not_probe_path(tmp_path: Path) -> None:
     bin_path, src_path = _stale_pair(tmp_path, "rebuild_none")
     with pytest.raises(OcrError, match="swiftc"):
-        ocr_image("/tmp/x.png", binary=bin_path, source=src_path, swiftc=None, home=meiva_home())  # noqa: S108
+        ocr_image(
+            tmp_path / "x.png", binary=bin_path, source=src_path, swiftc=None, home=meiva_home()
+        )
+
+
+def test_concurrent_cold_captures_build_one_ocr_binary(tmp_path: Path) -> None:
+    binary = tmp_path / "ocr"
+    source = _script(tmp_path / "ocr.swift", "exit 0", fresh=False)
+    compiler = _script(tmp_path / "swiftc", 'echo build >> "$2.builds"\ncp "$3" "$2"')
+    start = threading.Barrier(2)
+
+    def capture() -> None:
+        _ = start.wait(timeout=5)
+        assert (
+            ocr_image(
+                tmp_path / "screen.png",
+                binary=binary,
+                source=source,
+                swiftc=str(compiler),
+                home=tmp_path,
+            )
+            == []
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(capture) for _ in range(2)]
+        for call in calls:
+            call.result()
+    assert (tmp_path / "ocr.builds").read_text().splitlines() == ["build"]

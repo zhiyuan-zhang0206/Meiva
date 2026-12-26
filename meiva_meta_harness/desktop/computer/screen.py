@@ -9,7 +9,7 @@ import struct
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, TypedDict
+from typing import Literal, Protocol, TypedDict
 from uuid import UUID
 
 from base.host.boundary.fields import optional_float_field
@@ -34,6 +34,8 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     MouseReleaseAllResult,
     MouseUpResult,
     MoveResult,
+    OverlayHideResult,
+    OverlayShowResult,
     PingResult,
     ScreenSize,
     ScrollResult,
@@ -149,6 +151,10 @@ class DesktopHelper(ScreenHelper, Protocol):
     ) -> ScrollResult: ...
     def clipboard_read(self) -> ClipboardReadResult: ...
     def clipboard_write(self, text: str) -> ClipboardWriteResult: ...
+    def overlay_show(
+        self, label: str, *, ttl_seconds: float, scope: Literal["screen", "app"] = "screen"
+    ) -> OverlayShowResult: ...
+    def overlay_hide(self) -> OverlayHideResult: ...
     def indicator_stop(self) -> IndicatorStopResult: ...
     def list_apps(self) -> AppsResult: ...
     def list_windows(self, app: str | None = None) -> WindowsResult: ...

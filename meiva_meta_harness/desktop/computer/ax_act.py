@@ -20,8 +20,8 @@ from uuid import UUID
 
 from meiva_meta_harness.host.permissions_helper.wire import AxActResult
 
-from .ax_ids import AxIdTable, AxSession
-from .ax_tools import require_helper_support
+from .ax_ids import AgentAxSession, AxIdTable
+from .ax_tools import require_helper_capabilities
 from .errors import ComputerUseError
 from .screen import DesktopHelper, current_scale
 
@@ -118,7 +118,7 @@ _VISUAL_ID_RE = re.compile(r"^px:(\d+)$")
 
 
 def _press_visual(
-    helper: DesktopHelper, args: dict[str, object], session: AxSession
+    helper: DesktopHelper, args: dict[str, object], session: AgentAxSession
 ) -> dict[str, object]:
     """`px:N` (a visual-only text from `ax_tree(include_ocr_gap)`): the only
     thing that can be done with it is a click at its center."""
@@ -177,7 +177,7 @@ def ax_act_tool(
     args: dict[str, object],
     _agent_id: UUID | None,
     scale: float | None,
-    session: AxSession,
+    session: AgentAxSession,
 ) -> dict[str, object]:
     """`ax_act`: an AX action or text selection on an `ax_tree` element."""
     if str(args.get("id", "")).startswith("px:"):
@@ -185,12 +185,14 @@ def ax_act_tool(
     request = _args(args)
     sid, action = request.sid, request.action
     table = session.current()
-    table.entry(sid)  # unknown ids fail before any helper round trip
+    _ = table.entry(sid)  # unknown ids fail before any helper round trip
     capability = (
         "ax_act_v2" if action in (AxAction.PERFORM_ACTION, AxAction.SELECT_TEXT) else "ax_act_v1"
     )
-    require_helper_support(helper, capability, "ax_act")
-    require_helper_support(helper, "ax_target_v1", "ax_act")
+    helper_pid = require_helper_capabilities(
+        helper, (capability, "ax_target_v1", "ax_pid_tables_v1"), "ax_act"
+    )
+    table.require_helper_pid(helper_pid)
     result = _attempt(helper, table, request)
     if result is None:
         raise ComputerUseError(
@@ -257,7 +259,6 @@ TOOL_DECLARATIONS: list[dict[str, object]] = [
                     "default": SelectionType.TEXT,
                 },
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
             "required": ["id", "action"],
         },

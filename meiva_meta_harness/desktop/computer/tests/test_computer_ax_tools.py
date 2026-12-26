@@ -17,9 +17,16 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva_meta_harness.host.permissions_helper.client import AxNode, AxTreeResult
-from meiva_meta_harness.host.permissions_helper.wire import FrontmostApp, PingResult, ScreenSize
+from meiva_meta_harness.host.permissions_helper.wire import (
+    AppInfo,
+    AppsResult,
+    FrontmostApp,
+    PingResult,
+    ScreenSize,
+)
 
 from .. import ax_tools as ax
+from ..ax_ids import AxSession
 from ..errors import ComputerUseError
 from ..mcp_daemon import ComputerMcpDaemon
 from ..screen import DesktopHelper
@@ -152,26 +159,39 @@ class FakeAxHelper(FakeDesktopHelper):
         self.supported = True
         self.forbid_frontmost = False
         self.target_supported = True
+        self.pid_tables_supported = True
+        self.helper_pid: int | None = None
+        self.frontmost_name = "Mail"
+        self.apps: list[AppInfo] = [
+            {"pid": 1, "name": "Mail", "bundle_id": "com.apple.mail"},
+        ]
         self.tree = result(compose_window())
 
     def ping(self) -> PingResult:
         self.calls.append(("ping", {}))
-        return (
+        out: PingResult = (
             {
                 "pong": True,
                 "preflight_screen": True,
                 "ax_trusted": True,
                 "ax_tree_v1": True,
                 "ax_target_v1": self.target_supported,
+                "ax_pid_tables_v1": self.pid_tables_supported,
             }
             if self.supported
             else {"pong": True, "preflight_screen": True, "ax_trusted": True}
         )
+        if self.helper_pid is not None:
+            out["pid"] = self.helper_pid
+        return out
+
+    def list_apps(self) -> AppsResult:
+        return {"apps": list(self.apps)}
 
     def frontmost_app(self) -> FrontmostApp:
         if self.forbid_frontmost:
             pytest.fail("explicit AX targets must not select the foreground app")
-        return {"app": "Mail"}
+        return {"app": self.frontmost_name}
 
     def screen_size(self) -> ScreenSize:
         return {"x": 0.0, "y": 0.0, "w": 1512.0, "h": 982.0, "scale": 2.0}
@@ -332,3 +352,159 @@ def test_interactive_tree_exposes_platform_actions_without_a_fixed_action_allowl
 ) -> None:
     nodes = [window(1), node(2, 1, "AXUnknown", depth=1, actions=[action])]
     assert f"[e2] unknown @120,80 200x80 {action}" in shown(nodes)
+
+
+def test_tree_requires_ax_pid_tables_v1_before_any_walk(fake_ax: FakeAxHelper) -> None:
+    fake_ax.pid_tables_supported = False
+    session = AxSession().for_agent(None)
+    with pytest.raises(ComputerUseError, match="predates ax_tree"):
+        ax.ax_tree_tool(
+            fake_ax,
+            {"target": {"pid": 1}},
+            None,
+            2.0,
+            session,
+            "s1",
+            home=meiva_home(),
+            swiftc=None,
+        )
+    assert not any(name == "ax_tree" for name, _ in fake_ax.calls)
+
+
+def test_scoped_tree_rejects_after_helper_restart_and_unscoped_resets_table(
+    fake_ax: FakeAxHelper,
+) -> None:
+    fake_ax.helper_pid = 100
+    session = AxSession().for_agent(None)
+    ax.ax_tree_tool(
+        fake_ax, {"target": {"pid": 1}}, None, 2.0, session, "s1", home=meiva_home(), swiftc=None
+    )
+    fake_ax.helper_pid = 200
+    fake_ax.calls.clear()
+    with pytest.raises(ComputerUseError, match="helper restarted"):
+        ax.ax_tree_tool(
+            fake_ax,
+            {"target": {"pid": 1}, "scope": "e2"},
+            None,
+            2.0,
+            session,
+            "s2",
+            home=meiva_home(),
+            swiftc=None,
+        )
+    assert not any(name == "ax_tree" for name, _ in fake_ax.calls)
+    ax.ax_tree_tool(
+        fake_ax, {"target": {"pid": 1}}, None, 2.0, session, "s3", home=meiva_home(), swiftc=None
+    )
+    assert session.current(pid=1).helper_pid == 200
+
+
+def test_scoped_tree_resolves_non_last_pid_and_bundle_id(fake_ax: FakeAxHelper) -> None:
+    fake_ax.apps = [
+        {"pid": 1, "name": "Mail", "bundle_id": "com.apple.mail"},
+        {"pid": 2, "name": "Notes", "bundle_id": "com.apple.Notes"},
+    ]
+    session = AxSession().for_agent(None)
+    fake_ax.tree = result(compose_window())
+    ax.ax_tree_tool(
+        fake_ax, {"target": {"pid": 1}}, None, 2.0, session, "s1", home=meiva_home(), swiftc=None
+    )
+    notes_tree = result(compose_window())
+    notes_tree["app"] = "Notes"
+    notes_tree["pid"] = 2
+    fake_ax.tree = notes_tree
+    ax.ax_tree_tool(
+        fake_ax, {"target": {"pid": 2}}, None, 2.0, session, "s2", home=meiva_home(), swiftc=None
+    )
+    assert session.last_pid == 2
+
+    # Scoped call by bundle_id resolves pid=1 rather than reading last_pid=2.
+    fake_ax.tree = result(compose_window())
+    ax.ax_tree_tool(
+        fake_ax,
+        {"target": {"bundle_id": "com.apple.mail"}, "scope": "e2"},
+        None,
+        2.0,
+        session,
+        "s3",
+        home=meiva_home(),
+        swiftc=None,
+    )
+    last_call = fake_ax.calls[-1][1]
+    assert last_call["target"] == {"pid": 1} and last_call["app"] is None
+
+
+@pytest.mark.parametrize(
+    "args,expected_pid",
+    [
+        ({"target": {"pid": 42}}, 42),
+        ({"target": {"bundle_id": "com.apple.mail"}}, 10),
+        ({"app": "Mail"}, 10),
+        ({"app": "com.apple.mail"}, 10),
+        ({}, 10),
+    ],
+)
+def test_resolve_tree_pid_resolves_and_pins_pid(
+    fake_ax: FakeAxHelper, args: dict[str, object], expected_pid: int
+) -> None:
+    fake_ax.apps = [
+        {"pid": 10, "name": "Mail", "bundle_id": "com.apple.mail"},
+        {"pid": 42, "name": "Notes", "bundle_id": "com.apple.Notes"},
+    ]
+    original = dict(args)
+    session = AxSession().for_agent(None)
+    assert ax.resolve_tree_pid(fake_ax, args, session) == expected_pid
+    assert args == original
+
+
+def test_resolve_tree_pid_scope_uses_observed_pid_for_app_and_frontmost(
+    fake_ax: FakeAxHelper,
+) -> None:
+    # Two running Mail processes make unscoped name lookup ambiguous, but a scoped
+    # read must still check and pin the previously observed PID.
+    fake_ax.apps = [
+        {"pid": 10, "name": "Mail", "bundle_id": "com.apple.mail"},
+        {"pid": 99, "name": "Mail", "bundle_id": "com.apple.mail.beta"},
+    ]
+    session = AxSession().for_agent(None)
+    table = session.table_for("Mail", 10)
+    table.align(compose_window(), scoped=False)
+
+    assert ax.resolve_tree_pid(fake_ax, {"app": "Mail", "scope": "e2"}, session) == 10
+    assert ax.resolve_tree_pid(fake_ax, {"scope": "e2"}, session) == 10
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"app": "Missing"},
+        {"app": "Mail"},  # ambiguous when two apps share the name
+        {"target": {"bundle_id": "com.missing.app"}},
+        {"target": {"bundle_id": "com.dup.app"}},
+        {"app": "Mail", "target": {"pid": 1}},
+        {"app": None},
+        {"mode": "bogus"},
+        {"scope": "bad"},
+        {},  # empty frontmost below
+    ],
+)
+def test_resolve_tree_pid_rejects_ambiguous_missing_or_invalid_targets(
+    fake_ax: FakeAxHelper, args: dict[str, object]
+) -> None:
+    fake_ax.frontmost_name = ""
+    fake_ax.apps = [
+        {"pid": 10, "name": "Mail", "bundle_id": "com.apple.mail"},
+        {"pid": 11, "name": "Mail", "bundle_id": "com.dup.app"},
+        {"pid": 12, "name": "Other", "bundle_id": "com.dup.app"},
+    ]
+    session = AxSession().for_agent(None)
+    with pytest.raises(ComputerUseError):
+        ax.resolve_tree_pid(fake_ax, args, session)
+
+
+def test_ax_tree_declaration_omits_priority() -> None:
+    schema = ax.TOOL_DECLARATIONS[0]["input_schema"]
+    assert is_object_dict(schema)
+    props = schema["properties"]
+    assert is_object_dict(props)
+    assert "priority" not in props

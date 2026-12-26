@@ -14,7 +14,6 @@ from base.paths import meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 
 from ... import mcp_daemon as daemon_mod
-from ...protocol import Response
 from ..slices import AuditLog, FakeOcr, computer_use_config, short_sock_dir
 from ..test_computer_mcp_daemon import (
     SHORT_SESSION,
@@ -142,7 +141,7 @@ async def test_screen_busy_blocks_second_agent(
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
     # agent 7 takes the screen with a click
     assert (await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7)))["ok"] is True
-    # agent 8's action waits past the tiny queue timeout and fails busy
+    # No waiting or replay on conflict.
     resp = await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8))
     assert resp["ok"] is False
     assert "screen busy" in resp["error"]
@@ -157,15 +156,10 @@ async def test_release_control_hands_over(
     d = computer_daemon(**SHORT_SESSION, helper=fake_helper)
     await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
 
-    async def waiter() -> Response:
-        return await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8))
-
-    t = asyncio.create_task(waiter())
-    await asyncio.sleep(0.02)  # agent 8 queues up
+    assert not (await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8)))["ok"]
     rel = await call(d, "release_control", {}, agent_id=agent_uuid(7))
     assert rel["ok"] is True
-    queued = await t
-    assert queued["ok"] is True  # Error responses are truthy too.
+    assert (await call(d, "click", {"x": 3, "y": 4}, agent_id=agent_uuid(8)))["ok"]
     assert any(c[0] == "click" and c[1]["x"] == 1.5 for c in fake_helper.calls)
 
 
@@ -178,7 +172,7 @@ async def test_release_control_by_non_holder_fails(
     await call(d, "click", {"x": 1, "y": 2}, agent_id=agent_uuid(7))
     resp = await call(d, "release_control", {}, agent_id=agent_uuid(8))
     assert resp["ok"] is False
-    assert "not the screen holder" in resp["error"]
+    assert "not the holder" in resp["error"]
 
 
 async def test_user_force_release_without_identity(
@@ -267,28 +261,24 @@ async def test_shutdown_cancels_active_clients() -> None:
             home=meiva_home(),
             swiftc=None,
         )
-        # A client handler that never returns unless cancelled — the persistent
-        # SDK connection equivalent (a real client sits in handle()'s readline).
-        started = asyncio.Event()
-
-        async def stuck_client(*_a: object) -> None:
-            started.set()
-            with suppress(Exception):
-                await asyncio.Event().wait()  # never completes on its own
-
-        daemon.handle = stuck_client  # type: ignore[method-assign]
         async with asyncio.TaskGroup() as clients:
-            # tracked_client registers the done_callback that removes the task from
-            # daemon._clients — the same wiring run() uses.
-            daemon_mod.tracked_client(daemon, clients, None, None)  # type: ignore[arg-type]
-            await started.wait()
-
-            # run()'s shutdown path: cancel every tracked client, then gather.
-            for t in list(daemon._clients):
-                t.cancel()
-            # gather(return_exceptions=True) swallows the handler's CancelledError —
-            # awaiting the task again would re-raise it (suppress(Exception) can't).
-            await asyncio.gather(*daemon._clients, return_exceptions=True)
-            assert daemon._clients == set()
+            server = await asyncio.start_unix_server(
+                lambda reader, writer: daemon_mod.tracked_client(daemon, clients, reader, writer),
+                path=str(sock),
+            )
+            async with server:
+                reader, writer = await asyncio.open_unix_connection(str(sock))
+                try:
+                    writer.write(b'{"id":1,"method":"ping"}\n')
+                    await writer.drain()
+                    assert await reader.readline()
+                    assert len(daemon._clients) == 1
+                    server.close()
+                    await daemon_mod.bounded_cleanup(server, daemon._clients, drain_s=2.0)
+                    assert not daemon._clients
+                    assert await reader.read() == b""
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
     finally:
         cleanup(d)

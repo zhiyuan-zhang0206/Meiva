@@ -408,7 +408,7 @@ class PermissionsHelperClient(StatefulCalls):
         self.require_capability("control_overlay_v1", "the control overlay")
 
     def overlay_show(
-        self, label: str, *, ttl_seconds: float, scope: str = "screen"
+        self, label: str, *, ttl_seconds: float, scope: Literal["screen", "app"] = "screen"
     ) -> OverlayShowResult:
         """Show the controller on the main display or renew its expiry (1 to 3600 seconds)."""
         self._require_control_overlay()

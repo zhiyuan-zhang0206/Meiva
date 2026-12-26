@@ -118,6 +118,7 @@ class FakeAxHelper(FakeDesktopHelper):
             "ax_trusted": True,
             "ax_tree_v1": True,
             "ax_target_v1": True,
+            "ax_pid_tables_v1": True,
         }
 
     def frontmost_app(self) -> FrontmostApp:

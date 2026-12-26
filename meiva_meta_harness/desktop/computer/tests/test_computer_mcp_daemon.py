@@ -1,10 +1,7 @@
 """Unit tests for the computer-use MCP daemon (meiva_meta_harness/desktop/computer/mcp_daemon.py).
 
-Covers tool dispatch against a faked permissions helper, the machine-wide
-serialization of actions, and the computer_action audit stream. The socket
-wiring itself is left to dev-cluster testing (same stance as the browser
-daemon tests). No governance-gate tests: per-agent permission division is a
-prompt-level peer convention, not code-enforced.
+Covers tool dispatch against an isolated permissions helper, per-agent
+observations, and the computer_action audit stream.
 """
 
 from __future__ import annotations
@@ -51,7 +48,6 @@ _AGENT = agent_uuid(7)
 
 class ConfigOverrides(TypedDict, total=False):
     computer_use_lease_s: float
-    computer_use_queue_timeout_s: float
     computer_use_loop_stall_s: float
     computer_use_shutdown_drain_s: float
 
@@ -513,6 +509,36 @@ async def test_find_text_reuses_last_ocr_when_asked(
     assert _capture_count(fake_helper) == 1
 
 
+async def test_interleaved_agents_search_only_their_own_ocr(fake_ocr: FakeOcr) -> None:
+    daemon = computer_daemon()
+    first, second = agent_uuid(1), agent_uuid(2)
+    fake_ocr.boxes = [{"text": "earlier"}]
+    _ = await ok_result(daemon, "snapshot", {"include_ocr": True}, first)
+    fake_ocr.boxes = [{"text": "later"}]
+    _ = await ok_result(daemon, "find_text", {"text": "later"}, second)
+    for agent_id, word in ((first, "earlier"), (second, "later")):
+        data = await ok_result(
+            daemon, "find_text", {"text": word, "snapshot_fresh": False}, agent_id
+        )
+        assert data["fresh"] is False and data["count"] == 1
+    assert fake_ocr.calls == 2 and not daemon._state.screen.active()
+
+
+async def test_empty_ocr_is_an_observation_even_after_another_agent_reads(
+    fake_ocr: FakeOcr,
+) -> None:
+    daemon = computer_daemon()
+    fake_ocr.boxes = []
+    _ = await ok_result(daemon, "snapshot", {"include_ocr": True}, agent_uuid(1))
+    fake_ocr.boxes = [{"text": "later"}]
+    _ = await ok_result(daemon, "snapshot", {"include_ocr": True}, agent_uuid(2))
+    data = await ok_result(
+        daemon, "find_text", {"text": "later", "snapshot_fresh": False}, agent_uuid(1)
+    )
+    assert data["fresh"] is False and data["count"] == 0
+    assert fake_ocr.calls == 2
+
+
 async def test_find_text_ocr_failure_is_an_error(
     fake_helper: FakeHelper,
     audit_log: AuditLog,
@@ -578,4 +604,4 @@ async def test_click_text_failures_are_readable_and_never_click(
 # ── Phase 2: screen session coordination ────────────────────────────────────
 
 
-SHORT_SESSION: ConfigOverrides = {"computer_use_lease_s": 1.0, "computer_use_queue_timeout_s": 0.05}
+SHORT_SESSION: ConfigOverrides = {"computer_use_lease_s": 1.0}

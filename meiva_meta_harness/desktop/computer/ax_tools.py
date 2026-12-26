@@ -24,7 +24,7 @@ from meiva_meta_harness.host.permissions_helper.wire import AxNode, AxTreeResult
 
 from . import ax_gap
 from .ax_gap import Frame
-from .ax_ids import AxSession
+from .ax_ids import AgentAxSession
 from .errors import ComputerUseError
 from .screen import DesktopHelper, current_scale
 from .targets import AppTarget, app_selector
@@ -385,13 +385,19 @@ def _args(args: dict[str, object]) -> TreeArgs:
     )
 
 
-def require_helper_support(helper: DesktopHelper, capability: str, tool: str) -> None:
-    """Fail with the rebuild instruction when the running helper lacks `tool`."""
-    if not helper.ping().get(capability):
-        raise ComputerUseError(
-            f"the running permissions helper predates {tool}: rebuild it "
-            "(a user stops this unit, then starts it again) before using this tool"
-        )
+def require_helper_capabilities(
+    helper: DesktopHelper, capabilities: tuple[str, ...], tool: str
+) -> int | None:
+    """Fail when the running helper lacks any capability; return its PID if reported."""
+    ping = helper.ping()
+    for capability in capabilities:
+        if not ping.get(capability):
+            raise ComputerUseError(
+                f"the running permissions helper predates {tool}: rebuild it "
+                "(a user stops this unit, then starts it again) before using this tool"
+            )
+    raw_pid = ping.get("pid")
+    return raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None
 
 
 def _cover_frames(nodes: list[AxNode]) -> list[Frame]:
@@ -406,7 +412,7 @@ def _cover_frames(nodes: list[AxNode]) -> list[Frame]:
 
 
 def _visual_gap(
-    nodes: list[AxNode], read: ax_gap.GapRead, session: AxSession
+    nodes: list[AxNode], read: ax_gap.GapRead, session: AgentAxSession
 ) -> tuple[str, dict[str, object]]:
     """The `px:` block and its report fields; records the boxes on the session
     so `ax_act` press can click them."""
@@ -422,35 +428,94 @@ def _visual_gap(
     return (ax_gap.render_visual(boxes, hidden) if boxes else ""), report
 
 
+def _resolve_unique_pid(
+    helper: DesktopHelper, *, bundle_id: str | None = None, app: str | None = None
+) -> int:
+    """Resolve an unambiguous bundle ID or display-name/bundle selector to a PID."""
+    apps = helper.list_apps()["apps"]
+    if bundle_id is not None:
+        matches = [row for row in apps if row["bundle_id"] == bundle_id]
+        if len(matches) != 1:
+            raise ComputerUseError("app target is missing or ambiguous")
+        return matches[0]["pid"]
+    if app is None:
+        raise ComputerUseError("ax_tree needs an app or explicit target")
+    matches = [row for row in apps if row["name"] == app or row["bundle_id"] == app]
+    if len(matches) != 1:
+        raise ComputerUseError("AX app is missing or ambiguous; select its pid")
+    return matches[0]["pid"]
+
+
+def _target_pid(target: dict[str, object]) -> int:
+    raw_pid = target["pid"]
+    if isinstance(raw_pid, bool) or not isinstance(raw_pid, int):
+        raise ComputerUseError("app target.pid must be an integer")
+    return raw_pid
+
+
+def _target_bundle_id(target: dict[str, object]) -> str:
+    raw_bundle = target.get("bundle_id")
+    if not isinstance(raw_bundle, str) or not raw_bundle.strip():
+        raise ComputerUseError("app target.bundle_id must be a nonempty string")
+    return raw_bundle
+
+
+def resolve_tree_pid(
+    helper: DesktopHelper, args: dict[str, object], session: AgentAxSession
+) -> int:
+    """Pin a walk before checking peer app leases, retaining the caller's selector."""
+    wanted = _args(args)
+    app, target = _app_request(helper, args)
+    if target is not None:
+        if "pid" in target:
+            return _target_pid(target)
+        return _resolve_unique_pid(helper, bundle_id=_target_bundle_id(target))
+    if wanted.scope is not None:
+        return session.current(app).pid
+    return _resolve_unique_pid(helper, app=app)
+
+
 def ax_tree_tool(
     helper: DesktopHelper,
     args: dict[str, object],
     agent_id: UUID | None,
     scale: float | None,
-    session: AxSession,
+    session: AgentAxSession,
     stamp: str,
     *,
     home: Path,
     swiftc: str | None,
+    tree_pid: int | None = None,
 ) -> dict[str, object]:
     """`ax_tree`: read a window's accessibility tree as filtered text."""
     wanted = _args(args)
-    app, target = _app_request(helper, args)
-    table_app = app
-    require_helper_support(helper, "ax_tree_v1", "ax_tree")
-    require_helper_support(helper, "ax_target_v1", "ax_tree")
+    if tree_pid is None:
+        app, target = _app_request(helper, args)
+        table_app = app
+    else:
+        app, target = None, dict[str, object](pid=tree_pid)
+        table_app = app_selector(args.get("app"))
+    helper_pid = require_helper_capabilities(
+        helper, ("ax_tree_v1", "ax_target_v1", "ax_pid_tables_v1"), "ax_tree"
+    )
     raw_scope: int | None = None
     scope_fp: str | None = None
     if wanted.scope is not None:
-        table = session.current(app)
+        pinned_pid: int | None = None
+        if target is not None and "pid" in target:
+            pinned_pid = _target_pid(target)
+        elif target is not None:
+            pinned_pid = _resolve_unique_pid(helper, bundle_id=_target_bundle_id(target))
+        table = session.current(app, pid=pinned_pid)
+        table.require_helper_pid(helper_pid)
         table_app = table.app
         sid = int(wanted.scope[1:])
         raw_scope, scope_fp = table.raw_of(sid), table.entry(sid).fp
-        if target is not None and "pid" in target and target["pid"] != table.pid:
+        if pinned_pid is not None and pinned_pid != table.pid:
             raise ComputerUseError("scope belongs to a different process: call ax_tree first")
-        # Name-only scoped reads retain the observed process, even if an app
-        # with the same name started after the original tree was read.
-        if target is None:
+        # Name-only and bundle_id scoped reads retain the observed process, even
+        # if an app with the same name started after the original tree was read.
+        if target is None or "bundle_id" in target:
             target = dict[str, object](pid=table.pid)
             app = None
     result = helper.ax_tree(
@@ -468,9 +533,9 @@ def ax_tree_tool(
         "quality": quality,
         "tree": "",
     }
-    nodes = session.table_for(table_app or result["app"], result["pid"]).align(
-        result["nodes"], scoped=wanted.scope is not None
-    )
+    nodes = session.table_for(
+        table_app or result["app"], result["pid"], helper_pid=helper_pid
+    ).align(result["nodes"], scoped=wanted.scope is not None)
     session.visual = {}  # px: entries belong to the latest call only
     if not nodes:
         return out
@@ -545,7 +610,6 @@ TOOL_DECLARATIONS: list[dict[str, object]] = [
                 "enable_ax": {"type": "boolean", "default": True},
                 "scope": {"type": "string"},
                 "task_id": {"type": "integer"},
-                "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
             },
         },
     },

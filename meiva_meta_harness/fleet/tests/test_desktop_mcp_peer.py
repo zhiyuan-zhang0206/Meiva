@@ -5,6 +5,7 @@ import json
 import secrets
 import stat
 import tempfile
+import threading
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -16,6 +17,8 @@ import pytest
 from base.api_contracts.host.desktop_mcp import (
     DESKTOP_MCP_MAX_TRANSFER_BYTES,
     DESKTOP_MCP_PEER_PATH,
+    DesktopCallerLookupReply,
+    DesktopCallerLookupRequest,
     DesktopFilePayload,
     DesktopForwardRequest,
     DesktopPeerReply,
@@ -506,3 +509,140 @@ async def test_screenshot_home_verification_blocks_suffix_spoof_and_symlink_esca
             assert ok_reply.ok is True
             assert ok_reply.artifact_remote_path == str(valid.resolve())
             assert valid.exists()
+
+
+async def _sock_raw_line(sock_path: Path, payload: bytes) -> bytes:
+    reader, writer = await asyncio.open_unix_connection(path=str(sock_path))
+    try:
+        writer.write(payload + b"\n")
+        await writer.drain()
+        return await reader.readline()
+    finally:
+        writer.close()
+        with suppress(OSError):
+            await writer.wait_closed()
+
+
+def _unexpected_endpoint(host: str) -> httpx.URL:
+    raise AssertionError(f"local metadata lookup attempted to contact {host}")
+
+
+async def test_local_caller_lookup_over_socket_and_remote_route_rejection() -> None:
+    with tempfile.TemporaryDirectory(prefix="dmcp-lookup-", dir="/tmp") as tmp:
+        root = Path(tmp)
+        home_a = root / "a"
+        home_a.mkdir()
+        sock_a = root / "a-peer.sock"
+        peer_a = DesktopMcpPeer(
+            local_host="host-a",
+            known_hosts=frozenset({"host-b"}),
+            peer_hosts=frozenset({"host-b"}),
+            exchange=AgentMessagePeerExchange(_unexpected_endpoint),
+            home=home_a,
+        )
+        stop = asyncio.Event()
+        ready = asyncio.Event()
+        sock_task = asyncio.create_task(
+            serve_desktop_peer(
+                sock_a,
+                peer_a,
+                stop,
+                ready.set,
+                euid=sock_a.parent.stat().st_uid,
+                caller_lookup=lambda _agent: ("Lookup Worker", 7),
+            )
+        )
+        await asyncio.wait_for(ready.wait(), timeout=5.0)
+        try:
+            raw_ok = await _sock_raw_line(
+                sock_a,
+                DesktopCallerLookupRequest(op="lookup_caller", agent_id=_AGENT)
+                .model_dump_json()
+                .encode("utf-8"),
+            )
+            ok_reply = DesktopCallerLookupReply.model_validate_json(raw_ok)
+            assert ok_reply.caller_alias == 7
+            assert ok_reply.caller_label == "Lookup Worker"
+
+            raw_bad_lookup = await _sock_raw_line(
+                sock_a, json.dumps({"op": "lookup_caller", "agent_id": "not-a-uuid"}).encode()
+            )
+            bad_lookup = DesktopCallerLookupReply.model_validate_json(raw_bad_lookup)
+            assert bad_lookup.caller_alias is None and bad_lookup.caller_label is None
+
+            raw_bad_json = await _sock_raw_line(sock_a, b"{bad json")
+            bad_json = DesktopPeerReply.model_validate_json(raw_bad_json)
+            assert (
+                bad_json.ok is False
+                and bad_json.error is not None
+                and "invalid desktop forward request" in bad_json.error
+            )
+
+            raw_fwd = await _sock_raw_line(
+                sock_a,
+                DesktopForwardRequest(
+                    target_host="ghost",
+                    service="computer",
+                    tool="cursor_position",
+                    args={},
+                    agent_id=_AGENT,
+                )
+                .model_dump_json()
+                .encode("utf-8"),
+            )
+            fwd_reply = DesktopPeerReply.model_validate_json(raw_fwd)
+            assert (
+                fwd_reply.ok is False
+                and fwd_reply.error is not None
+                and "unknown host ghost" in fwd_reply.error
+            )
+
+            status, _, _ = await peer_a.route().handler(
+                DesktopCallerLookupRequest(op="lookup_caller", agent_id=_AGENT)
+                .model_dump_json()
+                .encode("utf-8")
+            )
+            assert status == 400
+        finally:
+            stop.set()
+            await sock_task
+
+
+async def test_lookup_caller_soft_degrades_on_missing_error_and_timeout() -> None:
+    with tempfile.TemporaryDirectory(prefix="dmcp-lkp-deg-", dir="/tmp") as tmp:
+        home_a = Path(tmp) / "a"
+        home_a.mkdir()
+        peer_a = DesktopMcpPeer(
+            local_host="host-a",
+            known_hosts=frozenset({"host-b"}),
+            peer_hosts=frozenset({"host-b"}),
+            exchange=AgentMessagePeerExchange(_unexpected_endpoint),
+            home=home_a,
+        )
+        missing = await peer_a.lookup_caller(_AGENT)
+        assert missing == DesktopCallerLookupReply(caller_alias=None, caller_label=None)
+
+        def boom(_agent: UUID) -> tuple[str | None, int | None]:
+            raise RuntimeError("boom")
+
+        errored = await peer_a.lookup_caller(_AGENT, caller_lookup=boom)
+        assert errored == DesktopCallerLookupReply(caller_alias=None, caller_label=None)
+
+        def odd(_agent: UUID) -> tuple[str | None, int | None]:
+            return ("x" * 300, -5)
+
+        normalized = await peer_a.lookup_caller(_AGENT, caller_lookup=odd)
+        assert normalized.caller_alias is None
+        assert normalized.caller_label == "x" * 256
+
+        release = threading.Event()
+        try:
+
+            def slow(_agent: UUID) -> tuple[str | None, int | None]:
+                _ = release.wait(timeout=5.0)
+                return ("Late", 9)
+
+            timed_out = await peer_a.lookup_caller(_AGENT, caller_lookup=slow)
+            assert timed_out == DesktopCallerLookupReply(caller_alias=None, caller_label=None)
+        finally:
+            release.set()

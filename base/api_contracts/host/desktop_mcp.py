@@ -26,6 +26,9 @@ DESKTOP_MCP_PEER_BODY_LIMIT: Final[int] = 40 * 1024 * 1024
 DESKTOP_MCP_PEER_TIMEOUT_S: Final[float] = 50.0
 DESKTOP_MCP_LOCAL_TIMEOUT_S: Final[float] = 55.0
 DESKTOP_MCP_SIDECAR_TIMEOUT_S: Final[float] = 45.0
+DESKTOP_MCP_CALLER_LOOKUP_TIMEOUT_S: Final[float] = 1.0
+# A lookup carries just an agent UUID or a short label. Skip metadata parsing for uploads.
+DESKTOP_MCP_CALLER_LOOKUP_LINE_LIMIT: Final[int] = 16 * 1024
 HOST_PARAM_NAME: Final[str] = "host"
 HOST_PARAM_SCHEMA: Final[dict[str, object]] = {
     "type": "string",
@@ -221,6 +224,20 @@ class DesktopPeerRequest(_Wire):
             capture_target_path=self.capture_target_path,
         )
         return self
+
+
+class DesktopCallerLookupRequest(_Wire):
+    """Local-only `desktop-peer.sock` request resolving caller display metadata."""
+
+    op: Literal["lookup_caller"]
+    agent_id: UUID
+
+
+class DesktopCallerLookupReply(_Wire):
+    """Reply for a local `DesktopCallerLookupRequest` over `desktop-peer.sock`."""
+
+    caller_alias: Annotated[int, Field(ge=0)] | None = None
+    caller_label: Annotated[str, Field(max_length=256)] | None = None
 
 
 class DesktopPeerReply(_Wire):

@@ -34,14 +34,13 @@ The client calls are in `meiva_meta_harness/host/permissions_helper/client_state
    hold by itself.
 3. Idle bound: 30 s (`heldIdleTimeoutSeconds`) with no `mouse_down`, `move` or `scroll`;
    released at the live pointer, one stderr line.
-4. Daemon cleanup: `mouse_release_all` (quiet, never refused) after every
-   `release_control`, also a refused one from the agent that holds the button, and before a
-   different agent's first action when the screen changed hands. The daemon records the
-   holder (`_mouse_holder`) and only then talks to the helper. A failed release is logged
-   at error level, returned to the caller as `mouse_release_error`, audited as an error,
-   and retried by the next call. The daemon runs no timer for lease expiry: a button
-   held past a lease with nobody taking the screen ends at (3). Shutdown makes no helper
-   call (a blocking call would break the loop-liveness bound).
+4. When a button is held, the daemon calls `mouse_release_all` on release by
+   its owner (even after expiry), a forced release, a user stop, or before a
+   different agent takes control. Observations leave the button alone.
+   A failed cleanup keeps the recorded owner for a later retry. A release
+   reports `mouse_release_error` and records the error in the audit event.
+   With no further input the helper's independent idle bound still applies.
+   Daemon shutdown makes no blocking helper call.
 
 Cases 2 and 3 leave a notice. The next mouse reply (`click`, `drag`, `move`, `scroll`,
 `mouse_down`, `mouse_up`) carries `auto_released: [{button, reason, x, y, held_seconds,

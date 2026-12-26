@@ -26,6 +26,7 @@ OcrError.
 from __future__ import annotations
 
 import subprocess
+import threading
 from pathlib import Path
 from typing import TypedDict
 
@@ -54,6 +55,8 @@ class OcrCache(TypedDict, total=False):
 
 
 SOURCE = Path(__file__).with_name("ocr.swift")
+# Concurrent captures share one on-demand executable. Only its build is exclusive.
+_BUILD_LOCK = threading.Lock()
 # A 4K full-screen run takes ~0.5-2s; 30s is generous but bounded.
 _OCR_TIMEOUT_S = 30.0
 
@@ -106,7 +109,8 @@ def ocr_image(
     daemon degrades a failed OCR to `ocr: []` + `ocr_error`, never failing
     the snapshot itself.
     """
-    compiled = _binary(binary=binary, source=source, swiftc=swiftc, home=home)
+    with _BUILD_LOCK:
+        compiled = _binary(binary=binary, source=source, swiftc=swiftc, home=home)
     try:
         ran = run_bounded(
             ProcessKind.TOOL,
