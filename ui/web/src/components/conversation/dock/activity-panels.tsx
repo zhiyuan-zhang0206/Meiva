@@ -7,7 +7,6 @@ import { AgentHoverContent, AgentHoverGroup, useAgentRowHover } from "@/componen
 import { DescendantTree } from "@/components/agents/descendant-tree";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { WorkingRing } from "@/components/ui/working-ring";
 import type { DescendantNode } from "@/lib/agents/descendants";
 import type { AgentUuid, LiveSchedule, LiveShell } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
@@ -101,25 +100,23 @@ function ScheduleRow({ schedule, now }: { schedule: LiveSchedule; now: Date }) {
   const next = schedule.status === "paused" ? null : schedule.next_launch_at;
   const expiry = schedule.expires_at;
   const expiryLabel = expiry ? formatExpiry(expiry, now) : null;
-  const error = schedule.status === "error" || schedule.status === "paused" ? schedule.last_error : null;
+  const status = schedule.status === "paused" || schedule.status === "error" ? schedule.status : null;
   const trigger = scheduleTriggerLabel(schedule);
-  const title = [schedule.name, schedule.trigger_kind && trigger, schedule.timezone, error].filter(Boolean).join(" · ");
+  const title = [schedule.name, status, schedule.trigger_kind && trigger, schedule.timezone, status && schedule.last_error]
+    .filter(Boolean).join(" · ");
   const cadence = formatScheduleFrequency(schedule) ?? (!next && !expiryLabel ? trigger : null);
-  const status = schedule.status === "scheduled" ? null : schedule.status;
   return (
-    <li className="py-1.5 text-xs leading-4" title={title}>
-      <p className="truncate font-medium text-foreground">{schedule.name}</p>
-      <div className={cn("flex-wrap items-center gap-x-1 text-[11px] tabular-nums text-muted-foreground", FLEX)}>
-        {status === "running" && <WorkingRing className="size-3" />}
+    <li className={cn("min-h-7 items-center gap-2 py-1 text-[11px] text-muted-foreground", FLEX)} title={title}>
+      <span className={cn("truncate text-xs font-medium text-foreground", FLEX_1, MIN_W_0)}>{schedule.name}</span>
+      <span className="max-w-3/4 shrink-0 truncate tabular-nums">
         {status && <span className={cn("font-medium", status === "error" ? "text-destructive" : "text-foreground")}>{status}</span>}
         {status && " · "}
-        {cadence && <span className="truncate">{cadence}</span>}
+        {cadence}
         {cadence && next && " · "}
         {next && <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time>}
         {(cadence ?? next) && expiryLabel && " · "}
         {expiry && expiryLabel && <time dateTime={expiry} title={formatAbsolute(expiry)}>{expiryLabel}</time>}
-      </div>
-      {error && <p className="truncate text-[11px] text-muted-foreground">{error}</p>}
+      </span>
     </li>
   );
 }

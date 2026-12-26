@@ -198,8 +198,10 @@ composer dock tab, including after a manual collapse. Agent names keep their
 own hover cards. An Agent waiting on other background work can remain Active
 with no activity icons. Only actual background shells show SquareTerminal.
 A machine schedule delivering work to an Agent does not give it a Clock.
-The dock shows schedule state, reasons, the next launch when known and a
-separately labeled expiry. A running schedule has its own ring there.
+Each schedule occupies one line in the dock. Its name appears on the left,
+with cadence, next launch and labeled expiry on the right when known. Only
+`paused` and `error` add status text. Hovering the row reveals the full name,
+trigger, time zone and any pause or error reason. Settings shows run state.
 
 On the sidebar row itself, a pending visual in Sunset Orange
 (`--meiva-sunset-orange`, `#ED8755`) says why the row asks for the user: an open

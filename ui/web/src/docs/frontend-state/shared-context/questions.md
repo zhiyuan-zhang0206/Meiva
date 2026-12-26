@@ -34,9 +34,11 @@ indicators or warning/accent colors in the dock bar):
    time when known. Only running background shells contribute to this tab.
 4. **Descendants** (`Bot`) — the tree of active descendants
    (`components/agents/descendant-tree.tsx`), with the sidebar's rows.
-5. **Schedules** (`Clock`) — read-only names, cadence, running state and pause
-   or error reasons. A next launch comes from `next_launch_at`. The separately
-   labeled `expires_at` can be the only time shown when the trigger is unknown.
+5. **Schedules** (`Clock`) — one read-only line per schedule. The name sits
+   beside a compact summary of cadence, next launch (`next_launch_at`) and
+   labeled expiry (`expires_at`). Expiry can appear alone. Only `paused` and
+   `error` add a status label. The row tooltip gives the trigger, time zone
+   and any pause or error reason. Running and scheduled rows look alike.
 
 The three activity tabs share the sidebar's icons and order
 (`AGENT_ACTIVITIES`). Each appears only when its count is positive. Shells

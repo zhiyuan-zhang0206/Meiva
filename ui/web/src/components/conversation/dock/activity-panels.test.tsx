@@ -33,30 +33,52 @@ it.each([
   expect(screen.getByRole("listitem").textContent).toBe(observed.name + label);
 });
 
-it("shows actual run state, cadence, next fire and expiry in read-only rows", () => {
+it("keeps each schedule on one line and labels only pauses and errors", () => {
   const host = {
-    ...observed, source: "platform", external_id: null, expires_at: null, trigger_kind: "every", interval_seconds: 600,
+    ...observed, source: "platform", external_id: null, expires_at: null, trigger_kind: "every",
+    interval_seconds: 600, next_launch_at: "2026-12-21T12:10:00Z", timezone: "UTC",
   } as const;
   renderWithProviders(
     <SchedulesDockPanel schedules={[
       { ...host, id: 1, name: "Build", status: "running" },
-      { ...host, id: 2, name: "Archive", status: "paused", next_launch_at: "2026-12-21T12:09:00Z" },
+      { ...host, id: 2, name: "Archive", status: "paused", last_error: "Scope paused" },
       { ...host, id: 3, name: "Fetch", status: "error", last_error: "Timed out" },
       { ...observed, trigger_kind: "cron", cron_expr: "*/5 * * * *", next_launch_at: "2026-12-21T12:03:00Z" },
     ]} />,
     { wallNow },
   );
-  const panel = within(screen.getByRole("region", { name: "Schedules" }));
-  for (const item of panel.getAllByRole("listitem")) {
-    expect(item.title + item.textContent).not.toMatch(/Host|Claude Code|Antigravity|Codex|Harness/i);
+  const panel = screen.getByRole("region", { name: "Schedules" });
+  expect(panel.querySelector(".working-ring, p, button")).toBeNull();
+  expect(panel.textContent).not.toMatch(/running|scheduled|Scope paused|Timed out/i);
+  const rows = within(panel).getAllByRole("listitem");
+  for (const row of rows) {
+    expect(row.classList.contains("flex")).toBe(true);
+    expect(row.classList.contains("flex-wrap")).toBe(false);
+    expect(row.title + row.textContent).not.toMatch(/Host|Claude Code|Antigravity|Codex|Harness/i);
   }
-  expect(panel.getByText("running").parentElement?.querySelector(".working-ring")).toBeTruthy();
-  expect(panel.getAllByTestId("working-ring")).toHaveLength(1);
-  expect(panel.getByText("paused").closest("li")?.querySelector("time")).toBeNull();
-  expect(panel.getByText("error").closest("li")?.textContent).toContain("Timed out");
-  const cron = within(panel.getByText("Watch changes").closest("li")!);
-  for (const text of ["every 5m", "in 3m", "expires in 24h"]) expect(cron.getByText(text)).toBeTruthy();
-  expect(panel.queryByRole("button")).toBeNull();
+  expect(rows.map((row) => Array.from(row.children, (child) => child.textContent))).toEqual([
+    ["Build", "every 10m · in 10m"],
+    ["Archive", "paused · every 10m"],
+    ["Fetch", "error · every 10m · in 10m"],
+    ["Watch changes", "every 5m · in 3m · expires in 24h"],
+  ]);
+  expect(rows[0].title).toBe("Build · every 10m · UTC");
+  expect(rows[1].title).toBe("Archive · paused · every 10m · UTC · Scope paused");
+  expect(rows[2].title).toBe("Fetch · error · every 10m · UTC · Timed out");
+  expect(rows[3].title).toBe("Watch changes · cron */5 * * * *");
+});
+
+it("joins a status and known times without inventing a cadence or leaving separators", () => {
+  renderWithProviders(
+    <SchedulesDockPanel schedules={[
+      { ...observed, status: "error", next_launch_at: "2026-12-21T12:03:00Z" },
+      { ...observed, external_id: "b".repeat(64), status: "paused" },
+    ]} />,
+    { wallNow },
+  );
+  const rows = screen.getAllByRole("listitem");
+  expect(rows[0].lastElementChild?.textContent).toBe("error · in 3m · expires in 24h");
+  expect(rows[1].lastElementChild?.textContent).toBe("paused · expires in 24h");
 });
 
 it("shows only the command and known elapsed time in shell rows", () => {
