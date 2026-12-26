@@ -308,12 +308,19 @@ leading `\n\n` echo matching) through `IdleReplies`. Note that `agy` 1.6.4 was a
 to cancel `TimerCondition: "any"` early on a subsequent user `session/prompt`, so early
 cancellation is never assumed without a tool result or notice. A due or triggered timer keeps
 the process alive and can hold the start of a new prompt until its reply
-deadline. Steering an active prompt continues during that wait. Unanswered
+silence deadline. While idle, inbound ACP output frames (`agent_message_chunk`,
+`agent_thought_chunk`, `tool_call`, `tool_call_update`, `usage_update`) and
+newly appended or updated parent transcript rows (`SYSTEM_MESSAGE`,
+`PLANNER_RESPONSE`, `GENERIC`, including in-place `GENERATING`/`RUNNING`
+transitions) refresh each due or returned detached timer's deadline to
+`now + background_reply_seconds`, so multi-step background wakeup turns keep
+running without expiring mid-turn. Future timers (`due > now`) are unaffected.
+Steering an active prompt continues during that wait. Unanswered
 timer notices stay provisional across steer markers so planner rows on
 either side can be assigned by the whole-span receipt check and transcript
 evidence. A successful
 schedule tool result can also represent an early provider cancellation. When
-a deadline passes without a verified reply, the adapter removes expired
+a silence deadline passes without further progress or a verified reply, the adapter removes expired
 timers from keepalive and logs `agy_acp_timer_reply_expired`. It lets the
 active prompt and its steers settle. Once idle, it detaches and closes the
 old ACP process without emitting a session failure or delivering a wake.
@@ -448,7 +455,7 @@ kept: the next close, or the next open after a failed retirement, stops what is 
 | `startup_request_seconds` | 30 s | Bounds each initialization, session setup and model selection request, which otherwise could leave the host waiting on a dead stdio peer. |
 | `prompt_write_seconds` | 5 s | Bounds stdout-independent stdin backpressure for prompt delivery. |
 | `compact_boundary_seconds` | 5 s | Grace after the ACP compact result confirms the request for the new `CHECKPOINT` row to appear in the transcript; after it a confirmed compaction without a new checkpoint raises `HarnessCompactError`. |
-| `background_reply_seconds` | 30 s | Covers provider generation after a detached timer fires. |
+| `background_reply_seconds` | 30 s | Silence window for a due or returned detached timer; refreshed on idle ACP output frames and transcript progress, and expires when silent without a verified reply so a hung peer is still recycled. |
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
 | `descendant_rpc_timeout_seconds` | 1.5 s | Bounds the `GetAllCascadeTrajectories` metadata snapshot used to roll up active sub-agent descendants. |

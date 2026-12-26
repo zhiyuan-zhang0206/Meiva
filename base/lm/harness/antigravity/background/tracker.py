@@ -93,6 +93,11 @@ class BackgroundTracker:
     def reply_deadline(self) -> float | None:
         return self._state.schedules.reply_deadline(self._now())
 
+    def note_reply_progress(self) -> None:
+        # Extending a deadline never unblocks _await_background_reply(), so avoid signaling on
+        # every streamed frame.
+        self._state = self._state.note_reply_progress(now=self._now())
+
     def pending(self) -> tuple[BackgroundItem, ...]:
         return self._state.pending_at(self._now())
 

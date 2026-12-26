@@ -563,3 +563,97 @@ async def test_idle_cursor_handles_late_schedule_banner_file_swap_and_truncation
         assert session._idle_replies._activity_planner_index is None
     finally:
         await harness.stop()
+
+
+def _observe_idle_count(session: AgySession, sid: str) -> int:
+    progress_calls = 0
+
+    def mark() -> None:
+        nonlocal progress_calls
+        progress_calls += 1
+
+    session._subagents.observe_idle(
+        session._idle_replies,
+        session.transcript(),
+        sid,
+        limit=session.config.max_buffered_events,
+        on_tool=session._background.observe_tool,
+        on_command=session._background.observe_launched_command,
+        on_command_done=session._background.observe_completed_command,
+        on_command_notice=session._background.observe_command_notice,
+        on_schedule=lambda task_id, args: session._background.observe_launched_schedule(
+            task_id, args, detached=True
+        ),
+        on_progress=mark,
+    )
+    return progress_calls
+
+
+def _replace_row(record: Path, old: Mapping[str, object], new: Mapping[str, object]) -> None:
+    _ = record.write_text(
+        record.read_text(encoding="utf-8").replace(json.dumps(old), json.dumps(new)),
+        encoding="utf-8",
+    )
+
+
+def _check_planner_and_generic_progress(
+    session: AgySession, sid: str, record: Path, base: int, path: Path
+) -> None:
+    planner_gen: dict[str, object] = {
+        "step_index": base + 1,
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "GENERATING",
+        "tool_calls": [],
+    }
+    _append_jsonl(record, _wake_row(base, f"{sid}/task-0", "tick"), planner_gen)
+    assert _observe_idle_count(session, sid) == 1
+    assert _observe_idle_count(session, sid) == 0
+
+    planner_done = _planner_call(base + 1, ("read_file", {"Path": str(path)}))
+    _replace_row(record, planner_gen, planner_done)
+    assert _observe_idle_count(session, sid) == 1
+    assert _observe_idle_count(session, sid) == 0
+
+    read_running: dict[str, object] = {
+        "step_index": base + 2,
+        "type": "GENERIC",
+        "source": "MODEL",
+        "status": "RUNNING",
+    }
+    _append_jsonl(record, read_running)
+    assert _observe_idle_count(session, sid) == 1
+    assert base + 2 in session._idle_replies._running_progress_rows
+    assert _observe_idle_count(session, sid) == 0
+
+    _replace_row(record, read_running, {**read_running, "status": "DONE"})
+    assert _observe_idle_count(session, sid) == 1
+    assert not session._idle_replies._running_progress_rows
+    assert _observe_idle_count(session, sid) == 0
+
+
+async def test_observe_idle_reports_progress_for_new_and_updated_rows_only(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        session = harness.session
+        await session.deliver([HarnessInput.of("init", "next")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        sid = session.session_id
+        assert sid is not None
+        record = transcript_path(sid, home=harness.home)
+        assert record is not None
+        base = len(session.transcript().rows)
+
+        assert _observe_idle_count(session, sid) == 0
+        _check_planner_and_generic_progress(session, sid, record, base, tmp_path / "a.py")
+
+        # Truncation resets state without reporting progress.
+        _ = record.write_text(
+            json.dumps(_wake_row(0, f"{sid}/task-0", "truncated")) + "\n", encoding="utf-8"
+        )
+        assert _observe_idle_count(session, sid) == 0
+        assert session._idle_replies._activity_planner_status is None
+    finally:
+        await harness.stop()
