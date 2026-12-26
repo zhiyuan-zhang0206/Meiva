@@ -50,6 +50,8 @@ _PATH: dict[str, str] = {
     "turn_id": "turn-1",
     "kind": "to-user",
     "mode": "list",
+    "token": "invalid",
+    "rel_path": "index.html",
 }
 _CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 _VERIFIER = "fixture-verifier-0123456789abcdef0123456789abcdef"
@@ -118,6 +120,21 @@ async def _walk_the_pages(walk: _Walk) -> None:
     _ = await walk("GET", entry.STATUS_USAGE, params={"hours": "24"})
     _ = await walk("POST", entry.STATUS_BALANCES_REFRESH)
     _ = await walk("GET", entry.AGENT_FILE_MEDIA, 404, params={"path": "absent"})
+    signed = await walk("POST", entry.AGENT_PREVIEW_TOKEN, json={"path": "site/index.html"})
+    url = TypeAdapter(dict[str, str]).validate_json(signed.content)["url"]
+    async with httpx.AsyncClient(base_url=walk.origin, trust_env=False) as frame:
+        page_html = await frame.get(url)
+        assert page_html.status_code == 200 and page_html.content.startswith(b"<p>site</p>")
+        assert "meiva:html-navigate" in page_html.text
+        assert (
+            walk.origin + url.removesuffix("site/index.html")
+            in page_html.headers["content-security-policy"]
+        )
+        style = await frame.get(url.replace("index.html", "style.css"), headers={"Origin": "null"})
+        assert style.content == b"p { color: gray; }"
+        assert style.headers["access-control-allow-origin"] == "*"
+        assert (await frame.get(url.replace("index.html", "escape"))).status_code == 403
+    _ = await walk("GET", entry.PREVIEW_FILE, 403)
     page = {"Origin": walk.origin, "X-Meiva-Browser-Origin": walk.origin}
     _ = await walk("POST", entry.AUTH_LOGIN, headers=page)
     _ = await walk("GET", entry.AUTH_CHECK, headers=page)
@@ -348,6 +365,11 @@ async def test_no_entry_opens_a_database_on_the_loop(
         unused_tcp_port_factory() for _ in range(6)
     )
     origin, host = configure_user_relay(source, target, air, mini, air_peer, mini_peer, mini_peer)
+    site = target / "workspace" / "site"
+    site.mkdir()
+    _ = (site / "index.html").write_text("<p>site</p>")
+    _ = (site / "style.css").write_text("p { color: gray; }")
+    (site / "escape").symlink_to(host)
     workspaces = target / "workspaces"
     workspaces.mkdir(mode=0o700)
     document = read_node_document(target, host)

@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import json
 import os
+import secrets
 import shutil
 import socket
 import subprocess
@@ -17,12 +18,14 @@ from collections.abc import AsyncGenerator, AsyncIterator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
 import httpx
 import uvicorn
+from fastapi import FastAPI
 from pydantic import TypeAdapter
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -32,8 +35,10 @@ from starlette.routing import Route
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from meiva_meta_harness.browser_http.contracts import routes
+from meiva_meta_harness.browser_http.doors import Doors
+from meiva_meta_harness.browser_http.file_preview import preview_router
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
-from meiva_meta_harness.domain.to_user.file_stream import file_stream, fixed_stream
+from meiva_meta_harness.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
 from meiva_meta_harness.domain.to_user.host_workspace import (
     FileMediaQuery,
@@ -42,6 +47,7 @@ from meiva_meta_harness.domain.to_user.host_workspace import (
     open_host_file,
     read_host_workspace,
 )
+from meiva_meta_harness.host.net.browser_origins import admit, local_browser_origins
 
 from .mock_state import MockClusterState, write_fixture_home, write_fixture_workspace
 
@@ -162,7 +168,6 @@ def _media_query(request: Request) -> FileMediaQuery:
         if_range=request.headers.get("if-range"),
         if_none_match=request.headers.get("if-none-match"),
         download=params.get("download") in {"1", "true"},
-        preview=params.get("preview") in {"1", "true"},
     )
 
 
@@ -388,7 +393,7 @@ def _status_routes(state: MockClusterState) -> list[Route]:
     ]
 
 
-def create_proxy_app(state: MockClusterState, next_origin: str) -> Starlette:
+def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> Starlette:
     """Build the single-origin ASGI app serving `/api/*` locally and proxying pages to Next."""
     proxy_clients: list[httpx.AsyncClient] = []
 
@@ -436,7 +441,36 @@ def create_proxy_app(state: MockClusterState, next_origin: str) -> Starlette:
         *_status_routes(state),
         Route("/{full_path:path}", proxy_next, methods=["GET", "POST", "HEAD", "OPTIONS"]),
     ]
-    return Starlette(routes=api_routes, lifespan=lifespan)
+
+    @asynccontextmanager
+    async def open_file(
+        _agent: UUID | int, query: FileMediaQuery, _hint: str | None
+    ) -> AsyncGenerator[FileStream]:
+        policy = LinkedFilePolicy(user_home=state.home, darwin=sys.platform == "darwin")
+        with FileHold() as hold:
+            try:
+                opened = await asyncio.to_thread(
+                    open_host_file, state.workspace, query, hold, policy=policy
+                )
+            except (OSError, ValueError):
+                yield fixed_stream(404, b"", "application/octet-stream")
+                return
+            yield file_stream(opened, query)
+
+    def signed_in(_request: Request) -> None:
+        pass
+
+    app = FastAPI(lifespan=lifespan)
+    local = partial(
+        admit, local_origins=local_browser_origins(port), web_origins=(), mcp_origins=()
+    )
+    Doors(app, local).mount(
+        preview_router(
+            signed_in, open_file, asyncio.Event(), time.monotonic, lambda: secrets.token_urlsafe(32)
+        )
+    )
+    app.router.routes.extend(api_routes)
+    return app
 
 
 @dataclass(frozen=True, slots=True)
@@ -515,7 +549,7 @@ def start_harness(repo_root: Path) -> Generator[BrowserE2EHarness]:
             stdout=next_log,
             stderr=subprocess.STDOUT,
         )
-        app = create_proxy_app(state, f"http://127.0.0.1:{next_port}")
+        app = create_proxy_app(state, f"http://127.0.0.1:{next_port}", proxy_port)
         config = uvicorn.Config(
             app,
             host="127.0.0.1",

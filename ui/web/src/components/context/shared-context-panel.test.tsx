@@ -103,6 +103,7 @@ it("opens Host document references, keeps tree folders and file tabs, and restor
   const report = { path: "reports/a.md", name: "a.md", kind: "file", size: 11, modified_at } as const;
   const loadImage = vi.fn((path: string) => `/media?path=${encodeURIComponent(path)}`);
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     list: (path) => Promise.resolve({ path: path ?? "", root, parent: path ? "" : null, truncated: false,
       entries: path ? [report] : [{ path: "reports", name: "reports", kind: "dir", size: null, modified_at }] }),
     content: (path) => Promise.resolve({ path: path.replace(/^\.\//, "").split("#", 1)[0], root,
@@ -191,6 +192,7 @@ it("refreshes both the active file preview and directory tree from the path bar 
     modified_at,
   }));
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     list,
     content,
     url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
@@ -269,6 +271,7 @@ function createFileTabWorkspace(agent: AgentUuid) {
     { path: "other.png", name: "other.png", kind: "file", size: 5, modified_at },
   ] as const;
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     list: () => Promise.resolve({ path: "", root, parent: null, truncated: false, entries: [...entries] }),
     content: (path) => {
       const clean = path.replace(/^\.\//, "").split("#", 1)[0];
@@ -387,6 +390,7 @@ it("offers the previewed file as a plain download link", async () => {
   const deepPath = "packages/frontend/components/context/shared-context-panel.tsx";
   const loadFile = vi.fn(() => "/media?path=report");
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     list: (path) => Promise.resolve({
       path: path ?? "",
       root,
@@ -454,6 +458,7 @@ it("exits the Files tab back to to_user.md when documentFocusToken increments", 
   const modified_at = "2026-12-13T08:00:00Z";
   const root = { kind: "workspace", path: "", agent_id: null } as const;
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     list: () => Promise.resolve({ path: "", root, parent: null, truncated: false, entries: [] }),
     content: vi.fn(),
     url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
@@ -495,6 +500,7 @@ it("opens home-rooted directory links, strips root prefix in path bar, switches 
   const modified_at = "2026-12-25T16:00:00Z";
   const homeRoot = { kind: "home", path: "/Users/demo", agent_id: null } as const;
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     url: (path) => `/api/agents/${AGENT}/files/media?path=${encodeURIComponent(path)}`,
     content: (path) => {
       if (path === "~/project/docs") {
@@ -606,6 +612,7 @@ it("navigates from a top-level workspace folder via .. to ./ with a Workspace ta
   const modified_at = "2026-12-25T16:00:00Z";
   const workspaceRoot = { kind: "workspace", path: "", agent_id: null } as const;
   const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview: vi.fn(),
     url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
     content: () => Promise.reject(new Error("should not call content for directories")),
     list: (path) => {

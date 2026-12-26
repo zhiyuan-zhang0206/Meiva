@@ -164,8 +164,33 @@ export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, use
   const isAudio = isAudioExtension(ext);
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
-  // The modification time is part of the address, so a changed file is loaded again.
-  const rawUrl = data && (binary || isRenderedHtml)
+  // Refresh invalidates the file and its preview together. Back/Forward can reuse a
+  // recent grant, with a margin below the gateway's 30-minute idle timeout.
+  const preview = useQuery({
+    queryKey: [...queryKey, "html-preview"],
+    queryFn: ({ signal }) => user.workspace.preview(requestPath, signal, sourceItemId, via),
+    enabled: isRenderedHtml && !!data && !error,
+    staleTime: 25 * 60 * 1000,
+  });
+  const site = isRenderedHtml && data ? preview.data : undefined;
+  const fragment = namedAnchor ? `#${encodeURIComponent(namedAnchor)}` : "";
+  const htmlUrl = site && data ? `${site.url}?v=${encodeURIComponent(data.modified_at)}${fragment}` : undefined;
+  useEffect(() => {
+    const view = iframeRef.current?.ownerDocument.defaultView;
+    if (!view || !site) return;
+    const navigate = (event: MessageEvent<unknown>) => {
+      const frame = iframeRef.current?.contentWindow;
+      if (!frame || event.source !== frame) return;
+      const next = htmlDestination(event.data, site.basePath);
+      // The bridge has already resolved against the document. Replaying via here
+      // would make the workspace path relative to the referring document again.
+      if (next) user.choose(next, undefined, sourceItemId);
+    };
+    view.addEventListener("message", navigate);
+    return () => view.removeEventListener("message", navigate);
+  }, [site, user, sourceItemId]);
+
+  const rawUrl = data && binary && !isRenderedHtml
     ? `${user.workspace.url(requestPath, sourceItemId, via)}&v=${encodeURIComponent(data.modified_at)}`
     : undefined;
   const svg = useSvgImageUrl(rawUrl, isSvg && Boolean(rawUrl), { staleTime: Infinity });
@@ -275,11 +300,11 @@ export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, use
       className={cn("relative", FLEX, MIN_H_0, FLEX_COL, FLEX_1)}
       aria-label={data?.path ?? fallbackName}
     >
-      {isRenderedHtml && canQuoteFile && rawUrl ? (
+      {isRenderedHtml && canQuoteFile && htmlUrl ? (
         <HtmlQuotePopover
           scope={sectionRef}
           iframeRef={iframeRef}
-          resetKey={`${rawUrl}&preview=1`}
+          resetKey={htmlUrl}
           onSelectText={handleHtmlQuote}
         />
       ) : canQuoteFile && (isMarkdownView || isCodeView) ? (
@@ -291,15 +316,20 @@ export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, use
       ) : null}
       {isRenderedHtml && !isLoading && !error && data && mediaReason === null ? (
         // meiva:note
-        // HTML files render in a sandboxed iframe over the preview media URL (opaque origin CSP
+        // HTML files render in a sandboxed iframe over the scoped site URL (opaque origin CSP
         // on the response itself, plus the matching sandbox attribute here). Placed outside
         // ScrollArea so the embedded page owns its own scrolling at full height. Keep the frame
         // transparent (no bg-white) and hidden behind the theme-matched loading state until its
-        // initial load finishes so dark mode never flashes white; same-file &v= refreshes keep the
+        // initial load finishes so dark mode never flashes white; same-file version refreshes keep the
         // frame visible. Under `.dark { color-scheme: dark }`, Chromium paints a white canvas for
         // embedded light/bare HTML documents once committed, preserving readable contrast.
         <>
-          {!isHtmlLoaded && (
+          {preview.error ? (
+            <div className="p-6 text-center">
+              <InlineError>{errText(preview.error)}</InlineError>
+              <button type="button" className="text-xs text-primary underline" onClick={() => void preview.refetch()}>Refresh</button>
+            </div>
+          ) : !isHtmlLoaded && (
             <div
               data-testid="workspace-html-loading"
               className={cn("pointer-events-none absolute inset-x-0 top-0 items-center justify-center px-8 py-20", FLEX)}
@@ -307,16 +337,16 @@ export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, use
               <Spinner className="size-4" label={LOADING} />
             </div>
           )}
-          <iframe
+          {htmlUrl && !preview.error && <iframe
             ref={iframeRef}
-            src={`${rawUrl ?? ""}&preview=1`}
+            src={htmlUrl}
             title={data.name}
             data-testid="workspace-html"
             sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
             referrerPolicy="no-referrer"
             onLoad={() => setLoadedHtmlKey(htmlFileKey)}
             className={cn(FLEX_1, MIN_H_0, "w-full border-0 bg-transparent", !isHtmlLoaded && "invisible")}
-          />
+          />}
         </>
       ) : (
         <ScrollArea className={cn(MIN_H_0, FLEX_1)}>
@@ -475,4 +505,20 @@ function useReleasedMedia(url: string | undefined) {
     },
     [url],
   );
+}
+
+// The iframe can forge messages. Treat the decoded site path as literal names,
+// never as another URL (including a second round of percent-decoding or ~/).
+function htmlDestination(message: unknown, base: string): string | undefined {
+  if (!message || typeof message !== "object" || !("type" in message) ||
+      message.type !== "meiva:html-navigate" || !("path" in message)) return;
+  const { path } = message;
+  const anchor = "anchor" in message ? message.anchor : undefined;
+  if (typeof path !== "string" || !path || path.startsWith("/") || path.startsWith("~") ||
+      path.includes("\\") || path.split("/").some((part) => part === "." || part === "..") ||
+      (anchor !== undefined && typeof anchor !== "string")) return;
+  const full = base ? `${base.replace(/\/$/, "")}/${path}` : path;
+  if (/[\p{Cc}\p{Cs}]/u.test(full) || (anchor && /[\p{Cc}\p{Cs}]/u.test(anchor))) return;
+  const link = full.split("/").map(encodeURIComponent).join("/");
+  return anchor ? `${link}#${encodeURIComponent(anchor)}` : link;
 }

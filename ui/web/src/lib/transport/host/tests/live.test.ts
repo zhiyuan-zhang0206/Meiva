@@ -292,6 +292,26 @@ describe("live Chat transport", () => {
     }));
   });
 
+  it("issues preview URLs only through the current Agent's file grant", async () => {
+    const scoped = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
+    const url = "/api/preview/grant/index.html";
+    let issued = url;
+    const { client, fetch } = await connected((path) => Promise.resolve(Response.json(
+      path === rosterPath ? { agents: [scoped], unavailable_hosts: [] } :
+        { token: "grant", url: issued, base_path: "/home/site" },
+    )));
+    const [row] = (await readAgentList(client)).agents;
+    const workspace = client.workspace(row);
+    const via = ["notes.md"];
+    expect(await workspace.preview("index.html", signalled, "source", via)).toEqual({ url, basePath: "/home/site" });
+    expect(fetch.mock.calls.at(-1)).toMatchObject([
+      `/api/agents/${live.agent}/files/preview-token`,
+      { method: "POST", body: JSON.stringify({ path: "index.html", source_item_id: "source", via }) },
+    ]);
+    issued = "https://example.test/index.html";
+    await expect(workspace.preview("index.html", signalled)).rejects.toThrow("Invalid HTML preview");
+  });
+
   it("carries the reply and original href on every file read for only the current Agent", async () => {
     const scoped = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
     const other = { ...scoped, agent: "0190a000-0000-7000-8000-00000045a122", alias: "43", node: "node-y" };

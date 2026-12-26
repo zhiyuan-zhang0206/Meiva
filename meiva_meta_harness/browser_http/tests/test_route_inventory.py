@@ -21,6 +21,8 @@ _PARAMS = {
     "turn_id": "turn-1",
     "kind": "to-user",
     "mode": "list",
+    "token": "invalid",
+    "rel_path": "index.html",
 }
 
 
@@ -42,7 +44,7 @@ def _app(session_db: Path, calls: list[str] | None = None):
 
 
 def _path(template: str) -> str:
-    return template.format(**_PARAMS)
+    return template.replace(":path", "").format(**_PARAMS)
 
 
 _ALLOWED_METHODS_BY_TEMPLATE: dict[str, frozenset[str]] = {

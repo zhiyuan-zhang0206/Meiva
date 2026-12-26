@@ -196,18 +196,18 @@ async def test_an_agent_that_left_and_is_nowhere_is_refused_to_browser_and_peer(
         assert (status, body) == (409, b'{"code": "file_placement_changed"}')
 
 
-async def test_html_preview_forwards_preview_flag_and_sandbox_csp_across_peers() -> None:
+async def test_peer_serves_raw_site_bytes_and_identifies_the_entry_without_the_browser_token() -> (
+    None
+):
     seen_bodies: list[bytes] = []
-    csp = "sandbox allow-scripts; default-src 'none'; frame-ancestors 'self'"
 
     async def answer(request: httpx.Request) -> httpx.Response:
         seen_bodies.append(request.content)
         headers = {
-            "content-type": "text/html; charset=utf-8",
-            "Content-Disposition": "inline; filename*=UTF-8''index.html",
-            "Content-Security-Policy": csp,
-            "ETag": '"abc-preview-v1"',
-            "X-Content-Type-Options": "nosniff",
+            "content-type": "application/octet-stream",
+            "X-Meiva-Site-Entry": "site/index.html",
+            "X-Meiva-Site-Root": "/workspace",
+            "ETag": '"abc"',
             "X-Meiva-Stream-Host": "home",
             "X-Meiva-File-Length": str(len(_FILE)),
         }
@@ -221,15 +221,16 @@ async def test_html_preview_forwards_preview_flag_and_sandbox_csp_across_peers()
     local = LocalFileStreams(cast("HostLocalWrites", entry), {AGENT: Path()})
     endpoint = FileEndpoint(local, _nowhere, cast("UserRelay", relay))
 
-    query = FileMediaQuery(path="index.html", preview=True)
-    async with asyncio.timeout(1), endpoint.open(AGENT, query) as reply:
-        assert reply.status == 200
-        assert reply.content_type == "text/html; charset=utf-8"
-        assert reply.headers["Content-Security-Policy"] == csp
-        assert reply.headers["ETag"] == '"abc-preview-v1"'
-        assert reply.headers["Content-Disposition"].startswith("inline;")
-        assert b"".join([part async for part in reply.chunks]) == _FILE
-    payload = cast("dict[str, object]", json.loads(seen_bodies[0]))
-    read_payload = payload["read"]
-    assert isinstance(read_payload, dict)
-    assert read_payload["preview"] is True
+    for root, path in (("", "index.html"), ("/workspace", "site/assets/app.js")):
+        query = FileMediaQuery(path=path, via=["site/doc.md"], site_root=root)
+        async with asyncio.timeout(1), endpoint.open(AGENT, query, "home") as reply:
+            assert reply.status == 200
+            assert reply.headers["X-Meiva-Site-Entry"] == "site/index.html"
+            assert reply.headers["X-Meiva-Site-Root"] == "/workspace"
+            assert b"".join([part async for part in reply.chunks]) == _FILE
+        payload = cast("dict[str, object]", json.loads(seen_bodies[-1]))
+        read_payload = payload["read"]
+        assert isinstance(read_payload, dict)
+        assert read_payload["site_root"] == root
+        assert read_payload["path"] == path
+        assert read_payload["via"] == ["site/doc.md"]

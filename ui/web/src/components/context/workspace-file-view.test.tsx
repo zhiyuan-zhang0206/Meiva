@@ -28,12 +28,14 @@ function response(fields: Omit<WorkspaceFileResponse, "root" | "modified_at"> & 
   return { root, modified_at: "2026-11-07T12:00:00Z", ...fields };
 }
 
+const preview = (path: string) => Promise.resolve({ url: `/api/preview/grant/${path}`, basePath: "" });
+
 function show(path: string, read: () => Promise<WorkspaceFileResponse>, browser?: FakeBrowser) {
   return renderWithBrowser(
     <WorkspaceFileView
       target={{ path }}
       user={{ scope: "agent:node:1", choose: vi.fn(), workspace: {
-        list: vi.fn(), content: vi.fn(read), url: vi.fn((target: string) => `/media?path=${target}`),
+        list: vi.fn(), preview, content: vi.fn(read), url: vi.fn((target: string) => `/media?path=${target}`),
       } }}
     />,
     { wrapper: TestWrapper, browser },
@@ -65,7 +67,7 @@ describe("WorkspaceFileView", () => {
     const show = (scope: string, sourceItemId: string, content: typeof firstRead) => (
       <WorkspaceFileView key={scope}
         target={{ path: resource, sourceItemId, anchor: "real-heading" }}
-        user={{ scope, workspace: { list: vi.fn(), url: vi.fn(), content }, choose: vi.fn() }} />
+        user={{ scope, workspace: { list: vi.fn(), preview, url: vi.fn(), content }, choose: vi.fn() }} />
     );
     const view = renderWithBrowser(show("agent-a:node-a:3", "old-reply", firstRead), { wrapper: TestWrapper });
     const firstSignal = firstRead.mock.calls[0][1];
@@ -121,7 +123,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() =>
               Promise.resolve(
                 response({
@@ -229,8 +231,7 @@ describe("WorkspaceFileView", () => {
 
       const frame = await screen.findByTestId("workspace-html");
       expect(frame.tagName).toBe("IFRAME");
-      expect(frame.getAttribute("src")).toContain(`/media?path=${path}&v=`);
-      expect(frame.getAttribute("src")).toContain("&preview=1");
+      expect(frame.getAttribute("src")).toContain(`/api/preview/grant/${path}?v=`);
       const sandbox = frame.getAttribute("sandbox") ?? "";
       expect(sandbox).toContain("allow-scripts");
       expect(sandbox).not.toContain("allow-same-origin");
@@ -261,7 +262,7 @@ describe("WorkspaceFileView", () => {
       return Promise.resolve(content.mock.calls.filter(([p]) => p === "reports/a.html").length > 1 ? fileARefreshed : fileA);
     });
     const workspace = {
-      list: vi.fn(),
+      list: vi.fn(), preview,
       content,
       url: vi.fn((target: string) => `/media?path=${target}`),
     };
@@ -282,7 +283,7 @@ describe("WorkspaceFileView", () => {
     expect(frame.className).not.toContain("invisible");
     expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
 
-    // Same-file hot refresh updates &v= without hiding the frame or flashing the spinner.
+    // Same-file hot refresh updates the version without hiding the frame or flashing the spinner.
     await act(async () => {
       await qc.invalidateQueries({ queryKey: ["workspace-file", "agent:node:1", "reports/a.html"] });
     });
@@ -312,6 +313,41 @@ describe("WorkspaceFileView", () => {
     expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
   });
 
+  it.each(["", "/outside/site"])("only follows the current frame inside the granted directory %s", async (basePath) => {
+    const choose = vi.fn();
+    const preview = vi.fn(() => Promise.resolve({ url: "/api/preview/grant/index.html", basePath }));
+    const workspace = {
+      list: vi.fn(), preview, url: vi.fn(),
+      content: vi.fn(() => Promise.resolve(response({
+        path: "index.html", name: "index.html", extension: ".html", content: "", size: 0, binary: false,
+      }))),
+    };
+    renderWithBrowser(
+      <WorkspaceFileView
+        target={{ path: "index.html#part", anchor: "part", sourceItemId: "reply", via: ["site/notes.md"] }}
+        user={{ scope: "agent:node:1", choose, workspace }}
+      />, { wrapper: TestWrapper },
+    );
+    const frame = await screen.findByTestId<HTMLIFrameElement>("workspace-html");
+    expect(frame.src).toMatch(/#part$/);
+    const post = (source: Window | null, path: string) => {
+      window.dispatchEvent(new MessageEvent("message", {
+        source, data: { type: "meiva:html-navigate", path, anchor: "first section" },
+      }));
+    };
+    post(window, "outside.html");
+    for (const bad of ["", "../private", "a/../../private", "/etc/file", "~/secret", "a\\b", "a\n"]) {
+      post(frame.contentWindow, bad);
+    }
+    expect(choose).not.toHaveBeenCalled();
+    post(frame.contentWindow, "reports/a #%.md");
+    expect(choose).toHaveBeenCalledWith(
+      `${basePath ? basePath + "/" : ""}reports/a%20%23%25.md#first%20section`, undefined, "reply",
+    );
+    expect(preview).toHaveBeenCalledOnce();
+    expect(workspace.url).not.toHaveBeenCalled();
+  });
+
   it("renders .html files with a line range as highlighted source code", async () => {
     renderWithBrowser(
       <WorkspaceFileView
@@ -320,7 +356,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() => Promise.resolve(response({
               path: "research/learning-library.html", name: "learning-library.html", extension: ".html",
               content: "<!doctype html><html><body><h1>Interactive Report</h1></body></html>", size: 68, binary: false,
@@ -378,7 +414,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() => Promise.resolve(response({
               path: "docs/notes.md", name: "notes.md", extension: ".md",
               content: "## Notes\n\nBody text", size: 20, binary: false,
@@ -417,7 +453,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() => Promise.resolve({
               root: { kind: "machine" as const, path: "/", agent_id: null },
               path: "/tmp/shared.md", name: "shared.md", extension: ".md",
@@ -461,7 +497,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() => Promise.resolve({
               root: { kind: "machine" as const, path: "/", agent_id: null },
               path: "/tmp/outside.md", name: "outside.md", extension: ".md",
@@ -493,7 +529,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() => Promise.resolve(response({
               path: "src/app.py", name: "app.py", extension: ".py",
               content: "x = 1\ny = '```'\nreturn x", size: 24, binary: false,
@@ -536,7 +572,7 @@ describe("WorkspaceFileView", () => {
           scope: "agent:node:1",
           choose: vi.fn(),
           workspace: {
-            list: vi.fn(),
+            list: vi.fn(), preview,
             content: vi.fn(() => Promise.resolve(response({
               path: "reports/dashboard.html", name: "dashboard.html", extension: ".html",
               content: "<h1>Dashboard</h1>", size: 18, binary: false,

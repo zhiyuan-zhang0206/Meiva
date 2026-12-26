@@ -53,6 +53,7 @@ _SIGN_IN: dict[Route, str] = {
     ("GET", routes.AUTH_CHECK): "tells the page whether it is signed in",
     ("POST", routes.AUTH_LOGOUT): "forgets the session it is given, if any",
 }
+_PREVIEW: Route = ("GET", routes.PREVIEW_FILE)
 _LOGIN: Route = ("POST", routes.AUTH_LOGIN)
 _PAGES = ("/", "/login", "/icon.svg")
 
@@ -63,6 +64,8 @@ _PARAMS = {
     "kind": "to-user",
     "mode": "list",
     "resource_path": "mcp",
+    "token": "invalid",
+    "rel_path": "index.html",
 }
 _MARK = "X-Meiva-Browser-Origin"
 _PUBLIC = "public.example.test"
@@ -232,6 +235,7 @@ async def test_this_computer_is_served_and_nobody_elses_page(tmp_path: Path) -> 
             )
             for method, path in BROWSER_ROUTES
         }
+        assert served.pop(_PREVIEW) == 403
         assert _not_served(served) == {}
         await _assert_foreign_requests_refused(host)
 
@@ -251,6 +255,7 @@ async def test_the_public_name_asks_everyone_to_sign_in(tmp_path: Path) -> None:
     async with _running(tmp_path, port, host_port) as host:
         page = _tunnel(_page(_PUBLIC_ORIGIN))
         statuses = await _statuses(host.client, {*_API} - {*_SIGN_IN}, page)
+        assert statuses.pop(_PREVIEW) == 403
         assert _outside(statuses, frozenset({401})) == {}
         assert statuses["GET", routes.AGENTS] == 401
         await _assert_closed(host, _API, page)
@@ -288,9 +293,12 @@ async def test_the_public_name_serves_who_signed_in(tmp_path: Path) -> None:
         # The tunnel ends TLS in front, so the cookie is sent back by hand over this socket.
         signed_in = {**page, "Cookie": login.headers["set-cookie"].split(";", 1)[0]}
         behind = {*_API} - {_LOGIN, *_SIGN_IN}
-        assert _not_served(await _statuses(client, behind, signed_in)) == {}
+        served = await _statuses(client, behind, signed_in)
+        assert served.pop(_PREVIEW) == 403
+        assert _not_served(served) == {}
         assert (await client.post(routes.AUTH_LOGOUT, headers=signed_in)).status_code == 200
         statuses = await _statuses(client, behind, signed_in)
+        assert statuses.pop(_PREVIEW) == 403
         assert _outside(statuses, frozenset({401})) == {}
 
 
@@ -330,7 +338,9 @@ async def test_through_the_web_server(tmp_path: Path) -> None:
 
         # On this computer, no login.
         behind = [route for route in _API if route != _LOGIN]
-        assert _not_served(await _statuses(web, behind, _page(web_origin))) == {}
+        served = await _statuses(web, behind, _page(web_origin))
+        assert served.pop(_PREVIEW) == 403
+        assert _not_served(served) == {}
 
         # The web server passes on the name the browser used, so the public one signs in.
         public = _tunnel(_page(_PUBLIC_ORIGIN))

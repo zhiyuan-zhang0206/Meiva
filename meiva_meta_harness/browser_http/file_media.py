@@ -36,7 +36,7 @@ async def _until_lost(stream: FileStream) -> AsyncGenerator[bytes]:
         raise AnswerCutShortError from error
 
 
-class _FileResponse(StreamingResponse):
+class FileResponse(StreamingResponse):
     def __init__(self, stream: FileStream, upstream: AsyncExitStack) -> None:
         self.chunks = _until_lost(stream)
         # A 304 names no length: a zero would describe the cached copy as empty.
@@ -68,13 +68,17 @@ async def stream_file(
 ) -> StreamingResponse:
     if opener is None or updating.is_set():
         raise HTTPException(503, "Host files are unavailable")
+    async with AsyncExitStack() as stack:
+        stream = await stack.enter_async_context(
+            opener(agent, file_conditions(request, query), request.query_params.get("host"))
+        )
+        return FileResponse(stream, stack.pop_all())
+
+
+def file_conditions(request: Request, query: FileMediaQuery) -> FileMediaQuery:
     conditions = {
         "range": request.headers.get("range"),
         "if_range": request.headers.get("if-range"),
         "if_none_match": ", ".join(request.headers.getlist("if-none-match")) or None,
     }
-    async with AsyncExitStack() as stack:
-        stream = await stack.enter_async_context(
-            opener(agent, query.model_copy(update=conditions), request.query_params.get("host"))
-        )
-        return _FileResponse(stream, stack.pop_all())
+    return query.model_copy(update=conditions)

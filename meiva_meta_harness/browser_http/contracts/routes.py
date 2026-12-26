@@ -35,6 +35,9 @@ AGENT_COMMANDS = f"{AGENTS}/{{agent}}/commands"
 AGENT_FILES = f"{AGENTS}/{{agent}}/files/{{mode}}"
 # The file's own bytes, for `<video src>`, `<img src>` and downloads.
 AGENT_FILE_MEDIA = f"{AGENTS}/{{agent}}/files/media"
+AGENT_PREVIEW_TOKEN = f"{AGENTS}/{{agent}}/files/preview-token"
+PREVIEW_ROOT = f"{API}/preview"
+PREVIEW_FILE = f"{PREVIEW_ROOT}/{{token}}/{{rel_path:path}}"
 AGENT_ATTACHMENT_PARTS = f"{AGENTS}/{{agent}}/attachments/{{attachment}}/parts"
 AGENT_ATTACHMENT = f"{AGENTS}/{{agent}}/attachments/{{attachment}}"
 AGENT_ATTACHMENT_DISCARD = f"{AGENTS}/{{agent}}/attachments/{{attachment}}/discard"
@@ -94,6 +97,8 @@ BROWSER_API_ROUTES: tuple[tuple[str, str], ...] = (
     ("GET", AGENT_STEPS),
     ("GET", AGENT_COMMANDS),
     ("GET", AGENT_FILE_MEDIA),
+    ("POST", AGENT_PREVIEW_TOKEN),
+    ("GET", PREVIEW_FILE),
     ("GET", AGENT_FILES),
     ("POST", AGENT_ATTACHMENT_PARTS),
     ("GET", AGENT_ATTACHMENT),

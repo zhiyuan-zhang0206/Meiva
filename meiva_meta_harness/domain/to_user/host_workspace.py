@@ -81,8 +81,9 @@ class FileMediaQuery(HostFileTarget):
     if_none_match: str | None = None
     # Saved rather than shown: the browser never renders the answer in place of the page.
     download: bool = False
-    # Shown inside a sandboxed HTML frame with an opaque-origin CSP.
-    preview: bool = False
+    # The gateway sends "" to bind the entry, then the canonical directory returned
+    # by the owner. With a bound root, path is a literal relative resource name.
+    site_root: str | None = None
 
 
 class HostFileMediaRead(FileMediaQuery):
@@ -133,12 +134,20 @@ def _entries(
             )
 
 
-def _open_regular(target: Path, file: FileHold) -> tuple[Path, os.stat_result]:
+def _canonical(target: Path) -> Path:
     try:
-        resolved = target.resolve(strict=True)
+        return target.resolve(strict=True)
     except RuntimeError as exc:
         raise ValueError("The file has an invalid symbolic link") from exc
-    info = file.open(resolved)
+
+
+def _open_regular(
+    target: Path, file: FileHold, *, root: Path | None = None
+) -> tuple[Path, os.stat_result]:
+    resolved = _canonical(target)
+    if root is not None and not resolved.is_relative_to(root):
+        raise PermissionError("The file is outside this site")
+    info = file.open(resolved, confined=root is not None)
     if stat.S_ISDIR(info.st_mode):
         raise WorkspaceDirectoryError("Directories cannot be opened as a file")
     if not stat.S_ISREG(info.st_mode):
@@ -292,9 +301,14 @@ class OpenedFile:
     """An open regular file, in the hold of whoever asked for it."""
 
     file: FileHold
-    name: str
+    path: str
     size: int
     version: str
+    site_root: Path | None = None
+
+    @property
+    def name(self) -> str:
+        return Path(self.path).name
 
 
 def open_host_file(
@@ -304,8 +318,21 @@ def open_host_file(
     *,
     policy: LinkedFilePolicy | None = None,
 ) -> OpenedFile:
-    effective_workspace = workspace if policy is None else policy.target(workspace, ".")
-    target = _resolve_target(effective_workspace, request, policy=policy)
-    _, shown_path, _ = _file_root(effective_workspace, target, policy)
-    _, info = _open_regular(target, file)
-    return OpenedFile(file, Path(shown_path).name or target.name, info.st_size, file_version(info))
+    bound = request.site_root if isinstance(request, FileMediaQuery) else None
+    root = None
+    if bound:
+        # A directory alias may have changed since issuance. Never resolve the
+        # bound root again or replay the original link chain for a resource.
+        root = Path(bound)
+        shown_path = request.path
+        target = root / shown_path
+    else:
+        effective_workspace = workspace if policy is None else policy.target(workspace, ".")
+        target = _resolve_target(effective_workspace, request, policy=policy)
+        _, shown_path, inside = _file_root(effective_workspace, target, policy)
+        if bound == "":
+            root = _canonical(effective_workspace if inside else target.parent)
+            if not inside:
+                shown_path = str(root / target.name)
+    _, info = _open_regular(target, file, root=root)
+    return OpenedFile(file, shown_path, info.st_size, file_version(info), root)
