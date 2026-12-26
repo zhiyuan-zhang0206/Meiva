@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
+import { AppSettingsShortcut } from "@/components/app/app-settings";
 import { NativeNotifications } from "@/components/app/bridge";
 import { AuthGuard } from "@/components/auth/auth-guard";
 import { DeployBanner } from "@/components/shell/deploy-banner";
@@ -17,7 +18,6 @@ import { createHostApi } from "@/lib/transport/host/api";
 import { notifySessionInvalid } from "@/lib/auth/auth-context";
 import { systemAttachmentDigest, systemHttpTransport } from "@/lib/transport/system-transport";
 
-import { SettingsModalHost } from "./control/settings-modal";
 import { LiveChat } from "./live-conversation";
 
 interface AppShellProps {
@@ -55,7 +55,7 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
           {navigation.pathname() === "/" ? (
             <LiveChat client={nodeApi.liveChat} attachmentDigest={attachmentDigest}>{children}</LiveChat>
           ) : children}
-          <SettingsModalHost />
+          <AppSettingsShortcut />
         </AuthGuard>
       </Providers>
     </DeployStateContext.Provider>

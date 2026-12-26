@@ -53,11 +53,6 @@ interface UISlice {
   searchQuery: string;
   setSearchQuery: (q: string) => void;
 
-  settingsModalOpen: boolean;
-  openSettingsModal: () => void;
-  closeSettingsModal: () => void;
-  toggleSettingsModal: () => void;
-
   // meiva:note
   // The question panel's answer drafts survive agent switches in this tab.
   // meiva:link ui/web/src/docs/frontend-state/shared-context/questions.md
@@ -111,16 +106,6 @@ export const useStore = create<Store>()((set) => ({
 
   searchQuery: "",
   setSearchQuery: (q) => set({ searchQuery: q }),
-
-  settingsModalOpen: false,
-  openSettingsModal: () => set({ settingsModalOpen: true, mobileSidebarOpen: false }),
-  closeSettingsModal: () => set({ settingsModalOpen: false }),
-  toggleSettingsModal: () =>
-    set((s) =>
-      s.settingsModalOpen
-        ? { settingsModalOpen: false }
-        : { settingsModalOpen: true, mobileSidebarOpen: false },
-    ),
 
   questionDrafts: {},
   setQuestionDraft: (agentId, questionId, draft) =>

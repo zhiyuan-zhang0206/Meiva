@@ -1,8 +1,12 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useStore } from "@/lib/state/store";
 
 import {
+  AppSettingsShortcut,
   AppUpdateBanner,
+  OPEN_APP_SETTINGS_FAILED,
   type AppUpdatePrompt,
 } from "./app-settings";
 import type { HostShellPayload } from "./bridge";
@@ -11,8 +15,41 @@ interface HostWindow {
   __MEIVA_APP__?: HostShellPayload;
 }
 
-afterEach(() => {
+beforeEach(() => {
   delete (window as unknown as HostWindow).__MEIVA_APP__;
+  useStore.setState({ mobileSidebarOpen: false, toast: null });
+});
+
+afterEach(() => {
+  cleanup();
+  delete (window as unknown as HostWindow).__MEIVA_APP__;
+  useStore.setState({ mobileSidebarOpen: false, toast: null });
+});
+
+describe("AppSettingsShortcut", () => {
+  it("ignores Cmd/Ctrl+, in a plain web browser", () => {
+    render(<AppSettingsShortcut />);
+    const metaEvent = new KeyboardEvent("keydown", { key: ",", metaKey: true, cancelable: true });
+    const ctrlEvent = new KeyboardEvent("keydown", { key: ",", ctrlKey: true, cancelable: true });
+    window.dispatchEvent(metaEvent);
+    window.dispatchEvent(ctrlEvent);
+    expect(metaEvent.defaultPrevented).toBe(false);
+    expect(ctrlEvent.defaultPrevented).toBe(false);
+  });
+
+  it("opens native app settings directly on Cmd/Ctrl+, and reports failure via toast", async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
+    (window as unknown as HostWindow).__MEIVA_APP__ = { invoke };
+    useStore.setState({ mobileSidebarOpen: true });
+
+    render(<AppSettingsShortcut />);
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    expect(invoke).toHaveBeenCalledWith("app_open_settings");
+    expect(useStore.getState().mobileSidebarOpen).toBe(false);
+
+    fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+    await waitFor(() => expect(useStore.getState().toast).toBe(OPEN_APP_SETTINGS_FAILED));
+  });
 });
 
 describe("AppUpdateBanner", () => {

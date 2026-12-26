@@ -1,7 +1,0 @@
-exports = ["section.tsx", "settings-modal.tsx", "visibility.tsx"]
-
-[uses]
-"schedules" = ["visibility.tsx"]
-"section.tsx" = ["visibility.tsx"]
-"settings-modal.tsx" = ["schedules", "section.tsx"]
-"visibility.test.tsx" = ["visibility.tsx"]

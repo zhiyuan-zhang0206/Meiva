@@ -1,12 +1,12 @@
 "use client";
 
-import { Smartphone } from "lucide-react";
-import { useState } from "react";
+import { useEffect } from "react";
 
 import { AppNotice } from "@/components/ui/app-notice";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/format/utils";
-import { FLEX, FLEX_COL } from "@/lib/layout/layout";
+import { FLEX } from "@/lib/layout/layout";
+import { useStore } from "@/lib/state/store";
 
 import {
   type AppBridge,
@@ -17,28 +17,40 @@ import {
 
 export { type AppBridge, type AppUpdatePrompt, readAppBridge, useAppBridge };
 
-export function AppSettingsEntry({ bridge }: { bridge: AppBridge }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className={cn("items-start gap-2", FLEX, FLEX_COL)}>
-      <Button
-        size="sm"
-        variant="secondary"
-        onClick={() => {
-          setFailed(false);
-          void bridge.openSettings().catch(() => setFailed(true));
-        }}
-      >
-        <Smartphone className="size-4" aria-hidden />
-        {"Open app settings"}
-      </Button>
-      {failed ? (
-        <p role="status" className="text-xs text-destructive">
-          {"The app did not open its settings page."}
-        </p>
-      ) : null}
-    </div>
-  );
+export const OPEN_APP_SETTINGS_FAILED = "The app did not open its settings page.";
+
+export function openNativeAppSettings(
+  bridge: AppBridge,
+  onFailure: (message: string) => void,
+): void {
+  void bridge.openSettings().catch(() => onFailure(OPEN_APP_SETTINGS_FAILED));
+}
+
+export function AppSettingsShortcut() {
+  const appBridge = useAppBridge();
+  const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
+  const showToast = useStore((s) => s.showToast);
+
+  useEffect(() => {
+    if (!appBridge) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        !event.defaultPrevented &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key === ","
+      ) {
+        event.preventDefault();
+        setMobileSidebarOpen(false);
+        openNativeAppSettings(appBridge, showToast);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [appBridge, setMobileSidebarOpen, showToast]);
+
+  return null;
 }
 
 export function AppUpdateBanner() {

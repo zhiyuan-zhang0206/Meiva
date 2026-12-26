@@ -10,6 +10,7 @@ import {
 import * as Popover from "@radix-ui/react-popover";
 import { useRef, useState } from "react";
 
+import { openNativeAppSettings, useAppBridge } from "@/components/app/app-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
@@ -281,11 +282,13 @@ export function StatusCards({
 
 // meiva:note
 // The spot an app's avatar row would occupy: Status (a chart icon that
-// opens a small popover panel) on the left, and the Settings modal trigger
-// on the right.
+// opens a small popover panel) on the left, and the native app Settings
+// trigger on the right when running inside a native app shell.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function SidebarFooter() {
-  const openSettingsModal = useStore((s) => s.openSettingsModal);
+  const appBridge = useAppBridge();
+  const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
+  const showToast = useStore((s) => s.showToast);
   const { windowHours, setWindowHours } = useStatsWindow();
   const [statusOpen, setStatusOpen] = useState(false);
   // meiva:note
@@ -345,15 +348,20 @@ export function SidebarFooter() {
           </Popover.Portal>
         </Popover.Root>
 
-        <div className={cn("items-center gap-0.5", FLEX)}>
-          <SidebarIconButton
-            label={SETTINGS_TITLE}
-            onClick={() => openSettingsModal()}
-            testid="sidebar-settings"
-          >
-            <Settings className={ICON_SIZE_CLASS} />
-          </SidebarIconButton>
-        </div>
+        {appBridge && (
+          <div className={cn("items-center gap-0.5", FLEX)}>
+            <SidebarIconButton
+              label={SETTINGS_TITLE}
+              onClick={() => {
+                setMobileSidebarOpen(false);
+                openNativeAppSettings(appBridge, showToast);
+              }}
+              testid="sidebar-settings"
+            >
+              <Settings className={ICON_SIZE_CLASS} />
+            </SidebarIconButton>
+          </div>
+        )}
       </div>
     </div>
   );

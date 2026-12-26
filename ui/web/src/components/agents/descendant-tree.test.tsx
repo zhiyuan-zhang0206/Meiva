@@ -54,8 +54,10 @@ describe("DescendantTree hover card", () => {
     expect(screen.getByTestId("descendant-tree").querySelector(".agent-row-pill svg")).toBeNull();
   });
 
-  it("names what a descendant without a conversation started", () => {
+  it("names what a descendant without a conversation started and shows only its harness name", () => {
     const card = within(openCard(HELPER));
+    expect(card.getByText("Claude Code")).toBeTruthy();
+    expect(card.queryByText(/session/i)).toBeNull();
     expect(card.getByText("2 running shells")).toBeTruthy();
     expect(card.getByText("npm run watch")).toBeTruthy();
     expect(card.getByText("(unnamed)")).toBeTruthy();
@@ -66,6 +68,8 @@ describe("DescendantTree hover card", () => {
   it("leaves the names to the dock of a descendant that has a conversation", () => {
     const agent = "0190a000-0000-7000-8000-00000045a333" as AgentUuid;
     const card = within(openCard({ ...HELPER, agent }));
+    expect(card.getByText("Claude Code")).toBeTruthy();
+    expect(card.queryByText(/session/i)).toBeNull();
     expect(card.getByText("1 active schedule")).toBeTruthy();
     expect(card.queryByText("npm run watch")).toBeNull();
     expect(card.queryByText("Check the build")).toBeNull();

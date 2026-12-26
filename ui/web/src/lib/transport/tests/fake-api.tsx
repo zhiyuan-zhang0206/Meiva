@@ -1,6 +1,6 @@
 // meiva:note
 // The suite's fake transport: the host client's whole surface, every call a `vi.fn()`, the nested
-// clients (`liveChat`, `nodeSchedules`, `nodeStatus`) included. A test answers the calls it cares
+// clients (`liveChat`, `nodeStatus`) included. A test answers the calls it cares
 // about and renders the page under `<ApiProvider api={transport}>` -- the same provider the app
 // mounts -- so nothing replaces the transport module. An unanswered call rejects with its own
 // name, so a test that forgot an answer fails at that call instead of on an undefined payload.

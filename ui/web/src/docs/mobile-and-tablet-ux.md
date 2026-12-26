@@ -17,7 +17,7 @@ Responsive layout and touch ergonomics in `ui/web` separate along two orthogonal
 
 - **No focus auto-zoom on WebKit**: `Input` and `Textarea` use `md:pointer-fine:text-sm` and append `pointer-coarse:text-base md:pointer-coarse:text-base` after caller `className` overrides, backed by an unlayered `@media (pointer: coarse)` `font-size: max(16px, 1rem)` rule on editable `<input>`, `<textarea>`, and `<select>` controls so coarse pointers never drop below `16px` at any viewport width.
 - **Non-credential autofill suppression**: `Input`, `Textarea`, and raw non-credential fields default to `autoComplete="off"`, `data-form-type="other"`, `data-1p-ignore=""`, and `data-lpignore="true"` so iPadOS/iOS Chrome and Safari do not surface Password / Credit-Card / Address bars on prompts, filters, or config rows. Explicit credential tokens (`username`, `current-password`, `new-password`, `one-time-code`) on `/login` omit those ignore attributes so password managers continue to fill credentials.
-- **Technical text fidelity**: Python schedule script editors, config editors, search/filter inputs, and inline agent rename disable smart punctuation and autocorrect (`autoCorrect="off"`, `autoCapitalize="none"`, `spellCheck={false}`); numeric fields declare `inputMode="numeric"` or `"decimal"`.
+- **Technical text fidelity**: Search/filter inputs and inline agent rename disable smart punctuation and autocorrect (`autoCorrect="off"`, `autoCapitalize="none"`, `spellCheck={false}`); numeric fields declare `inputMode="numeric"` or `"decimal"`.
 
 ## Coarse-pointer affordances
 

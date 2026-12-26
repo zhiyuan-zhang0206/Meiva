@@ -27,8 +27,9 @@ back to the bundled settings page and the Android in-app update banner flow
 through the typed host shell bridge (`window.__MEIVA_APP__`, read by
 `ui/web/src/components/app/bridge.ts`):
 
-- The Control page's App section renders only when `readAppBridge()` resolves a
-  host bridge (`window.__MEIVA_APP__.invoke`) and calls `app_open_settings`,
+- The sidebar footer Settings button and `Cmd/Ctrl + ,` (`AppSettingsShortcut`)
+  appear only when `readAppBridge()` resolves a host bridge
+  (`window.__MEIVA_APP__.invoke`) and call `app_open_settings` directly,
   which the console origin is granted at runtime.
 - `update-check.js` publishes available update state onto
   `window.__MEIVA_APP__.update` and dispatches `meiva-app-update` without

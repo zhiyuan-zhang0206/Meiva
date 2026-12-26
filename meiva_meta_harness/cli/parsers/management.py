@@ -26,6 +26,10 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     schedules_sub = schedules_p.add_subparsers(dest="schedules_cmd", required=True)
 
     ls_p = schedules_sub.add_parser("ls", help="list every host's schedules with their keys")
+    ls_p.add_argument(
+        "--all", action="store_true", help="include completed and cancelled schedules"
+    )
+    ls_p.add_argument("--json", action="store_true", help="print the schedule snapshot as JSON")
     ls_p.set_defaults(func=_h_schedules)
     for verb, helptext in (
         ("get", "show one schedule"),
@@ -36,6 +40,8 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     ):
         verb_p = schedules_sub.add_parser(verb, help=helptext)
         verb_p.add_argument("key", help="schedule key from `meiva schedules ls`")
+        if verb == "get":
+            verb_p.add_argument("--json", action="store_true", help="print the schedule as JSON")
         verb_p.set_defaults(func=_h_schedules)
 
     runs_p = schedules_sub.add_parser("runs", help="run history, newest first")
@@ -43,6 +49,7 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     # Presentation bound — the run-history
     # window; larger values only widen the output.
     runs_p.add_argument("--limit", type=int, default=50, help="rows to show, 1..200 (default 50)")
+    runs_p.add_argument("--json", action="store_true", help="print run history as JSON")
     runs_p.set_defaults(func=_h_schedules)
 
     logs_p = schedules_sub.add_parser("logs", help="the tail of the latest run's log")
@@ -52,4 +59,5 @@ def add_schedules_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser
     logs_p.add_argument(
         "--lines", type=int, default=200, help="lines to capture, 1..2000 (default 200)"
     )
+    logs_p.add_argument("--json", action="store_true", help="print logs as JSON")
     logs_p.set_defaults(func=_h_schedules)

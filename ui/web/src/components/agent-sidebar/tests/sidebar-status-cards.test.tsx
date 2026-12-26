@@ -1,12 +1,24 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OPEN_APP_SETTINGS_FAILED } from "@/components/app/app-settings";
+import type { HostShellPayload } from "@/components/app/bridge";
 import type { LiveHostUsage, LiveSubscriptionBalances } from "@/lib/contracts/types";
+import { useStore } from "@/lib/state/store";
 import { transport } from "@/lib/transport/tests/fake-api";
 import { handlers, resetSidebarTestState, SCENARIO_NOW, wrap } from "./sidebar-test-mock";
 import { ApiProvider, LiveChatViewProvider, WallClockProvider } from "@/lib/transport/transport-context";
 import { AgentSidebar } from "../index";
-afterEach(() => { cleanup(); vi.useRealTimers(); });
-beforeEach(resetSidebarTestState);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  delete (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__;
+  useStore.setState({ mobileSidebarOpen: false, toast: null });
+});
+beforeEach(() => {
+  resetSidebarTestState();
+  delete (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__;
+  useStore.setState({ mobileSidebarOpen: false, toast: null });
+});
 
 function openStatus() {
   fireEvent.click(screen.getByLabelText("Status"));
@@ -296,5 +308,26 @@ describe("release differences", () => {
     openStatus();
     await screen.findByText("Usage");
     expect(screen.queryByText(/Releases differ/)).toBeNull();
+  });
+});
+
+describe("sidebar footer settings button", () => {
+  it("hides Settings in a plain web browser and opens native app settings directly inside the app shell", async () => {
+    wrap(<AgentSidebar {...handlers} />);
+    expect(screen.getByLabelText("Status")).toBeTruthy();
+    expect(screen.queryByTestId("sidebar-settings")).toBeNull();
+    cleanup();
+
+    const invoke = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
+    (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__ = { invoke };
+    useStore.setState({ mobileSidebarOpen: true });
+    wrap(<AgentSidebar {...handlers} />);
+    const settingsButton = screen.getByTestId("sidebar-settings");
+    fireEvent.click(settingsButton);
+    expect(useStore.getState().mobileSidebarOpen).toBe(false);
+    expect(invoke).toHaveBeenCalledWith("app_open_settings");
+
+    fireEvent.click(settingsButton);
+    await waitFor(() => expect(useStore.getState().toast).toBe(OPEN_APP_SETTINGS_FAILED));
   });
 });

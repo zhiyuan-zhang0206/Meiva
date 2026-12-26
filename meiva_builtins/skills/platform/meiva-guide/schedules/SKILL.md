@@ -1,6 +1,6 @@
 ---
 name: schedules
-description: "Creates declarative Meiva schedules that run a script or wake an agent once, on a cron cadence, or at a fixed interval."
+description: "Creates, lists, inspects, controls, and deletes Meiva schedules (script or agent wakeups on at/cron/every triggers). Use when setting up or managing schedules, checking runs/logs, or enabling/disabling/stopping recurring or one-shot jobs."
 ---
 
 # Declarative Schedules
@@ -119,14 +119,18 @@ work succeeded; for a script also read `schedules/<id>/latest.log`.
 
 ## CLI
 
-Creating a schedule is the SDK's job (`meiva.schedules.at`, `cron` and `every`); the CLI reads
-and controls existing ones. `meiva schedules ls` prints each schedule's
-key (`host:scope:scope_agent:id`) and the last line of its last error; a failed script run's
-error carries the end of what the script printed (its traceback), so `runs` shows the cause.
-`get`, `start`, `stop`, `run-now`, `runs` and `logs` take that key, and `delete` removes a
-schedule. CLI help owns exact flag syntax. On stderr `ls` names
-each host it could not reach and each agent whose schedules it could not list, with the reason
-(an agent database the first start could not import, or one unreadable now).
+Creating your own schedule uses the `meiva.schedules` SDK (`at`, `cron`, and `every`);
+cross-host inspection and operations use the `meiva schedules` CLI (run `meiva schedules --help`
+for exact flag syntax). `meiva schedules ls` hides `completed` and `cancelled` rows by default
+(`--all` includes them) and prints tab-separated `key` (`host:scope:scope_agent:id`), `owner`,
+`name`, `trigger`, `enabled`, `status`, `next`, and the last line of `last_error`. Pass `--json`
+to `ls`, `get`, `runs`, or `logs` for structured JSON output (for `ls --json`, the full
+`HostSchedulesSnapshot` including `scope_alias`, `description`, `action`, trigger fields, and
+`last_error`). A failed script run's error carries the end of what the script printed (its
+traceback), so `runs` shows the cause. `get`, `start`, `stop`, `run-now`, `runs`, `logs`, and
+`delete` take the schedule key from `ls`. On stderr `ls` names each host it could not reach and
+each agent whose schedules it could not list, with the reason (an agent database the first start
+could not import, or one unreadable now).
 Every host lists the release's built-in schedules (`created_by` `release`) disabled; start one
 with `meiva schedules start <key>` on the host where it should run. A deleted built-in returns,
 disabled, at the host's next start.
