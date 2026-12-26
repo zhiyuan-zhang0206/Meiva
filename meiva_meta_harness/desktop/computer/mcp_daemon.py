@@ -324,7 +324,8 @@ class ComputerMcpDaemon:
             if tool == "snapshot" and reply.artifact_file is not None:
                 stamp = reply.artifact_stamp or snapshot_stamp(self._clock.now())
                 local_path = snapshot_path(agent_id, stamp=stamp, home=self._home)
-                result = finish_computer_snapshot_result(
+                result = await asyncio.to_thread(
+                    finish_computer_snapshot_result,
                     result,
                     reply.artifact_file,
                     local_path=local_path,

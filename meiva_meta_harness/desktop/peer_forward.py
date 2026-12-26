@@ -186,7 +186,7 @@ def prepare_chrome_upload(
     return clean_args, payload, raw_path
 
 
-def map_capture_target_path(raw_path: str, *, caller_home: Path | None) -> tuple[str | None, Path]:
+def map_capture_target_path(raw_path: str, *, caller_home: Path | None) -> tuple[str, Path]:
     """Return `(portable_target_path, local_destination)` for `chrome.take_screenshot`."""
     if raw_path.startswith("~/"):
         if caller_home is None:
@@ -196,7 +196,7 @@ def map_capture_target_path(raw_path: str, *, caller_home: Path | None) -> tuple
         return portable, local_dest
     candidate = Path(raw_path)
     if not candidate.is_absolute():
-        return None, candidate
+        raise ValueError("remote take_screenshot filePath must be an absolute path or '~/...'")
     if caller_home is not None:
         resolved_home = caller_home.expanduser().resolve()
         resolved_candidate = candidate.resolve()
@@ -260,11 +260,14 @@ def finish_chrome_screenshot_result(
     placeholder = f"<screenshot:{artifact.name}>"
 
     def _rewrite(text: str) -> str:
-        updated = (
-            text.replace(placeholder, str(destination))
-            if placeholder in text
-            else _SAVED_SCREENSHOT_RE.sub(f"Saved screenshot to {destination}.", text)
-        )
+        if placeholder in text:
+            updated = text.replace(placeholder, str(destination))
+        elif _SAVED_SCREENSHOT_RE.search(text) is not None:
+            updated = _SAVED_SCREENSHOT_RE.sub(
+                lambda _m: f"Saved screenshot to {destination}.", text
+            )
+        else:
+            return text
         if remote_path is not None:
             return f"{updated}\nRemote copy saved to {remote_path}."
         return updated

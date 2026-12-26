@@ -165,11 +165,23 @@ def _collect_snapshot_artifact(
     return encode_file_payload(resolved.name, data), str(resolved), stamp
 
 
-def _matches_target_screenshot_path(resolved: Path, target_path: str) -> bool:
+def _matches_target_screenshot_path(
+    resolved: Path, target_path: str, *, target_home: Path | None
+) -> bool:
     if target_path.startswith("~/"):
+        if target_home is None:
+            return False
+        resolved_home = target_home.resolve()
         rel = target_path[2:]
-        posix = resolved.as_posix()
-        return posix.endswith("/" + rel) or resolved.with_suffix("").as_posix().endswith("/" + rel)
+        try:
+            expected = (resolved_home / rel).resolve()
+        except OSError:
+            return False
+        if not expected.is_relative_to(resolved_home):
+            return False
+        return resolved.is_relative_to(resolved_home) and (
+            resolved == expected or resolved.with_suffix("") == expected
+        )
     target = Path(target_path)
     try:
         resolved_target = target.resolve()
@@ -182,6 +194,7 @@ def _collect_screenshot_artifact(
     home: Path,
     result: Mapping[str, object],
     *,
+    target_home: Path | None,
     capture_target_path: str | None,
 ) -> tuple[DesktopFilePayload | None, str | None]:
     if result.get("isError") is True:
@@ -196,7 +209,9 @@ def _collect_screenshot_artifact(
             resolved_check = candidate.resolve(strict=True)
         except OSError as exc:
             raise ValueError(f"saved screenshot file is unreadable: {candidate} ({exc})") from exc
-        allowed = _matches_target_screenshot_path(resolved_check, capture_target_path)
+        allowed = _matches_target_screenshot_path(
+            resolved_check, capture_target_path, target_home=target_home
+        )
     if not allowed:
         raise ValueError("screenshot path escaped allowed persistent screenshot locations")
     resolved = candidate.resolve(strict=True)
@@ -328,13 +343,20 @@ async def _resolve_caller_metadata(
 
 
 def _collect_reply_artifact(
-    home: Path, req: DesktopPeerRequest, result: Mapping[str, object]
+    home: Path,
+    req: DesktopPeerRequest,
+    result: Mapping[str, object],
+    *,
+    target_home: Path | None,
 ) -> tuple[DesktopFilePayload | None, str | None, str | None]:
     if req.service == "computer" and req.tool == "snapshot":
         return _collect_snapshot_artifact(home, result)
     if req.service == "chrome" and req.tool == "take_screenshot":
         artifact, remote_path = _collect_screenshot_artifact(
-            home, result, capture_target_path=req.capture_target_path
+            home,
+            result,
+            target_home=target_home,
+            capture_target_path=req.capture_target_path,
         )
         return artifact, remote_path, None
     return None, None, None
@@ -351,6 +373,7 @@ class DesktopMcpPeer:
         peer_hosts: frozenset[str],
         exchange: AgentMessagePeerExchange,
         home: Path,
+        user_home_dir: Path | None = None,
         timeout_s: float = DESKTOP_MCP_PEER_TIMEOUT_S,
         sidecar_timeout_s: float = DESKTOP_MCP_SIDECAR_TIMEOUT_S,
         chrome_socket: Path | None = None,
@@ -362,6 +385,7 @@ class DesktopMcpPeer:
         self._peer_hosts = peer_hosts - {local_host}
         self._exchange = exchange
         self._home = home
+        self._user_home_dir = user_home_dir
         self._timeout_s = timeout_s
         self._sidecar_timeout_s = sidecar_timeout_s
         self._chrome_socket = chrome_socket
@@ -470,7 +494,9 @@ class DesktopMcpPeer:
         stage_root = run_dir(self._home) / DESKTOP_MCP_STAGE_DIR_NAME
         upload_dir: Path | None = None
         try:
-            args, upload_dir, staged_path = _stage_upload_file(req, stage_root, self._stage_seq)
+            args, upload_dir, staged_path = await asyncio.to_thread(
+                _stage_upload_file, req, stage_root, self._stage_seq
+            )
             ok, result, err = await _call_local_sidecar(
                 socket_path,
                 _sidecar_request_payload(req, args),
@@ -488,7 +514,13 @@ class DesktopMcpPeer:
                     result, lambda text: _mask_staged_text(text, staged_path, upload_name)
                 )
             try:
-                artifact, remote_path, stamp = _collect_reply_artifact(self._home, req, result)
+                artifact, remote_path, stamp = await asyncio.to_thread(
+                    _collect_reply_artifact,
+                    self._home,
+                    req,
+                    result,
+                    target_home=self._user_home_dir,
+                )
             except ValueError as exc:
                 return DesktopPeerReply(ok=False, error=str(exc))
             return DesktopPeerReply(

@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import cast
 
 import httpx
+import pytest
 from mcp import ClientSession, types
 
-from base.api_contracts.host.desktop_mcp import DESKTOP_MCP_MAX_TRANSFER_BYTES
+from base.api_contracts.host.desktop_mcp import DESKTOP_MCP_MAX_TRANSFER_BYTES, encode_file_payload
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -37,6 +38,7 @@ from meiva_meta_harness.desktop.computer.tests.slices import AuditLog, FakeDeskt
 from meiva_meta_harness.desktop.computer.tests.slices import audit_log as audit_log
 from meiva_meta_harness.desktop.peer_forward import (
     UnixDesktopPeerForwarder,
+    finish_chrome_screenshot_result,
     map_capture_target_path,
 )
 from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
@@ -385,6 +387,7 @@ async def _two_host_cluster(
                 peer_hosts=frozenset({"host-b"}),
                 exchange=AgentMessagePeerExchange(endpoints.__getitem__, bearer_token=_BEARER),
                 home=home_a,
+                user_home_dir=user_home_a,
                 chrome_socket=chrome_sock_a,
                 computer_socket=comp_sock_a,
             )
@@ -394,6 +397,7 @@ async def _two_host_cluster(
                 peer_hosts=frozenset({"host-a"}),
                 exchange=AgentMessagePeerExchange(endpoints.__getitem__, bearer_token=_BEARER),
                 home=home_b,
+                user_home_dir=user_home_b,
                 chrome_socket=chrome_sock_b,
                 computer_socket=comp_sock_b,
             )
@@ -647,6 +651,8 @@ async def _verify_chrome_dual_screenshots(c: _Cluster) -> None:
         },
     )
     assert inline_shot["ok"] is True and "image" in json.dumps(inline_shot["result"])
+    assert not (c.home_a / "logs" / "browser" / "screenshots").exists()
+    assert not (c.home_b / "logs" / "browser" / "screenshots").exists()
 
     # Shared absolute path (/tmp/...): saved persistently on the target and written locally.
     shared_dest = c.root / "shared" / "shot.png"
@@ -709,12 +715,37 @@ async def _verify_chrome_screenshot_fallbacks(c: _Cluster) -> None:
     )
     assert c.up_b.saved_shot_paths[-1].read_bytes() == _PNG_HEADER
 
+    # Symlink target on Host B must not be overwritten; Host B falls back to persistent dir.
+    alice_sym = c.user_home_a / "sym" / "shot.png"
+    outside = c.root / "do-not-overwrite.png"
+    _ = outside.write_bytes(b"KEEP_ME")
+    (c.user_home_b / "sym").mkdir(parents=True)
+    (c.user_home_b / "sym" / "shot.png").symlink_to(outside)
+    sym_shot = await _socket_roundtrip(
+        c.chrome_sock_a,
+        {
+            "id": 15,
+            "method": "call_tool",
+            "tool": "take_screenshot",
+            "args": {"filePath": str(alice_sym), "host": "host-b"},
+            "agent_id": str(_AGENT),
+        },
+    )
+    assert sym_shot["ok"] is True, sym_shot
+    assert outside.read_bytes() == b"KEEP_ME"
+    assert alice_sym.read_bytes() == _PNG_HEADER
+    assert (
+        c.up_b.saved_shot_paths[-1]
+        .resolve()
+        .is_relative_to((c.home_b / "logs" / "browser" / "screenshots").resolve())
+    )
+
     # Auto-temp (>=2 MB): persisted under <home>/logs/browser/screenshots on both hosts.
     c.up_b.auto_temp_bytes = b"BIG_SHOT_DATA" * 16
     auto_shot = await _socket_roundtrip(
         c.chrome_sock_a,
         {
-            "id": 15,
+            "id": 16,
             "method": "call_tool",
             "tool": "take_screenshot",
             "args": {"host": "host-b"},
@@ -725,7 +756,7 @@ async def _verify_chrome_screenshot_fallbacks(c: _Cluster) -> None:
     assert not c.up_b.auto_temp_shot_paths[-1].exists()
     remote_persisted = sorted((c.home_b / "logs" / "browser" / "screenshots").glob("*.png"))
     local_persisted = sorted((c.home_a / "logs" / "browser" / "screenshots").glob("*.png"))
-    assert len(remote_persisted) == 2 and len(local_persisted) == 1
+    assert len(remote_persisted) == 3 and len(local_persisted) == 1
     assert any(p.read_bytes() == c.up_b.auto_temp_bytes for p in remote_persisted)
     assert local_persisted[0].read_bytes() == c.up_b.auto_temp_bytes
 
@@ -768,6 +799,34 @@ def test_map_capture_target_path_maps_home_and_preserves_shared_paths() -> None:
         )
         assert shared_portable == "/var/data/shared-shot.png"
         assert shared_local == Path("/var/data/shared-shot.png")
+        for rel_path in ("shots/relative.png", "~alice/shots/page.png"):
+            with pytest.raises(ValueError, match="absolute path"):
+                _ = map_capture_target_path(rel_path, caller_home=caller_home)
+
+
+def test_finish_chrome_screenshot_result_only_annotates_matching_block() -> None:
+    with tempfile.TemporaryDirectory(prefix="dmcp-fmt-", dir="/tmp") as tmp:
+        dest = Path(tmp) / "shot.png"
+        artifact = encode_file_payload("shot.png", _PNG_HEADER)
+        rewritten = finish_chrome_screenshot_result(
+            {
+                "content": [
+                    {"type": "text", "text": "Header note."},
+                    {"type": "text", "text": "Saved screenshot to /remote/shot.png."},
+                ],
+                "isError": False,
+            },
+            artifact,
+            requested_path=dest,
+            remote_path="/remote/shot.png",
+        )
+        content = rewritten["content"]
+        assert is_object_list(content)
+        assert is_object_dict(content[0]) and content[0]["text"] == "Header note."
+        assert is_object_dict(content[1])
+        assert content[1]["text"] == (
+            f"Saved screenshot to {dest}.\nRemote copy saved to /remote/shot.png."
+        )
 
 
 async def test_two_host_chrome_and_computer_round_trip(

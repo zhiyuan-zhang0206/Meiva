@@ -200,6 +200,8 @@ def _persistent_screenshots_dir(home: Path) -> Path:
 
 
 def _can_write_screenshot_path(desired: Path) -> bool:
+    if desired.is_symlink():
+        return False
     if desired.exists() and (desired.is_dir() or not os.access(desired, os.W_OK)):
         return False
     try:
@@ -362,7 +364,9 @@ class ChromeMcpDaemon:
         capture_target_path: str | None = None
         requested_shot_path: Path | None = None
         if name == "upload_file":
-            send_args, upload_file, local_upload_path = prepare_chrome_upload(send_args)
+            send_args, upload_file, local_upload_path = await asyncio.to_thread(
+                prepare_chrome_upload, send_args
+            )
         elif name == "take_screenshot":
             send_args, capture_ext, capture_target_path, requested_shot_path = (
                 prepare_chrome_screenshot_capture(send_args, caller_home=self._user_home_dir)
@@ -386,14 +390,19 @@ class ChromeMcpDaemon:
             )
         elif name == "take_screenshot":
             fallback_path: Path | None = None
-            if requested_shot_path is None and self._home is not None:
+            if (
+                requested_shot_path is None
+                and reply.artifact_file is not None
+                and self._home is not None
+            ):
                 fallback_path = _unique_shot_path(
                     _persistent_screenshots_dir(self._home),
                     "screenshot",
                     ".png",
                     stamp=_shot_stamp(self.pages),
                 )
-            result_dict = finish_chrome_screenshot_result(
+            result_dict = await asyncio.to_thread(
+                finish_chrome_screenshot_result,
                 result_dict,
                 reply.artifact_file,
                 requested_path=requested_shot_path,

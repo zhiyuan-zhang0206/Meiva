@@ -33,6 +33,7 @@ from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerE
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.desktop_mcp import DesktopMcpPeer, serve_desktop_peer
 from meiva_meta_harness.fleet.listener import serve_peer_listener
+from meiva_meta_harness.host.net.peer_exchange import post_peer_bytes
 
 _BEARER = secrets.token_hex(16)
 _AGENT = UUID("0198c1a0-0000-7000-8000-000000000099")
@@ -90,6 +91,51 @@ def test_desktop_peer_rejects_bad_base64_and_nested_host_on_peer_request() -> No
             tool="click",
             args={"host": "host-c"},
         )
+
+
+def test_peer_reply_validates_artifact_stamp_and_requires_artifact_file() -> None:
+    payload = encode_file_payload("shot.png", b"png")
+    valid_stamp = "20261226T043000123456"
+    ok = DesktopPeerReply(
+        ok=True,
+        result={},
+        artifact_file=payload,
+        artifact_remote_path="/var/data/shot.png",
+        artifact_stamp=valid_stamp,
+    )
+    assert ok.artifact_stamp == valid_stamp
+
+    for bad_stamp in ("../../etc/x", f"{valid_stamp}\n", "20261226T043000", "bad"):
+        with pytest.raises(ValueError, match="artifact_stamp"):
+            _ = DesktopPeerReply(
+                ok=True,
+                result={},
+                artifact_file=payload,
+                artifact_stamp=bad_stamp,
+            )
+
+    with pytest.raises(ValueError, match="require artifact_file"):
+        _ = DesktopPeerReply(ok=True, result={}, artifact_stamp=valid_stamp)
+    with pytest.raises(ValueError, match="require artifact_file"):
+        _ = DesktopPeerReply(ok=True, result={}, artifact_remote_path="/var/data/shot.png")
+
+
+async def test_post_peer_bytes_sets_write_timeout() -> None:
+    seen_timeout: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        timeout = request.extensions.get("timeout")
+        assert is_object_dict(timeout)
+        seen_timeout.update(timeout)
+        return httpx.Response(200, content=b"{}")
+
+    url = httpx.URL("http://127.0.0.1:18282/peer/desktop-mcp")
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    data = await post_peer_bytes(client, url, b"{}", limit=1024, timeout_s=50.0)
+    assert data == b"{}"
+    assert seen_timeout["write"] == 50.0
+    assert seen_timeout["read"] == 50.0
+    assert seen_timeout["connect"] == 5.0
 
 
 @asynccontextmanager
@@ -355,4 +401,108 @@ async def test_snapshot_path_escape_and_oversized_file_are_rejected_while_valid_
             assert reply3.ok is True
             assert reply3.artifact_stamp == stamp
             assert reply3.artifact_remote_path == str(valid.resolve())
+            assert valid.exists()
+
+
+async def test_screenshot_home_verification_blocks_suffix_spoof_and_symlink_escape(
+    unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    port_b = unused_tcp_port_factory()
+    with tempfile.TemporaryDirectory(prefix="dmcp-sym-", dir="/tmp") as tmp:
+        root = Path(tmp)
+        home_b = root / "b"
+        user_home_b = root / "users" / "bob"
+        shots_dir = user_home_b / "shots"
+        spoof_dir = root / "other" / "shots"
+        for d in (home_b, shots_dir, spoof_dir):
+            d.mkdir(parents=True)
+        outside = root / "secret.png"
+        _ = outside.write_bytes(b"secret")
+        spoof = spoof_dir / "page.png"
+        _ = spoof.write_bytes(b"spoof")
+        escape_link = shots_dir / "link.png"
+        escape_link.symlink_to(outside)
+        valid = shots_dir / "page.png"
+        _ = valid.write_bytes(b"valid-shot")
+
+        chrome_b = root / "b-chrome.sock"
+        responses = iter([str(spoof), str(escape_link), str(valid), str(valid)])
+
+        def answer_b(req: dict[str, object]) -> dict[str, object]:
+            return {
+                "id": req["id"],
+                "ok": True,
+                "result": {
+                    "content": [
+                        {"type": "text", "text": f"Saved screenshot to {next(responses)}."}
+                    ],
+                    "isError": False,
+                },
+            }
+
+        async with _fake_sidecar(chrome_b, answer_b):
+            peer_b = DesktopMcpPeer(
+                local_host="host-b",
+                known_hosts=frozenset({"host-a"}),
+                peer_hosts=frozenset({"host-a"}),
+                exchange=AgentMessagePeerExchange(
+                    lambda _n: httpx.URL(f"http://127.0.0.1:{port_b}")
+                ),
+                home=home_b,
+                user_home_dir=user_home_b,
+                chrome_socket=chrome_b,
+            )
+            peer_no_home = DesktopMcpPeer(
+                local_host="host-b",
+                known_hosts=frozenset({"host-a"}),
+                peer_hosts=frozenset({"host-a"}),
+                exchange=AgentMessagePeerExchange(
+                    lambda _n: httpx.URL(f"http://127.0.0.1:{port_b}")
+                ),
+                home=home_b,
+                chrome_socket=chrome_b,
+            )
+
+            def make_req(target_path: str) -> bytes:
+                return (
+                    DesktopPeerRequest(
+                        source_host="host-a",
+                        target_host="host-b",
+                        service="chrome",
+                        tool="take_screenshot",
+                        args={},
+                        capture_target_path=target_path,
+                    )
+                    .model_dump_json()
+                    .encode("utf-8")
+                )
+
+            _, spoof_body, _ = await peer_b.route().handler(make_req("~/shots/page.png"))
+            spoof_reply = DesktopPeerReply.model_validate_json(spoof_body)
+            assert (
+                spoof_reply.ok is False
+                and spoof_reply.error is not None
+                and "escaped" in spoof_reply.error
+            )
+
+            _, sym_body, _ = await peer_b.route().handler(make_req("~/shots/link.png"))
+            sym_reply = DesktopPeerReply.model_validate_json(sym_body)
+            assert (
+                sym_reply.ok is False
+                and sym_reply.error is not None
+                and "escaped" in sym_reply.error
+            )
+
+            _, no_home_body, _ = await peer_no_home.route().handler(make_req("~/shots/page.png"))
+            no_home_reply = DesktopPeerReply.model_validate_json(no_home_body)
+            assert (
+                no_home_reply.ok is False
+                and no_home_reply.error is not None
+                and "escaped" in no_home_reply.error
+            )
+
+            _, ok_body, _ = await peer_b.route().handler(make_req("~/shots/page.png"))
+            ok_reply = DesktopPeerReply.model_validate_json(ok_body)
+            assert ok_reply.ok is True
+            assert ok_reply.artifact_remote_path == str(valid.resolve())
             assert valid.exists()

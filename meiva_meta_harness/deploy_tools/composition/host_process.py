@@ -167,6 +167,7 @@ async def serve_host(
             home,
             timeout_s=_PEER_TIMEOUT_S,
             clock=process.clock.now,
+            user_home_dir=process.user_home,
         )
         delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()

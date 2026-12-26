@@ -35,6 +35,7 @@ HOST_PARAM_SCHEMA: Final[dict[str, object]] = {
 DesktopMcpService = Literal["chrome", "computer"]
 
 _SAFE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
+_ARTIFACT_STAMP_RE = re.compile(r"^\d{8}T\d{12}$")
 _MAX_HOST_LEN = 128
 _MAX_FILENAME_LEN = 255
 _MAX_TARGET_PATH_LEN = 1024
@@ -237,6 +238,15 @@ class DesktopPeerReply(_Wire):
         if self.ok:
             if self.result is None or self.error is not None:
                 raise ValueError("ok=True requires result and forbids error")
+            if self.artifact_file is None and (
+                self.artifact_stamp is not None or self.artifact_remote_path is not None
+            ):
+                raise ValueError("artifact_stamp and artifact_remote_path require artifact_file")
+            if (
+                self.artifact_stamp is not None
+                and _ARTIFACT_STAMP_RE.fullmatch(self.artifact_stamp) is None
+            ):
+                raise ValueError("artifact_stamp must match YYYYMMDDTHHMMSSffffff")
         elif (
             not self.error
             or self.result is not None

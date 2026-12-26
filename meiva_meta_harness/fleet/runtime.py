@@ -69,6 +69,7 @@ async def start_peer_worker(
     *,
     timeout_s: float = 5.0,
     clock: Callable[[], datetime] | None = None,
+    user_home_dir: Path | None = None,
 ) -> PeerWorker | None:
     if peer is None:
         return None
@@ -101,6 +102,7 @@ async def start_peer_worker(
         peer_hosts=frozenset(endpoints) - {local_host},
         exchange=exchange,
         home=home,
+        user_home_dir=user_home_dir,
     )
     return PeerWorker(
         delivery,
