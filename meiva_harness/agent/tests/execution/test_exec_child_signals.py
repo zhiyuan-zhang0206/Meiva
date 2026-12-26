@@ -17,11 +17,41 @@ from meiva_harness.agent.execution.protocol import (
     write_request,
 )
 from meiva_harness.agent.execution.tests.launch import exec_launch
-from meiva_harness.agent.tests.execution.test_exec_child import AGENT_ID, child_env
+from meiva_harness.agent.tests.execution.test_exec_child import (
+    AGENT_ID,
+    child_env,
+    spawn_real_child,
+)
 
 
 def _text_stream(stream: IO[str]) -> IO[str]:
     return stream
+
+
+@pytest.mark.requires_host("linux")
+def test_child_helpers_block_interrupt_and_timeout_signals(tmp_path: Path) -> None:
+    # meiva:note
+    # Read each live thread's kernel mask. Sending a process signal alone can pass
+    # by chance when several threads are eligible to receive it.
+    code = """
+import signal
+import threading
+from pathlib import Path
+
+signals = {signal.SIGINT, signal.SIGTERM}
+assert signals.isdisjoint(signal.pthread_sigmask(signal.SIG_BLOCK, []))
+threads = threading.enumerate()
+watch = next(t for t in threads if t.name == "parent-stdin-death-watch")
+watchdog = next(t for t in threads if isinstance(t, threading.Timer))
+for thread in (watch, watchdog):
+    status = Path(f"/proc/self/task/{thread.native_id}/status").read_text()
+    mask = int(status.split("SigBlk:")[1].split()[0], 16)
+    for sig in signals:
+        assert mask & (1 << (sig - 1)), (thread.name, sig)
+"""
+    proc, _, result = spawn_real_child(tmp_path, code)
+    assert proc.returncode == 0, proc.stderr
+    assert read_result(result).kind == "done", proc.stdout
 
 
 def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
