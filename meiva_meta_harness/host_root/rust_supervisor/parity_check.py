@@ -150,15 +150,11 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
     host_json: dict[str, object] = {
         "node": _NODE,
         "cluster": "test",
-        "port": 18281,
         "deploy": {
             "python_bin": "/opt/toolchain/bin/interpreter",
             "uv_bin": "/opt/toolchain/bin/uv",
             "host_label": _HOST_LABEL,
             "web_label": _WEB_LABEL,
-            "browser_port": 8280,
-            "web_port": 8290,
-            "root_port": 18283,
             "min_free_mb": 128,
             "host": {"browser_session_db": str(host_home / "state" / "sessions.sqlite3")},
         },
