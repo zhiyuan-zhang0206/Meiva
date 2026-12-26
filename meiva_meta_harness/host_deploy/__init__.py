@@ -70,6 +70,7 @@ from .internal.installed import (
     service_arguments,
 )
 from .internal.shared_pools import (
+    RUST_BIN_DIR,
     RUST_BUILD_MARKER,
     ensure_rust_builds,
     ensure_shared_node_modules,
@@ -118,6 +119,7 @@ __all__ = [
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_WEB_PORT",
+    "RUST_BIN_DIR",
     "RUST_BUILD_MARKER",
     "SIDECAR_MODULES",
     "UNIT_SPECS",

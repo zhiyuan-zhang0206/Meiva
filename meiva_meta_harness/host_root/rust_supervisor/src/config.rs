@@ -1,5 +1,6 @@
 //! Bootstrap configuration loading, bearer-token reading, and release record parsing.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -35,6 +36,8 @@ pub struct RootConfig {
     pub keep_releases: usize,
     pub min_free_mb: u64,
     pub python_bin: PathBuf,
+    pub extra_path: Option<String>,
+    pub env: BTreeMap<String, String>,
     pub meiva_harness_executable: Option<PathBuf>,
 }
 
@@ -77,6 +80,10 @@ struct RawDeployConfig {
     min_free_mb: u64,
     #[serde(default)]
     meiva_home: Option<PathBuf>,
+    #[serde(default)]
+    extra_path: Option<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
 }
 
 fn default_loopback() -> String {
@@ -321,8 +328,26 @@ pub fn load_root_config(
         keep_releases: deploy.keep_releases,
         min_free_mb: deploy.min_free_mb,
         python_bin: deploy.python_bin,
+        extra_path: deploy.extra_path,
+        env: deploy.env,
         meiva_harness_executable: parsed.meiva_harness_executable,
     })
+}
+
+/// Reload `<host_home>/host.json` and refuse changes that rename this running node.
+pub fn reload_root_config(startup: &RootConfig) -> Result<RootConfig, String> {
+    let fresh = load_root_config(
+        &startup.host_home,
+        &startup.user_home,
+        Some(startup.agents_dir.clone()),
+    )?;
+    if fresh.node != startup.node {
+        return Err(format!(
+            "host.json names this host {}, but its services and meiva-root were installed as {}",
+            fresh.node, startup.node
+        ));
+    }
+    Ok(fresh)
 }
 
 /// Strictly read `<host_home>/meiva.token` without following symlinks.
