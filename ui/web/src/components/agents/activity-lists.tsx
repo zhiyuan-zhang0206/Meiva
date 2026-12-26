@@ -27,8 +27,9 @@ function ShellRow({ task, now, details }: { task: LiveShell; now: Date; details:
   const { hoverOpen, onMouseEnter, onMouseLeave } = useAgentRowHover(task.task_id, !details);
   const source = activitySource(task.source, task.harness);
   const label = task.label ?? "(unnamed)";
-  const uptime = task.started_at
-    ? Math.max(0, Math.floor((now.getTime() - Date.parse(task.started_at)) / 1000))
+  const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
+  const uptime = Number.isFinite(openedAt)
+    ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
   const duration = uptime != null ? formatUptime(uptime) : null;
   const row = (
@@ -72,6 +73,14 @@ export function ShellList({ shells, details = false, className }: {
   );
 }
 
+function formatExpiry(expiry: string, now: Date): string | null {
+  const expiryMs = Date.parse(expiry);
+  if (!Number.isFinite(expiryMs)) return null;
+  const rel = formatRelative(expiry, now, { dayThresholdHours: 48 });
+  if (expiryMs <= now.getTime()) return `expired ${rel}`;
+  return rel === "just now" ? "expires soon" : `expires ${rel}`;
+}
+
 function ScheduleRow({ schedule, machine, harness, now }: {
   schedule: LiveSchedule;
   machine?: string;
@@ -82,6 +91,7 @@ function ScheduleRow({ schedule, machine, harness, now }: {
   const source = activitySource(schedule.source, harness);
   const next = schedule.status === "paused" ? null : schedule.next_launch_at;
   const expiry = schedule.expires_at;
+  const expiryLabel = expiry ? formatExpiry(expiry, now) : null;
   const problem = schedule.status === "error" || schedule.status === "paused";
   const error = problem ? schedule.last_error : null;
   const title = [schedule.name, source, scheduleTriggerLabel(schedule), schedule.timezone, machine, error]
@@ -102,11 +112,8 @@ function ScheduleRow({ schedule, machine, harness, now }: {
         {schedule.status !== "scheduled" && <span aria-hidden>·</span>}
         <span className="truncate">{formatScheduleFrequency(schedule)}</span>
         {next && <>{" · "}<time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
-        {expiry && (
-          <>{" · "}<time dateTime={expiry} title={formatAbsolute(expiry)}>
-            {Date.parse(expiry) > now.getTime() ? "expires" : "expired"}{" "}
-            {formatRelative(expiry, now, { dayThresholdHours: 48 })}
-          </time></>
+        {expiry && expiryLabel && (
+          <>{" · "}<time dateTime={expiry} title={formatAbsolute(expiry)}>{expiryLabel}</time></>
         )}
       </div>
       {error && <p className="truncate text-[11px] text-muted-foreground">{error}</p>}

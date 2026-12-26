@@ -61,3 +61,41 @@ it("shows shell source and elapsed time without controls or a made-up duration",
   expect(panel.getByText("Codex").closest("li")?.textContent).toContain("3m");
   expect(panel.queryByRole("button")).toBeNull();
 });
+
+it("uses reported shell uptime when the start timestamp is invalid", () => {
+  renderWithProviders(
+    <ShellsDockPanel shells={[{
+      kind: "shell", status: "running", inspectable: false, source: "platform",
+      task_id: "shell:2", shell_session_id: 2, started_at: "invalid", uptime_seconds: 42,
+    }]} />,
+    { wallNow },
+  );
+  const panel = screen.getByRole("region", { name: "Background Shells" });
+  expect(within(panel).getByText("42s")).toBeTruthy();
+  expect(panel.textContent).not.toContain("NaN");
+});
+
+it.each([
+  ["2026-12-21T12:00:30Z", "expires soon"],
+  ["2026-12-21T12:01:00Z", "expires in 1m"],
+  ["2026-12-21T11:59:45Z", "expired just now"],
+])("describes an observation ending at %s as %s", (expires_at, label) => {
+  renderWithProviders(
+    <SchedulesDockPanel schedules={[{ ...observed, expires_at }]} harness="antigravity" />,
+    { wallNow },
+  );
+  const stamp = screen.getByRole("region", { name: "Schedules" }).querySelector("time");
+  expect(stamp?.textContent).toBe(label);
+  expect(stamp?.dateTime).toBe(expires_at);
+});
+
+it("omits an invalid observation expiry while retaining the schedule", () => {
+  renderWithProviders(
+    <SchedulesDockPanel schedules={[{ ...observed, expires_at: "invalid" }]} harness="antigravity" />,
+    { wallNow },
+  );
+  const panel = screen.getByRole("region", { name: "Schedules" });
+  expect(panel.textContent).toContain(observed.name);
+  expect(panel.querySelector("time")).toBeNull();
+  expect(panel.textContent).not.toContain("expired —");
+});
