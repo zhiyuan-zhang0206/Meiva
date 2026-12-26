@@ -32,7 +32,9 @@ against the active CoreGraphics display mode.
 Observations can run across hosts while another agent controls the screen.
 Each host keeps whole-screen OCR results separately for up to 64 recent
 callers. `find_text(snapshot_fresh=false)` can reuse only the caller's own
-results. Reads leave the control deadline unchanged. Activating an app with
+results, including an empty result. Concurrent calls share the first OCR
+helper build and run recognition independently. Reads leave the control
+deadline unchanged. Activating an app with
 `focus_app` takes [screen control](computer-mcp.md#desktop-control).
 
 ## Public operations

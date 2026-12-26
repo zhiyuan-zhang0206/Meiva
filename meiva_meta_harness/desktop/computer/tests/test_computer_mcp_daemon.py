@@ -524,6 +524,21 @@ async def test_interleaved_agents_search_only_their_own_ocr(fake_ocr: FakeOcr) -
     assert fake_ocr.calls == 2 and not daemon._state.screen.active()
 
 
+async def test_empty_ocr_is_an_observation_even_after_another_agent_reads(
+    fake_ocr: FakeOcr,
+) -> None:
+    daemon = computer_daemon()
+    fake_ocr.boxes = []
+    _ = await ok_result(daemon, "snapshot", {"include_ocr": True}, agent_uuid(1))
+    fake_ocr.boxes = [{"text": "later"}]
+    _ = await ok_result(daemon, "snapshot", {"include_ocr": True}, agent_uuid(2))
+    data = await ok_result(
+        daemon, "find_text", {"text": "later", "snapshot_fresh": False}, agent_uuid(1)
+    )
+    assert data["fresh"] is False and data["count"] == 0
+    assert fake_ocr.calls == 2
+
+
 async def test_find_text_ocr_failure_is_an_error(
     fake_helper: FakeHelper,
     audit_log: AuditLog,

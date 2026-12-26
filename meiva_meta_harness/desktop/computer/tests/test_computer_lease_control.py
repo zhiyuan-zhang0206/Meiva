@@ -46,6 +46,8 @@ class _Helper(FakeAxApp):
         self.overlay_error: Exception | None = None
         self.barrier: threading.Barrier | None = None
         self.abort = False
+        self.typing = threading.Event()
+        self.resume = threading.Event()
 
     def ping(self) -> PingResult:
         if self.barrier is not None:
@@ -57,6 +59,8 @@ class _Helper(FakeAxApp):
 
     def type_text(self, text: str) -> TypeResult:
         if self.abort:
+            self.typing.set()
+            assert self.resume.wait(timeout=3)
             raise UserAbortError("Stopped by the user")
         return super().type_text(text)
 
@@ -340,10 +344,25 @@ async def test_abort_clears_control_and_local_lookup_is_cached(desk: _Desktop) -
     assert (await desk.call("click", _CLICK))["ok"]
     assert desk.forwarder.lookups == [_ONE]
     desk.helper.abort = True
+    desk.helper.resume.set()
     refused = await desk.call("type_text", {"text": "stop"})
     assert refused["ok"] is False and "UserAbortError" in refused["error"]
     assert desk.helper.overlay[-1] is None and not desk.daemon._state.screen.active()
     assert not desk.daemon._agent_hosts
+
+
+async def test_force_release_during_native_abort_preserves_user_stop(desk: _Desktop) -> None:
+    desk.helper.abort = True
+    action = asyncio.create_task(desk.call("type_text", {"text": "stop"}))
+    try:
+        assert await asyncio.to_thread(desk.helper.typing.wait, 2)
+        assert (await desk.call("release_control", {"force": True}, None))["ok"]
+    finally:
+        desk.helper.resume.set()
+    stopped = await action
+    assert stopped["ok"] is False and "UserAbortError" in stopped["error"]
+    assert not desk.daemon._agent_hosts and not desk.daemon._state.screen.active()
+    assert desk.helper.overlay[-1] is None
 
 
 @pytest.mark.parametrize("error", [PermissionsHelperError("old helper"), OSError("offline")])

@@ -126,7 +126,7 @@ def find_text_tool(
     mode = str(args.get("match") or "contains")
     validate_text_query(query, mode)
     cached_items = ocr_cache.get("items") if ocr_cache is not None else None
-    if not args.get("snapshot_fresh", True) and cached_items:
+    if not args.get("snapshot_fresh", True) and cached_items is not None:
         items = cached_items  # the screen the caller last saw
         fresh = False
     else:
