@@ -15,3 +15,9 @@ shares the workspace with its scripts. An outside entry shares only its containi
 directory, since its siblings at the next level can include private host files.
 The Workbench owns navigation between files so an HTML site uses the same tabs,
 file viewers and browser history as a Markdown report.
+
+A directory alias can have a different spelling from the real file path, and its
+destination can change after a page opens. The owner resolves the workspace or
+outside parent once when issuing the grant. The gateway keeps that canonical
+directory for subsequent reads. This lets aliases work without letting a later
+symlink change move an existing grant to another directory.

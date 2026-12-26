@@ -12,6 +12,7 @@ from .host_workspace import FileMediaQuery, OpenedFile, file_version, passive_co
 CHUNK_BYTES = 256 << 10
 _ENTITY_TAG = re.compile(r'(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")')
 SITE_ENTRY_HEADER = "X-Meiva-Site-Entry"
+SITE_ROOT_HEADER = "X-Meiva-Site-Root"
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,11 +97,15 @@ def _already_has(if_none_match: str | None, etag: str) -> bool:
 
 def file_stream(opened: OpenedFile, query: FileMediaQuery) -> FileStream:
     """Answer from an open file; only passive bytes are ever inline on the media route."""
-    if query.site_path == "":
-        # Token issuance only needs the owner-resolved name, even over a slow peer.
-        return fixed_stream(
-            200, b"", "application/octet-stream", {SITE_ENTRY_HEADER: quote(opened.path)}
-        )
+    if query.site_root == "":
+        # Binding needs only the entry and directory, even over a slow peer.
+        if opened.site_root is None:
+            raise ValueError("Missing preview directory")
+        headers = {
+            SITE_ENTRY_HEADER: quote(opened.path),
+            SITE_ROOT_HEADER: quote(str(opened.site_root)),
+        }
+        return fixed_stream(200, b"", "application/octet-stream", headers)
     content_type = passive_content_type(opened.name)
     save = query.download or content_type == "application/octet-stream"
     disposition = "attachment" if save else "inline"

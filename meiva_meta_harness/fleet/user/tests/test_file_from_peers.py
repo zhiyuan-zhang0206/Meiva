@@ -206,6 +206,7 @@ async def test_peer_serves_raw_site_bytes_and_identifies_the_entry_without_the_b
         headers = {
             "content-type": "application/octet-stream",
             "X-Meiva-Site-Entry": "site/index.html",
+            "X-Meiva-Site-Root": "/workspace",
             "ETag": '"abc"',
             "X-Meiva-Stream-Host": "home",
             "X-Meiva-File-Length": str(len(_FILE)),
@@ -220,14 +221,16 @@ async def test_peer_serves_raw_site_bytes_and_identifies_the_entry_without_the_b
     local = LocalFileStreams(cast("HostLocalWrites", entry), {AGENT: Path()})
     endpoint = FileEndpoint(local, _nowhere, cast("UserRelay", relay))
 
-    for path in ("", "site/assets/app.js"):
-        query = FileMediaQuery(path="index.html", via=["site/doc.md"], site_path=path)
+    for root, path in (("", "index.html"), ("/workspace", "site/assets/app.js")):
+        query = FileMediaQuery(path=path, via=["site/doc.md"], site_root=root)
         async with asyncio.timeout(1), endpoint.open(AGENT, query, "home") as reply:
             assert reply.status == 200
             assert reply.headers["X-Meiva-Site-Entry"] == "site/index.html"
+            assert reply.headers["X-Meiva-Site-Root"] == "/workspace"
             assert b"".join([part async for part in reply.chunks]) == _FILE
         payload = cast("dict[str, object]", json.loads(seen_bodies[-1]))
         read_payload = payload["read"]
         assert isinstance(read_payload, dict)
-        assert read_payload["site_path"] == path
+        assert read_payload["site_root"] == root
+        assert read_payload["path"] == path
         assert read_payload["via"] == ["site/doc.md"]

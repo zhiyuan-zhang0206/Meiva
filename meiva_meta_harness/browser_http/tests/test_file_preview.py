@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from random import SystemRandom
@@ -48,7 +49,16 @@ def _browser(home: Path, now: list[float]) -> httpx.AsyncClient:
             except (OSError, ValueError):
                 yield fixed_stream(404, b"", "application/json")
             else:
-                yield file_stream(found, query)
+                stream = file_stream(found, query)
+                if query.site_root:
+                    # A peer returning internal metadata with bytes must not leak it.
+                    headers = {
+                        **stream.headers,
+                        "X-Meiva-Site-Entry": "internal",
+                        "X-Meiva-Site-Root": "internal",
+                    }
+                    stream = replace(stream, headers=headers)
+                yield stream
 
     app = build_browser_fastapi_app(
         local_route_caller({}),
@@ -208,6 +218,53 @@ async def test_site_bounds_survive_link_substitution(home: Path, *, outside: boo
         assert (await browser.get(url)).status_code == 403
         refused = await browser.post(_ISSUE, json={"path": str(entry)}, headers=_AUTH)
         assert refused.status_code == 403
+
+
+@pytest.mark.parametrize("outside", [True, False])
+async def test_site_under_a_directory_alias_is_pinned_at_issue(
+    home: Path, *, outside: bool
+) -> None:
+    site = home / "physical %23"
+    site.mkdir()
+    _ = (site / "index.html").write_bytes(_PAGE)
+    _ = (site / "style.css").write_bytes(b"p { color: navy }")
+    alias = home / "tmp" if outside else home / "workspace"
+    if not outside:
+        _ = alias.rename(home / "original")
+    alias.symlink_to(site, target_is_directory=True)
+    async with _browser(home, [0]) as browser:
+        grant = await _issue(browser, "~/tmp/index.html" if outside else "index.html")
+        assert grant["base_path"] == (str(site) if outside else "")
+        page = await browser.get(grant["url"])
+        assert page.status_code == 200 and page.content == _PAGE + HTML_BRIDGE
+        css_url = grant["url"].removesuffix("index.html") + "style.css"
+        css = await browser.get(css_url)
+        assert css.status_code == 200 and css.content == b"p { color: navy }"
+        for response in (page, css):
+            assert "x-meiva-site-entry" not in response.headers
+            assert "x-meiva-site-root" not in response.headers
+        alias.unlink()
+        alias.symlink_to(home, target_is_directory=True)
+        assert (await browser.get(css_url)).content == css.content
+        assert (await browser.get(css_url.replace("style.css", "private.txt"))).status_code == 404
+
+
+@pytest.mark.parametrize("outside", [True, False])
+async def test_replacing_the_bound_directory_cannot_redirect_reads(
+    home: Path, *, outside: bool
+) -> None:
+    site = home / ("external" if outside else "workspace")
+    site.mkdir(exist_ok=True)
+    _ = (site / "index.html").write_bytes(_PAGE)
+    _ = (site / "style.css").write_bytes(b"p {}")
+    _ = (home / "style.css").write_bytes(b"private")
+    async with _browser(home, [0]) as browser:
+        grant = await _issue(browser, "~/external/index.html" if outside else "index.html")
+        css_url = grant["url"].removesuffix("index.html") + "style.css"
+        assert (await browser.get(css_url)).content == b"p {}"
+        _ = site.rename(home / "original")
+        site.symlink_to(home, target_is_directory=True)
+        assert (await browser.get(css_url)).status_code == 403
 
 
 async def test_ranges_and_validators_describe_the_augmented_document(home: Path) -> None:

@@ -21,6 +21,7 @@ from pydantic import UUID7
 from base.api_contracts.runtime_event import AgentAlias
 from meiva_meta_harness.domain.to_user.file_stream import (
     SITE_ENTRY_HEADER,
+    SITE_ROOT_HEADER,
     FileStream,
     condition_stream,
 )
@@ -121,6 +122,8 @@ def _represent(stream: FileStream, suffix: str, prefix: str, query: FileMediaQue
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "no-referrer",
     }
+    _ = headers.pop(SITE_ENTRY_HEADER, None)
+    _ = headers.pop(SITE_ROOT_HEADER, None)
     if suffix in _HTML:
         headers["Content-Security-Policy"] = _policy(prefix)
         headers["ETag"] = headers["ETag"].removesuffix('"') + '-preview-v2"'
@@ -163,12 +166,14 @@ def preview_router(
         if not target.path or not target.path.isprintable():
             raise HTTPException(404, "Invalid preview path")
         entry = FileMediaQuery(
-            path=target.path, source_item_id=target.source_item_id, via=target.via, site_path=""
+            path=target.path, source_item_id=target.source_item_id, via=target.via, site_root=""
         )
         async with available()(agent, entry, host) as stream:
             if stream.status != 200:
                 raise HTTPException(stream.status, "Cannot open preview")
             path = PurePosixPath(unquote(stream.headers[SITE_ENTRY_HEADER]))
+            root = unquote(stream.headers[SITE_ROOT_HEADER])
+            entry = entry.model_copy(update={"site_root": root})
         if path.suffix.lower() not in _HTML:
             raise HTTPException(404, "Expected an HTML file")
         base = str(path.parent) if path.is_absolute() else ""
@@ -192,7 +197,7 @@ def preview_router(
         if origin is None:
             raise HTTPException(403, "Invalid preview origin")
         suffix = PurePosixPath(rel_path).suffix.lower()
-        raw = site.entry.model_copy(update={"site_path": rel_path})
+        raw = site.entry.model_copy(update={"path": rel_path})
         query = file_conditions(request, raw)
         async with AsyncExitStack() as stack:
             stream = await stack.enter_async_context(
