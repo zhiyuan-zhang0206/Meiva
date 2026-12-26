@@ -9,7 +9,10 @@ use std::time::Duration;
 
 use meiva_host_root::config::{capture_root_sha, load_root_config, resolve_host_home, RootConfig};
 use meiva_host_root::fs_ops::{read_symlink_target, resolve_path};
-use meiva_host_root::host_units::{FakeUnitRenderer, ReleaseUnitRenderer, SubprocessUnitRenderer};
+use meiva_host_root::host_units::{
+    FakeUnitRenderer, LaunchdPermissionsHelperConverger, NoopPermissionsHelperConverger,
+    PermissionsHelperConverger, ReleaseUnitRenderer, SubprocessUnitRenderer,
+};
 use meiva_host_root::lifecycle::{
     FakeHostProber, HostProber, HttpHostProber, RootRuntime, SystemClock,
 };
@@ -161,6 +164,7 @@ struct Backends {
     prober: Arc<dyn HostProber>,
     stage_builder: Arc<dyn StageBuilder>,
     unit_renderer: Arc<dyn ReleaseUnitRenderer>,
+    helper_converger: Arc<dyn PermissionsHelperConverger>,
 }
 
 fn build_backends(
@@ -176,12 +180,14 @@ fn build_backends(
             prober: Arc::new(HttpHostProber),
             stage_builder: Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
             unit_renderer: Arc::new(SubprocessUnitRenderer::default()),
+            helper_converger: Arc::new(LaunchdPermissionsHelperConverger::default()),
         },
         SupervisorKind::Systemd => Backends {
             supervisor: Arc::new(SystemdSupervisor),
             prober: Arc::new(HttpHostProber),
             stage_builder: Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
             unit_renderer: Arc::new(SubprocessUnitRenderer::default()),
+            helper_converger: Arc::new(NoopPermissionsHelperConverger),
         },
         SupervisorKind::Fake => {
             let fake = Arc::new(FakeSupervisor::new(config.host_home.clone()));
@@ -204,6 +210,7 @@ fn build_backends(
                 prober: Arc::new(FakeHostProber::new(config.host_home.clone())),
                 stage_builder: Arc::new(FakeStageBuilder),
                 unit_renderer: Arc::new(FakeUnitRenderer),
+                helper_converger: Arc::new(NoopPermissionsHelperConverger),
             }
         }
     }
@@ -258,6 +265,7 @@ fn run() -> Result<(), String> {
         clock: Arc::new(SystemClock::default()),
         stage_builder: backends.stage_builder,
         unit_renderer: backends.unit_renderer,
+        helper_converger: backends.helper_converger,
         uid,
         root_pid: std::process::id(),
         root_sha,

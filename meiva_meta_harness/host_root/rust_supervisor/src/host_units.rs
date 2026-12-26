@@ -14,10 +14,11 @@ use plist::Value as PlistValue;
 use serde::Deserialize;
 
 use crate::config::{reload_root_config, RootConfig};
-use crate::fs_ops::{atomic_symlink, write_bytes_atomic, HostLayout};
+use crate::fs_ops::{atomic_symlink, resolve_path, write_bytes_atomic, HostLayout};
 use crate::plist::{find_installed, parse_plist_dict, service_kind, InstalledServices};
 use crate::stage_builder::{
     format_failure_detail, read_bounded_stream, spawn_with_etxtbsy_retry, wait_with_timeout,
+    DEFAULT_STAGE_TIMEOUT,
 };
 use crate::supervisor::{ServiceRef, ServiceState, ServiceSupervisor, UnitSpec};
 use crate::wire::HostHealth;
@@ -469,6 +470,182 @@ pub fn remove_replaced(
     Ok(removed)
 }
 
+/// Matches `_HELPER_SUCCESS` in `meiva_meta_harness/host_deploy/node_deploy.py`.
+const HELPER_SUCCESS_STATUSES: &[&str] = &[
+    "current",
+    "rebuilt",
+    "reloaded",
+    "not_applicable",
+    "skipped_unprovisioned",
+];
+
+/// Strategy for converging `MeivaPermissionsHelper.app` after the Host serves.
+pub trait PermissionsHelperConverger: Send + Sync {
+    fn converge(&self, release_dir: &Path, config: &RootConfig) -> Result<(), String>;
+}
+
+/// No-op converger for non-launchd supervisors (`systemd`, `fake`) and isolated tests.
+#[derive(Debug, Default)]
+pub struct NoopPermissionsHelperConverger;
+
+impl PermissionsHelperConverger for NoopPermissionsHelperConverger {
+    fn converge(&self, _release_dir: &Path, _config: &RootConfig) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Returns true only on macOS when `agents_dir` resolves to `<user_home>/Library/LaunchAgents`.
+pub fn should_converge_permissions_helper(
+    is_macos: bool,
+    agents_dir: &Path,
+    user_home: &Path,
+) -> bool {
+    is_macos && resolve_path(agents_dir) == resolve_path(&user_home.join("Library/LaunchAgents"))
+}
+
+fn parse_helper_status(
+    out_path: &Path,
+    exit_code: Option<i32>,
+    stdout: &[u8],
+    stderr: &[u8],
+    timeout: Duration,
+) -> Result<(), String> {
+    let Some(code) = exit_code else {
+        return Err(format!(
+            "timed out after {:.1}s ({})",
+            timeout.as_secs_f64(),
+            format_failure_detail(stdout, stderr)
+        ));
+    };
+    if let Ok(raw) = fs::read(out_path) {
+        if let Ok(serde_json::Value::Object(map)) =
+            serde_json::from_slice::<serde_json::Value>(&raw)
+        {
+            let status = map.get("status").and_then(serde_json::Value::as_str);
+            if code == 0 && status.is_some_and(|s| HELPER_SUCCESS_STATUSES.contains(&s)) {
+                return Ok(());
+            }
+            if status == Some("error") {
+                if let Some(error) = map
+                    .get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    return Err(error.to_owned());
+                }
+            }
+        }
+    }
+    if code != 0 {
+        let out_text = String::from_utf8_lossy(stdout);
+        let err_text = String::from_utf8_lossy(stderr);
+        let last_line = err_text
+            .lines()
+            .chain(out_text.lines())
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("no output");
+        return Err(format!("exit={code}: {last_line}"));
+    }
+    Err("invalid helper response".to_owned())
+}
+
+/// Production macOS launchd converger invoking the target release's `permissions_helper converge`.
+#[derive(Debug, Clone)]
+pub struct LaunchdPermissionsHelperConverger {
+    timeout: Duration,
+}
+
+impl Default for LaunchdPermissionsHelperConverger {
+    fn default() -> Self {
+        Self {
+            timeout: DEFAULT_STAGE_TIMEOUT,
+        }
+    }
+}
+
+impl LaunchdPermissionsHelperConverger {
+    pub fn new(timeout: Duration) -> Self {
+        Self { timeout }
+    }
+
+    fn run_converge(&self, release_dir: &Path, config: &RootConfig) -> Result<(), String> {
+        let release = fs::canonicalize(release_dir).unwrap_or_else(|_| release_dir.to_path_buf());
+        let python = release.join(".venv").join("bin").join("python");
+        let staging = HostLayout::new(config.host_home.clone()).deploy_staging_dir();
+        fs::create_dir_all(&staging)
+            .map_err(|err| format!("failed creating staging dir {}: {err}", staging.display()))?;
+        let seq = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let scratch = staging.join(format!(".helper-{}-{seq}", std::process::id()));
+        fs::create_dir_all(&scratch)
+            .map_err(|err| format!("failed creating helper scratch dir: {err}"))?;
+        let _guard = ScratchDirGuard(scratch.clone());
+        let out_path = scratch.join("helper.json");
+
+        let mut cmd = Command::new(&python);
+        let _ = cmd
+            .args([
+                "-I",
+                "-B",
+                "-X",
+                "utf8",
+                "-m",
+                "meiva_meta_harness.desktop.permissions_helper",
+                "converge",
+                "--home",
+            ])
+            .arg(&config.meiva_home)
+            .arg("--host-home")
+            .arg(&config.host_home)
+            .arg("--out")
+            .arg(&out_path)
+            .current_dir(&release)
+            .env("HOME", &config.user_home)
+            .env("MEIVA_NODE_HOME", &config.host_home)
+            .env("MEIVA_HOME", &config.meiva_home)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+
+        if let Some(extra_path) = &config.extra_path {
+            let _ = cmd.env("PATH", extra_path);
+        } else if let Ok(path) = env::var("PATH") {
+            let _ = cmd.env("PATH", path);
+        }
+        for (key, value) in &config.env {
+            let _ = cmd.env(key, value);
+        }
+
+        let mut child = spawn_with_etxtbsy_retry(&mut cmd, &python)?;
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_reader =
+            thread::spawn(move || stdout_pipe.map_or_else(Vec::new, read_bounded_stream));
+        let stderr_reader =
+            thread::spawn(move || stderr_pipe.map_or_else(Vec::new, read_bounded_stream));
+
+        let exit_code = wait_with_timeout(&mut child, self.timeout)?;
+        let stdout = stdout_reader.join().unwrap_or_default();
+        let stderr = stderr_reader.join().unwrap_or_default();
+        parse_helper_status(&out_path, exit_code, &stdout, &stderr, self.timeout)
+    }
+}
+
+impl PermissionsHelperConverger for LaunchdPermissionsHelperConverger {
+    fn converge(&self, release_dir: &Path, config: &RootConfig) -> Result<(), String> {
+        if !should_converge_permissions_helper(
+            cfg!(target_os = "macos"),
+            &config.agents_dir,
+            &config.user_home,
+        ) {
+            return Ok(());
+        }
+        self.run_converge(release_dir, config)
+    }
+}
+
 /// Atomically point `<user_home>/.local/bin/meiva` at `<current_link>/bin/meiva`.
 pub fn point_path_entry(user_home: &Path, current_link: &Path) -> Result<PathBuf, String> {
     let link = user_home.join(".local").join("bin").join("meiva");
@@ -476,4 +653,192 @@ pub fn point_path_entry(user_home: &Path, current_link: &Path) -> Result<PathBuf
     atomic_symlink(&link, &target)
         .map_err(|err| format!("failed pointing {}: {err}", link.display()))?;
     Ok(link)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn test_config(root: &Path, agents_dir: PathBuf) -> RootConfig {
+        RootConfig {
+            node: "demo".to_owned(),
+            host_home: root.join("host"),
+            user_home: root.join("user"),
+            meiva_home: root.join("meiva"),
+            config_path: root.join("host/host.json"),
+            agents_dir,
+            local_port: 18281,
+            browser_port: 8280,
+            web_port: 8290,
+            bind_host: "127.0.0.1".to_owned(),
+            root_port: 18283,
+            host_label: "meiva.host.demo".to_owned(),
+            web_label: None,
+            keep_releases: 2,
+            min_free_mb: 128,
+            python_bin: PathBuf::from("/opt/toolchain/bin/python3.12"),
+            extra_path: None,
+            env: BTreeMap::new(),
+            meiva_harness_executable: None,
+        }
+    }
+
+    fn write_exec(path: &Path, body: &str) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("mkdir");
+        }
+        let mut f = fs::File::create(path).expect("create");
+        f.write_all(body.as_bytes()).expect("write");
+        drop(f);
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
+    }
+
+    #[test]
+    fn eligibility_gate_requires_macos_and_default_launch_agents_dir() {
+        let id = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("meiva-helper-gate-{}-{id}", std::process::id()));
+        let user = root.join("user");
+        let default_agents = user.join("Library/LaunchAgents");
+        let other_agents = root.join("other-agents");
+        fs::create_dir_all(&default_agents).expect("mkdir default");
+        fs::create_dir_all(&other_agents).expect("mkdir other");
+
+        assert!(should_converge_permissions_helper(
+            true,
+            &default_agents,
+            &user
+        ));
+        assert!(!should_converge_permissions_helper(
+            true,
+            &other_agents,
+            &user
+        ));
+        assert!(!should_converge_permissions_helper(
+            false,
+            &default_agents,
+            &user
+        ));
+
+        // Non-default agents_dir skips subprocess even on macOS.
+        let rel = root.join("rel");
+        let marker = root.join("ran");
+        write_exec(
+            &rel.join(".venv/bin/python"),
+            &format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+        );
+        let cfg = test_config(&root, other_agents);
+        assert!(LaunchdPermissionsHelperConverger::default()
+            .converge(&rel, &cfg)
+            .is_ok());
+        assert!(!marker.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn helper_status_parses_only_out_file_and_handles_all_outcomes() {
+        let id = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("meiva-helper-status-{}-{id}", std::process::id()));
+        fs::create_dir_all(&root).expect("mkdir");
+        let out = root.join("helper.json");
+        let timeout = Duration::from_secs(5);
+
+        for ok_status in HELPER_SUCCESS_STATUSES {
+            fs::write(&out, format!(r#"{{"status":"{ok_status}"}}"#)).expect("write");
+            assert!(
+                parse_helper_status(&out, Some(0), b"log line", b"warn: noisy", timeout).is_ok(),
+                "{ok_status}"
+            );
+        }
+
+        // Valid JSON on stdout must not be parsed when out_path is missing or invalid.
+        let _ = fs::remove_file(&out);
+        let err = parse_helper_status(&out, Some(0), br#"{"status":"current"}"#, b"", timeout)
+            .expect_err("missing out file must fail");
+        assert_eq!(err, "invalid helper response");
+
+        fs::write(&out, b"not-json").expect("write");
+        assert_eq!(
+            parse_helper_status(&out, Some(0), b"", b"", timeout).expect_err("bad json"),
+            "invalid helper response"
+        );
+
+        fs::write(&out, b"[]").expect("write");
+        assert_eq!(
+            parse_helper_status(&out, Some(0), b"", b"", timeout).expect_err("non-object"),
+            "invalid helper response"
+        );
+
+        fs::write(&out, br#"{"status":"error","error":"codesign denied"}"#).expect("write");
+        assert_eq!(
+            parse_helper_status(&out, Some(1), b"", b"ignored", timeout).expect_err("status error"),
+            "codesign denied"
+        );
+
+        let _ = fs::remove_file(&out);
+        assert_eq!(
+            parse_helper_status(&out, Some(2), b"", b"line1\nboom\n", timeout)
+                .expect_err("nonzero no file"),
+            "exit=2: boom"
+        );
+        assert_eq!(
+            parse_helper_status(&out, Some(3), b"", b"", timeout).expect_err("nonzero empty"),
+            "exit=3: no output"
+        );
+        assert!(parse_helper_status(&out, None, b"", b"slow", timeout)
+            .expect_err("timeout")
+            .contains("timed out"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn run_converge_invokes_release_python_with_exact_flags_and_cleans_scratch() {
+        let id = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("meiva-helper-exec-{}-{id}", std::process::id()));
+        let rel = root.join("rel-1");
+        let cfg = test_config(&root, root.join("user/Library/LaunchAgents"));
+        let args_log = root.join("args.log");
+        write_exec(
+            &rel.join(".venv/bin/python"),
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho 'noisy warning' >&2\nout=''\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--out\" ]; then out=\"$2\"; shift 2; else shift; fi\ndone\nprintf '{{\"status\":\"rebuilt\",\"source_hash\":\"abc\",\"dr_preserved\":true}}' > \"$out\"\n",
+                args_log.display()
+            ),
+        );
+        let converger = LaunchdPermissionsHelperConverger::new(Duration::from_secs(5));
+        assert!(converger.run_converge(&rel, &cfg).is_ok());
+
+        let recorded = fs::read_to_string(&args_log).expect("read args");
+        let args: Vec<&str> = recorded.lines().collect();
+        assert_eq!(
+            &args[..9],
+            &[
+                "-I",
+                "-B",
+                "-X",
+                "utf8",
+                "-m",
+                "meiva_meta_harness.desktop.permissions_helper",
+                "converge",
+                "--home",
+                &cfg.meiva_home.display().to_string(),
+            ]
+        );
+        assert_eq!(args[9], "--host-home");
+        assert_eq!(args[10], cfg.host_home.display().to_string());
+        assert_eq!(args[11], "--out");
+        let staging = HostLayout::new(cfg.host_home.clone()).deploy_staging_dir();
+        let entries: Vec<_> = fs::read_dir(&staging)
+            .expect("read staging")
+            .filter_map(Result::ok)
+            .collect();
+        assert!(entries.is_empty(), "scratch dir leaked: {entries:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

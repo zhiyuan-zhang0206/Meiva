@@ -297,6 +297,9 @@ fn reload_beside_services(
     state: &mut ActivationState,
 ) {
     let t_beside = rt.clock.monotonic_s();
+    if let Err(err) = rt.helper_converger.converge(release_dir, &prepared.config) {
+        state.degraded.push(format!("permissions-helper: {err}"));
+    }
     let specs = prepared
         .units
         .specs(&rt.config.agents_dir, rt.uid, default_unit_mode());

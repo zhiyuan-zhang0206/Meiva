@@ -13,7 +13,8 @@ use crate::fs_ops::{
     atomic_symlink, disk_free_bytes, elapsed_seconds, read_symlink_target, resolve_path, HostLayout,
 };
 use crate::host_units::{
-    default_unit_mode, prepare_release, remove_replaced, PreparedRelease, ReleaseUnitRenderer,
+    default_unit_mode, prepare_release, remove_replaced, PermissionsHelperConverger,
+    PreparedRelease, ReleaseUnitRenderer,
 };
 use crate::http_client::{loopback_get, loopback_post_json};
 use crate::metrics::{
@@ -172,6 +173,7 @@ pub struct RootRuntime {
     pub clock: Arc<dyn Clock>,
     pub stage_builder: Arc<dyn StageBuilder>,
     pub unit_renderer: Arc<dyn ReleaseUnitRenderer>,
+    pub helper_converger: Arc<dyn PermissionsHelperConverger>,
     pub uid: u32,
     pub root_pid: u32,
     pub root_sha: Option<String>,
@@ -656,6 +658,9 @@ fn start_beside_and_bridges(
         .collect();
     beside_units.extend(specs.iter().filter(|(k, _)| k == "web"));
     let t_beside = rt.clock.monotonic_s();
+    if let Err(err) = rt.helper_converger.converge(release, &prepared.config) {
+        degraded.push(format!("permissions-helper: {err}"));
+    }
     for (kind, unit) in &beside_units {
         if rt.supervisor.status(&unit.service).state != ServiceState::Running {
             if let Err(err) = rt.supervisor.reload(unit) {
