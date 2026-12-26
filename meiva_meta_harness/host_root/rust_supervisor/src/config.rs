@@ -11,12 +11,15 @@ use serde::Deserialize;
 
 use crate::fs_ops::{read_symlink_target, resolve_path, HostLayout};
 use crate::wire::{
-    validate_node_name, ReleaseRecord, DEFAULT_BROWSER_PORT, DEFAULT_KEEP_RELEASES,
-    DEFAULT_MIN_FREE_MB, DEFAULT_ROOT_PORT, DEFAULT_WEB_PORT, RELEASE_RECORD,
+    validate_node_name, ReleaseRecord, DEFAULT_BROWSER_PORT, DEFAULT_HOST_PORT,
+    DEFAULT_KEEP_RELEASES, DEFAULT_MIN_FREE_MB, DEFAULT_ROOT_PORT, DEFAULT_WEB_PORT,
+    RELEASE_RECORD,
 };
 
 const MAX_TOKEN_BYTES: usize = 1024;
 const MEIVA_TOKEN_FILE_NAME: &str = "meiva.token";
+/// Matches `DEFAULT_EXTRA_PATH` in `meiva_meta_harness/host_deploy/config.py`.
+const DEFAULT_EXTRA_PATH: &str = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 
 #[derive(Debug, Clone)]
 pub struct RootConfig {
@@ -44,6 +47,7 @@ pub struct RootConfig {
 #[derive(Debug, Deserialize)]
 struct RawHostJson {
     node: String,
+    #[serde(default = "default_host_port")]
     port: u16,
     #[serde(default)]
     peer: Option<RawPeerConfig>,
@@ -80,10 +84,18 @@ struct RawDeployConfig {
     min_free_mb: u64,
     #[serde(default)]
     meiva_home: Option<PathBuf>,
-    #[serde(default)]
+    #[serde(default = "default_extra_path")]
     extra_path: Option<String>,
     #[serde(default)]
     env: BTreeMap<String, String>,
+}
+
+const fn default_host_port() -> u16 {
+    DEFAULT_HOST_PORT
+}
+
+fn default_extra_path() -> Option<String> {
+    Some(DEFAULT_EXTRA_PATH.to_owned())
 }
 
 fn default_loopback() -> String {
@@ -434,4 +446,93 @@ pub fn capture_root_sha(
         .ok()
         .flatten()
         .map(|record| record.commit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "meiva-root-config-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("mkdir");
+        dir
+    }
+
+    #[test]
+    fn minimal_host_json_applies_python_defaults_including_host_port() {
+        let root = temp_dir("defaults");
+        let host_home = root.join("host");
+        let user_home = root.join("user");
+        fs::create_dir_all(&host_home).expect("mkdir host");
+        fs::create_dir_all(&user_home).expect("mkdir user");
+        fs::write(
+            host_home.join("host.json"),
+            r#"{
+                "node": "demo",
+                "cluster": "test",
+                "deploy": {
+                    "python_bin": "/opt/toolchain/bin/interpreter",
+                    "host_label": "meiva.host.demo"
+                }
+            }"#,
+        )
+        .expect("write host.json");
+
+        let cfg = load_root_config(&host_home, &user_home, None).expect("minimal config loads");
+        assert_eq!(cfg.local_port, DEFAULT_HOST_PORT);
+        assert_eq!(cfg.browser_port, DEFAULT_BROWSER_PORT);
+        assert_eq!(cfg.web_port, DEFAULT_WEB_PORT);
+        assert_eq!(cfg.root_port, DEFAULT_ROOT_PORT);
+        assert_eq!(cfg.keep_releases, DEFAULT_KEEP_RELEASES);
+        assert_eq!(cfg.min_free_mb, DEFAULT_MIN_FREE_MB);
+        assert_eq!(cfg.bind_host, "127.0.0.1");
+        assert_eq!(cfg.web_label, None);
+        assert_eq!(cfg.extra_path.as_deref(), Some(DEFAULT_EXTRA_PATH));
+        assert!(cfg.env.is_empty());
+        assert_eq!(cfg.meiva_harness_executable, None);
+        assert_eq!(cfg.meiva_home, resolve_path(&user_home).join(".meiva"));
+
+        // Omitting `peer.host` and `peer.protected_peer_network` defaults to loopback.
+        fs::write(
+            host_home.join("host.json"),
+            r#"{
+                "node": "demo",
+                "peer": { "port": 18282 },
+                "deploy": {
+                    "python_bin": "/opt/toolchain/bin/interpreter",
+                    "host_label": "meiva.host.demo"
+                }
+            }"#,
+        )
+        .expect("write host.json with peer");
+        let cfg = load_root_config(&host_home, &user_home, None).expect("peer default loads");
+        assert_eq!(cfg.local_port, DEFAULT_HOST_PORT);
+        assert_eq!(cfg.bind_host, "127.0.0.1");
+
+        // Defaulted top-level `port` still participates in port-collision checks.
+        fs::write(
+            host_home.join("host.json"),
+            r#"{
+                "node": "demo",
+                "peer": { "port": 18281 },
+                "deploy": {
+                    "python_bin": "/opt/toolchain/bin/interpreter",
+                    "host_label": "meiva.host.demo"
+                }
+            }"#,
+        )
+        .expect("write colliding host.json");
+        let err = load_root_config(&host_home, &user_home, None).expect_err("collision rejected");
+        assert!(err.contains("distinct ports"), "{err}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }
