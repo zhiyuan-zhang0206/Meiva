@@ -16,11 +16,12 @@ skill    = the weights        (the SKILL.md text under test)
 iterate  = backpropagation    (run -> propose edit -> re-run -> keep the better)
 ```
 
-For each skill that changed in the batch (or the full week on Monday), run this loop (2-3 rounds):
+For each skill that changed in the batch, run this loop (2-3 rounds):
 
-1. **Pick tasks.** From the dataset, take that skill's tasks (the `mine.py`
-   clusters point at them). only **replay-safe** ones can be re-run, so
-   curate a small representative set (2-3 tasks) of pure read/compute tasks.
+1. **Pick tasks.** From the current batch (`$MEIVA_HOME/self_evolution/batches/<batch_id>/user-messages.jsonl`)
+   and its linked agent timelines, select that skill's tasks. Only **replay-safe**
+   ones can be re-run, so curate a small representative set (2-3 tasks) of pure
+   read/compute tasks.
    The case-selection standard (**strong / diverse / representative**) and the
    fine-grained anti-cheat trace audit are in the `evaluation` sub-skill — read
    it before setting up or scoring a case set.

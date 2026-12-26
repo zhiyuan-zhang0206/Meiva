@@ -1,0 +1,7 @@
+exports = ["self-evolution-schedule.py", "self_evolution.py"]
+
+[uses]
+"self-evolution-schedule.py" = ["self_evolution.py"]
+
+[roots]
+"self-evolution-schedule.py" = { kinds = ["environ", "home", "argv"], why = "The self-evolution entry is the composition root of one round: it reads MEIVA_HOME, user home, launch environment for host API discovery and schedule SDK routing, and CLI flags (--dry-run, --force, --init-cursor)." }

@@ -22,6 +22,14 @@
       "script": "jobs/memory/memory-sync-schedule.py",
       "trigger_kind": "every",
       "interval_seconds": 3600
+    },
+    {
+      "name": "self-evolution",
+      "description": "Multi-metric OR-triggered real-usage self-evolution loop: polls POST /api/fleet/activity every six hours, stays silent below all enabled thresholds (default: 300 user messages, 2000 turns, 150 spawned agents, $800 estimated cost, 50 active work hours, or 168 elapsed hours with activity), and on trigger writes 0600 user-messages.jsonl, activity-summary.json, and manifest.json under $MEIVA_HOME/self_evolution/batches/<batch_id>/ and wakes the owner agent. Offline hosts keep their prior cursor. Enable on one coordinator host only.",
+      "script": "jobs/self_evolution/self-evolution-schedule.py",
+      "trigger_kind": "cron",
+      "cron_expr": "0 2,8,14,20 * * *",
+      "timeout_seconds": 300
     }
   ]
 }

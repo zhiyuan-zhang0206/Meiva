@@ -28,6 +28,7 @@ built-in it was not told to run.
 | `harness-cli-update` | cron `30 4 * * *` |
 | `claude-auth-keepalive` | cron `10 0,6,12,18 * * *` |
 | `memory-sync` | every `3600` seconds |
+| `self-evolution` | cron `0 2,8,14,20 * * *` |
 
 - `harness-cli-update` and `claude-auth-keepalive` are per-machine work: enable them on every
   host whose harness CLIs they should keep current. `harness-cli-update` runs native `<cli> update` for installed `claude`, `codex`,
@@ -79,6 +80,24 @@ built-in it was not told to run.
   files and keeps the local version, and the checkout stays behind `main` until someone resolves
   it, in the checkout or on the pull request. Merge `sync/*` pull requests with a merge commit:
   after a squash, a note edited again can conflict with itself.
+- `self-evolution` runs the multi-metric OR-triggered real-usage learning loop (enable on one
+  coordinator host only). Every six hours it reads `$MEIVA_HOME/self_evolution/config.json`
+  (`owner_agent` plus optional `thresholds` where `null` disables a dimension); when that file is
+  absent it prints a setup hint and exits 0 so fresh deployments stay safe. It polls
+  `POST /api/fleet/activity` with per-host incremental cursors from `state.json`, automatically
+  excludes `owner_agent` when configured as a UUID so its own turns never trigger the next round,
+  drops empty and synthetic probe messages while retaining real `user` and `question_answer`
+  rows, and stays silent while no enabled threshold is crossed (default OR thresholds: 300 real
+  user messages, 2,000 turns, 150 spawned agents, $800 estimated cost, 50 active work hours, or
+  168 elapsed hours when there is real activity; `min_output_tokens` is optional). On cold start,
+  the first waiting round records `window_started_at` without advancing `host_cursors` so an idle
+  cluster never triggers on wall-clock alone. When any threshold is met (or with `--force` and
+  real activity), it writes `user-messages.jsonl`, `activity-summary.json`, and `manifest.json`
+  (all `0600`) under `$MEIVA_HOME/self_evolution/batches/<batch_id>/`, wakes `owner_agent` with
+  `triggered_by` reasons and deterministic idempotency key `self-evolution-batch-<batch_id>`, and
+  updates `state.json` — advancing cursors strictly for reachable hosts absent from
+  `unavailable_hosts`, so offline hosts never lose activity. Manual runs also support `--dry-run`
+  and `--init-cursor` (to baseline cursors and `window_started_at` without ingesting history).
 - `harness-cli-update` and `claude-auth-keepalive` work on the user home
   resolved by `base.paths.home.user_home()`, not the host home: the
   harness CLIs and their logins live in the account's home, and the schedule script sets its child

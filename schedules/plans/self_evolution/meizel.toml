@@ -1,0 +1,8 @@
+exports = ["config.py", "planner.py"]
+
+[uses]
+"planner.py" = ["config.py"]
+
+[purity]
+"config.py" = "strict"
+"planner.py" = "strict"
