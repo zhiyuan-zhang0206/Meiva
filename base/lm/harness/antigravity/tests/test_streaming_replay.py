@@ -871,3 +871,33 @@ def test_each_input_is_acknowledged_between_the_output_before_and_after_it(
         "joined",
         "Both done.",
     ]
+
+
+def test_multi_notice_open_cli_turn_anchors_to_opening_notice_and_preserves_extra_notices(
+    tmp_path: Path,
+) -> None:
+    projection = OutputProjection(0, fences_replay=True, keys=["k1"])
+    rows: list[dict[str, object]] = [
+        input_row("k1"),
+        _planner("Foreground done", 10),
+    ]
+    projection.close_foreground(["k1"], len(rows), accounted=True, degraded=False)
+    rows.extend(
+        (
+            _native_notice(1),
+            _tool_planner("schedule", {"DurationSeconds": 1500, "Prompt": "later"}, inputs=20),
+            _background_launch(10),
+            _native_notice(2),
+            _planner("Handled both notices", 30),
+        )
+    )
+    offsets = tuple(index * 100 for index in range(len(rows)))
+    transcript = TranscriptSnapshot(rows, offsets)
+    [reply] = list(projection.background_replies(transcript, "conv", SubagentReader(tmp_path)))
+    assert reply.notice.sender == "conv/task-1"
+    assert reply.record_start == offsets[2]
+    assert reply.record_reply == offsets[6]
+    assert [step.index for step in reply.steps] == [3, 6]
+    assert [extra.sender for extra in reply.extra_notices] == ["conv/task-2"]
+    assert reply.extra_notice_rows == (5,)
+    assert not reply.incomplete_span

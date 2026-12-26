@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from base.api_contracts.harness.arp.events import ToolResult, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.boundary.untyped import object_of
+from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.antigravity.wire.acp import PlannerRowCodec
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
@@ -18,7 +18,9 @@ MANAGE_TASK_TOOL = "manage_task"
 UNBOUNDED_SCHEDULE_SECONDS = 24 * 3600.0
 BACKGROUND_REPLY_SECONDS = 30.0
 _LIMIT = 100
+_CLOSED_REMEMBERED = 256
 _TASK_ID_RE = re.compile(r"task id:\s*([^\s\"']+)", re.IGNORECASE)
+_TASK_CANCELLED_RE = re.compile(r'Task\s+"([^"]+)"\s+cancelled\.', re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +62,7 @@ class Schedules:
     pending_kills: tuple[_PendingKill, ...] = ()
     max_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
     expired_replies: tuple[tuple[str, str | None], ...] = ()
+    closed_task_ids: tuple[str, ...] = ()
 
     def cleared(self) -> Schedules:
         return Schedules(
@@ -132,7 +135,7 @@ class Schedules:
             (entry for entry in self.pending_kills if entry.tool_use_id == tool_use_id), None
         )
         if kill is not None:
-            return self._finish_kill(kill, is_error=is_error)
+            return self._finish_kill(kill, is_error=is_error, content=content)
         calls = dict(self.calls)
         params = calls.pop(tool_use_id, None)
         task_id = _extract_task_id(content)
@@ -240,10 +243,7 @@ class Schedules:
     def bind_task_id(self, task_id: str, params: Mapping[str, object]) -> tuple[Schedules, bool]:
         if not task_id:
             return self, False
-        if any(
-            timer.task_id == task_id
-            for timer in (*self.timers, *self.background_timers, *self.replies)
-        ) or any(expired_task_id == task_id for _, expired_task_id in self.expired_replies):
+        if self._knows_task_id(task_id):
             return self, True
         target = _timer_key(params)
         if target is None:
@@ -261,6 +261,45 @@ class Schedules:
                 )
                 return replace(self, timers=updated), True
         return self, False
+
+    def register_detached_schedule(
+        self, task_id: str, params: Mapping[str, object], *, now: float
+    ) -> tuple[Schedules, bool]:
+        if not task_id:
+            return self, False
+        if self._knows_task_id(task_id):
+            return self, True
+        wait = _duration(params)
+        if wait is not None:
+            capped = min(wait, self.max_timer_seconds)
+            due = now + capped
+            work = BackgroundItem(
+                BackgroundKind.SCHEDULE,
+                _schedule_label(params),
+                until=due + self.reply_wait_seconds,
+                scheduled_at=due,
+                item_id=task_id,
+            )
+            detached = _DetachedTimer(task_id, due, work, _param_prompt(params), task_id)
+            return replace(self, background_timers=(*self.background_timers, detached)), True
+        item = BackgroundItem(
+            BackgroundKind.SCHEDULE,
+            _schedule_label(params),
+            until=now + self.max_timer_seconds,
+            item_id=task_id,
+        )
+        return replace(self, items=(*self.items, item)), True
+
+    def _knows_task_id(self, task_id: str) -> bool:
+        return (
+            task_id in self.closed_task_ids
+            or any(
+                timer.task_id == task_id
+                for timer in (*self.timers, *self.background_timers, *self.replies)
+            )
+            or any(item.item_id == task_id for item in self.items)
+            or any(expired_task_id == task_id for _, expired_task_id in self.expired_replies)
+        )
 
     def on_input(
         self, turn_id: str, *, monotonic_now: float, prior_timers: frozenset[str] | None = None
@@ -349,7 +388,10 @@ class Schedules:
         pending = (*self.replies, *self.background_timers)
         for timer in pending:
             if timer.task_id == sender:
-                return self._remove_detached({timer.tool_id})
+                return replace(
+                    self._remove_detached({timer.tool_id}),
+                    closed_task_ids=self._remember_closed(sender),
+                )
         if (cleared := self._clear_armed_timer(sender)) is not None:
             return cleared
         if (seen := self._consume_expired_reply(sender, prompt, pending, now=now)) is not None:
@@ -371,6 +413,7 @@ class Schedules:
             self,
             calls=_drop_calls(self.calls, cleared_ids),
             timers=tuple(t for t in self.timers if t.tool_use_id not in cleared_ids),
+            closed_task_ids=self._remember_closed(sender),
         )
 
     def _consume_expired_reply(
@@ -433,20 +476,30 @@ class Schedules:
         items = (*self.items, *(timer.work for timer in (*self.replies, *self.background_timers)))
         return tuple(item for item in items if item.pending_at(now))
 
-    def _finish_kill(self, kill: _PendingKill, *, is_error: bool) -> Schedules:
+    def _finish_kill(self, kill: _PendingKill, *, is_error: bool, content: str = "") -> Schedules:
         rest_kills = tuple(k for k in self.pending_kills if k.tool_use_id != kill.tool_use_id)
         if is_error:
             return replace(self, pending_kills=rest_kills)
-        killed_ids = {t.tool_use_id for t in self.timers if _kill_matches(t, kill)}
+        task_id = kill.task_id or _extract_cancelled_task(content)
+        resolved = replace(kill, task_id=task_id) if task_id != kill.task_id else kill
+        killed_ids = {t.tool_use_id for t in self.timers if _kill_matches(t, resolved)}
+        closed = self._remember_closed(task_id) if task_id else self.closed_task_ids
         return replace(
             self,
             calls=_drop_calls(self.calls, killed_ids),
             pending_kills=rest_kills,
             timers=tuple(t for t in self.timers if t.tool_use_id not in killed_ids),
-            items=_without_item_id(self.items, kill.task_id),
-            background_timers=_without_task_id(self.background_timers, kill.task_id),
-            replies=_without_task_id(self.replies, kill.task_id),
+            items=_without_item_id(self.items, task_id),
+            background_timers=_without_task_id(self.background_timers, task_id),
+            replies=_without_task_id(self.replies, task_id),
+            closed_task_ids=closed,
         )
+
+    def _remember_closed(self, task_id: str) -> tuple[str, ...]:
+        if not task_id:
+            return self.closed_task_ids
+        rest = tuple(tid for tid in self.closed_task_ids if tid != task_id)
+        return (*rest, task_id)[-_CLOSED_REMEMBERED:]
 
     def _prune_on_activity(
         self,
@@ -504,7 +557,11 @@ def _arm_timer(
 def _kill_matches(timer: ActiveTimer, kill: _PendingKill) -> bool:
     if kill.task_id is not None and timer.task_id is not None:
         return timer.task_id == kill.task_id
-    return timer.turn_id == kill.turn_id and (kill.task_id is None or timer.task_id is None)
+    return (
+        bool(kill.turn_id)
+        and timer.turn_id == kill.turn_id
+        and (kill.task_id is None or timer.task_id is None)
+    )
 
 
 def _duration(params: Mapping[str, object]) -> float | None:
@@ -541,17 +598,33 @@ def _is_conditional(params: Mapping[str, object]) -> bool:
 
 
 def _is_kill_action(params: Mapping[str, object]) -> bool:
-    for key, value in params.items():
-        if key.lower() == "action":
-            return isinstance(value, str) and value.strip().lower() == "kill"
-    return False
+    return _param_str(params, "action").lower() == "kill"
 
 
 def _task_id_param(params: Mapping[str, object]) -> str | None:
+    value = _param_str(params, "taskid")
+    return value or None
+
+
+def _param_str(params: Mapping[str, object], lower_name: str) -> str:
     for key, value in params.items():
-        if key.lower() == "taskid" and isinstance(value, str) and value.strip():
-            return value.strip()
-    return None
+        if key.lower() != lower_name or not isinstance(value, str):
+            continue
+        stripped = value.strip()
+        if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
+            try:
+                decoded = object_sequence([json.loads(stripped)])[0]
+            except ValueError:
+                return stripped
+            if isinstance(decoded, str):
+                return decoded.strip()
+        return stripped
+    return ""
+
+
+def _extract_cancelled_task(content: str) -> str | None:
+    match = _TASK_CANCELLED_RE.search(content)
+    return match.group(1) if match else None
 
 
 def _drop_calls(

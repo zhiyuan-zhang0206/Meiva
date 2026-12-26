@@ -6,6 +6,7 @@ from functools import partial
 
 from base.api_contracts.harness.arp.events import (
     ContextUsage,
+    HarnessCause,
     InterruptConfirmed,
     ToolUse,
 )
@@ -184,6 +185,16 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             row_index=reply.notice_row,
             timer_prompt=reply.timer_prompt,
         )
+        for index, extra in enumerate(reply.extra_notices):
+            row_index = (
+                reply.extra_notice_rows[index] if index < len(reply.extra_notice_rows) else None
+            )
+            self._background.observe_notice(
+                extra.sender,
+                extra.prompt,
+                row_index=row_index,
+                timer_prompt=extra.prompt if extra.cause is HarnessCause.SCHEDULED_WAKE else None,
+            )
 
     def _tool_update(
         self,

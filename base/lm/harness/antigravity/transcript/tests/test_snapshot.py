@@ -416,3 +416,64 @@ def test_reader_does_not_retain_duplicate_file_rows_or_giant_dropped_payloads(
     # 16+ MiB file of ordinary GENERIC outputs compacts to kilobytes and streams without whole-file buffering.
     assert cur < 2 * 1024 * 1024
     assert peak < 6 * 1024 * 1024
+
+
+def test_snapshot_keeps_bounded_manage_control_outputs_and_drops_oversized(tmp_path: Path) -> None:
+    path = tmp_path / "transcript_full.jsonl"
+    rows: list[dict[str, object]] = [
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 1,
+            "content": 'Created At: 2026-12-27T00:00:00Z\nTask "conv/task-1" cancelled.',
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 2,
+            "content": "Task: conv/task-2\nStatus: RUNNING\n",
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 3,
+            "content": 'You have 1 background task(s) currently running:\n[{"taskId":"conv/task-2","toolName":"run_command"}]',
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 4,
+            "content": "No background tasks are currently running.",
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 5,
+            "content": "You have 0 active subagent(s).",
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 6,
+            "content": "Task: conv/task-big\nStatus: RUNNING\n" + ("X" * (20 * 1024)),
+        },
+        {
+            "type": "GENERIC",
+            "status": "DONE",
+            "source": "MODEL",
+            "step_index": 7,
+            "content": "You have 1 active subagent(s):\n" + ("Y" * (70 * 1024)),
+        },
+    ]
+    _ = _write_rows(path, rows)
+    snap = TranscriptSnapshot.read(path)
+    for idx in range(5):
+        assert snap.rows[idx]["content"] == rows[idx]["content"]
+    assert "content" not in snap.rows[5]
+    assert "content" not in snap.rows[6]

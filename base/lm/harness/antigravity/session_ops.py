@@ -177,13 +177,31 @@ class SessionOperations(SessionEvents):
 
     def _replay_idle(self) -> None:
         if result := self._subagents.replay_idle(
-            self._idle_replies, self._projection, self._session_id
+            self._idle_replies,
+            self._projection,
+            self._session_id,
+            on_transcript=self._observe_idle_activity,
         ):
             projection, replies, needed = result
             for reply in replies:
                 self._finish_background_reply(reply)
             self._projection = projection if needed or self._background.has_detached else None
             self._background.signal()
+
+    def _observe_idle_activity(self, transcript: TranscriptSnapshot) -> None:
+        self._subagents.observe_idle(
+            self._idle_replies,
+            transcript,
+            self._session_id,
+            limit=self.config.max_buffered_events,
+            on_tool=self._background.observe_tool,
+            on_command=self._background.observe_launched_command,
+            on_command_done=self._background.observe_completed_command,
+            on_command_notice=self._background.observe_command_notice,
+            on_schedule=lambda task_id, args: self._background.observe_launched_schedule(
+                task_id, args, detached=True
+            ),
+        )
 
     def _observe_parent_activity(
         self, turn: PromptTurn, rows: list[dict[str, object]] | None

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from bisect import bisect_left
 from collections import deque
@@ -62,6 +63,17 @@ _ERROR_KEYS = ("type", "status", "source", "step_index", "error")
 _SUBAGENT_CREATE_PREFIX = "Created the following subagent:"
 _MESSAGE_SENT_PREFIX = 'Message sent to "'
 _BACKGROUND_TASK_PREFIX = "tool is running as a background task with task id:"
+_TASK_CANCELLED_RE = re.compile(r'\ATask\s+"[^"]+"\s+cancelled\.', re.IGNORECASE)
+_TASK_LIST_RE = re.compile(
+    r"\A(?:You have \d+ background task|No background tasks are currently running)",
+    re.IGNORECASE,
+)
+_SUBAGENT_LIST_RE = re.compile(
+    r"\A(?:You have \d+ active subagent|No active subagent)",
+    re.IGNORECASE,
+)
+_MAX_STATUS_GENERIC_CHARS = 16 * 1024
+_MAX_LIST_GENERIC_CHARS = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,13 +171,25 @@ def _keep_generic_content(row: Mapping[str, object]) -> bool:
             is not None
         )
     head = _generic_body_prefix(content)
-    if (
-        status == "DONE"
-        and source == "MODEL"
-        and head.startswith((_SUBAGENT_CREATE_PREFIX, _MESSAGE_SENT_PREFIX))
-    ):
+    if status == "DONE" and source == "MODEL" and _keep_done_model_generic(head, content):
         return True
     return head.lower().startswith(_BACKGROUND_TASK_PREFIX)
+
+
+def _keep_done_model_generic(head: str, content: str) -> bool:
+    if head.startswith((_SUBAGENT_CREATE_PREFIX, _MESSAGE_SENT_PREFIX)):
+        return True
+    if _TASK_CANCELLED_RE.match(head) is not None:
+        return True
+    if (
+        len(content) <= _MAX_STATUS_GENERIC_CHARS
+        and head.startswith("Task: ")
+        and "\nStatus: " in content
+    ):
+        return True
+    return len(content) <= _MAX_LIST_GENERIC_CHARS and (
+        _TASK_LIST_RE.match(head) is not None or _SUBAGENT_LIST_RE.match(head) is not None
+    )
 
 
 def _keep_system_content(row: Mapping[str, object]) -> bool:

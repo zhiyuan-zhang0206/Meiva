@@ -358,3 +358,76 @@ def test_bind_task_id_supports_stringified_args_detach_and_kill() -> None:
     ).tool_returned("k1", is_error=False, now=NOW + 2, content="")
     assert not killed.has_detached
     assert killed.tool_returned("call-1", is_error=False, now=NOW + 2, content="") is killed
+
+
+def test_register_detached_schedule_tracks_timer_cron_and_deduplicates() -> None:
+    work = Schedules(reply_wait_seconds=30.0)
+    work, matched = work.register_detached_schedule(
+        "conv-1/task-10",
+        {"DurationSeconds": "1500", "Prompt": '"check job"'},
+        now=NOW,
+    )
+    assert matched
+    [timer] = work.pending_at(NOW)
+    assert (timer.kind, timer.item_id) == (BackgroundKind.SCHEDULE, "conv-1/task-10")
+    assert (timer.scheduled_at, timer.until) == (NOW + 1500.0, NOW + 1530.0)
+    assert work.reply_deadline(NOW + 1499.0) is None
+    assert work.reply_deadline(NOW + 1500.0) == NOW + 1530.0
+
+    again, dup_matched = work.register_detached_schedule(
+        "conv-1/task-10", {"DurationSeconds": "1500", "Prompt": '"check job"'}, now=NOW + 5.0
+    )
+    assert dup_matched and again is work
+
+    work, cron_matched = work.register_detached_schedule(
+        "conv-1/task-11", {"CronExpression": '"*/5 * * * *"', "Prompt": '"tick"'}, now=NOW
+    )
+    assert cron_matched
+    assert {item.item_id for item in work.pending_at(NOW)} == {"conv-1/task-10", "conv-1/task-11"}
+
+    unchanged, empty_matched = work.register_detached_schedule("", {"DurationSeconds": 10}, now=NOW)
+    assert not empty_matched and unchanged is work
+
+
+def test_detached_schedule_closed_guard_prevents_resurrection_after_fire_or_kill() -> None:
+    work = Schedules(reply_wait_seconds=30.0)
+    work, _ = work.register_detached_schedule(
+        "conv-1/task-10", {"DurationSeconds": "1500", "Prompt": '"check job"'}, now=NOW
+    )
+    work, _ = work.register_detached_schedule(
+        "conv-1/task-11", {"CronExpression": '"*/5 * * * *"', "Prompt": '"tick"'}, now=NOW
+    )
+
+    fired = work.reply_finished("conv-1/task-10", "check job", now=NOW + 1501.0)
+    assert [item.item_id for item in fired.pending_at(NOW + 1501.0)] == ["conv-1/task-11"]
+    resurrected, guarded = fired.register_detached_schedule(
+        "conv-1/task-10", {"DurationSeconds": 1500, "Prompt": "check job"}, now=NOW + 1502.0
+    )
+    assert guarded and resurrected is fired
+
+    killed = fired.tool_used(
+        "k1",
+        "manage_task",
+        {"Action": '"kill"', "TaskId": '"conv-1/task-11"'},
+        turn_id="idle:20",
+    ).tool_returned("k1", is_error=False, now=NOW + 1503.0, content="")
+    assert killed.pending_at(NOW + 1503.0) == ()
+    resurrected_cron, cron_guarded = killed.register_detached_schedule(
+        "conv-1/task-11", {"CronExpression": "*/5 * * * *", "Prompt": "tick"}, now=NOW + 1504.0
+    )
+    assert cron_guarded and resurrected_cron is killed
+
+
+def test_manage_task_kill_content_fallback_and_empty_turn_guard() -> None:
+    work = Schedules().tool_used(
+        "fg", "schedule", {"DurationSeconds": 600, "Prompt": "fg"}, turn_id="t1", monotonic_now=0.0
+    )
+    work, _ = work.register_detached_schedule(
+        "conv-1/task-20", {"DurationSeconds": 1500, "Prompt": "bg"}, now=NOW
+    )
+    # Kill without TaskId in args extracts the cancelled task from content and never wildcard-kills fg.
+    killed = work.tool_used("k-bg", "manage_task", {"Action": '"kill"'}, turn_id="").tool_returned(
+        "k-bg", is_error=False, now=NOW + 1.0, content='Task "conv-1/task-20" cancelled.'
+    )
+    assert killed.pending_at(NOW + 1.0) == ()
+    assert killed.timer_ids == frozenset({"fg"})

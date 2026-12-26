@@ -46,6 +46,7 @@ class PlannerRow:
     notice: BackgroundNotice | None
     input_index: int
     bound_input: bool = False
+    extra_notices: tuple[BackgroundNotice, ...] = ()
 
     @property
     def carries_notice(self) -> bool:
@@ -85,6 +86,8 @@ class _AttributionCursor:
     _calls: dict[int, object] = field(default_factory=dict[int, object])
     _planner_step: object = _MISSING_STEP
     notice_carried: bool = False
+    _cli_turn_open: bool = False
+    _extra_notices: list[BackgroundNotice] = field(default_factory=list)
 
     def on_user_input(self, index: int, row: Frame) -> BackgroundNotice | None:
         prev_foreground = self.foreground
@@ -124,6 +127,8 @@ class _AttributionCursor:
             self.notice_carried = True
         elif prev_foreground is None:
             self.notice_carried = True
+        self._cli_turn_open = False
+        self._extra_notices.clear()
         return self.background
 
     def _crossed_notice_boundary(self, index: int) -> ForegroundBoundary | None:
@@ -138,9 +143,18 @@ class _AttributionCursor:
     def on_notice(self, notice: BackgroundNotice) -> BackgroundNotice | None:
         if notice.belongs_to_open_foreground(self.foreground_senders, self.boundary):
             return None
+        if self._cli_turn_open and self.background is not None:
+            # Stay anchored to the opening notice so NativeReply.record_start matches agy_ledger's
+            # `agy-background:<offset>` span while still delivering later notices to background state.
+            self._extra_notices.append(notice)
+            return None
         self.background = notice
         self.notice_boundary = self.boundary
         self.notice_carried = False
+        self._extra_notices.clear()
+        self._cli_turn_open = self.foreground is None or (
+            self.boundary is not None and notice.index >= self.boundary.next_row
+        )
         return notice
 
     def on_result(self, row: Frame) -> None:
@@ -175,9 +189,19 @@ class _AttributionCursor:
             and is_object_list(calls)
         ):
             self._calls.update(enumerate(calls))
-        return PlannerRow(
-            index, row, self.foreground, self.background, self.input_index, self.bound_input
+        planner = PlannerRow(
+            index,
+            row,
+            self.foreground,
+            self.background,
+            self.input_index,
+            self.bound_input,
+            tuple(self._extra_notices) if self._cli_turn_open else (),
         )
+        if self._cli_turn_open and planner.final:
+            self._cli_turn_open = False
+            self._extra_notices.clear()
+        return planner
 
 
 def _valid_step(value: object) -> TypeGuard[int]:
@@ -386,6 +410,7 @@ class OutputProjection:
     ) -> Iterator[NativeReply]:
         deferring = subagents is None
         pending: dict[BackgroundNotice, list[PlannerRow]] = {}
+        extra_by_notice: dict[BackgroundNotice, dict[int, BackgroundNotice]] = {}
         unresolved: set[int] = set()
         for step in self.steps(transcript.rows):
             notice = step.notice
@@ -401,8 +426,13 @@ class OutputProjection:
                 continue
             span = pending.setdefault(notice, [])
             span.append(step)
+            if step.extra_notices:
+                extras = extra_by_notice.setdefault(notice, {})
+                for extra in step.extra_notices:
+                    _ = extras.setdefault(extra.index, extra)
             if step.final:
                 self._answered_at[notice.index] = step.index
+                extras = extra_by_notice.pop(notice, {})
                 reply = NativeReply(
                     notice,
                     transcript.offsets[self.offset + notice.index],
@@ -410,6 +440,8 @@ class OutputProjection:
                     tuple(pending.pop(notice)),
                     incomplete_span=notice.index in unresolved,
                     notice_row=self.offset + notice.index,
+                    extra_notices=tuple(extras.values()),
+                    extra_notice_rows=tuple(self.offset + extra_index for extra_index in extras),
                 )
                 self._native_echoes.update(e for e in reply.echo_evidence() if e not in self.seen)
                 yield reply
@@ -651,6 +683,8 @@ class NativeReply:
     steps: Sequence[PlannerRow]
     incomplete_span: bool = False
     notice_row: int | None = None
+    extra_notices: tuple[BackgroundNotice, ...] = ()
+    extra_notice_rows: tuple[int, ...] = ()
 
     @property
     def timer_prompt(self) -> str | None:

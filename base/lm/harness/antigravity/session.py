@@ -539,18 +539,26 @@ class AgySession(SessionOperations):
                     return
                 self._observe_compaction(latest_transcript)
             self._watch_output()
-            turn = self._prompt_turn
-            if turn is not None:
-                unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
-                changed = self._subagents.changed_parent(
-                    self._session_id,
-                    turn,
-                    retry=unacked or self._background.has_unbound_timer,
-                )
-                if changed is not None:
-                    self._release_record(turn, changed)
-                self._observe_parent_activity(turn, changed.rows if changed else None)
-                self._maybe_detach_schedule_turn(transport, turn, changed or latest_transcript)
+            self._watch_parent_tick(transport, latest_transcript)
+
+    def _watch_parent_tick(
+        self, transport: AgyTransport, latest_transcript: TranscriptSnapshot | None
+    ) -> None:
+        turn = self._prompt_turn
+        if turn is None:
+            if latest_transcript is not None:
+                self._observe_idle_activity(latest_transcript)
+            return
+        unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
+        changed = self._subagents.changed_parent(
+            self._session_id,
+            turn,
+            retry=unacked or self._background.has_unbound_timer,
+        )
+        if changed is not None:
+            self._release_record(turn, changed)
+        self._observe_parent_activity(turn, changed.rows if changed else None)
+        self._maybe_detach_schedule_turn(transport, turn, changed or latest_transcript)
 
     # meiva:note
     # On agy 1.6.4, an armed `schedule(DurationSeconds=...)` step stays RUNNING and keeps

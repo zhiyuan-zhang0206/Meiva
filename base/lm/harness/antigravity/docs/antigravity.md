@@ -261,8 +261,20 @@ The matcher first consumes contiguous text and then joins compatible fragments
 across remaining interleaved frames. Identical text for a single owner consumes
 that owner's earliest unused row. After terminal ACP and a verified planner
 span, the adapter can recover missing foreground text from that span. Foreground
-completion is independent of unmatched timer chunks. Outside a prompt,
-unkeyed text only signals that the adapter should inspect the transcript.
+completion is independent of unmatched timer chunks. Outside a prompt (`self._prompt_turn is None`), unkeyed text only signals that the adapter should
+inspect the transcript, and `IdleReplies` keeps an incremental cursor over the parent transcript
+after the foreground/startup fence (`activity_offset`, plus only in-flight `RUNNING` rows) so
+tools launched inside background wakeup turns (`schedule` timed and cron launches, background
+`run_command` launches and in-place synchronous completions, `manage_task` `kill`/`status`/`list`,
+`invoke_subagent`, `send_message`, `manage_subagents`, and task progress/completion notices) keep
+`background_work()` accurate without emitting fake tool events without a turn ID or rescanning
+history. Timed `schedule` rows launched while idle register directly in `Schedules.background_timers`
+with their real task ID and `scheduled_at`/`until` bounds; killed or completed schedule task IDs are
+remembered in a bounded `closed_task_ids` list so stale `RUNNING` rows cannot resurrect them.
+Within an open CLI-origin background turn (`agy-background:<offset>`), subsequent `SYSTEM_MESSAGE`
+notices attach to the opening notice (`extra_notices`) and blank intermediate `PLANNER_RESPONSE`
+rows without `tool_calls` do not close the CLI turn prematurely, keeping live `record_start`
+aligned with `agy_ledger` and `agy_background_record`.
 A new native task notice or a callback from a child named by the parent’s
 subagent descriptors identifies a provider-started turn once its planner reply
 is complete. A child created or successfully messaged by the open foreground
