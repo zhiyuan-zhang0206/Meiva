@@ -503,7 +503,11 @@ class OutputProjection:
         ):
             if event is None or isinstance(event, BackgroundNotice):
                 latest = event
-            elif event.final and isinstance(owner := self._route(event), BackgroundNotice):
+            elif (
+                event.final
+                and isinstance(owner := self._route(event), BackgroundNotice)
+                and owner.index not in self._answered_at
+            ):
                 notices.add(owner)
                 notices.update(event.extra_notices)
         if latest is not None:

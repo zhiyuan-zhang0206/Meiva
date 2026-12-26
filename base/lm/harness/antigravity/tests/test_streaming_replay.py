@@ -901,6 +901,7 @@ def test_multi_notice_open_cli_turn_anchors_to_opening_notice_and_preserves_extr
     assert [extra.sender for extra in reply.extra_notices] == ["conv/task-2"]
     assert reply.extra_notice_rows == (5,)
     assert not reply.incomplete_span
+    assert projection.pending_notices(rows) == set()
 
 
 def test_foreign_opening_notice_keeps_owned_extra_notice_and_deferring_semantics(
