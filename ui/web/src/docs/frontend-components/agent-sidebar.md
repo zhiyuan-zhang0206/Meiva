@@ -27,10 +27,10 @@ it by design; it neither shares the composer's band nor follows the composer's
 height ([Bottom rules](home-shell-chrome/bottom-rules.md)).
 
 Below the list, one row of shortcuts: the Status chart on the left, and the
-Settings modal trigger on the right only inside the native desktop app shell.
-In a plain web browser the footer shows Status alone. Clicking Settings inside
-the desktop app opens the floating Settings modal over the active conversation
-without route navigation.
+Settings trigger on the right only inside a native app shell (`macos` or
+`android`). In a plain web browser the footer shows Status alone. Clicking
+Settings closes the mobile drawer if open and calls the app bridge's
+`openSettings()` directly; failures surface as a toast.
 
 ## Status popover
 

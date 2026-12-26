@@ -1,5 +1,5 @@
-# Settings modal
+# App settings entry
 
-Settings opens as a floating modal dialog (`SettingsModal` / `SettingsModalHost`, mounted at the root layout inside `AuthGuard`) directly over the active conversation without route navigation or conversation unmount. It exists only when the native desktop app bridge (`useAppBridge()`) is present: in a plain web browser `SettingsModalHost` renders nothing and does not bind `Cmd/Ctrl + ,`.
+The web UI has no Settings modal or `/control` page. Inside a native app shell (`useAppBridge()` is non-null on `macos` or `android`), the sidebar footer Settings icon and `Cmd/Ctrl + ,` (`AppSettingsShortcut`, mounted inside `AuthGuard`) close the mobile sidebar if open and invoke `bridge.openSettings()` directly. Failures surface via `ToastHost` (`showToast`).
 
-Inside the desktop app, `Cmd/Ctrl + ,` or the sidebar footer Settings icon toggles the modal; `Esc`, backdrop click, or the header close button dismisses it. It exposes a single **App** section that invokes the native app settings page.
+In a plain web browser, the Settings icon is hidden and `Cmd/Ctrl + ,` is left unbound.

@@ -1,4 +1,0 @@
-exports = ["settings-modal.tsx"]
-
-[uses]
-"settings-modal.test.tsx" = ["settings-modal.tsx"]
