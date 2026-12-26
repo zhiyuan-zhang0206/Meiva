@@ -1,17 +1,24 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Play, RefreshCw, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { InlineError } from "@/components/ui/inline-error";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { TableCell, TableRow } from "@/components/ui/table";
-import type { NodeScheduleTarget, ScheduleSummary } from "@/lib/contracts/types";
+import type {
+  NodeScheduleTarget,
+  ScheduleSummary,
+} from "@/lib/contracts/types";
 import { useWallDate } from "@/lib/format/now/use-wall-date";
+import { formatScheduleFrequency } from "@/lib/format/schedule";
 import { formatRelative } from "@/lib/format/time";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
+import { RETRY } from "@/lib/shared-copy";
 import { useApi } from "@/lib/transport/transport-context";
 
 import { useSectionVisible } from "../visibility";
@@ -26,10 +33,33 @@ export function nodeScheduleTarget(schedule: ScheduleSummary): NodeScheduleTarge
 }
 
 function schedulePresentation(schedule: ScheduleSummary) {
-  if (!schedule.enabled) {
-    return { label: "Paused", tone: "bg-muted text-muted-foreground" } as const;
+  switch (schedule.status) {
+    case "running":
+      return {
+        label: "Running",
+        tone: "border border-blue-500/30 bg-blue-500/15 text-blue-700 dark:text-blue-300",
+      } as const;
+    case "paused":
+      return {
+        label: "Paused",
+        tone: "border border-border bg-muted text-foreground",
+      } as const;
+    case "scheduled":
+      return {
+        label: "Scheduled",
+        tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300",
+      } as const;
+    case "stopped":
+      return {
+        label: "Stopped",
+        tone: "bg-muted text-muted-foreground",
+      } as const;
+    default:
+      return {
+        label: `Unknown (${schedule.status})`,
+        tone: "border border-destructive/30 bg-destructive/10 text-destructive",
+      };
   }
-  return { label: "Enabled", tone: "bg-blue-500/10 text-blue-700 dark:text-blue-300" } as const;
 }
 
 function scheduleScopeLabel(schedule: ScheduleSummary): string {
@@ -79,6 +109,7 @@ export function ScheduleRow({
         <TableCell>
           <span
             className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium", presentation.tone)}
+            title={schedule.last_error ?? undefined}
           >
             {pending ? "Updating…" : presentation.label}
           </span>
@@ -95,10 +126,10 @@ export function ScheduleRow({
           </div>
         </TableCell>
         <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-          {schedule.trigger_kind}
+          {formatScheduleFrequency(schedule)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-          {schedule.next_launch_at ? formatRelative(schedule.next_launch_at, now, { capitalize: true }) : "—"}
+          {schedule.status !== "paused" && schedule.next_launch_at ? formatRelative(schedule.next_launch_at, now, { capitalize: true }) : "—"}
         </TableCell>
         <TableCell
           className="text-xs max-w-[280px] truncate text-muted-foreground"
@@ -179,40 +210,66 @@ function ScheduleDetail({ schedule }: { schedule: ScheduleSummary }) {
       )}
       <div>
         <div className="font-medium text-muted-foreground">
-          Run history ({runs.data?.length ?? 0})
+          Run history{runs.data ? ` (${runs.data.length})` : ""}
         </div>
-        {runs.data && runs.data.length > 0 ? (
-          <ul className="mt-1 space-y-0.5 text-muted-foreground">
-            {runs.data.map((r) => (
-              <li key={r.id}>
-                {formatRelative(r.ran_at, now, { capitalize: true })} · {r.ok === null ? "…" : r.ok ? "✓" : "✗"}
-                {r.note ? ` · ${r.note}` : ""}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="mt-1 text-muted-foreground/60">No runs recorded yet</p>
-        )}
+        <DetailResult query={runs} name="run history">
+          {(rows) => rows.length ? (
+            <ul className="mt-1 space-y-0.5 text-muted-foreground">
+              {rows.map((r) => (
+                <li key={r.id}>
+                  {formatRelative(r.ran_at, now, { capitalize: true })} · {r.ok === null ? "…" : r.ok ? "✓" : "✗"}
+                  {r.note ? ` · ${r.note}` : ""}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-muted-foreground">No runs recorded yet</p>
+          )}
+        </DetailResult>
       </div>
       <div>
         <div className={cn("items-center gap-1 font-medium text-muted-foreground", FLEX)}>
           Logs {logs.data ? `(${logs.data.source})` : ""}
-          {/* A run's new lines are not followed. */}
-          <IconButton
-            label="Refresh logs"
-            disabled={logs.isFetching}
-            onClick={() => void logs.refetch()}
-            icon={<RefreshCw className="size-3.5" />}
-          />
+          {logs.data && (
+            <IconButton
+              label="Refresh logs"
+              disabled={logs.isFetching}
+              onClick={() => void logs.refetch()}
+              icon={<RefreshCw className="size-3.5" />}
+            />
+          )}
         </div>
-        <ScrollArea className="mt-1 rounded bg-background" viewportClassName="max-h-48" showHorizontalScrollbar>
-          <pre className="w-max min-w-full p-2 font-mono text-[11px] text-muted-foreground">
-            {logs.data && logs.data.lines.length > 0 ? logs.data.lines.join("\n") : "—"}
-          </pre>
-        </ScrollArea>
+        <DetailResult query={logs} name="logs">
+          {({ lines }) => lines.length ? (
+            <ScrollArea className="mt-1 rounded bg-background" viewportClassName="max-h-48" showHorizontalScrollbar>
+              <pre className="w-max min-w-full p-2 font-mono text-[11px] text-muted-foreground">
+                {lines.join("\n")}
+              </pre>
+            </ScrollArea>
+          ) : (
+            <p className="mt-1 text-muted-foreground">No logs recorded yet</p>
+          )}
+        </DetailResult>
       </div>
     </div>
   );
+}
+
+function DetailResult<T>({ query, name, children }: {
+  query: UseQueryResult<T>;
+  name: string;
+  children: (data: T) => React.ReactNode;
+}) {
+  // Keep a successful read visible through a failed refresh.
+  if (query.data !== undefined) return children(query.data);
+  if (query.error) {
+    return (
+      <InlineError className="mt-1" onRetry={() => void query.refetch()} retryDisabled={query.isFetching} retryLabel={RETRY}>
+        {`Could not load ${name}.`}
+      </InlineError>
+    );
+  }
+  return <Spinner className="mt-1" label={`Loading ${name}`} />;
 }
 
 function IconButton({

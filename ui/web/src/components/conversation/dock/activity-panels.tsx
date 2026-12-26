@@ -7,7 +7,6 @@ import { AgentHoverContent, AgentHoverGroup, useAgentRowHover } from "@/componen
 import { DescendantTree } from "@/components/agents/descendant-tree";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { WorkingRing } from "@/components/ui/working-ring";
 import type { DescendantNode } from "@/lib/agents/descendants";
 import type { AgentUuid, LiveSchedule, LiveShell } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
@@ -15,22 +14,11 @@ import { formatScheduleFrequency, scheduleTriggerLabel } from "@/lib/format/sche
 import { formatRelative, formatUptime } from "@/lib/format/time";
 import { useTimeFormat } from "@/lib/format/use-time-format";
 import { cn } from "@/lib/format/utils";
-import { harnessDisplayName } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, MIN_W_0 } from "@/lib/layout/layout";
-import { SOURCE_HARNESS, harnessSessionScope } from "@/lib/shared-copy";
 import type { ActivitySection } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { DOCK_BODY_MAX_HEIGHT_CLASS } from "./dock-panels";
-
-const ROW_CLASS = "min-h-7 items-center gap-2 py-1 text-[13px] leading-[18px]";
-
-/** A schedule with where it runs, which its own record does not say. */
-type PlacedSchedule = LiveSchedule & { readonly machine?: string; readonly harness?: string };
-
-function scheduleKey(schedule: LiveSchedule, index: number): string {
-  return schedule.source === "harness" ? `harness:${schedule.external_id ?? index}` : `platform:${schedule.id ?? index}`;
-}
 
 function ActivityPanel({ activity, count, ref, children }: {
   activity: ActivitySection;
@@ -52,70 +40,31 @@ function ActivityPanel({ activity, count, ref, children }: {
   );
 }
 
-function ShellRow({ task }: { task: LiveShell }) {
-  const now = useNow(1_000, useWallNow());
+function ShellRow({ task, now }: { task: LiveShell; now: Date }) {
+  const { hoverOpen, onMouseEnter, onMouseLeave } = useAgentRowHover(task.task_id, false);
+  const label = task.label ?? "(unnamed)";
   const openedAt = task.started_at ? Date.parse(task.started_at) : NaN;
-  const duration = Number.isFinite(openedAt)
+  const uptime = Number.isFinite(openedAt)
     ? Math.max(0, Math.floor((now.getTime() - openedAt) / 1000))
     : task.uptime_seconds;
-  const isHarness = task.source === "harness";
-  const harnessName = task.harness ? harnessDisplayName(task.harness) : SOURCE_HARNESS;
-  const shellSession = !isHarness && task.shell_session_id != null ? `#${task.shell_session_id}` : null;
-  const origin = isHarness ? harnessName : shellSession;
-  const subtitle = origin ? `Shell · ${origin}` : "Shell";
-  const label = task.label ?? "(unnamed)";
-  const { hoverOpen, onMouseEnter, onMouseLeave } = useAgentRowHover(task.task_id, false);
-  return (
-    <li>
-      <Popover.Root open={hoverOpen}>
-        <Popover.Anchor asChild>
-          <div className={cn(ROW_CLASS, FLEX)} onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
-            <span className={cn("truncate font-mono text-xs text-foreground", FLEX_1, MIN_W_0)}>{label}</span>
-            {origin && <span className="shrink-0 text-[11px] text-muted-foreground">{origin}</span>}
-            {duration != null && (
-              <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{formatUptime(duration)}</span>
-            )}
-          </div>
-        </Popover.Anchor>
-        {hoverOpen && (
-          <AgentHoverContent testId="shell-hover-card" className="w-72 max-w-[calc(100vw-1rem)]">
-            <p className="font-mono text-xs font-medium leading-snug break-words">{label}</p>
-            <p className="mt-1.5 text-[10.5px] text-muted-foreground">
-              {isHarness ? harnessSessionScope(harnessName) : subtitle}
-              {duration != null && <>{" · "}<span className="font-mono tabular-nums">{formatUptime(duration)}</span></>}
-            </p>
-          </AgentHoverContent>
-        )}
-      </Popover.Root>
-    </li>
+  const duration = uptime != null ? formatUptime(uptime) : null;
+  const row = (
+    <div className={cn("min-h-7 items-center gap-2 py-1 text-[11px] text-muted-foreground", FLEX)}
+      onMouseEnter={onMouseEnter} onMouseLeave={onMouseLeave}>
+      <span className={cn("truncate font-mono text-xs text-foreground", FLEX_1, MIN_W_0)}>{label}</span>
+      {duration && <span className="shrink-0 font-mono tabular-nums">{duration}</span>}
+    </div>
   );
-}
-
-function ScheduleRow({ schedule }: { schedule: PlacedSchedule }) {
-  const now = useNow(1_000, useWallNow());
-  const { formatAbsolute } = useTimeFormat();
-  const harnessName = schedule.source === "harness"
-    ? (schedule.harness ? harnessDisplayName(schedule.harness) : SOURCE_HARNESS)
-    : null;
-  const next = schedule.next_launch_at;
-  const tooltip = [
-    schedule.name,
-    scheduleTriggerLabel(schedule),
-    schedule.machine,
-    harnessName && harnessSessionScope(harnessName),
-  ].filter(Boolean).join(" · ");
   return (
-    <li className={cn(ROW_CLASS, FLEX)} title={tooltip}>
-      <span className={cn("truncate font-mono text-xs text-foreground", MIN_W_0)}>{schedule.name}</span>
-      {schedule.status === "running" && <WorkingRing className="size-3 text-muted-foreground" />}
-      {harnessName && (
-        <span data-testid="schedule-source-harness" className="shrink-0 text-[11px] text-muted-foreground">{harnessName}</span>
+    <Popover.Root open={hoverOpen}>
+      <Popover.Anchor asChild>{row}</Popover.Anchor>
+      {hoverOpen && (
+        <AgentHoverContent testId="shell-hover-card" className="w-72 max-w-[calc(100vw-1rem)]">
+          <p className="font-mono text-xs font-medium leading-snug break-words">{label}</p>
+          {duration && <p className="mt-1.5 text-[11px] text-muted-foreground">{duration}</p>}
+        </AgentHoverContent>
       )}
-      <span className="ml-auto shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
-        {formatScheduleFrequency(schedule)}
-        {next && <> · <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time></>}
-      </span>
-    </li>
+    </Popover.Root>
   );
 }
 
@@ -124,28 +73,65 @@ export function ShellsDockPanel({ shells, ref }: {
   shells: readonly LiveShell[];
   ref?: Ref<HTMLElement>;
 }) {
+  const now = useNow(1_000, useWallNow());
   return (
     <ActivityPanel ref={ref} activity="shells" count={shells.length}>
       <AgentHoverGroup>
-        <ul className="px-3">{shells.map((task) => <ShellRow key={task.task_id} task={task} />)}</ul>
+        <ul className="divide-y divide-border/40 px-3">
+          {shells.map((task) => (
+            <li key={task.task_id}><ShellRow task={task} now={now} /></li>
+          ))}
+        </ul>
       </AgentHoverGroup>
     </ActivityPanel>
   );
 }
 
+function formatExpiry(expiry: string, now: Date): string | null {
+  const expiryMs = Date.parse(expiry);
+  if (!Number.isFinite(expiryMs)) return null;
+  const rel = formatRelative(expiry, now, { dayThresholdHours: 48 });
+  if (expiryMs <= now.getTime()) return `expired ${rel}`;
+  return rel === "just now" ? "expires soon" : `expires ${rel}`;
+}
+
+function ScheduleRow({ schedule, now }: { schedule: LiveSchedule; now: Date }) {
+  const { formatAbsolute } = useTimeFormat();
+  const next = schedule.status === "paused" ? null : schedule.next_launch_at;
+  const expiry = schedule.expires_at;
+  const expiryLabel = expiry ? formatExpiry(expiry, now) : null;
+  const status = schedule.status === "paused" || schedule.status === "error" ? schedule.status : null;
+  const trigger = scheduleTriggerLabel(schedule);
+  const title = [schedule.name, status, schedule.trigger_kind && trigger, schedule.timezone, status && schedule.last_error]
+    .filter(Boolean).join(" · ");
+  const cadence = formatScheduleFrequency(schedule) ?? (!next && !expiryLabel ? trigger : null);
+  return (
+    <li className={cn("min-h-7 items-center gap-2 py-1 text-[11px] text-muted-foreground", FLEX)} title={title}>
+      <span className={cn("truncate text-xs font-medium text-foreground", FLEX_1, MIN_W_0)}>{schedule.name}</span>
+      <span className="max-w-3/4 shrink-0 truncate tabular-nums">
+        {status && <span className={cn("font-medium", status === "error" ? "text-destructive" : "text-foreground")}>{status}</span>}
+        {status && " · "}
+        {cadence}
+        {cadence && next && " · "}
+        {next && <time dateTime={next} title={formatAbsolute(next)}>{formatRelative(next, now)}</time>}
+        {(cadence ?? next) && expiryLabel && " · "}
+        {expiry && expiryLabel && <time dateTime={expiry} title={formatAbsolute(expiry)}>{expiryLabel}</time>}
+      </span>
+    </li>
+  );
+}
+
 /** The schedules that an Agent set itself. */
-export function SchedulesDockPanel({ schedules, machine, harness, ref }: {
+export function SchedulesDockPanel({ schedules, ref }: {
   schedules: readonly LiveSchedule[];
-  /** Where they run. */
-  machine?: string;
-  harness?: string;
   ref?: Ref<HTMLElement>;
 }) {
+  const now = useNow(1_000, useWallNow());
   return (
     <ActivityPanel ref={ref} activity="schedules" count={schedules.length}>
-      <ul className="px-3">
-        {schedules.map((schedule, index) => (
-          <ScheduleRow key={scheduleKey(schedule, index)} schedule={{ ...schedule, machine, harness }} />
+      <ul className="divide-y divide-border/40 px-3">
+        {schedules.map((schedule) => (
+          <ScheduleRow key={schedule.external_id ?? schedule.id} schedule={schedule} now={now} />
         ))}
       </ul>
     </ActivityPanel>

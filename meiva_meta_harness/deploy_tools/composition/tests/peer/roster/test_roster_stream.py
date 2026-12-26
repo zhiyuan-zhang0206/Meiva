@@ -106,6 +106,15 @@ class _Host:
         assert self.feed.part.snapshot == (await self.new_api().read_roster())[0]
 
 
+async def test_schedule_changes_without_a_database_write(tmp_path: Path) -> None:
+    host = _Host(tmp_path.resolve(), _HERE, _MINE)
+    initial = await host.feed.compute()
+    host.writes.changes.mark()
+    assert (await host.feed.compute()).schedules == initial.schedules
+    host.writes.changes.mark_schedule_runtime()
+    assert (await host.feed.compute()).schedules != initial.schedules
+
+
 async def test_every_database_is_read_before_the_first_list(tmp_path: Path) -> None:
     host = _Host(tmp_path.resolve(), _HERE, _MINE)
     host.add(_NEW)

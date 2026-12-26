@@ -21,7 +21,10 @@ from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness import ContextUsage
 from meiva.support.host_sdk import ShellSessionRow
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
+    EMPTY_SCHEDULE_RUNTIME,
     AgentRecord,
+    ScheduleRuntimeState,
+    project_active_schedules,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.chat_view import (
     on_user_roster,
@@ -103,8 +106,11 @@ def build_worker_descendant(
     working: bool,
     harness: Harness,
     node: str,
+    schedule_runtime: ScheduleRuntimeState = EMPTY_SCHEDULE_RUNTIME,
 ) -> LiveDescendant:
-    platform = None if alias is None else record.schedules
+    platform = (
+        None if alias is None else project_active_schedules(record.schedules, schedule_runtime)
+    )
     schedules = len(platform or ())
     is_active = working or shells > 0 or schedules > 0
     return LiveDescendant(
@@ -160,6 +166,7 @@ def build_live_user_agent(
     running_turn_id: Callable[[UUID], str | None],
     has_workspace: Callable[[UUID], bool] | None,
     last_contact: Callable[[UUID], datetime | None] | None,
+    schedule_runtime: ScheduleRuntimeState = EMPTY_SCHEDULE_RUNTIME,
 ) -> LiveUserAgent:
     hosted, record = read.hosted[agent], read.records[agent]
     alias = alias_for(agent)
@@ -175,7 +182,11 @@ def build_live_user_agent(
     platform_shells, shell_count = project_shells(
         agent, read.shells.get(agent, 0), include_shells=include_shells, shell_rows=shell_rows
     )
-    schedules = record.schedules if include_schedules and alias is not None else None
+    schedules = (
+        project_active_schedules(record.schedules, schedule_runtime)
+        if include_schedules and alias is not None
+        else None
+    )
     birth = None if birth_labels is None else birth_labels(agent)
     born_displayed = birth_displays is None or birth_displays(agent)
     identity = workers.get(agent)

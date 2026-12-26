@@ -92,7 +92,7 @@ export function formatUptime(seconds: number): string {
 export function formatRelative(
   iso: string,
   now: Date,
-  { capitalize = false }: { capitalize?: boolean } = {},
+  { capitalize = false, dayThresholdHours = 24 }: { capitalize?: boolean; dayThresholdHours?: number } = {},
 ): string {
   const t = new Date(iso).getTime();
   if (!Number.isFinite(t)) return "—";
@@ -106,7 +106,7 @@ export function formatRelative(
   const min = Math.floor(mag / 60);
   let span: string;
   if (min < 60) span = `${min}m`;
-  else if (min < 60 * 24) span = `${Math.floor(min / 60)}h`;
+  else if (min < 60 * dayThresholdHours) span = `${Math.floor(min / 60)}h`;
   else if (min < 60 * 24 * 30) span = `${Math.floor(min / 60 / 24)}d`;
   else if (min < 60 * 24 * 365) span = `${Math.floor(min / 60 / 24 / 30)}mo`;
   else span = `${Math.floor(min / 60 / 24 / 365)}y`;

@@ -203,6 +203,7 @@ describe("live Chat transport", () => {
       { ...platform, external_id: harness.external_id },
       { ...harness, id: platform.id },
       { ...harness, next_launch_at: "2026-12-13" },
+      { ...harness, expires_at: "2026-12-13" },
     ]) {
       expect(() => readLiveRoster({ agents: [{ ...live, active_schedules: [invalid] }], unavailable_hosts: [] })).toThrow("Invalid live Chat");
     }

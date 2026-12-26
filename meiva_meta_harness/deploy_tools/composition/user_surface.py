@@ -90,7 +90,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activ
     UserActivity,
     WorkerIdentity,
 )
-from meiva_meta_harness.agent_host.invocation.host_schedules import HostSchedulesService
+from meiva_meta_harness.agent_host.invocation.host_schedules import (
+    HostSchedulesService,
+    ScheduleRuntimeState,
+)
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.fleet.activity import pull_activity
@@ -168,6 +171,7 @@ def compose_user_activity(
     shells: HostShells,
     shown_labels: Callable[[UUID], str | None],
     displays: Callable[[UUID], bool],
+    schedule_runtime: Callable[[UUID], ScheduleRuntimeState] | None = None,
 ) -> UserActivity:
     """Build the read model for user-facing activity snapshots on this Host."""
     schedule_work = _combined_schedule_work(
@@ -191,6 +195,7 @@ def compose_user_activity(
         running_turn_id=delivery_service.running_turn_id,
         has_workspace=lambda agent: agent in registry.workspaces,
         last_contact=partial(read_last_contact, writes.node.host_db),
+        schedule_runtime=schedule_runtime,
     )
 
 

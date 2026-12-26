@@ -10,7 +10,7 @@ from datetime import tzinfo
 from base.api_contracts.external_bridge.wire import BridgeBackgroundItem
 from base.clock.recurring import cron_fire_after
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.claude.inbound import ScheduledWork
+from base.lm.harness.claude.inbound import ScheduledWork, cron_zone_name
 from base.lm.harness.session import BackgroundKind, describe
 
 LABEL_LIMIT = 120
@@ -339,8 +339,12 @@ class ClaudeLivenessTracker:
                 started_at=item.started_at,
                 until=item.until,
                 scheduled_at=item.scheduled_at,
+                cron_expr=item.cron_expr,
+                timezone=item.timezone,
             )
-            for item in self._schedules.reported_at(now, self._next_fire)
+            for item in self._schedules.reported_at(
+                now, self._next_fire, timezone=cron_zone_name(self.cron_zone)
+            )
             if not (item.kind is BackgroundKind.WAKEUP and _before(item.started_at, since))
         ]
 

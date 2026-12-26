@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,8 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
 from base.api_contracts.host.status import subscription_account_key
-from base.clock.tests.fakes import system_clock
+from base.clock.tests.fakes import clock_over, system_clock
+from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.context import context_window_from
@@ -431,5 +433,98 @@ async def test_read_loop_transport_error_emits_session_failed(tmp_path: Path) ->
         assert session._reader is not None
         await asyncio.wait_for(session._reader, 2)
         assert session._reader.exception() is None
+    finally:
+        await _close(session, drain)
+
+
+async def test_background_work_reports_recurring_cron_next_fire_and_timezone(
+    tmp_path: Path,
+) -> None:
+    timers = ManualTimers(wall_start=datetime(2026, 12, 21, 19, 30, tzinfo=UTC))
+    factory = FakeTransportFactory(passive=True)
+    session = ClaudeSession(
+        BridgeConfig(cwd=tmp_path, cron_timezone=UTC),
+        environ={"HOME": str(tmp_path)},
+        binding=SessionBinding(),
+        transport_factory=factory,
+        clock=clock_over(timers),
+    )
+    _events_list, drain = await _events(session)
+    await session.start()
+    try:
+        transport = factory.transports[-1]
+        transport.push(
+            assistant_frame(
+                content=[
+                    {
+                        "type": "tool_use",
+                        "id": "call-cron",
+                        "name": "CronCreate",
+                        "input": {"cron": "7 * * * *", "prompt": "check"},
+                    }
+                ]
+            )
+        )
+        transport.push(
+            {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "call-cron",
+                            "content": "Scheduled recurring job job1. Auto-expires after 30 days.",
+                        }
+                    ],
+                },
+                "tool_use_result": {"id": "job1", "recurring": True},
+            }
+        )
+        transport.push(
+            assistant_frame(
+                content=[
+                    {
+                        "type": "tool_use",
+                        "id": "call-once",
+                        "name": "CronCreate",
+                        "input": {
+                            "cron": "30 20 21 12 *",
+                            "prompt": "once",
+                            "recurring": False,
+                        },
+                    }
+                ]
+            )
+        )
+        transport.push(
+            {
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "call-once",
+                            "content": "Scheduled one-shot task job2.",
+                        }
+                    ],
+                },
+                "tool_use_result": {"id": "job2", "recurring": False},
+            }
+        )
+        async with asyncio.timeout(2):
+            while len(session.background_work().items) < 2:
+                await asyncio.sleep(0.002)
+        by_id = {item.item_id: item for item in session.background_work().items}
+        recurring = by_id["job1"]
+        assert recurring.cron_expr == "7 * * * *"
+        assert recurring.timezone == "UTC"
+        assert recurring.scheduled_at == datetime(2026, 12, 21, 20, 7, tzinfo=UTC).timestamp()
+        assert recurring.started_at == datetime(2026, 12, 21, 19, 30, tzinfo=UTC).timestamp()
+        one_shot = by_id["job2"]
+        assert one_shot.cron_expr is None
+        assert one_shot.timezone is None
+        assert one_shot.scheduled_at == datetime(2026, 12, 21, 20, 30, tzinfo=UTC).timestamp()
     finally:
         await _close(session, drain)

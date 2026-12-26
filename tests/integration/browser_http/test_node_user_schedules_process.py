@@ -170,12 +170,14 @@ async def _assert_parent_schedule(
             "source": "platform",
             "name": "Planning 17",
             "status": "scheduled",
+            "last_error": None,
             "trigger_kind": "at",
             "cron_expr": None,
             "interval_seconds": None,
             "run_at": "2099-12-13T17:00:00Z",
             "timezone": "UTC",
             "next_launch_at": "2099-12-13T17:00:00Z",
+            "expires_at": None,
         }
     ]
     assert "PRIVATE_" not in response.text

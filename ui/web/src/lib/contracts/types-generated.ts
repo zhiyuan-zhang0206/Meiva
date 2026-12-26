@@ -7,13 +7,15 @@ export interface components {
             external_id: string | null;
             source: "platform" | "harness";
             name: string;
-            status: "scheduled" | "running" | "stopped" | "error";
-            trigger_kind: "at" | "cron" | "every";
+            status: "scheduled" | "running" | "paused" | "error";
+            last_error?: string | null;
+            trigger_kind: ("at" | "cron" | "every") | null;
             cron_expr: string | null;
             interval_seconds: number | null;
             run_at: string | null;
             timezone: string | null;
-            next_launch_at: string | null;
+            next_launch_at?: string | null;
+            expires_at?: string | null;
         };
         AdvanceChatSeen: {
             action: "advance_chat_seen";

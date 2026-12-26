@@ -47,6 +47,7 @@ class TrackedCommand:
     description: str
     is_daemon: bool
     until: float
+    started_at: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +116,7 @@ class BackgroundCommands:
                 description=description,
                 is_daemon=is_daemon,
                 until=now + self._ttl(is_daemon=is_daemon),
+                started_at=now,
             )
         )
 
@@ -137,6 +139,7 @@ class BackgroundCommands:
                     description=description,
                     is_daemon=False,
                     until=now + self.command_ttl_seconds,
+                    started_at=now,
                 )
             )
         return self
@@ -155,6 +158,7 @@ class BackgroundCommands:
                 cmd.description,
                 until=cmd.until,
                 item_id=cmd.task_id,
+                started_at=cmd.started_at,
             )
             for cmd in self.commands
             if cmd.until > now
@@ -168,6 +172,7 @@ class BackgroundCommands:
             return self
         if task_id in self.closed_task_ids:
             return self
+        existing = self._by_id(task_id)
         is_daemon = _is_daemon(params)
         description = _command_description(params, content, task_id, is_daemon=is_daemon)
         return self._upsert(
@@ -176,6 +181,11 @@ class BackgroundCommands:
                 description=description,
                 is_daemon=is_daemon,
                 until=now + self._ttl(is_daemon=is_daemon),
+                started_at=(
+                    existing.started_at
+                    if existing is not None and existing.started_at is not None
+                    else now
+                ),
             )
         )
 
@@ -271,6 +281,7 @@ class BackgroundCommands:
             description=desc,
             is_daemon=False,
             until=now + self.command_ttl_seconds,
+            started_at=now,
         )
 
     def _by_id(self, task_id: str) -> TrackedCommand | None:

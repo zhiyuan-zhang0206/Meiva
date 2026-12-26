@@ -13,7 +13,7 @@ from base.api_contracts.conversation.live_chat import ActiveSchedule, LiveDescen
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import ShellSessionRow
 
-_STATUS_ORDER = {"running": 0, "error": 1, "scheduled": 2, "stopped": 3}
+_STATUS_ORDER = {"running": 0, "error": 1, "paused": 2, "scheduled": 3}
 _SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.WAKEUP)
 _SAFE_TOKEN_RE = re.compile(r"[^A-Za-z0-9_.:-]+")
 _MAX_TOKEN_LEN = 112
@@ -194,9 +194,8 @@ def combine_schedules(
 
 def _harness_schedule(index: int, item: BackgroundItem) -> ActiveSchedule:
     identity = f"id:{item.item_id}" if item.item_id else f"observed:{index}:{item.kind.value}"
-    fire_epoch = item.scheduled_at if item.scheduled_at is not None else item.until
-    scheduled_at = _epoch_to_utc(fire_epoch)
-    trigger = "cron" if item.kind is BackgroundKind.CRON else "at"
+    scheduled_at = _epoch_to_utc(item.scheduled_at)
+    trigger = "cron" if item.cron_expr else "at" if scheduled_at is not None else None
     raw_name = (item.description or "").strip()[:1024]
     return ActiveSchedule(
         id=None,
@@ -205,11 +204,12 @@ def _harness_schedule(index: int, item: BackgroundItem) -> ActiveSchedule:
         name=raw_name or "Harness schedule",
         status="scheduled",
         trigger_kind=trigger,
-        cron_expr=None,
+        cron_expr=item.cron_expr,
         interval_seconds=None,
         run_at=scheduled_at if trigger == "at" else None,
-        timezone=None,
+        timezone=item.timezone,
         next_launch_at=scheduled_at,
+        expires_at=_epoch_to_utc(item.until),
     )
 
 

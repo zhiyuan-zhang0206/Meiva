@@ -1,8 +1,8 @@
 export interface ScheduleTriggerLike {
-  readonly trigger_kind: "at" | "cron" | "every";
-  readonly cron_expr: string | null;
-  readonly interval_seconds: number | null;
-  readonly run_at: string | null;
+  readonly trigger_kind: "at" | "cron" | "every" | null;
+  readonly cron_expr?: string | null;
+  readonly interval_seconds?: number | null;
+  readonly run_at?: string | null;
 }
 
 export function formatInterval(seconds: number): string {
@@ -24,8 +24,9 @@ export function formatCronFrequency(expr: string | null | undefined): string {
   if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     return "every 1m";
   }
+  // A step resets at the next hour or day. Only even divisions have a fixed cadence.
   const everyMin = /^\*\/(\d+)$/.exec(minute);
-  if (everyMin && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+  if (everyMin && 60 % Number(everyMin[1]) === 0 && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     return `every ${everyMin[1]}m`;
   }
   const isFixedNum = (value: string) => /^\d+$/.test(value);
@@ -33,19 +34,21 @@ export function formatCronFrequency(expr: string | null | undefined): string {
     return "hourly";
   }
   const everyHour = /^\*\/(\d+)$/.exec(hour);
-  if (isFixedNum(minute) && everyHour && dom === "*" && month === "*" && dow === "*") {
+  if (isFixedNum(minute) && everyHour && 24 % Number(everyHour[1]) === 0 && dom === "*" && month === "*" && dow === "*") {
     return `every ${everyHour[1]}h`;
   }
   if (isFixedNum(minute) && isFixedNum(hour) && dom === "*" && month === "*") {
-    return dow === "*" ? "daily" : "weekly";
+    if (dow === "*") return "daily";
+    if (isFixedNum(dow)) return "weekly";
   }
-  if (isFixedNum(minute) && isFixedNum(hour) && dom !== "*" && month === "*" && dow === "*") {
+  if (isFixedNum(minute) && isFixedNum(hour) && isFixedNum(dom) && month === "*" && dow === "*") {
     return "monthly";
   }
   return expr.trim();
 }
 
-export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string {
+export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string | null {
+  if (schedule.trigger_kind === null) return null;
   if (schedule.trigger_kind === "at") return "once";
   if (schedule.trigger_kind === "every" && schedule.interval_seconds != null) {
     return `every ${formatInterval(schedule.interval_seconds)}`;
@@ -53,7 +56,7 @@ export function formatScheduleFrequency(schedule: ScheduleTriggerLike): string {
   if (schedule.trigger_kind === "cron") {
     return formatCronFrequency(schedule.cron_expr);
   }
-  return schedule.trigger_kind;
+  return "unknown";
 }
 
 export function scheduleTriggerLabel(schedule: ScheduleTriggerLike): string {
@@ -66,5 +69,5 @@ export function scheduleTriggerLabel(schedule: ScheduleTriggerLike): string {
   if (schedule.trigger_kind === "at" && schedule.run_at) {
     return `at ${schedule.run_at}`;
   }
-  return schedule.trigger_kind;
+  return formatScheduleFrequency(schedule) ?? "Trigger unknown";
 }

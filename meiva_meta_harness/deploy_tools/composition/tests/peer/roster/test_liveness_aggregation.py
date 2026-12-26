@@ -193,6 +193,20 @@ async def test_depth4_transitive_bubbling_across_visible_child(tmp_path: Path) -
     ) == (str(_HIDDEN_H1), True, False, "active", "idling", 1)
 
 
+def _assert_schedule_times(root_schedules: object, child_schedules: object) -> None:
+    schedules = TypeAdapter(list[dict[str, object]]).validate_python(root_schedules)
+    assert schedules[0]["name"] == "Nightly poll"
+    assert schedules[0]["next_launch_at"] is None
+    assert schedules[0]["run_at"] is None
+    assert schedules[0]["trigger_kind"] is None
+    assert schedules[0]["expires_at"] == "2026-12-21T12:30:00Z"
+    nested = TypeAdapter(list[dict[str, object]]).validate_python(child_schedules)
+    assert nested[0]["next_launch_at"] == "2026-12-21T12:03:00Z"
+    assert nested[0]["expires_at"] == "2026-12-22T12:00:00Z"
+    assert nested[0]["cron_expr"] == "*/5 * * * *"
+    assert nested[0]["timezone"] == "UTC"
+
+
 async def test_bridge_working_false_with_active_descendant_timeline_roster_and_sdk(
     tmp_path: Path,
 ) -> None:
@@ -226,6 +240,10 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
                 description="Its own cron",
                 item_id="sub-cron",
                 parent_id="sub-idle-sched",
+                cron_expr="*/5 * * * *",
+                timezone="UTC",
+                scheduled_at=_NOW.timestamp() + 180,
+                until=_NOW.timestamp() + 86400,
             ),
             BridgeBackgroundItem(
                 kind="schedule",
@@ -307,9 +325,7 @@ async def test_bridge_working_false_with_active_descendant_timeline_roster_and_s
         subagents[0]["active_schedules_count"],
         subagents[0]["active_descendants_count"],
     ) == ("idling", False, True, "active", 1, 1)
-    schedules = TypeAdapter(list[dict[str, object]]).validate_python(row["active_schedules"])
-    assert schedules[0]["name"] == "Nightly poll"
-    assert schedules[0]["next_launch_at"] == "2026-12-21T12:30:00Z"
+    _assert_schedule_times(row["active_schedules"], subagents[0]["active_schedules"])
 
     local_calls = LocalAgentCalls(
         writes, turns, reader.read_if_attached, None, read_liveness=relay.agent_liveness
@@ -688,3 +704,18 @@ def test_hidden_entry_not_in_listed_appears_under_parent_descendants_unless_focu
         str(nested_hidden),
         "sub-under-hidden",
     }
+
+
+def test_visible_row_preserves_unlisted_background_after_foreground_ends() -> None:
+    waiting = LiveUserAgent(
+        agent=_ROOT_211,
+        harness=Harness.ANTIGRAVITY,
+        node="fixture",
+        capabilities=LiveOperations(stop=False),
+        working=False,
+        has_live_background=True,
+    )
+    (row,) = visible_roster({_ROOT_211: waiting}, ())
+    assert "has_live_background" not in row
+    assert (row["working"], row["active"], row["liveness"]) == (False, True, "active")
+    assert "shells" not in row and "active_shells_count" not in row

@@ -72,7 +72,9 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.activity.w
     warm_pass_matches,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_record import (
+    EMPTY_SCHEDULE_RUNTIME,
     AgentRecord,
+    ScheduleRuntimeState,
     read_record,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Hosted, RosterFlags, Runner
@@ -99,6 +101,9 @@ class UserActivity:
     running_turn_id: Callable[[UUID], str | None] = field(kw_only=True)
     has_workspace: Callable[[UUID], bool] | None = field(default=None, kw_only=True)
     last_contact: Callable[[UUID], datetime | None] | None = field(default=None, kw_only=True)
+    schedule_runtime: Callable[[UUID], ScheduleRuntimeState] | None = field(
+        default=None, kw_only=True
+    )
     records: RosterCache[AgentRecord] = field(
         default_factory=RosterCache[AgentRecord], init=False, repr=False, compare=False
     )
@@ -240,6 +245,16 @@ class UserActivity:
 
         return dict(self.writes.read_keyed(agents, project, self.records, hosted))
 
+    def _schedule_runtime(self, agent: UUID) -> ScheduleRuntimeState:
+        return (
+            EMPTY_SCHEDULE_RUNTIME
+            if self.schedule_runtime is None
+            else self.schedule_runtime(agent)
+        )
+
+    def _has_running_schedule(self, agent: UUID) -> bool:
+        return bool(self._schedule_runtime(agent).running_ids)
+
     def _select_cold_candidates(
         self,
         agents_seq: Sequence[UUID],
@@ -265,6 +280,7 @@ class UserActivity:
             versions=self.writes.changes.versions(paths),
             heard_from=self.writes.changes.heard_from(),
             keep_hidden=keep_hidden,
+            has_running_schedule=self._has_running_schedule,
         )
 
     async def _try_warm_roster(
@@ -529,7 +545,8 @@ class UserActivity:
             bridge_binding=bridge_binding,
             running_turn_id=self.running_turn_id,
         )
-        key = (record, identity, runner, alias, shells, reachable, working)
+        sched_rt = self._schedule_runtime(agent)
+        key = (record, identity, runner, alias, shells, reachable, working, sched_rt)
         if (built := self._workers_built.get(agent)) is not None and built[0] == key:
             return built[1]
         worker = build_worker_descendant(
@@ -542,6 +559,7 @@ class UserActivity:
             working=working,
             harness=self.agents[agent],
             node=self.writes.node.local_node,
+            schedule_runtime=sched_rt,
         )
         self._workers_built[agent] = (key, worker)
         return worker
@@ -576,4 +594,5 @@ class UserActivity:
             running_turn_id=self.running_turn_id,
             has_workspace=self.has_workspace,
             last_contact=self.last_contact,
+            schedule_runtime=self._schedule_runtime(agent),
         )

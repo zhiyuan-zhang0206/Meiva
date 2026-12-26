@@ -3,8 +3,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Callable, Iterable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Generator, Iterable
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -82,6 +82,17 @@ _log = logging.getLogger(__name__)
 
 # The node's own schedules (`host.db`); an agent's schedules are keyed by its UUID.
 type ScheduleScope = UUID | None
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduleRuntimeState:
+    """In-memory runtime status for one scope's schedules."""
+
+    running_ids: frozenset[int] = frozenset()
+    paused: str | None = None
+
+
+EMPTY_SCHEDULE_RUNTIME: Final = ScheduleRuntimeState()
 
 # meiva:note
 # How often every active agent's `agent.db` is read again for its earliest fire. The engine is
@@ -184,11 +195,15 @@ class HostScheduleEngine:
     process_control: ProcessControl
     register_process: RegisterProcess | None = None
     wake: Callable[[], None] = field(default=lambda: None, repr=False)
+    on_change: Callable[[], None] = field(default=lambda: None, repr=False)
     max_concurrent_scripts: int = DEFAULT_MAX_CONCURRENT_SCRIPTS
     _lock: _WorkerLock = field(default_factory=_WorkerLock, init=False, repr=False)
     _due: dict[ScheduleScope, datetime | None] = field(default_factory=dict, init=False)
     _hold: dict[ScheduleScope, datetime] = field(default_factory=dict, init=False)
     _paused: dict[ScheduleScope, str] = field(default_factory=dict, init=False)
+    _published_runtime: dict[ScheduleScope, ScheduleRuntimeState] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _scripts: ScriptRuns = field(default_factory=ScriptRuns, init=False)
     # The outage a schedule's owner was told of, also while `owner-told.json` cannot be written.
     _told: dict[tuple[ScheduleScope, int], datetime] = field(default_factory=dict, init=False)
@@ -216,17 +231,54 @@ class HostScheduleEngine:
             told=self._told,
         )
 
+    def _build_runtime(self) -> dict[ScheduleScope, ScheduleRuntimeState]:
+        running: dict[ScheduleScope, set[int]] = {}
+        for slot in self._scripts.runs:
+            running.setdefault(slot.owner, set()).add(slot.schedule_id)
+        scopes = set(running) | set(self._paused)
+        return {
+            scope: ScheduleRuntimeState(
+                running_ids=frozenset(running.get(scope, ())),
+                paused=self._paused.get(scope),
+            )
+            for scope in scopes
+        }
+
+    def _publish_runtime(self) -> bool:
+        snapshot = self._build_runtime()
+        if snapshot == self._published_runtime:
+            return False
+        self._published_runtime = snapshot
+        return True
+
+    def runtime_state(self, scope: ScheduleScope) -> ScheduleRuntimeState:
+        """Lock-free snapshot of in-memory running and paused state for one scope."""
+        return self._published_runtime.get(scope, EMPTY_SCHEDULE_RUNTIME)
+
+    @contextmanager
+    def _locked_runtime(self) -> Generator[None]:
+        changed = False
+        try:
+            with self._lock:
+                try:
+                    yield
+                finally:
+                    changed = self._publish_runtime()
+        finally:
+            if changed:
+                self.on_change()
+
     # ---- lifecycle -------------------------------------------------------------------------
 
     def recover(self) -> None:
         """End what an earlier host left running, before anything else here starts a script. A scope
         that cannot be read now is left for the next rescan or its next script, whichever comes
         first, and holds up no other scope."""
-        with self._lock:
+        with self._locked_runtime():
             self._scripts.recover(self._script_host())
 
     def stop(self) -> None:
-        with self._lock:
+        with self._locked_runtime():
             self._scripts.stop(self._script_host())
 
     # meiva:note
@@ -234,7 +286,7 @@ class HostScheduleEngine:
     # schedules and their directories move with it and go on there. A run that may still go on here
     # refuses the move: the other host would start a second one beside it.
     def release(self, agent: UUID) -> None:
-        with self._lock:
+        with self._locked_runtime():
             self._scripts.release(self._script_host(), agent)
             _ = self._due.pop(agent, None)
             # Its directory says what it was told; it may succeed elsewhere and come back.
@@ -243,7 +295,7 @@ class HostScheduleEngine:
     # ---- the tick --------------------------------------------------------------------------
 
     def tick(self) -> float:
-        with self._lock:
+        with self._locked_runtime():
             now = self.now()
             if self._rescan_at is None or now >= self._rescan_at:
                 self._rescan(now)
@@ -509,7 +561,7 @@ class HostScheduleEngine:
     # Fire once now, outside the schedule's own slots: the cursor does not move. The slot is the
     # current instant, so its operation key never collides with a scheduled one.
     def run_now(self, scope: ScheduleScope, schedule_id: int) -> ScheduleRow:
-        with self._lock:
+        with self._locked_runtime():
             row = self.read(scope, schedule_id)
             # First: it may find that a run of an earlier host goes on.
             if row.action == "script":

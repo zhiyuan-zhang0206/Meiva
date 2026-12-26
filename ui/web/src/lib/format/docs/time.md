@@ -13,7 +13,9 @@ keeps the hours below two days (`59m` / `23h` / `1d 23h`, then `2d`) so a bare
 `1d` cannot hide 23 versus 47 hours.
 
 `formatRelative`'s compact wording stays on the compact surfaces — the sidebar,
-agent hover cards and schedules. A chat message stamp has room for fuller wording
+agent hover cards and schedules. For schedule expiry, the day threshold is
+48 hours so a 24-hour observation stays distinguishable from a longer one.
+A chat message stamp has room for fuller wording
 and needs day context, so it uses `formatMessageTime` instead: `3 minutes ago`
 reads naturally in a message footer, while `3m ago` alone would be a second
 notation for the same stamp, and compact rows have no room for `Yesterday 14:05`

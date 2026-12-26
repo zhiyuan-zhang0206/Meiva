@@ -1,33 +1,18 @@
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { LiveSchedule } from "@/lib/contracts/types";
 import { renderWithProviders } from "@/test-support/render";
 
 import { AgentRow, AgentRowName } from "./agent-row";
 import { RowActivity } from "./row-activity";
 
-const SCHEDULE: LiveSchedule = {
-  id: 1,
-  external_id: null,
-  source: "platform",
-  name: "Check the build",
-  status: "scheduled",
-  trigger_kind: "every",
-  interval_seconds: 600,
-  cron_expr: null,
-  run_at: null,
-  timezone: null,
-  next_launch_at: null,
-};
-
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe("RowActivity", () => {
   it("renders nothing when all activity counts are empty", () => {
     const { container } = renderWithProviders(
       <RowActivity
-        agent={{ active_shells_count: 0, active_descendants_count: 0, active_schedules_count: 0, has_live_background: false }}
+        agent={{ active_shells_count: 0, active_descendants_count: 0, active_schedules_count: 0 }}
         onInspect={vi.fn()}
       />,
     );
@@ -95,7 +80,6 @@ describe("RowActivity", () => {
     const interactive = renderWithProviders(
       <RowActivity
         agent={{ active_shells_count: 1, active_descendants_count: 0, active_schedules_count: 1 }}
-        schedules={[SCHEDULE]}
         onInspect={vi.fn()}
       />,
     );
@@ -105,8 +89,31 @@ describe("RowActivity", () => {
       />,
     );
     for (const el of [...Array.from(interactive.container.children), ...Array.from(passive.container.children)]) {
+      expect(el.hasAttribute("title")).toBe(false);
       expect(el.className).toContain("size-5");
       expect(el.className).toContain("pointer-coarse:size-6");
     }
+  });
+
+  it("offers only the three dock actions, without tooltips or schedule badges", () => {
+    vi.useFakeTimers();
+    const inspect = vi.fn();
+    renderWithProviders(
+      <RowActivity
+        agent={{ active_shells_count: 1, active_descendants_count: 2, active_schedules_count: 1 }}
+        onInspect={inspect}
+      />,
+    );
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(3);
+    expect(screen.queryByTestId("schedule-status-dot")).toBeNull();
+    for (const button of buttons) {
+      fireEvent.mouseEnter(button);
+      act(() => { vi.advanceTimersByTime(1_000); });
+      expect(screen.queryByRole("tooltip")).toBeNull();
+      fireEvent.mouseLeave(button);
+      fireEvent.click(button);
+    }
+    expect(inspect.mock.calls).toEqual([["shells"], ["descendants"], ["schedules"]]);
   });
 });

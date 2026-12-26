@@ -370,10 +370,22 @@ def test_a_session_cron_is_reported_until_it_fires_is_deleted_or_expires(tmp_pat
 
     items = _items(path, _epoch(19, 30))
     assert {item.kind for item in items.values()} == {"cron"}
-    assert items["aaaa0001"].scheduled_at == _epoch(20, 7)
-    assert items["aaaa0001"].until == _epoch(19, 0, 2) + 30 * 86400
-    assert items["aaaa0002"].scheduled_at == _epoch(20, 30)
-    assert items["aaaa0003"].scheduled_at == _epoch(23)
+    assert (
+        items["aaaa0001"].scheduled_at,
+        items["aaaa0001"].until,
+        items["aaaa0001"].cron_expr,
+        items["aaaa0001"].timezone,
+    ) == (_epoch(20, 7), _epoch(19, 0, 2) + 30 * 86400, "7 * * * *", "UTC")
+    assert (
+        items["aaaa0002"].scheduled_at,
+        items["aaaa0002"].cron_expr,
+        items["aaaa0002"].timezone,
+    ) == (_epoch(20, 30), None, None)
+    assert (
+        items["aaaa0003"].scheduled_at,
+        items["aaaa0003"].cron_expr,
+        items["aaaa0003"].timezone,
+    ) == (_epoch(23), None, None)
 
     # A fired one-shot is gone at once; the row is the one that opens its turn.
     fired = _row(

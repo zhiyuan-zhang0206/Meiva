@@ -29,12 +29,13 @@ _DESCRIPTION_LIMIT = 120
 # One line the model can recognise its own work by: whitespace collapsed and cut, because the
 # description is the only thing the agent is told about it. `until` is the wall-clock
 # second (epoch) after which the item no longer counts as pending: a one-shot timer that has come
-# due, a recurring cron past its seven-day expiry. None means the adapter knows no end.
+# due, a recurring cron past its 30-day expiry. None means the adapter knows no end.
 # `item_id` and `started_at` are optional observation metadata. `scheduled_at` is a known actual
 # fire time for a live timer, separate from the observation expiry in `until`.
 # `parent_id` is the `item_id` of the sub-session that started the item; None means the session
 # itself. `working` is for an AGENT item only: that sub-session runs in its own foreground. An
 # AGENT item with nothing running below it and `working` False is not reported.
+# `cron_expr` and `timezone` are optional schedule metadata for recurring cron items.
 @dataclass(frozen=True, slots=True)
 class BackgroundItem:
     kind: BackgroundKind
@@ -45,6 +46,8 @@ class BackgroundItem:
     scheduled_at: float | None = None
     working: bool = False
     parent_id: str | None = None
+    cron_expr: str | None = None
+    timezone: str | None = None
 
     def pending_at(self, now: float) -> bool:
         return self.until is None or self.until > now

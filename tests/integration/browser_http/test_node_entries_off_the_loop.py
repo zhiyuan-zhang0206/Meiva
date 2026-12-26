@@ -279,6 +279,14 @@ async def _walk_the_bridge(walk: _Walk, home: Path) -> None:
         "receipt": {"provider": "antigravity", "native_key": "native"},
     }
     _ = await walk("POST", entry.BRIDGE_ACK, json=receipt, headers=local)
+
+    # Peers assign the new Agent's alias asynchronously. Let it settle before the
+    # status event invalidates the roster for the cold and warm reads below.
+    def alias_assigned(response: httpx.Response) -> bool:
+        rows = _ROWS.validate_python(_OBJECT.validate_json(response.content)["agents"])
+        return any(row["agent"] == scope["agent_uuid"] and row["alias"] is not None for row in rows)
+
+    _ = await get_when(walk.client, f"{walk.origin}{entry.AGENTS}", alias_assigned)
     status: JsonValue = {"kind": "status", "status": "idle"}
     events: JsonValue = {**scope, "record_home": str(home), "events": [status]}
     _ = await walk("POST", entry.BRIDGE_EVENTS, 204, json=events, headers=local)

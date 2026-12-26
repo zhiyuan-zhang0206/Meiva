@@ -278,6 +278,7 @@ def _schedule_engine(
         timers=process.clock.timers,
         process_control=SYSTEM_PROCESS_CONTROL,
         register_process=sdk.register_schedule_process,
+        on_change=writes.changes.mark_schedule_runtime,
     )
     workers.release_schedules = engine.release
     return engine
@@ -357,6 +358,7 @@ async def _run_live_services(
             inbox=inbox,
             fork_hooks=fork_hooks,
         )
+        engine = _schedule_engine(process, registry, writes, workers, delivery, sdk)
         user_activity = compose_user_activity(
             writes=writes,
             provider_roster=provider_roster,
@@ -370,6 +372,7 @@ async def _run_live_services(
             shells=shells,
             shown_labels=shown_labels,
             displays=displays,
+            schedule_runtime=engine.runtime_state,
         )
         peer, agent_calls = register_agent_calls(
             process,
@@ -404,7 +407,6 @@ async def _run_live_services(
         )
         if peer is not None:
             peer = replace(peer, status=live_status.peer)
-        engine = _schedule_engine(process, registry, writes, workers, delivery, sdk)
         cluster_token = (
             process.local_token
             if process.local_token is not None

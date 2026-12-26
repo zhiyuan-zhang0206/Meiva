@@ -3,7 +3,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import tzinfo
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from base.api_contracts.harness.arp.events import ArpEvent, AssistantText, SessionStarted, ToolUse
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -171,12 +173,23 @@ _CRON_LIFETIME = re.compile(r"Auto-expires after (\d+) days")
 _PROMPT_LIMIT = 80
 
 
+def cron_zone_name(zone: tzinfo | None) -> str | None:
+    if zone is None:
+        return None
+    if isinstance(zone, ZoneInfo):
+        return zone.key or None
+    name = zone.tzname(None)
+    return name if isinstance(name, str) and name else None
+
+
+def _cron_expr(value: object) -> str | None:
+    return value.strip() if isinstance(value, str) and value.strip() else None
+
+
 @dataclass(frozen=True, slots=True)
 class ScheduledWork:
     calls: tuple[tuple[str, str, Mapping[str, object]], ...] = ()
     jobs: tuple[tuple[str, BackgroundItem], ...] = ()
-    # The expression of each recurring cron, by job id.
-    recurring: tuple[tuple[str, str], ...] = ()
 
     def tool_used(
         self, tool_use_id: str, name: str, tool_input: Mapping[str, object]
@@ -222,17 +235,23 @@ class ScheduledWork:
         return tuple(item for _, item in self.jobs if item.pending_at(now))
 
     def reported_at(
-        self, now: float, next_fire: Callable[[str, float], float | None]
+        self,
+        now: float,
+        next_fire: Callable[[str, float], float | None],
+        *,
+        timezone: str | None = None,
     ) -> tuple[BackgroundItem, ...]:
-        """`pending_at`, with each recurring cron's next fire as `next_fire` computes it."""
-        expressions = dict(self.recurring)
-        return tuple(
-            replace(item, scheduled_at=next_fire(expressions[key], now))
-            if key in expressions
-            else item
-            for key, item in self.jobs
-            if item.pending_at(now)
-        )
+        """`pending_at`, with each recurring cron's next fire and timezone."""
+        reported: list[BackgroundItem] = []
+        for item in self.pending_at(now):
+            if item.cron_expr is None:
+                reported.append(item)
+                continue
+            fire = next_fire(item.cron_expr, now)
+            if fire is not None and not item.pending_at(fire):
+                fire = None
+            reported.append(replace(item, scheduled_at=fire, timezone=timezone))
+        return tuple(reported)
 
     def fired(self, now: float) -> tuple[ScheduledWork, bool]:
         gone = tuple(job for job in self.jobs if _is_due(job[1], now))
@@ -286,11 +305,7 @@ class ScheduledWork:
             started_at=now,
             scheduled_at=None if recurring else fires,
         )
-        created = self._with(job_id, item)
-        cron = tool_input.get("cron")
-        if not recurring or not isinstance(cron, str):
-            return created
-        return replace(created, recurring=(*created.recurring, (job_id, cron)))
+        return self._with(job_id, item)
 
     def _woken(
         self,
@@ -369,6 +384,7 @@ def _cron_item(
         item_id=item_id,
         started_at=started_at,
         scheduled_at=scheduled_at,
+        cron_expr=_cron_expr(fields.get("cron")) if recurring else None,
     )
 
 

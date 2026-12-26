@@ -16,6 +16,7 @@ from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
+from base.api_contracts.conversation.live_chat import LiveDescendant, LiveUserAgent
 from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,
@@ -64,23 +65,22 @@ def _notification_digest(snapshot: LocalRosterSnapshot, records: Mapping[UUID, A
     )
 
 
+def _activity_nodes(snapshot: LocalRosterSnapshot) -> Iterable[LiveUserAgent | LiveDescendant]:
+    for row in snapshot.agents:
+        yield row
+        yield from row.descendants or ()
+        yield from (item.worker for item in row.worker_observations or ())
+    yield from (item.worker for item in snapshot.workers)
+
+
 def _next_expiry(snapshot: LocalRosterSnapshot, now: datetime) -> datetime | None:
     """The first moment after `now` at which time alone changes what the rows say."""
-    nodes = (
-        *snapshot.agents,
-        *(item.worker for item in snapshot.workers),
-        *(child for row in snapshot.agents for child in row.descendants or ()),
-    )
-    ahead = (
-        moment
-        for node in nodes
-        for moment in (
-            *(shell.expires_at for shell in node.shells or ()),
-            *(schedule.next_launch_at for schedule in node.active_schedules or ()),
-        )
-        if moment is not None and moment > now
-    )
-    return min(ahead, default=None)
+    moments: list[datetime | None] = []
+    for node in _activity_nodes(snapshot):
+        moments.extend(shell.expires_at for shell in node.shells or ())
+        for schedule in node.active_schedules or ():
+            moments.extend((schedule.next_launch_at, schedule.expires_at))
+    return min((at for at in moments if at is not None and at > now), default=None)
 
 
 class RosterFeed:
@@ -124,6 +124,7 @@ class RosterFeed:
             _digest(
                 (
                     node_schedules,
+                    self.changes.schedule_runtime_seq,
                     *(
                         (agent, record.schedules_digest)
                         for agent, record in records.items()

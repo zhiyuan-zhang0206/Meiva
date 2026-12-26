@@ -486,10 +486,8 @@ function HomeContent({
                   steps={resumed.steps}
                   shells={resumed.inspector?.shells}
                   schedules={resumed.inspector?.active_schedules}
-                  machine={resumed.inspector?.node}
-                  harness={resumed.inspector?.harness}
                   descendants={activeDescendants}
-                  descendantCount={resumed.inspector?.active_descendants_count ?? 0}
+                  descendantCount={resumed.inspector?.active_descendants_count ?? resumed.inspector?.descendants?.length ?? 0}
                   pendingMessages={pendingMessages}
                   pendingReady={resumed.available}
                   host={resumed}

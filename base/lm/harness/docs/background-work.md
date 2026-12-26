@@ -30,7 +30,7 @@ publication sequence as other Chat replies.
 
 | Adapter | Seen | Blind spot |
 |---|---|---|
-| Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the seven-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's seven-day expiry |
+| Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the 30-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's 30-day expiry |
 | Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a child thread (`subAgentActivity` or `spawnAgent`) that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
 | Antigravity | successful cron-like `schedule` calls, held for one day, and detached timed `schedule` calls (including `agy` 1.6.4 timers that hold `session/prompt` open while `GetCascadeTrajectory` reports `CASCADE_RUN_STATUS_IDLE`, released cleanly into `BackgroundKind.SCHEDULE` once verified without sending `session/cancel`) through their follow-up answer or the bounded reply deadline; active `invoke_subagent` descendants (with multi-depth rollup via `GetAllCascadeTrajectories` metadata) and background `run_command` tasks | a cron-like job's firing and cancellation are not visible; the timed reply boundary follows ACP tool, text and usage updates; `agy` 1.6.4 keeps `session/prompt` open across follow-up turns until the timer fires, is killed via `manage_task`, or is superseded by another `session/prompt` |
 
@@ -52,6 +52,11 @@ Meiva's **`descendant`** concept.
   `unavailable`, never `idle`.
 
 ### Observability boundaries
+
+The Host and Bridge report a timer's known fire time as `scheduled_at` and its
+observation deadline as `until`. The roster keeps both deadlines to refresh
+the view. Only the former is a launch time. A recurring Claude Code job also
+carries its cron expression and the available scheduling timezone.
 
 Every entry of the background work names its starter in `parent_id` (none: the session
 itself). An entry whose starter the CLI does not record hangs at the session. The Agent-facing

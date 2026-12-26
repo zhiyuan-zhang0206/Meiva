@@ -189,6 +189,143 @@ describe("SchedulesPanel", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("renders truthful schedule status labels for running, paused, scheduled, and stopped", async () => {
+    const running = scheduleRow({ id: 1, name: "running-job", enabled: true, status: "running" });
+    const paused = scheduleRow({
+      id: 2,
+      name: "engine-paused-job",
+      enabled: true,
+      status: "paused",
+      last_error: "RuntimeError: scope frozen for transfer",
+    });
+    const scheduled = scheduleRow({ id: 3, name: "scheduled-job", enabled: true, status: "scheduled" });
+    const stopped = scheduleRow({ id: 4, name: "stopped-job", enabled: false, status: "stopped" });
+    const runningAfterDisable = scheduleRow({
+      id: 5,
+      name: "finishing-job",
+      enabled: false,
+      status: "running",
+    });
+    const unknown = scheduleRow({ id: 6, name: "unknown-job", enabled: true, status: "drift" });
+    transport.nodeSchedules.list.mockResolvedValue(
+      snapshot([running, paused, scheduled, stopped, runningAfterDisable, unknown]),
+    );
+    wrap(<SchedulesPanel />);
+
+    await screen.findByText("running-job");
+    expect(within(screen.getByText("running-job").closest("tr")!).getByText("Running")).toBeTruthy();
+    const pausedBadge = within(screen.getByText("engine-paused-job").closest("tr")!).getByText("Paused");
+    expect(pausedBadge.getAttribute("title")).toBe("RuntimeError: scope frozen for transfer");
+    expect(within(screen.getByText("scheduled-job").closest("tr")!).getByText("Scheduled")).toBeTruthy();
+    expect(within(screen.getByText("stopped-job").closest("tr")!).getByText("Stopped")).toBeTruthy();
+    expect(within(screen.getByText("finishing-job").closest("tr")!).getByText("Running")).toBeTruthy();
+    expect(within(screen.getByText("unknown-job").closest("tr")!).getByText("Unknown (drift)")).toBeTruthy();
+  });
+
+  it("distinguishes loading, empty, and retryable error states in ScheduleDetail runs and logs", async () => {
+    let resolveRuns: ((rows: { id: number; ran_at: string; ok: boolean | null; note: string | null }[]) => void) | undefined;
+    let resolveLogs: ((view: { source: string; lines: string[] }) => void) | undefined;
+    const runs = vi.fn<NodeSchedulesClient["runs"]>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRuns = resolve; }))
+      .mockRejectedValueOnce(new Error("runs down"))
+      .mockResolvedValueOnce([]);
+    const logs = vi.fn<NodeSchedulesClient["logs"]>()
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLogs = resolve; }))
+      .mockRejectedValueOnce(new Error("logs down"))
+      .mockResolvedValueOnce({ source: "latest", lines: [] });
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
+    wrap(
+      <ApiProvider api={{ ...transport, nodeSchedules: { ...transport.nodeSchedules, runs, logs } }}>
+        <SchedulesPanel />
+      </ApiProvider>,
+    );
+
+    await screen.findByText("custom-nightly");
+    const row = screen.getByText("custom-nightly").closest("tr")!;
+    fireEvent.click(within(row).getByRole("button", { name: "Expand" }));
+
+    // While loading: spinners show, empty copy and (0) count do not appear.
+    expect(await screen.findByLabelText("Loading run history")).toBeTruthy();
+    expect(screen.getByLabelText("Loading logs")).toBeTruthy();
+    expect(screen.queryByText("No runs recorded yet")).toBeNull();
+    expect(screen.queryByText("No logs recorded yet")).toBeNull();
+    expect(screen.queryByText("Run history (0)")).toBeNull();
+
+    // First round resolves to empty results, which render explicit empty states.
+    act(() => {
+      resolveRuns?.([]);
+      resolveLogs?.({ source: "latest", lines: [] });
+    });
+    expect(await screen.findByText("No runs recorded yet")).toBeTruthy();
+    expect(screen.getByText("No logs recorded yet")).toBeTruthy();
+    expect(screen.getByText("Run history (0)")).toBeTruthy();
+
+    // Collapse and remount with a fresh QueryClient to verify cold Tier 1 errors + Retry.
+    cleanup();
+    wrap(
+      <ApiProvider api={{ ...transport, nodeSchedules: { ...transport.nodeSchedules, runs, logs } }}>
+        <SchedulesPanel />
+      </ApiProvider>,
+    );
+    await screen.findByText("custom-nightly");
+    fireEvent.click(
+      within(screen.getByText("custom-nightly").closest("tr")!).getByRole("button", { name: "Expand" }),
+    );
+
+    const alerts = await screen.findAllByRole("alert");
+    expect(alerts).toHaveLength(2);
+    const runsAlert = alerts.find((el) => el.textContent.includes("Could not load run history."));
+    const logsAlert = alerts.find((el) => el.textContent.includes("Could not load logs."));
+    expect(runsAlert).toBeTruthy();
+    expect(logsAlert).toBeTruthy();
+    expect(screen.queryByText("No runs recorded yet")).toBeNull();
+    expect(screen.queryByText("No logs recorded yet")).toBeNull();
+    expect(screen.queryByText("Run history (0)")).toBeNull();
+
+    fireEvent.click(within(runsAlert!).getByRole("button", { name: "Retry" }));
+    fireEvent.click(within(logsAlert!).getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("No runs recorded yet")).toBeTruthy();
+    expect(await screen.findByText("No logs recorded yet")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps cached runs and logs visible silently when a background refresh fails", async () => {
+    let changed: ((kind: "schedules" | "notifications") => void) | undefined;
+    transport.liveChat.followList.mockImplementation((...args: never[]) => {
+      changed = (args[0] as { changed: typeof changed }).changed;
+      return { update: () => undefined, close: () => undefined };
+    });
+    const runs = vi.fn<NodeSchedulesClient["runs"]>()
+      .mockResolvedValueOnce([{ id: 7, ran_at: "2026-06-29T08:00:00Z", ok: true, note: "ok-run" }])
+      .mockRejectedValueOnce(new Error("runs blip"));
+    const logs = vi.fn<NodeSchedulesClient["logs"]>()
+      .mockResolvedValueOnce({ source: "latest", lines: ["cached-log-line"] })
+      .mockRejectedValueOnce(new Error("logs blip"));
+    transport.nodeSchedules.list.mockResolvedValue(snapshot([SCHEDULE]));
+    wrap(
+      <ApiProvider api={{ ...transport, nodeSchedules: { ...transport.nodeSchedules, runs, logs } }}>
+        <SchedulesPanel />
+      </ApiProvider>,
+    );
+
+    await screen.findByText("custom-nightly");
+    fireEvent.click(
+      within(screen.getByText("custom-nightly").closest("tr")!).getByRole("button", { name: "Expand" }),
+    );
+    expect(await screen.findByText(/ok-run/)).toBeTruthy();
+    expect(screen.getByText("cached-log-line")).toBeTruthy();
+
+    act(() => changed?.("schedules"));
+    await waitFor(() => {
+      expect(runs).toHaveBeenCalledTimes(2);
+      expect(logs).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText(/ok-run/)).toBeTruthy();
+    expect(screen.getByText("cached-log-line")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
 });
 
 describe("Node mode multi-host schedules", () => {

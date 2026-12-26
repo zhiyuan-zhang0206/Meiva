@@ -115,13 +115,16 @@ class ActiveSchedule(_Wire):
     external_id: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None
     source: Literal["platform", "harness"]
     name: Annotated[str, Field(min_length=1, max_length=1024)]
-    status: Literal["scheduled", "running", "stopped", "error"]
-    trigger_kind: Literal["at", "cron", "every"]
+    status: Literal["scheduled", "running", "paused", "error"]
+    last_error: str | None = None
+    # Some harnesses report a live timer without revealing its trigger.
+    trigger_kind: Literal["at", "cron", "every"] | None
     cron_expr: Annotated[str, Field(max_length=1024)] | None
     interval_seconds: Annotated[int, Field(gt=0)] | None
     run_at: AwareDatetime | None
     timezone: Annotated[str, Field(max_length=128)] | None
-    next_launch_at: AwareDatetime | None
+    next_launch_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
 
     @model_validator(mode="after")
     def validate_identity(self) -> Self:

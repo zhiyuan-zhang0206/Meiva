@@ -262,20 +262,19 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, onFork, ag
                 attentionBar={attention !== null ? (
                   <AttentionMark question={view?.has_open_question === true} label={attention} />
                 ) : null}
-                activity={onInspectActivity && (
+                activity={
                   <RowActivity
                     agent={{
                       active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
-                      active_descendants_count: link.active_descendants_count,
+                      active_descendants_count: link.active_descendants_count ?? link.descendants?.length,
                     }}
-                    schedules={link.active_schedules}
-                    onInspect={(section) => {
+                    onInspect={onInspectActivity && ((section) => {
                       dismissHover();
                       onInspectActivity(address, link.agent, section);
-                    }}
+                    })}
                   />
-                )}
+                }
               >
                 {editing ? (
                   <div

@@ -161,6 +161,8 @@ class BridgeBackgroundItem(BridgeWire):
     item_id: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None = None
     started_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
     scheduled_at: Annotated[float, Field(allow_inf_nan=False)] | None = None
+    cron_expr: Annotated[str, StringConstraints(max_length=1024)] | None = None
+    timezone: Annotated[str, StringConstraints(max_length=128)] | None = None
     working: bool = False
     # The `item_id` of the sub-session that started this; None is the session itself.
     parent_id: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None = None

@@ -1,6 +1,7 @@
 exports = ["config", "format-number.ts", "inbound-source.ts", "item-summary.ts", "schedule.ts", "time.ts", "now", "use-time-format.ts", "utils.ts"]
 
 [uses]
+"schedule.test.ts" = ["schedule.ts"]
 "format-number.test.ts" = ["format-number.ts"]
 "item-summary.test.ts" = ["item-summary.ts"]
 "time.test.ts" = ["time.ts"]
