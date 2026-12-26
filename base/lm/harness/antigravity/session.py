@@ -539,20 +539,24 @@ class AgySession(SessionOperations):
                 if self._transport is not transport or not self._ledger.accepts(generation):
                     return
                 self._observe_compaction(latest_transcript)
+            if self._prompt_turn is None:
+                self._observe_idle_transcript(latest_transcript)
             self._watch_output()
             self._watch_parent_tick(transport, latest_transcript)
+
+    def _observe_idle_transcript(self, latest_transcript: TranscriptSnapshot | None) -> None:
+        if latest_transcript is not None and not (
+            self._idle_replies.activity_offset is not None
+            and latest_transcript.file_id == self._idle_replies._activity_file_id
+            and len(latest_transcript.rows) < self._idle_replies.activity_offset
+        ):
+            self._observe_idle_activity(latest_transcript)
 
     def _watch_parent_tick(
         self, transport: AgyTransport, latest_transcript: TranscriptSnapshot | None
     ) -> None:
         turn = self._prompt_turn
         if turn is None:
-            if latest_transcript is not None and not (
-                self._idle_replies.activity_offset is not None
-                and latest_transcript.file_id == self._idle_replies._activity_file_id
-                and len(latest_transcript.rows) < self._idle_replies.activity_offset
-            ):
-                self._observe_idle_activity(latest_transcript)
             return
         unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
         changed = self._subagents.changed_parent(

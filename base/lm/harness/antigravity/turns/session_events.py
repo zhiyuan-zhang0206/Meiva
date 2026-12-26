@@ -89,6 +89,7 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
                 transcript = self.transcript()
                 self._observe_compaction(transcript)
                 if turn is None:
+                    self._background.note_reply_progress()
                     self._replay_idle()
                 elif (projection := self._projection) is not None:
                     allow_unbound = turn.accepts_unbound_output
@@ -98,13 +99,19 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             case _:
                 pass
 
+    def _note_idle_progress(self, turn: PromptTurn | None) -> None:
+        if turn is None:
+            self._background.note_reply_progress()
+
     def _queue_output(self, update: dict[str, object]) -> None:
         kind = update.get("sessionUpdate")
         turn, projection = self._prompt_turn, self._projection
         tool_id = update.get("toolCallId")
         if isinstance(tool_id, str) and tool_id in self._tools:
+            self._note_idle_progress(turn)
             self._tool_update(turn, update)
         elif turn is None:
+            self._background.note_reply_progress()
             self._idle_replies.note_frame(update)
         else:
             if (

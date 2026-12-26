@@ -464,3 +464,53 @@ def test_reply_finished_records_closed_task_ids_for_expired_and_anonymous_timers
     live = live.finish_turn("c", now=NOW, monotonic_now=0)
     live_done = live.reply_finished("conv-1/task-7", "solo", now=NOW + 6)
     assert "conv-1/task-7" in live_done.closed_task_ids
+
+
+def _pending_until(work: Schedules, now: float) -> dict[str, float | None]:
+    return {item.description: item.until for item in work.pending_at(now)}
+
+
+def test_note_reply_progress_extends_only_due_and_returned_timers_without_shrinking() -> None:
+    work = Schedules(reply_wait_seconds=30)
+    for tool_id, duration in (("due", 5), ("future", 60), ("returned", 120)):
+        work = work.tool_used(
+            tool_id,
+            "schedule",
+            {"DurationSeconds": duration, "Prompt": tool_id},
+            turn_id="t1",
+            monotonic_now=0,
+        )
+    work = work.finish_turn("t1", now=NOW, monotonic_now=0)
+
+    # Nothing is due at NOW + 4, so progress leaves all deadlines untouched.
+    assert work.note_reply_progress(NOW + 4) is work
+    assert work.reply_deadline(NOW + 5) == NOW + 35
+
+    # Only the due timer extends at NOW + 15; the future timer stays at NOW + 90.
+    extended = work.note_reply_progress(NOW + 15)
+    assert extended.reply_deadline(NOW + 15) == NOW + 45
+    assert _pending_until(extended, NOW + 15) == {
+        'schedule {"DurationSeconds": 5, "Prompt": "due"}': NOW + 45,
+        'schedule {"DurationSeconds": 60, "Prompt": "future"}': NOW + 90,
+        'schedule {"DurationSeconds": 120, "Prompt": "returned"}': NOW + 150,
+    }
+
+    # Calling with an earlier timestamp never shrinks an already-extended deadline.
+    assert extended.note_reply_progress(NOW + 10) is extended
+
+    # A returned timer in `replies` also extends on progress.
+    returned = extended.tool_returned("returned", is_error=False, now=NOW + 16)
+    assert returned.reply_deadline(NOW + 16) == NOW + 45
+    returned = returned.note_reply_progress(NOW + 20)
+    assert returned.reply_deadline(NOW + 20) == NOW + 50
+    assert _pending_until(returned, NOW + 20) == {
+        'schedule {"DurationSeconds": 5, "Prompt": "due"}': NOW + 50,
+        'schedule {"DurationSeconds": 60, "Prompt": "future"}': NOW + 90,
+        'schedule {"DurationSeconds": 120, "Prompt": "returned"}': NOW + 50,
+    }
+
+    # Progress after expiry never resurrects removed timers.
+    expired, count = returned.expire_replies(NOW + 50)
+    assert count == 2
+    assert expired.note_reply_progress(NOW + 51) is expired
+    assert expired.reply_deadline(NOW + 51) is None

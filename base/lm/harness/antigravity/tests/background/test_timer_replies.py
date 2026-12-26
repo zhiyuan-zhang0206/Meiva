@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.tests.support import Harness, release_timer, start
+from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.process import PsutilChildProbe
 from base.lm.harness.registry import FileSessionRegistry
@@ -555,5 +557,261 @@ async def test_held_schedule_detaches_when_transcript_skips_internal_step_index(
         wake_done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
         assert wake_done.text == "woken"
         assert not harness.session.background_work().items
+    finally:
+        await harness.stop()
+
+
+def _append_transcript(path: Path, *rows: Mapping[str, object]) -> None:
+    with path.open("a", encoding="utf-8") as handle:
+        for row in rows:
+            _ = handle.write(json.dumps(row) + "\n")
+
+
+def _wakeup_step_rows(
+    base: int,
+) -> tuple[dict[str, object], dict[str, object], dict[str, object], dict[str, object]]:
+    notice: dict[str, object] = {
+        "step_index": base,
+        "type": "SYSTEM_MESSAGE",
+        "source": "SYSTEM",
+        "status": "DONE",
+        "content": (
+            "[Message] timestamp=2026-12-26T19:38:27Z sender=conv-acp/task-1 "
+            "priority=MESSAGE_PRIORITY_HIGH content=timer prompt"
+        ),
+    }
+    cmd_call: dict[str, object] = {
+        "step_index": base + 1,
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "DONE",
+        "input_tokens": 10,
+        "cache_read_tokens": 0,
+        "output_tokens": 5,
+        "tool_calls": [{"name": "run_command", "args": {"CommandLine": "ls"}}],
+    }
+    cmd_running: dict[str, object] = {
+        "step_index": base + 2,
+        "type": "GENERIC",
+        "source": "MODEL",
+        "status": "RUNNING",
+    }
+    planner_gen: dict[str, object] = {
+        "step_index": base + 5,
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "GENERATING",
+        "tool_calls": [],
+    }
+    return notice, cmd_call, cmd_running, planner_gen
+
+
+async def _drive_active_wakeup_past_initial_deadline(
+    harness: Harness, wall: ManualTimers
+) -> tuple[Path, int, float, dict[str, object]]:
+    session = harness.session
+    t0 = wall.now().timestamp()
+    await session.deliver([HarnessInput.of("timer", "background")])
+    _ = await harness.wait_for_type(TurnCompleted)
+    pid = session.cli_pid
+    assert pid is not None
+    assert session.session_id is not None
+    record = transcript_path(session.session_id, home=harness.home)
+    assert record is not None
+    base = len(session.transcript().rows)
+    notice, cmd_call, cmd_running, planner_gen = _wakeup_step_rows(base)
+
+    # Timer becomes due at t0 + 5 (initial deadline t0 + 35).
+    wall.advance(5)
+    _append_transcript(record, notice, cmd_call, cmd_running)
+    session._observe_idle_transcript(session.transcript())
+    session._watch_output()
+
+    # Step 1 finishes and step 2 runs at t0 + 15 -> deadline moves to t0 + 45.
+    wall.advance(10)
+    cmd_done: dict[str, object] = {**cmd_running, "status": "DONE"}
+    read_call: dict[str, object] = {
+        "step_index": base + 3,
+        "type": "PLANNER_RESPONSE",
+        "source": "MODEL",
+        "status": "DONE",
+        "input_tokens": 12,
+        "cache_read_tokens": 0,
+        "output_tokens": 4,
+        "tool_calls": [{"name": "read_file", "args": {"Path": "notes.md"}}],
+    }
+    read_running: dict[str, object] = {
+        "step_index": base + 4,
+        "type": "GENERIC",
+        "source": "MODEL",
+        "status": "RUNNING",
+    }
+    _ = record.write_text(
+        record.read_text(encoding="utf-8").replace(json.dumps(cmd_running), json.dumps(cmd_done)),
+        encoding="utf-8",
+    )
+    _append_transcript(record, read_call, read_running)
+    session._observe_idle_transcript(session.transcript())
+    session._watch_output()
+
+    # Step 2 finishes and step 3 begins generating at t0 + 30 -> deadline moves to t0 + 60.
+    wall.advance(15)
+    read_done: dict[str, object] = {**read_running, "status": "DONE"}
+    _ = record.write_text(
+        record.read_text(encoding="utf-8").replace(json.dumps(read_running), json.dumps(read_done)),
+        encoding="utf-8",
+    )
+    _append_transcript(record, planner_gen)
+    session._observe_idle_transcript(session.transcript())
+    session._watch_output()
+
+    # Past original due + 30s (t0 + 36 > t0 + 35), peer stays alive with extended deadline t0 + 60.
+    wall.advance(6)
+    session._observe_idle_transcript(session.transcript())
+    session._watch_output()
+    assert session.cli_pid == pid
+    assert PsutilChildProbe().is_alive(pid)
+    assert session.background_work().items
+    assert session._background.reply_deadline() == t0 + 60
+    assert not any(isinstance(e, SessionFailed) for e in harness.events)
+    return record, pid, t0, planner_gen
+
+
+@pytest.mark.parametrize("expires_after_silence", [False, True])
+async def test_active_multi_step_timer_wakeup_keepalive_and_silence_expiry(
+    tmp_path: Path, expires_after_silence: bool
+) -> None:
+    wall = ManualTimers()
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
+    harness = await start(tmp_path, clock=clock, reply_seconds=30.0)
+    try:
+        record, pid, t0, planner_gen = await _drive_active_wakeup_past_initial_deadline(
+            harness, wall
+        )
+        session = harness.session
+        if expires_after_silence:
+            wall.advance(23)
+            session._observe_idle_transcript(session.transcript())
+            session._watch_output()
+            assert session.cli_pid == pid and session.background_work().items
+
+            wall.advance(1)
+            assert wall.now().timestamp() == t0 + 60
+            session._observe_idle_transcript(session.transcript())
+            session._watch_output()
+            await _wait_for_retired_peer(harness, pid)
+            assert not session.background_work().items
+            return
+
+        wall.advance(8)
+        planner_done: dict[str, object] = {
+            **planner_gen,
+            "status": "DONE",
+            "input_tokens": 15,
+            "cache_read_tokens": 0,
+            "output_tokens": 6,
+            "content": "DONE AFTER TOOLS",
+        }
+        _ = record.write_text(
+            record.read_text(encoding="utf-8").replace(
+                json.dumps(planner_gen), json.dumps(planner_done)
+            ),
+            encoding="utf-8",
+        )
+        session._observe_idle_transcript(session.transcript())
+        session._watch_output()
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "DONE AFTER TOOLS")
+        assert done.generation == 1
+        assert session.cli_pid == pid
+        assert PsutilChildProbe().is_alive(pid)
+        assert not session.background_work().items
+        assert not any(isinstance(e, SessionFailed) for e in harness.events)
+    finally:
+        await harness.stop()
+
+
+async def test_idle_acp_frames_extend_due_timer_deadline_until_silence(tmp_path: Path) -> None:
+    wall = ManualTimers()
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
+    harness = await start(tmp_path, clock=clock, reply_seconds=30.0)
+    try:
+        session = harness.session
+        t0 = wall.now().timestamp()
+        await session.deliver([HarnessInput.of("timer", "background")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        pid = session.cli_pid
+        assert pid is not None
+
+        wall.advance(20)
+        session._handle_update(
+            {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "think"}}
+        )
+        assert session._background.reply_deadline() == t0 + 50
+
+        wall.advance(16)
+        session._watch_output()
+        assert session.cli_pid == pid and PsutilChildProbe().is_alive(pid)
+
+        wall.advance(4)
+        session._handle_update({"sessionUpdate": "usage_update", "used": 20, "size": 1000})
+        assert session._background.reply_deadline() == t0 + 70
+
+        wall.advance(29)
+        session._watch_output()
+        assert session.cli_pid == pid and session.background_work().items
+
+        wall.advance(1)
+        session._watch_output()
+        await _wait_for_retired_peer(harness, pid)
+        assert not session.background_work().items
+    finally:
+        await harness.stop()
+
+
+async def test_frameless_idle_transcript_progress_refreshes_deadline_before_tick(
+    tmp_path: Path,
+) -> None:
+    wall = ManualTimers()
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
+    harness = await start(tmp_path, clock=clock, reply_seconds=30.0)
+    try:
+        session = harness.session
+        t0 = wall.now().timestamp()
+        await session.deliver([HarnessInput.of("init", "next")])
+        _ = await harness.wait_for_type(TurnCompleted)
+        pid = session.cli_pid
+        assert pid is not None
+        session._replay_idle()
+        assert session._projection is None
+
+        assert session._background.observe_launched_schedule(
+            "conv-acp/task-99", {"DurationSeconds": 5, "Prompt": "frameless"}, detached=True
+        )
+        assert session.session_id is not None
+        record = transcript_path(session.session_id, home=harness.home)
+        assert record is not None
+        base = len(session.transcript().rows)
+
+        # Simulate a 0.2s poll delay past initial due + 30s where a row landed on disk.
+        wall.advance(35.2)
+        _append_transcript(
+            record,
+            {
+                "step_index": base,
+                "type": "SYSTEM_MESSAGE",
+                "source": "SYSTEM",
+                "status": "DONE",
+                "content": (
+                    "[Message] timestamp=2026-12-26T19:38:57Z sender=conv-acp/task-99 "
+                    "priority=MESSAGE_PRIORITY_HIGH content=frameless"
+                ),
+            },
+        )
+        session._observe_idle_transcript(session.transcript())
+        session._watch_output()
+        assert session.cli_pid == pid
+        assert PsutilChildProbe().is_alive(pid)
+        assert session._background.reply_deadline() == pytest.approx(t0 + 65.2)
+        assert [item.item_id for item in session.background_work().items] == ["conv-acp/task-99"]
     finally:
         await harness.stop()

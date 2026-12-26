@@ -86,10 +86,12 @@ class IdleReplies:
     activity_offset: int | None = None
     _activity_file_id: tuple[int, int] | None = None
     _activity_planner_index: int | None = None
+    _activity_planner_status: object = None
     _running_command_rows: dict[int, tuple[int, str]] = field(
         default_factory=dict[int, tuple[int, str]]
     )
     _running_tool_rows: dict[int, int] = field(default_factory=dict[int, int])
+    _running_progress_rows: dict[int, None] = field(default_factory=dict[int, None])
     _pending_launch_rows: dict[int, int] = field(default_factory=dict[int, int])
     _running_notice_rows: dict[int, None] = field(default_factory=dict[int, None])
 
@@ -235,23 +237,18 @@ class SubagentReader:
         on_command_done: Callable[[str], None],
         on_command_notice: Callable[[str, str], None],
         on_schedule: Callable[[str, Mapping[str, object]], bool],
+        on_progress: Callable[[], None] | None = None,
     ) -> None:
         if idle.startup_prefix is not None or idle.activity_offset is None:
             return
         rows = transcript.rows
         file_id = transcript.file_id
         if len(rows) < idle.activity_offset:
-            idle._running_command_rows.clear()
-            idle._running_tool_rows.clear()
-            idle._pending_launch_rows.clear()
-            idle._running_notice_rows.clear()
-            idle._activity_planner_index = None
-            idle.activity_offset = len(rows)
-            idle._activity_file_id = file_id
+            _reset_idle_cursor(idle, len(rows), file_id)
             return
         if file_id is not None:
             idle._activity_file_id = file_id
-        self._revisit_idle_running(
+        progressed = self._revisit_idle_running(
             idle,
             rows,
             session_id,
@@ -265,17 +262,51 @@ class SubagentReader:
         start = idle.activity_offset
         idle.activity_offset = len(rows)
         for index in range(start, len(rows)):
-            row = rows[index]
-            kind = row.get("type")
-            if kind == "PLANNER_RESPONSE":
-                idle._activity_planner_index = index
-            elif kind == "SYSTEM_MESSAGE":
-                if row.get("status") == "RUNNING":
-                    idle._running_notice_rows[index] = None
-                    _trim_dict(idle._running_notice_rows, limit)
-                else:
-                    self._handle_idle_notice(index, row, session_id, on_command_notice)
-            elif kind == "GENERIC" and idle._activity_planner_index is not None:
+            progressed = (
+                self._observe_idle_row(
+                    idle,
+                    index,
+                    rows,
+                    session_id,
+                    limit=limit,
+                    on_tool=on_tool,
+                    on_command=on_command,
+                    on_command_notice=on_command_notice,
+                    on_schedule=on_schedule,
+                )
+                or progressed
+            )
+        if progressed and on_progress is not None:
+            on_progress()
+
+    def _observe_idle_row(
+        self,
+        idle: IdleReplies,
+        index: int,
+        rows: Sequence[dict[str, object]],
+        session_id: str | None,
+        *,
+        limit: int,
+        on_tool: _IdleToolSink,
+        on_command: Callable[[str, Mapping[str, object], str], None],
+        on_command_notice: Callable[[str, str], None],
+        on_schedule: Callable[[str, Mapping[str, object]], bool],
+    ) -> bool:
+        row = rows[index]
+        kind = row.get("type")
+        if kind == "PLANNER_RESPONSE":
+            idle._activity_planner_index = index
+            idle._activity_planner_status = row.get("status")
+            return True
+        if kind == "SYSTEM_MESSAGE":
+            if row.get("status") == "RUNNING":
+                idle._running_notice_rows[index] = None
+                _trim_dict(idle._running_notice_rows, limit)
+            else:
+                self._handle_idle_notice(index, row, session_id, on_command_notice)
+            return True
+        if kind == "GENERIC":
+            if idle._activity_planner_index is not None:
                 self._handle_idle_generic(
                     idle,
                     index,
@@ -286,6 +317,11 @@ class SubagentReader:
                     on_command=on_command,
                     on_schedule=on_schedule,
                 )
+            elif row.get("status") not in _TERMINAL_GENERIC_STATUSES:
+                idle._running_progress_rows[index] = None
+                _trim_dict(idle._running_progress_rows, limit)
+            return True
+        return False
 
     def _revisit_idle_running(
         self,
@@ -299,8 +335,8 @@ class SubagentReader:
         on_command_done: Callable[[str], None],
         on_command_notice: Callable[[str, str], None],
         on_schedule: Callable[[str, Mapping[str, object]], bool],
-    ) -> None:
-        self._revisit_pending_launches(
+    ) -> bool:
+        progressed = self._revisit_pending_launches(
             idle,
             rows,
             limit=limit,
@@ -308,15 +344,9 @@ class SubagentReader:
             on_command=on_command,
             on_schedule=on_schedule,
         )
-        for index, (planner_index, task_id) in tuple(idle._running_command_rows.items()):
-            if index >= len(rows) or planner_index >= len(rows):
-                continue
-            row = rows[index]
-            if row.get("status") not in _TERMINAL_GENERIC_STATUSES:
-                continue
-            del idle._running_command_rows[index]
-            for completed in parent_completed_commands((rows[planner_index], row), {task_id}):
-                on_command_done(completed)
+        progressed = _revisit_planner_status(idle, rows) or progressed
+        progressed = _revisit_progress_rows(idle, rows) or progressed
+        progressed = _revisit_running_commands(idle, rows, on_command_done) or progressed
         for index, planner_index in tuple(idle._running_tool_rows.items()):
             if index >= len(rows) or planner_index >= len(rows):
                 continue
@@ -324,6 +354,7 @@ class SubagentReader:
             if row.get("status") not in _TERMINAL_GENERIC_STATUSES:
                 continue
             del idle._running_tool_rows[index]
+            progressed = True
             self._handle_idle_generic(
                 idle,
                 index,
@@ -334,6 +365,18 @@ class SubagentReader:
                 on_command=on_command,
                 on_schedule=on_schedule,
             )
+        return (
+            self._revisit_running_notices(idle, rows, session_id, on_command_notice) or progressed
+        )
+
+    def _revisit_running_notices(
+        self,
+        idle: IdleReplies,
+        rows: Sequence[dict[str, object]],
+        session_id: str | None,
+        on_command_notice: Callable[[str, str], None],
+    ) -> bool:
+        progressed = False
         for index in tuple(idle._running_notice_rows):
             if index >= len(rows):
                 continue
@@ -341,7 +384,9 @@ class SubagentReader:
             if row.get("status") == "RUNNING":
                 continue
             del idle._running_notice_rows[index]
+            progressed = True
             self._handle_idle_notice(index, row, session_id, on_command_notice)
+        return progressed
 
     def _revisit_pending_launches(
         self,
@@ -352,13 +397,15 @@ class SubagentReader:
         on_tool: _IdleToolSink,
         on_command: Callable[[str, Mapping[str, object], str], None],
         on_schedule: Callable[[str, Mapping[str, object]], bool],
-    ) -> None:
+    ) -> bool:
+        progressed = False
         for index, planner_index in tuple(idle._pending_launch_rows.items()):
             if index >= len(rows) or planner_index >= len(rows):
                 continue
             row = rows[index]
             if PlannerRowCodec.launched_command(row) is not None:
                 del idle._pending_launch_rows[index]
+                progressed = True
                 self._handle_idle_generic(
                     idle,
                     index,
@@ -371,6 +418,8 @@ class SubagentReader:
                 )
             elif row.get("status") in _TERMINAL_GENERIC_STATUSES:
                 del idle._pending_launch_rows[index]
+                progressed = True
+        return progressed
 
     def _handle_idle_notice(
         self,
@@ -403,15 +452,18 @@ class SubagentReader:
     ) -> None:
         planner = rows[planner_index]
         row = rows[index]
+        status = row.get("status")
         call = _paired_call(planner, row)
         if call is None:
+            if status not in _TERMINAL_GENERIC_STATUSES:
+                idle._running_progress_rows[index] = None
+                _trim_dict(idle._running_progress_rows, limit)
             return
         name = call.get("name")
         raw_args = call.get("args")
         args = dict(raw_args) if is_object_dict(raw_args) else {}
         raw_content = row.get("content")
         content = raw_content if isinstance(raw_content, str) else ""
-        status = row.get("status")
         if name in (SCHEDULE_TOOL, RUN_COMMAND_TOOL):
             task_id = PlannerRowCodec.launched_command(row)
             if task_id is None:
@@ -427,6 +479,9 @@ class SubagentReader:
                 _trim_dict(idle._running_command_rows, limit)
             return
         if name not in (INVOKE_SUBAGENT, MANAGE_TASK_TOOL, MANAGE_SUBAGENTS, SEND_MESSAGE):
+            if status not in _TERMINAL_GENERIC_STATUSES:
+                idle._running_progress_rows[index] = None
+                _trim_dict(idle._running_progress_rows, limit)
             return
         if status not in _TERMINAL_GENERIC_STATUSES:
             idle._running_tool_rows[index] = planner_index
@@ -628,6 +683,59 @@ class SubagentReader:
                 body=f"an Antigravity sub-agent descriptor could not be read: {path.name}",
             )
         return child
+
+
+def _reset_idle_cursor(idle: IdleReplies, length: int, file_id: tuple[int, int] | None) -> None:
+    idle._running_command_rows.clear()
+    idle._running_tool_rows.clear()
+    idle._running_progress_rows.clear()
+    idle._pending_launch_rows.clear()
+    idle._running_notice_rows.clear()
+    idle._activity_planner_index = None
+    idle._activity_planner_status = None
+    idle.activity_offset = length
+    idle._activity_file_id = file_id
+
+
+def _revisit_running_commands(
+    idle: IdleReplies,
+    rows: Sequence[dict[str, object]],
+    on_command_done: Callable[[str], None],
+) -> bool:
+    progressed = False
+    for index, (planner_index, task_id) in tuple(idle._running_command_rows.items()):
+        if index >= len(rows) or planner_index >= len(rows):
+            continue
+        row = rows[index]
+        if row.get("status") not in _TERMINAL_GENERIC_STATUSES:
+            continue
+        del idle._running_command_rows[index]
+        progressed = True
+        for completed in parent_completed_commands((rows[planner_index], row), {task_id}):
+            on_command_done(completed)
+    return progressed
+
+
+def _revisit_planner_status(idle: IdleReplies, rows: Sequence[dict[str, object]]) -> bool:
+    planner_index = idle._activity_planner_index
+    if planner_index is None or planner_index >= len(rows):
+        return False
+    planner_status = rows[planner_index].get("status")
+    if planner_status == idle._activity_planner_status:
+        return False
+    idle._activity_planner_status = planner_status
+    return True
+
+
+def _revisit_progress_rows(idle: IdleReplies, rows: Sequence[dict[str, object]]) -> bool:
+    progressed = False
+    for index in tuple(idle._running_progress_rows):
+        if index >= len(rows):
+            continue
+        if rows[index].get("status") in _TERMINAL_GENERIC_STATUSES:
+            del idle._running_progress_rows[index]
+            progressed = True
+    return progressed
 
 
 def _trim_dict[K, V](mapping: dict[K, V], limit: int) -> None:

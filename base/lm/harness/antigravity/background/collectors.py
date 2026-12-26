@@ -63,6 +63,10 @@ class BackgroundState:
     def with_schedules(self, schedules: Schedules) -> BackgroundState:
         return self if schedules is self.schedules else replace(self, schedules=schedules)
 
+    def note_reply_progress(self, *, now: float) -> BackgroundState:
+        schedules = self.schedules.note_reply_progress(now)
+        return self if schedules is self.schedules else replace(self, schedules=schedules)
+
     def observe_tool(
         self,
         event: ToolUse | ToolResult,

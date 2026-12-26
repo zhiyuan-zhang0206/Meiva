@@ -365,6 +365,19 @@ class Schedules:
         deadlines = (*due, *(reply.work.until for reply in self.replies))
         return min((end for end in deadlines if end is not None), default=None)
 
+    def note_reply_progress(self, now: float) -> Schedules:
+        """Extend silence deadlines for due or returned detached timers on observed progress."""
+        if not self.has_detached:
+            return self
+        deadline = now + self.reply_wait_seconds
+        background_timers, bg_changed = _extend_detached(
+            self.background_timers, deadline=deadline, due_by=now
+        )
+        replies, reply_changed = _extend_detached(self.replies, deadline=deadline)
+        if not bg_changed and not reply_changed:
+            return self
+        return replace(self, background_timers=background_timers, replies=replies)
+
     def blocks_prompt(self, now: float, *, draining_echo: bool) -> bool:
         return self.reply_deadline(now) is not None or (
             draining_echo and bool(self.pending_at(now))
@@ -643,6 +656,21 @@ def _drop_calls(
     calls: tuple[tuple[str, Mapping[str, object]], ...], drop_ids: set[str]
 ) -> tuple[tuple[str, Mapping[str, object]], ...]:
     return tuple((tid, p) for tid, p in calls if tid not in drop_ids) if drop_ids else calls
+
+
+def _extend_detached(
+    timers: tuple[_DetachedTimer, ...], *, deadline: float, due_by: float | None = None
+) -> tuple[tuple[_DetachedTimer, ...], bool]:
+    changed = False
+    updated: list[_DetachedTimer] = []
+    for timer in timers:
+        eligible = due_by is None or timer.due <= due_by
+        if eligible and timer.work.until is not None and timer.work.until < deadline:
+            updated.append(replace(timer, work=replace(timer.work, until=deadline)))
+            changed = True
+        else:
+            updated.append(timer)
+    return (tuple(updated), True) if changed else (timers, False)
 
 
 def _without_item_id(

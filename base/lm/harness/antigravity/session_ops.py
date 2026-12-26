@@ -201,6 +201,7 @@ class SessionOperations(SessionEvents):
             on_schedule=lambda task_id, args: self._background.observe_launched_schedule(
                 task_id, args, detached=True
             ),
+            on_progress=self._background.note_reply_progress,
         )
 
     def _observe_parent_activity(
