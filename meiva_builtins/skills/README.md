@@ -51,7 +51,7 @@ tech debt.
 
 | Skill | Purpose | Detail |
 |------|------|------|
-| meiva-self-evolution | Weekly collect real runs into trace dataset, mine skill/feature regressions and produce fix reports | [meiva-self-evolution skill — Mining regressions from real runs](platform/meiva-self-evolution/docs/meiva-self-evolution.md) |
+| meiva-self-evolution | Multi-metric OR-triggered real-usage learning loop from fleet activity and user-message batches, root-cause timeline checks, and evidence-based fixes | [meiva-self-evolution skill — Multi-metric learning loop from real usage](platform/meiva-self-evolution/docs/meiva-self-evolution.md) |
 | skill-creator | Create / improve / review skill | [skill-creator skill — Create/modify/review skill](platform/skill-creator/README.md) |
 
 ## Not indexed here

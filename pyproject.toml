@@ -140,13 +140,12 @@ check-typed-exception = true
 # the subprocess/temp-file security lints are noise (S603, S108); boolean flags
 # and best-effort subprocess.run are fine here (FBT, PLW1510, PTH, ANN).
 "meiva_builtins/skills/*/scripts/*.py" = ["T20", "S603", "S108", "FBT", "PLW1510", "PTH", "ANN"]
-# These three skills' scripts/ moved out of a former reference/*.py or
+# This skill's scripts/ moved out of a former reference/*.py or
 # skill_support/** path (path_imports fix, Rule 6) unchanged: same relaxation
 # their content had there, so the move itself does not force an unrelated
 # style/complexity cleanup onto code nobody otherwise touched. Additive to the
 # base scripts/*.py entry above, not a replacement.
 "meiva_builtins/skills/coordination/meiva-dynamic-workflow/scripts/*.py" = ["DTZ005", "N806"]
-"meiva_builtins/skills/platform/meiva-self-evolution/scripts/*.py" = ["S112", "RUF059", "PLR0915", "PLW0603"]
 # A skill's references/ holds genuine reference material — mostly prose, but
 # occasionally a Python snippet the agent reads and adapts rather than runs in
 # place (e.g. meiva-dynamic-workflow's orchestrator templates, string-patched

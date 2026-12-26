@@ -1,31 +1,71 @@
-# meiva-self-evolution skill — Mining regressions from real runs
+# meiva-self-evolution skill — Multi-metric learning loop from real usage
 
 ## What it is
-Meiva improves by observing its **real usage**. This skill (`meiva_builtins/skills/platform/meiva-self-evolution/`) weekly turns the real agent runs from the past week into a **trace dataset**, finds failed/stumbling runs, ties them to recently modified skills/features, and proposes concrete fixes. The dataset is a cumulative durable asset — growing a little each week, it's the target material for iterating skills/features. **It is explicitly not** a pre-merge gate, benchmark, or synthetic test suite: it reads things that really happened.
+
+Meiva improves by observing its **real usage**. The built-in `self-evolution`
+schedule (`schedules/jobs/self_evolution/`, registered in
+`schedules/manifest.json`) polls fleet activity across hosts via
+`POST /api/fleet/activity` and triggers a review batch whenever **any** enabled
+threshold in `config.json` is crossed (OR semantics across user messages, turns,
+spawned agents, estimated USD cost, optional output tokens, active work hours,
+or elapsed wall-clock hours when there is real activity). **It is explicitly
+not** a pre-merge gate, benchmark, or synthetic test suite: it reads things that
+really happened.
+
+The old weekly collection pipeline (`collect.py` / `mine.py` / `label.py` /
+`record.py` / `record_shape.py`) has been retired in favor of the built-in
+schedule and direct evidence review.
+
+## Runtime layout
+
+All runtime files live under `$MEIVA_HOME/self_evolution/` (per-deployment
+private, never committed to the repo):
+
+- `config.json` — `owner_agent`, optional `thresholds` (`min_user_messages`,
+  `min_turns`, `min_spawned_agents`, `min_cost_usd`, `min_output_tokens`,
+  `min_active_work_hours`, `max_elapsed_hours`; set any field to `null` to
+  disable it, at least one required), and query limits. Absent config makes the
+  schedule print a setup hint and exit `0`.
+- `state.json` (mode `0600`) — per-host ISO cursors, `window_started_at`,
+  `last_batch_id`, `rounds`, `messages_since_verification`, and
+  `turns_since_verification`.
+- `batches/<batch_id>/user-messages.jsonl` (mode `0600`) — filtered real `user`
+  and `question_answer` rows for the round.
+- `batches/<batch_id>/activity-summary.json` (mode `0600`) — `triggered_by`,
+  `thresholds`, `totals`, `metrics_by_host`, `top_agents`,
+  `failed_turn_samples`, and `unavailable_hosts`.
+- `batches/<batch_id>/manifest.json` (mode `0600`) — trigger reasons, file
+  paths, per-host counts, `host_watermarks`, and post-round cursors.
+
+## Loop summary
+
+1. **Trigger:** multi-metric OR built-in schedule (every 6 hours; silent below
+   all thresholds; cold-start safe on `max_elapsed_hours`; offline hosts never
+   advance cursors; `owner_agent` excluded when configured by UUID).
+2. **Analyze:** read `user-messages.jsonl` directly when triggered by user
+   messages; when triggered by non-message metrics with few user messages, start
+   from `failed_turn_samples` and `top_agents` in `activity-summary.json`, then
+   confirm root cause in source agent timelines.
+3. **Improve:** classify using `references/rl-bias-heuristics.md`; reversible
+   Memory fixes can be proposed directly, while skills, prompts, hard guards,
+   and permissions escalate with evidence.
+4. **Verify:** quick check at `+300` messages, formal re-verification at
+   `+1,000` messages; prune redundant rules once closed or escalate persistent
+   recurrence into a tool/code hard guard.
 
 ## Backpropagation analogy
-The evaluation loop optimizes skill text like backpropagation optimizes weights: forward pass = agent runs a task with current skills; loss = a person comparing the runs before and after an edit; **backward pass (gradient) = directly ask the agent "what should change"**; weight update = edit skill text. The backward pass is **80% agent self-reflection** (the agent that ran the task knows best where it stumbled, ask it first), 20% another worker mining traces.
 
-## Boundaries
-
-The entrypoint routes collection and mining to `references/batch-workflow.md`,
-optional safe replay to `references/evaluation-loop.md`, and method explanation
-to `references/method-context.md`. Replay remains optional, with the existing
-read/compute safety and evidence constraints; schedules retain their own
-authorization scope.
-Output data lands in `$MEIVA_HOME/self_evolution/` (per-deployment private), not in the repo. Run on demand; the skill directory name contains hyphens, so `scripts/` itself cannot be a package — all of it (the CLI entry points `collect.py` and `mine.py`, plus the modules it imports as flat siblings, `record.py` / `record_shape.py` / `label.py`) runs only via `.venv/bin/python`, importing each other through a one-line `__file__`-derived `sys.path` guard (structure Rule 6's endorsed within-skill exception).
-
-## Record assembly
-
-`collect.py` reads the roster and the timelines; what goes into a record, how it
-is labelled and how missing data is reported is the
-[collection contract](collection.md).
-
-The decisions are `strict` modules over values: `record_shape.py` (the record's
-shape, one owner for the producer and every reader of it), `record.py` (one
-record from one timeline) and `label.py`.
+When a skill edit warrants controlled replay, the evaluation loop optimizes
+skill text like backpropagation optimizes weights: forward pass = agent runs a
+task with current skills; loss = a person comparing the runs before and after
+an edit; **backward pass (gradient) = directly ask the agent "what should
+change"**; weight update = edit skill text. Replay remains optional, limited
+to replay-safe read/compute cases, with the isolation limits documented in
+`evaluation/SKILL.md`.
 
 ## Key dependencies
+
 - [Skills index](../../../README.md) — full skills catalog
-- [Skill System](../../../../../meiva/skills/README.md) — the target of mining regressions is the skill library itself
-- [skill-creator](../../skill-creator/README.md) — found fixes land via creating/modifying skills
+- [Skill System](../../../../../meiva/skills/README.md) — target library for skill improvements
+- [skill-creator](../../skill-creator/README.md) — workflow for creating/modifying skills
+- [Schedules](../../../../../schedules/README.md) — built-in `self-evolution` schedule contract

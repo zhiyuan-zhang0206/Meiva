@@ -1,8 +1,0 @@
-[roots]
-"collect.py" = { kinds = ["clock", "home", "argv"], why = "CLI entry: its __main__ block hands the command line, the current UTC time, the Meiva home and the `meiva` command runner to main()" }
-"mine.py" = { kinds = ["home", "argv"], why = "CLI entry passes the Meiva home it resolves into main() to find the newest dataset; it also reads its command line (argv) once, as the process entry" }
-
-[purity]
-"label.py" = "strict"
-"record.py" = "strict"
-"record_shape.py" = "strict"

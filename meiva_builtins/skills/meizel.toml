@@ -2,7 +2,6 @@ exports = ["coordination", "tests"]
 
 [uses]
 "coordination" = ["tests"]
-"platform" = ["tests"]
 "tests" = ["integrations"]
 
 [purity]

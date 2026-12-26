@@ -17,8 +17,8 @@ agents).
 Eval cases are built from the user's real run traces — the dataset. Real
 usage is exactly what makes them valuable, and exactly what makes them hard:
 
-- **Real data, no ground truth.** A real trace carries no answer key. The
-  labeler (`meiva_builtins/skills/platform/meiva-self-evolution/scripts/label.py`) only detects visible breakage (corrections,
+- **Real data, no ground truth.** A real trace carries no answer key. Reviewing
+  raw user messages and timelines only surfaces visible breakage (corrections,
   re-prompts, tool failures), not correctness. Nothing in a trace says
   "this was the right output".
 - **Representative cases are naturally scarce.** Real usage is long-tailed:

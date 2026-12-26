@@ -1,2 +1,0 @@
-"base.cluster.tests.machine_identity" = ["test_self_evolution_collect.py", "test_self_evolution_record.py"]
-"meiva.tests.fixtures.sdk" = ["test_self_evolution_collect.py", "test_self_evolution_record.py"]
