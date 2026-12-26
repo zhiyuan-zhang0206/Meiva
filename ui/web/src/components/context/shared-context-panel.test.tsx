@@ -19,6 +19,7 @@ notifyManager.setScheduler((cb) => {
 // is mounted reads `shared-inspector`, the panel's own wrapper, so nothing replaces the
 // inspector module.
 import { CurrentSharedContextPanel } from "./shared-context-panel";
+import { HTML_PREVIEW_STALE_TIME_MS, htmlPreviewQueryKey } from "./workspace-file-view";
 import { ItemView } from "@/components/timeline/item";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 
@@ -237,6 +238,134 @@ it("refreshes both the active file preview and directory tree from the path bar 
   expect(await screen.findByRole("button", { name: "extra.md" })).toBeTruthy();
   expect(list.mock.calls.length).toBeGreaterThan(listCallsBefore);
   expect(content.mock.calls.length).toBeGreaterThan(contentCallsBefore);
+});
+
+it("keeps a fresh HTML preview grant across path bar Refresh when unchanged or only modified_at advances, and re-mints when failed or stale", async () => {
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  let modifiedAt = "2026-12-25T10:00:00Z";
+  let tokenSeq = 0;
+  let previewShouldFail = false;
+  const preview = vi.fn((path: string) => {
+    if (previewShouldFail) {
+      return Promise.reject(new ApiError(503, "Preview unavailable"));
+    }
+    tokenSeq += 1;
+    return Promise.resolve({ url: `/api/preview/tok-${tokenSeq}/${path}`, basePath: "" });
+  });
+  const list = vi.fn(() => Promise.resolve({
+    path: "",
+    root,
+    parent: null,
+    truncated: false,
+    entries: [{ path: "reports/a.html", name: "a.html", kind: "file" as const, size: 10, modified_at: modifiedAt }],
+  }));
+  const content = vi.fn(() => Promise.resolve({
+    path: "reports/a.html",
+    root,
+    name: "a.html",
+    extension: ".html",
+    size: 10,
+    binary: false,
+    content: "<h1>Report</h1>",
+    modified_at: modifiedAt,
+  }));
+  const workspace: NonNullable<LiveContinuationView["workspace"]> = {
+    preview,
+    list,
+    content,
+    url: (path: string) => `/media?path=${encodeURIComponent(path)}`,
+  };
+  const target = { path: "reports/a.html", sourceItemId: "reply-1", via: ["notes.md"] };
+
+  renderPanel(
+    <CurrentSharedContextPanel
+      metadata={{ node: "mini", harness: "codex" }}
+      conversation={{
+        agent: AGENT,
+        workspace,
+        readDocument: emptyDocument,
+        workspaceFile: target,
+        workspaceTabs: [target],
+        openWorkspaceFile: vi.fn(),
+        closeWorkspaceTab: vi.fn(),
+      }}
+      mobile={false}
+      inspecting={false}
+      onDocument={vi.fn()}
+      onClose={vi.fn()}
+      onInspect={vi.fn()}
+    />,
+  );
+
+  // 1) Initial preview succeeds with tok-1.
+  const frame = await screen.findByTestId("workspace-html");
+  const initialSrc = "/api/preview/tok-1/reports/a.html?v=2026-12-25T10%3A00%3A00Z";
+  expect(frame.getAttribute("src")).toBe(initialSrc);
+  expect(preview).toHaveBeenCalledTimes(1);
+
+  const refreshBtn = screen.getByTestId("file-refresh-button");
+
+  // 2) Unchanged file + fresh token -> Refresh re-checks content without re-minting or changing src.
+  const contentBefore = content.mock.calls.length;
+  await act(async () => {
+    fireEvent.click(refreshBtn);
+    await Promise.resolve();
+  });
+  await vi.waitFor(() => {
+    expect(content.mock.calls.length).toBeGreaterThan(contentBefore);
+  });
+  expect(preview).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId("workspace-html").getAttribute("src")).toBe(initialSrc);
+
+  // 3) Updated modified_at + fresh token -> Refresh updates only ?v= while reusing tok-1.
+  modifiedAt = "2026-12-25T10:05:00Z";
+  await act(async () => {
+    fireEvent.click(refreshBtn);
+    await Promise.resolve();
+  });
+  await vi.waitFor(() => {
+    expect(screen.getByTestId("workspace-html").getAttribute("src")).toBe(
+      "/api/preview/tok-1/reports/a.html?v=2026-12-25T10%3A05%3A00Z",
+    );
+  });
+  expect(preview).toHaveBeenCalledTimes(1);
+
+  // 4) Stale grant (>25m past staleTime, without invalidation) -> Refresh re-mints tok-2.
+  const previewKey = htmlPreviewQueryKey(`${AGENT}:mini`, target.path, target.sourceItemId, target.via);
+  const cachedPreview = qc.getQueryData(previewKey);
+  qc.setQueryData(previewKey, cachedPreview, {
+    updatedAt: Date.now() - HTML_PREVIEW_STALE_TIME_MS - 1,
+  });
+  await act(async () => {
+    fireEvent.click(refreshBtn);
+    await Promise.resolve();
+  });
+  await vi.waitFor(() => {
+    expect(screen.getByTestId("workspace-html").getAttribute("src")).toBe(
+      "/api/preview/tok-2/reports/a.html?v=2026-12-25T10%3A05%3A00Z",
+    );
+  });
+  expect(preview).toHaveBeenCalledTimes(2);
+
+  // 5) Failed grant -> Refresh re-mints tok-3 and recovers.
+  previewShouldFail = true;
+  await act(async () => {
+    await qc.invalidateQueries({ queryKey: ["workspace-html-preview"] });
+  });
+  expect(await screen.findByText("Preview unavailable")).toBeTruthy();
+  expect(preview).toHaveBeenCalledTimes(3);
+
+  previewShouldFail = false;
+  await act(async () => {
+    fireEvent.click(refreshBtn);
+    await Promise.resolve();
+  });
+  await vi.waitFor(() => {
+    expect(screen.getByTestId("workspace-html").getAttribute("src")).toBe(
+      "/api/preview/tok-3/reports/a.html?v=2026-12-25T10%3A05%3A00Z",
+    );
+  });
+  expect(preview).toHaveBeenCalledTimes(4);
 });
 
 it("renders CurrentInspector directly without shared-context toggle when workspace and readDocument are unavailable", () => {

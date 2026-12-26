@@ -96,6 +96,26 @@ interface MediaFailure {
 }
 
 // meiva:note
+// Separate top-level cache key for HTML preview bearer grants so file metadata refreshes
+// (`["workspace-file", ...]`) and file watches never mint a new token and reload the iframe.
+// Margin below the gateway's 30-minute idle timeout.
+export const HTML_PREVIEW_STALE_TIME_MS = 25 * 60 * 1000;
+
+export function htmlPreviewQueryKey(
+  scope: string,
+  path: string,
+  sourceItemId?: string,
+  via?: readonly string[],
+) {
+  return [
+    "workspace-html-preview",
+    scope,
+    path,
+    ...(sourceItemId === undefined ? [] : [sourceItemId, via]),
+  ] as const;
+}
+
+// meiva:note
 // One file's reading area. The panel bar above owns the tabs and controls; the path bar its name.
 // meiva:link ui/web/src/docs/frontend-state/shared-context/shared-context.md
 export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, user }: WorkspaceFileViewProps) {
@@ -164,13 +184,15 @@ export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, use
   const isAudio = isAudioExtension(ext);
   const isPdf = ext === ".pdf";
   const binary = data?.binary === true || isImage || isVideo || isAudio || isPdf;
-  // Refresh invalidates the file and its preview together. Back/Forward can reuse a
-  // recent grant, with a margin below the gateway's 30-minute idle timeout.
+  // Keep preview grants outside the file metadata key so Refresh and file watches
+  // do not mint a new token (and force an iframe reload) when the file is unchanged
+  // or only its ?v= stamp moved. Refresh explicitly refetches stale or failed grants,
+  // with a margin below the gateway's 30-minute idle timeout.
   const preview = useQuery({
-    queryKey: [...queryKey, "html-preview"],
+    queryKey: htmlPreviewQueryKey(user.scope, requestPath, sourceItemId, via),
     queryFn: ({ signal }) => user.workspace.preview(requestPath, signal, sourceItemId, via),
     enabled: isRenderedHtml && !!data && !error,
-    staleTime: 25 * 60 * 1000,
+    staleTime: HTML_PREVIEW_STALE_TIME_MS,
   });
   const site = isRenderedHtml && data ? preview.data : undefined;
   const fragment = namedAnchor ? `#${encodeURIComponent(namedAnchor)}` : "";

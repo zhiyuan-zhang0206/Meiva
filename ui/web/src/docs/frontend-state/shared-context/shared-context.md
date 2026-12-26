@@ -63,7 +63,9 @@ selection and navigation.
 The Workbench accepts messages only from its own frame. A fragment scrolls
 within the page. A relative file link opens the corresponding Workbench view
 and participates in Back and Forward. External web links open a new tab without
-a referrer. Refresh issues a fresh grant, including after a Host restart.
+a referrer. Refresh reuses a fresh grant (keeping the iframe untouched when the
+file is unchanged and updating only `?v=` when it changes) and issues a new
+grant once the existing one is stale or failed.
 
 The workspace viewer renders Markdown, sandboxed HTML previews, images, video,
 audio, PDF (the browser's viewer) and source code with line ranges; other binary

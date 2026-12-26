@@ -261,8 +261,9 @@ describe("WorkspaceFileView", () => {
       if (path === "reports/b.html") return Promise.resolve(fileB);
       return Promise.resolve(content.mock.calls.filter(([p]) => p === "reports/a.html").length > 1 ? fileARefreshed : fileA);
     });
+    const previewSpy = vi.fn((path: string) => Promise.resolve({ url: `/api/preview/grant/${path}`, basePath: "" }));
     const workspace = {
-      list: vi.fn(), preview,
+      list: vi.fn(), preview: previewSpy,
       content,
       url: vi.fn((target: string) => `/media?path=${target}`),
     };
@@ -282,14 +283,19 @@ describe("WorkspaceFileView", () => {
     fireEvent.load(frame);
     expect(frame.className).not.toContain("invisible");
     expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
+    expect(previewSpy).toHaveBeenCalledTimes(1);
 
-    // Same-file hot refresh updates the version without hiding the frame or flashing the spinner.
+    // Same-file hot refresh updates the version without re-minting the preview grant,
+    // hiding the frame, or flashing the spinner.
     await act(async () => {
       await qc.invalidateQueries({ queryKey: ["workspace-file", "agent:node:1", "reports/a.html"] });
     });
     await waitFor(() => {
-      expect(screen.getByTestId("workspace-html").getAttribute("src")).toContain("2026-12-25T10%3A01%3A00Z");
+      expect(screen.getByTestId("workspace-html").getAttribute("src")).toBe(
+        "/api/preview/grant/reports/a.html?v=2026-12-25T10%3A01%3A00Z",
+      );
     });
+    expect(previewSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("workspace-html").className).not.toContain("invisible");
     expect(screen.queryByTestId("workspace-html-loading")).toBeNull();
 
@@ -305,6 +311,7 @@ describe("WorkspaceFileView", () => {
       expect(el.getAttribute("src")).toContain("reports/b.html");
       return el;
     });
+    expect(previewSpy).toHaveBeenCalledTimes(2);
     expect(frameB.className).toContain("invisible");
     expect(screen.getByTestId("workspace-html-loading")).toBeTruthy();
 
