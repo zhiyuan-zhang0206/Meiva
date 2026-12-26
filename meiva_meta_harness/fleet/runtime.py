@@ -26,6 +26,7 @@ from meiva_meta_harness.fleet.agents.agent_message_http import (
     agent_message_peer_route,
 )
 from meiva_meta_harness.fleet.config import PeerConfig
+from meiva_meta_harness.fleet.desktop_mcp import DesktopMcpPeer
 from meiva_meta_harness.fleet.endpoint import peer_endpoint, resolve_peer_endpoint
 from meiva_meta_harness.fleet.host_status import (
     HostStatusPeer,
@@ -58,6 +59,7 @@ class PeerWorker:
     status: HostStatusPeer | None = None
     agent_calls: AgentPeerCalls | None = None
     endpoints: Mapping[str, httpx.URL] | None = None
+    desktop_mcp: DesktopMcpPeer | None = None
 
 
 async def start_peer_worker(
@@ -67,6 +69,7 @@ async def start_peer_worker(
     *,
     timeout_s: float = 5.0,
     clock: Callable[[], datetime] | None = None,
+    user_home_dir: Path | None = None,
 ) -> PeerWorker | None:
     if peer is None:
         return None
@@ -82,16 +85,25 @@ async def start_peer_worker(
         timeout_s=timeout_s,
         tls=tls,
     )
-    directory = PeerDirectory(exchange, writes.node.local_node, writes.node.known_hosts)
+    local_host = writes.node.local_node
+    directory = PeerDirectory(exchange, local_host, writes.node.known_hosts)
     delivery = AgentMessageDelivery(writes, directory, exchange)
     status = None
     if clock is not None:
         status = HostStatusPeer(
-            writes.node.local_node,
+            local_host,
             writes.node.known_hosts,
             exchange,
             clock,
         )
+    desktop_mcp = DesktopMcpPeer(
+        local_host=local_host,
+        known_hosts=writes.node.known_hosts,
+        peer_hosts=frozenset(endpoints) - {local_host},
+        exchange=exchange,
+        home=home,
+        user_home_dir=user_home_dir,
+    )
     return PeerWorker(
         delivery,
         exchange,
@@ -100,6 +112,7 @@ async def start_peer_worker(
         directory,
         status,
         endpoints=endpoints,
+        desktop_mcp=desktop_mcp,
     )
 
 
@@ -122,6 +135,7 @@ async def serve_peer_worker(
         PeerRoute(AGENT_MESSAGE_PEER_PATH, handler, MAX_AGENT_MESSAGE_PACKET_BYTES),
         *(() if user is None else user.routes()),
         *(() if peer.status is None else peer.status.routes()),
+        *(() if peer.desktop_mcp is None else (peer.desktop_mcp.route(),)),
         *extra_routes,
     )
     cluster_token_digest = digest_local_token(peer.bearer_token)

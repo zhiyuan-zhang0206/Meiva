@@ -25,6 +25,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.desktop_mcp import DesktopForwardRequest, validate_host_arg
 from base.api_contracts.host.status import ComputerDaemonStatus
 from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
 from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
@@ -39,9 +40,17 @@ from base.host.system.hostport import Host
 from base.host.system.probes import permissions_helper_incapability
 from base.log import logger
 from base.native_process.loaded_commit import LoadedCommit
-from base.paths import computer_mcp_socket, ensure_mcp_socket_parent
+from base.paths import computer_mcp_socket, desktop_peer_socket, ensure_mcp_socket_parent
 from base.paths.home import user_home as resolve_user_home
 from base.telemetry.process_logging import init_gateway_process
+from meiva_meta_harness.desktop.peer_forward import (
+    DesktopForwardError,
+    DesktopPeerForwarder,
+    UnixDesktopPeerForwarder,
+    finish_computer_snapshot_result,
+    require_no_nested_host,
+    split_host_arg,
+)
 from meiva_meta_harness.desktop.sidecar_launch import add_launch_arguments, resolve_launch
 from meiva_meta_harness.host.permissions_helper.client import helper_client
 
@@ -57,7 +66,7 @@ from .config import (
 )
 from .execute import TOOLS, DesktopHelper, mcp_result, priority
 from .protocol import Response, WireRequest, ping_response
-from .screen import snapshot_stamp
+from .screen import snapshot_path, snapshot_stamp
 
 # A snapshot PNG can be multi-MB on one line; lift the stream buffer cap well
 # above StreamReader's 64KiB default (same limit as the browser daemon).
@@ -198,10 +207,14 @@ class ComputerMcpDaemon:
         home: Path,
         swiftc: str | None,
         source_sha: str | None = None,
+        local_host: str | None = None,
+        forwarder: DesktopPeerForwarder | None = None,
     ) -> None:
         self._source_sha = source_sha
         self._helper, self._clock, self._home, self._sock = helper, clock, home, sock
         self._swiftc = swiftc
+        self._local_host = local_host
+        self._forwarder = forwarder
         self._default_lease_s = config.computer_use_lease_s
         self._state = session.DesktopState.create(config, timers=clock)
         # Active client handler tasks, so shutdown can close them instead of
@@ -234,6 +247,29 @@ class ComputerMcpDaemon:
             with suppress(OSError):
                 await writer.wait_closed()
 
+    def _parse_call_tool(
+        self, req: WireRequest, req_id: int
+    ) -> tuple[str, dict[str, object], UUID | None, str | None] | Response:
+        tool = req.get("tool") or ""
+        raw_obj: object = req.get("args") or dict[str, object]()
+        raw_agent = req.get("agent_id")
+        if not isinstance(tool, str) or not is_object_dict(raw_obj):
+            return {
+                "id": req_id,
+                "ok": False,
+                "error": "call_tool needs a 'tool' name and object 'args'",
+            }
+        try:
+            agent_id = None if raw_agent is None else parse_agent_uuid(str(raw_agent))
+        except InvalidAgentIdentityError:
+            return {"id": req_id, "ok": False, "error": "agent_id must be an Agent UUID"}
+        raw_source = req.get("source_host")
+        try:
+            source_host = None if raw_source is None else validate_host_arg(raw_source)
+        except (TypeError, ValueError) as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return tool, raw_obj, agent_id, source_host
+
     async def _dispatch(self, req: WireRequest) -> Response:
         req_id = req.get("id")
         if not isinstance(req_id, int) or isinstance(req_id, bool):
@@ -254,59 +290,126 @@ class ComputerMcpDaemon:
             return {"id": req_id, "ok": True, "result": TOOLS}
         if method != "call_tool":
             return {"id": req_id, "ok": False, "error": f"unknown method {method!r}"}
-        tool = req.get("tool") or ""
-        raw_obj: object = req.get("args") or dict[str, object]()
-        raw_agent = req.get("agent_id")
-        if not isinstance(tool, str) or not is_object_dict(raw_obj):
+        parsed = self._parse_call_tool(req, req_id)
+        if isinstance(parsed, dict):
+            return parsed
+        tool, raw_obj, agent_id, source_host = parsed
+        return await self._call_tool(tool, raw_obj, agent_id, req_id, source_host=source_host)
+
+    async def _forward_remote(
+        self,
+        req_id: int,
+        target_host: str,
+        tool: str,
+        args: dict[str, object],
+        agent_id: UUID | None,
+    ) -> Response:
+        if self._forwarder is None:
             return {
                 "id": req_id,
                 "ok": False,
-                "error": "call_tool needs a 'tool' name and object 'args'",
+                "error": "fleet peer forwarding is unavailable on this host",
             }
         try:
-            agent_id = None if raw_agent is None else parse_agent_uuid(str(raw_agent))
-        except InvalidAgentIdentityError:
-            return {"id": req_id, "ok": False, "error": "agent_id must be an Agent UUID"}
-        return await self._call_tool(tool, raw_obj, agent_id, req_id)
+            reply = await self._forwarder.forward(
+                DesktopForwardRequest(
+                    target_host=target_host,
+                    service="computer",
+                    tool=tool,
+                    args=args,
+                    agent_id=agent_id,
+                )
+            )
+            result = dict(reply.result or {})
+            if tool == "snapshot" and reply.artifact_file is not None:
+                stamp = reply.artifact_stamp or snapshot_stamp(self._clock.now())
+                local_path = snapshot_path(agent_id, stamp=stamp, home=self._home)
+                result = await asyncio.to_thread(
+                    finish_computer_snapshot_result,
+                    result,
+                    reply.artifact_file,
+                    local_path=local_path,
+                    remote_path=reply.artifact_remote_path,
+                )
+        except (DesktopForwardError, ValueError, OSError) as exc:
+            return {"id": req_id, "ok": False, "error": str(exc)}
+        return {"id": req_id, "ok": True, "result": result}
 
     async def _call_tool(
-        self, tool: str, args: dict[str, object], agent_id: UUID | None, req_id: int
+        self,
+        tool: str,
+        args: dict[str, object],
+        agent_id: UUID | None,
+        req_id: int,
+        *,
+        source_host: str | None = None,
     ) -> Response:
-        if unknown := _unknown_arguments(tool, args):
-            error = f"computer tool {tool!r} got unknown argument(s): {', '.join(unknown)}"
-            return self._audit_reply(req_id, agent_id, tool, args, ("error", error, None))
-        state = self._state
-        if tool == "acquire_control":
-            verdict = await state.acquire_control(
-                agent_id,
-                args,
-                local_available=self._helper is not None,
-                default_lease_s=self._default_lease_s,
-                now_fn=self._clock.now,
-            )
-            return self._audit_reply(req_id, agent_id, tool, args, verdict)
-        if tool == "release_control":
-            outcome, error, body, resp_err = await state.release_control(
-                agent_id, args, helper=self._helper
-            )
+        try:
+            require_no_nested_host(args, source_host=source_host)
+            target_host, clean_args = split_host_arg(args, local_host=self._local_host)
+        except (TypeError, ValueError) as exc:
             return self._audit_reply(
                 req_id,
                 agent_id,
                 tool,
                 args,
+                ("error", str(exc), None),
+                source_host=source_host,
+            )
+        if target_host is not None:
+            return await self._forward_remote(req_id, target_host, tool, clean_args, agent_id)
+        if unknown := _unknown_arguments(tool, clean_args):
+            error = f"computer tool {tool!r} got unknown argument(s): {', '.join(unknown)}"
+            return self._audit_reply(
+                req_id,
+                agent_id,
+                tool,
+                clean_args,
+                ("error", error, None),
+                source_host=source_host,
+            )
+        state = self._state
+        if tool == "acquire_control":
+            verdict = await state.acquire_control(
+                agent_id,
+                clean_args,
+                local_available=self._helper is not None,
+                default_lease_s=self._default_lease_s,
+                now_fn=self._clock.now,
+            )
+            return self._audit_reply(
+                req_id, agent_id, tool, clean_args, verdict, source_host=source_host
+            )
+        if tool == "release_control":
+            outcome, error, body, resp_err = await state.release_control(
+                agent_id, clean_args, helper=self._helper
+            )
+            return self._audit_reply(
+                req_id,
+                agent_id,
+                tool,
+                clean_args,
                 (outcome, error, body),
                 helper=self._helper,
                 resp_error=resp_err,
+                source_host=source_host,
             )
         if self._helper is None:
             return self._audit_reply(
-                req_id, agent_id, tool, args, ("error", NO_LOCAL_DESKTOP_ERR, None)
+                req_id,
+                agent_id,
+                tool,
+                clean_args,
+                ("error", NO_LOCAL_DESKTOP_ERR, None),
+                source_host=source_host,
             )
-        busy_err = await state.acquire_implicit(agent_id, priority_name=priority(args))
+        busy_err = await state.acquire_implicit(agent_id, priority_name=priority(clean_args))
         if busy_err is not None:
             return {"id": req_id, "ok": False, "error": busy_err}
         async with state.action_lock:
-            return await self._execute_locked(self._helper, tool, args, agent_id, req_id)
+            return await self._execute_locked(
+                self._helper, tool, clean_args, agent_id, req_id, source_host=source_host
+            )
 
     def _audit_reply(
         self,
@@ -318,9 +421,19 @@ class ComputerMcpDaemon:
         *,
         helper: DesktopHelper | None = None,
         resp_error: str | None = None,
+        source_host: str | None = None,
     ) -> Response:
         outcome, error, body = verdict
-        emit_computer_action(agent_id, tool, args, outcome, error, result=body, helper=helper)
+        emit_computer_action(
+            agent_id,
+            tool,
+            args,
+            outcome,
+            error,
+            result=body,
+            helper=helper,
+            source_host=source_host,
+        )
         if body is None:
             return {"id": req_id, "ok": False, "error": resp_error or error or f"{tool} failed"}
         return {"id": req_id, "ok": True, "result": mcp_result(body)}
@@ -332,6 +445,8 @@ class ComputerMcpDaemon:
         args: dict[str, object],
         agent_id: UUID | None,
         req_id: int,
+        *,
+        source_host: str | None = None,
     ) -> Response:
         state = self._state
         result, error, aborted = state.run_tool(
@@ -356,6 +471,7 @@ class ComputerMcpDaemon:
             args,
             ("error" if error is not None else "ok", error, result),
             helper=helper,
+            source_host=source_host,
         )
 
 
@@ -432,6 +548,8 @@ async def run(
     swiftc: str | None,
     source_sha: str | None = None,
     config: ComputerUseConfig,
+    local_host: str | None = None,
+    forwarder: DesktopPeerForwarder | None = None,
 ) -> None:
     daemon = ComputerMcpDaemon(
         config,
@@ -441,6 +559,8 @@ async def run(
         home=home,
         swiftc=swiftc,
         source_sha=source_sha,
+        local_host=local_host,
+        forwarder=forwarder,
     )
     path = Path(daemon._sock)
     ensure_mcp_socket_parent(path)
@@ -542,6 +662,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             swiftc=host.which("swiftc"),
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
+            local_host=launch.name,
+            forwarder=UnixDesktopPeerForwarder(desktop_peer_socket(process_home)),
         )
     )
 

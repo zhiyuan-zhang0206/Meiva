@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from base.api_contracts.host.desktop_mcp import HOST_PARAM_NAME, HOST_PARAM_SCHEMA
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
@@ -140,6 +141,7 @@ class MouseUpInput(BaseModel):
 COORDINATION_PROPERTIES: dict[str, object] = {
     "task_id": {"type": "integer"},
     "priority": {"type": "string", "enum": ["normal", "high"], "default": "normal"},
+    HOST_PARAM_NAME: dict(HOST_PARAM_SCHEMA),
 }
 
 
@@ -147,7 +149,11 @@ def validate_input[InputModel: BaseModel](
     model: type[InputModel], args: dict[str, object]
 ) -> InputModel:
     """Validate action parameters while preserving the daemon's coordination envelope."""
-    action = {key: value for key, value in args.items() if key not in {"task_id", "priority"}}
+    action = {
+        key: value
+        for key, value in args.items()
+        if key not in {"task_id", "priority", HOST_PARAM_NAME}
+    }
     try:
         return model.model_validate(action)
     except ValidationError as exc:

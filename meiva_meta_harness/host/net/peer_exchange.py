@@ -163,7 +163,9 @@ async def post_peer_bytes(
                 if timeout_s is None
                 # Connecting gives up first, so a caller's deadline of `timeout_s` cannot turn
                 # "no connection" into "maybe delivered".
-                else httpx.Timeout(5, connect=min(5.0, 0.75 * timeout_s), read=timeout_s),
+                else httpx.Timeout(
+                    5, connect=min(5.0, 0.75 * timeout_s), read=timeout_s, write=timeout_s
+                ),
             ) as response,
         ):
             if response.status_code != 200:

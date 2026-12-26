@@ -8,6 +8,7 @@ from typing import Protocol
 
 from base.api_contracts.host.health import BesideCoreHealth, UnstartedAgent
 from base.daemon.side_services import SideService, SideServices, always
+from base.paths import desktop_peer_socket
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     run_schedule_engine,
@@ -27,6 +28,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import HostSchedule
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig
 from meiva_meta_harness.fleet.aliases import FleetAliasSync
+from meiva_meta_harness.fleet.desktop_mcp import CallerLookup, serve_desktop_peer
 from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute
 from meiva_meta_harness.fleet.runtime import PeerWorker, serve_peer_worker
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -124,3 +126,29 @@ def start_peer_listener(
         )
 
     _ = side.start("other Hosts", serve)
+
+
+def start_desktop_peer(
+    side: SideServices,
+    peer: PeerWorker,
+    home: Path,
+    stop: asyncio.Event,
+    *,
+    euid: int,
+    caller_lookup: CallerLookup | None = None,
+) -> None:
+    desktop_mcp = peer.desktop_mcp
+    if desktop_mcp is None:
+        return
+    socket_path = desktop_peer_socket(home)
+    _ = side.start(
+        "desktop peer",
+        lambda service: serve_desktop_peer(
+            socket_path,
+            desktop_mcp,
+            stop,
+            service.up,
+            euid=euid,
+            caller_lookup=caller_lookup,
+        ),
+    )

@@ -192,10 +192,15 @@ async def test_unknown_argument_is_rejected_before_anything_reaches_chrome() -> 
     _, page = await d.call_tool("new_page", {"url": "a"}, None)
     up.calls.clear()
 
-    with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*host"):
-        await d.call_tool("take_snapshot", {"host": "other-machine"}, page)
-    with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*host"):
-        await d.call_tool_for_agent("take_snapshot", {"host": "other-machine"}, agent_uuid(7))
+    with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*bogus"):
+        await d.call_tool("take_snapshot", {"bogus": "value"}, page)
+    with pytest.raises(ValueError, match=r"'take_snapshot' got unknown argument.*bogus"):
+        await d.call_tool_for_agent("take_snapshot", {"bogus": "value"}, agent_uuid(7))
+    for bad_host in ("", "   ", "bad\nhost", 123):
+        with pytest.raises((TypeError, ValueError), match="host"):
+            await d.call_tool("take_snapshot", {"host": bad_host}, page)
+        with pytest.raises((TypeError, ValueError), match="host"):
+            await d.call_tool_for_agent("take_snapshot", {"host": bad_host}, agent_uuid(7))
     assert up.calls == []
 
 

@@ -28,6 +28,11 @@ class Request(TypedDict):
     tool: NotRequired[str]  # call_tool only — the upstream tool name
     args: NotRequired[dict[str, object]]  # call_tool only — the tool arguments
     agent_id: NotRequired[int]  # call_tool only, optional — keys page affinity per agent
+    source_host: NotRequired[str]  # peer RPC only — originating fleet host name
+    caller_alias: NotRequired[int | None]  # peer RPC only — caller's fleet alias if known
+    caller_label: NotRequired[str | None]  # peer RPC only — caller's display label if known
+    capture_target_path: NotRequired[str]  # peer RPC take_screenshot persistent path
+    capture_file_ext: NotRequired[str]  # peer RPC take_screenshot extension
 
 
 # meiva:note
@@ -40,6 +45,11 @@ class WireRequest(TypedDict, total=False):
     tool: object
     args: object
     agent_id: object
+    source_host: object
+    caller_alias: object
+    caller_label: object
+    capture_target_path: object
+    capture_file_ext: object
 
 
 WIRE_REQUEST = TypeAdapter(WireRequest)

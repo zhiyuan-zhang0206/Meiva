@@ -203,6 +203,13 @@ def computer_mcp_socket(home: Path) -> Path:
     return _mcp_socket_path(home, "computer-mcp.sock", "computer")
 
 
+def desktop_peer_socket(home: Path) -> Path:
+    """Owner-only Unix socket of the local Host's desktop MCP peer forwarder
+    (`<home>/run/desktop-peer.sock`, or `/tmp/meiva-mcp-<uid>/desktop-peer-<digest>.sock`
+    when the natural path exceeds `MCP_SUN_PATH_MAX`)."""
+    return _mcp_socket_path(home, "desktop-peer.sock", "desktop-peer")
+
+
 def mcp_daemon_shared_socket(home: Path) -> str:
     """Filesystem path of the per-machine shared MCP daemon socket — one
     socket under `<home>/run` (or `mcp_socket_fallback_dir()` when `<home>/run/mcp_daemon.sock`

@@ -133,6 +133,7 @@ from .fork import ForkHooks, bind_fork_service
 from .host_side_services import (
     side_health,
     start_browser,
+    start_desktop_peer,
     start_peer_listener,
     start_side_services,
 )
@@ -166,6 +167,7 @@ async def serve_host(
             home,
             timeout_s=_PEER_TIMEOUT_S,
             clock=process.clock.now,
+            user_home_dir=process.user_home,
         )
         delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()
@@ -557,6 +559,10 @@ async def _run_live_services(
                 open_file=surface.files.open,
             ),
         )
+        if peer is not None:
+            start_desktop_peer(
+                side, peer, home, stop, euid=process.euid, caller_lookup=sender_lookup
+            )
         if peer is not None and surface.conversation is not None:
             start_peer_listener(
                 side,
