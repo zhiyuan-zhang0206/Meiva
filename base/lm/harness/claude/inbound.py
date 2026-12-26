@@ -242,17 +242,16 @@ class ScheduledWork:
         timezone: str | None = None,
     ) -> tuple[BackgroundItem, ...]:
         """`pending_at`, with each recurring cron's next fire and timezone."""
-        return tuple(
-            replace(
-                item,
-                scheduled_at=next_fire(item.cron_expr, now),
-                timezone=timezone,
-            )
-            if item.cron_expr is not None
-            else item
-            for _, item in self.jobs
-            if item.pending_at(now)
-        )
+        reported: list[BackgroundItem] = []
+        for item in self.pending_at(now):
+            if item.cron_expr is None:
+                reported.append(item)
+                continue
+            fire = next_fire(item.cron_expr, now)
+            if fire is not None and not item.pending_at(fire):
+                fire = None
+            reported.append(replace(item, scheduled_at=fire, timezone=timezone))
+        return tuple(reported)
 
     def fired(self, now: float) -> tuple[ScheduledWork, bool]:
         gone = tuple(job for job in self.jobs if _is_due(job[1], now))

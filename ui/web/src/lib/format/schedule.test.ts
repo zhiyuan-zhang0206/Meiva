@@ -11,3 +11,9 @@ it("distinguishes an observed schedule from a known one-shot or a recurring trig
   expect(formatScheduleFrequency(cron)).toBe("every 5m");
   expect(scheduleTriggerLabel(cron)).toBe("cron */5 * * * *");
 });
+
+it("preserves cron expressions that cannot be described by a single cadence", () => {
+  for (const cron_expr of ["0 9 * * 1-5", "0 9 1,15 * *", "*/7 * * * *", "0 */5 * * *"]) {
+    expect(formatScheduleFrequency({ trigger_kind: "cron", cron_expr })).toBe(cron_expr);
+  }
+});

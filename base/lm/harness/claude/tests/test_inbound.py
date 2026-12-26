@@ -133,6 +133,11 @@ def test_recurring_cron_defaults_to_thirty_day_expiry() -> None:
     assert len(scheduled.pending_at(start + 30 * 86400.0 - 1.0)) == 1
     assert scheduled.pending_at(start + 30 * 86400.0) == ()
     assert scheduled.pending_at(start + 30 * 86400.0 + 1.0) == ()
+    expiry = start + CRON_EXPIRY_SECONDS
+    for observation in (expiry - 60, expiry - 1):
+        [item] = scheduled.reported_at(observation, lambda _expr, after: after + 60)
+        assert item.cron_expr == "0 * * * *"
+        assert item.scheduled_at is None
 
 
 def test_cron_list_and_explicit_lifetime_overrides() -> None:

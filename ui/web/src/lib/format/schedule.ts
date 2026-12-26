@@ -24,8 +24,9 @@ export function formatCronFrequency(expr: string | null | undefined): string {
   if (minute === "*" && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     return "every 1m";
   }
+  // A step resets at the next hour or day. Only even divisions have a fixed cadence.
   const everyMin = /^\*\/(\d+)$/.exec(minute);
-  if (everyMin && hour === "*" && dom === "*" && month === "*" && dow === "*") {
+  if (everyMin && 60 % Number(everyMin[1]) === 0 && hour === "*" && dom === "*" && month === "*" && dow === "*") {
     return `every ${everyMin[1]}m`;
   }
   const isFixedNum = (value: string) => /^\d+$/.test(value);
@@ -33,13 +34,14 @@ export function formatCronFrequency(expr: string | null | undefined): string {
     return "hourly";
   }
   const everyHour = /^\*\/(\d+)$/.exec(hour);
-  if (isFixedNum(minute) && everyHour && dom === "*" && month === "*" && dow === "*") {
+  if (isFixedNum(minute) && everyHour && 24 % Number(everyHour[1]) === 0 && dom === "*" && month === "*" && dow === "*") {
     return `every ${everyHour[1]}h`;
   }
   if (isFixedNum(minute) && isFixedNum(hour) && dom === "*" && month === "*") {
-    return dow === "*" ? "daily" : "weekly";
+    if (dow === "*") return "daily";
+    if (isFixedNum(dow)) return "weekly";
   }
-  if (isFixedNum(minute) && isFixedNum(hour) && dom !== "*" && month === "*" && dow === "*") {
+  if (isFixedNum(minute) && isFixedNum(hour) && isFixedNum(dom) && month === "*" && dow === "*") {
     return "monthly";
   }
   return expr.trim();
