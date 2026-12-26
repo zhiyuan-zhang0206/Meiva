@@ -251,10 +251,18 @@ def test_replacement_guard_names_a_live_process_running_the_artifact(
         child.wait(timeout=5)
 
 
-def test_retirement_signals_only_the_job_pid_even_with_two_matching_images(tmp_path: Path) -> None:
+@pytest.mark.parametrize("linked_directory", [False, True])
+def test_retirement_signals_only_the_job_pid_even_with_two_matching_images(
+    tmp_path: Path, linked_directory: bool
+) -> None:
     # Exercise Darwin's real process image lookup with two test-owned sleepers.
     # The second is not launchd's job and must still block replacement.
-    exe = Path("/bin/sleep")
+    exe = Path("/bin/sleep").resolve()
+    if linked_directory:
+        # Model a directory alias such as /bin -> /usr/bin on Linux.
+        link = tmp_path / "bin"
+        link.symlink_to(exe.parent, target_is_directory=True)
+        exe = link / exe.name
     owned = subprocess.Popen([str(exe), "30"])
     stray = subprocess.Popen([str(exe), "30"])
 

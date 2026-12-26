@@ -15,6 +15,23 @@ signing keychain is skipped. To provision such a home deliberately, run
 `meiva permissions update-helper` in that home. The command supports `--json`
 and exits 1 on failure.
 
+## Target release command
+
+The supervisor creates a private temporary directory under the host's deploy
+staging directory and invokes the release directly.
+
+```sh
+"$release/.venv/bin/python" -I -B -X utf8 -m meiva_meta_harness.desktop.permissions_helper \
+  converge --home "$MEIVA_HOME" --host-home "$MEIVA_NODE_HOME" --out "$scratch/helper.json"
+```
+
+`--out` writes one UTF-8 JSON object to the requested file. On exit 0, read
+`status`, `source_hash` and `dr_preserved`. On exit 1 the helper reports
+`{"status":"error","error":"..."}`. The supervisor reads only that file for
+structured results. Logs on stdout and stderr can accompany either outcome.
+A missing or malformed result degrades the helper step. The supervisor removes
+the temporary directory after reading the reply.
+
 ## Why launchd + a fixed identity
 - **launchd launch**: the helper must be its own responsible process to independently hold permission grants, rather than borrowing the grant from the terminal that launched it.
 - **One fixed certificate**: the helper is signed with `Meiva Local Signing`, a self-signed certificate in `$MEIVA_HOME/helper/signing.keychain-db` (`meiva_meta_harness/desktop/permissions_helper/signing_identity.py`). Its keychain password is drawn at provisioning time from the operating system's random generator the entry hands in, and kept beside it (`signing.keychain-pass`, owner-only), and a `set-key-partition-list` entry lets `codesign` use the key without a prompt, so signing works headless and over SSH from a GUI login session.
@@ -32,6 +49,8 @@ and exits 1 on failure.
 
 Only one writer at a time can reconcile a home. A matching source hash, valid
 bundle, matching plist, loaded job and successful ping yield `current`.
+If the user owns the regular plist and it allows group or other writes, this
+check restores mode 0600 without reloading the job.
 A job-only repair yields `reloaded`. A rebuild yields `rebuilt` and reports
 whether the designated requirement stayed the same.
 

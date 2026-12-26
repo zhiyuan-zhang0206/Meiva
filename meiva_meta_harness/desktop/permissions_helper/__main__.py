@@ -17,6 +17,7 @@ class _Options:
     host_home: Path
     allow_provision: bool
     json: bool
+    out: Path | None
 
 
 def main(argv: list[str]) -> int:
@@ -26,12 +27,16 @@ def main(argv: list[str]) -> int:
     _ = command.add_argument("--host-home", type=Path, required=True)
     _ = command.add_argument("--allow-provision", action="store_true")
     _ = command.add_argument("--json", action="store_true")
+    _ = command.add_argument(
+        "--out", type=Path, help="Write the JSON result to this file instead of the console."
+    )
     args = options(parser.parse_args(argv), _Options)
     return update_helper(
         home=args.home,
         host_home=args.host_home,
         allow_provision=args.allow_provision,
         as_json=args.json,
+        out=args.out,
     )
 
 

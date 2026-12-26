@@ -82,40 +82,46 @@ def converge_permissions_helper(
         if agents_dir.resolve() != (homes.user_home / "Library" / "LaunchAgents").resolve():
             return None
         release = release_dir.resolve()
-        code, output = run_subprocess(
-            [
-                str(release / ".venv" / "bin" / "python"),
-                "-I",
-                "-B",
-                "-X",
-                "utf8",
-                "-m",
-                "meiva_meta_harness.desktop.permissions_helper",
-                "converge",
-                "--home",
-                str(homes.meiva_home),
-                "--host-home",
-                str(homes.host_home),
-                "--json",
-            ],
-            process_environment(
-                ProcessKind.DEPLOY_CHILD,
-                environ={**os.environ, **network, "PATH": path_env},
-                homes=homes,
-            ),
-            cwd=release,
-            # Use the native build ceiling shared with Cargo so signing and recovery can finish.
-            operation=DeployOperation.UV_PNPM,
-        )
-        return _helper_status(code, output)
+        staging = HostLayout(homes.host_home).deploy_staging_dir
+        staging.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".helper-", dir=staging) as scratch:
+            out = Path(scratch) / "helper.json"
+            code, output = run_subprocess(
+                [
+                    str(release / ".venv" / "bin" / "python"),
+                    "-I",
+                    "-B",
+                    "-X",
+                    "utf8",
+                    "-m",
+                    "meiva_meta_harness.desktop.permissions_helper",
+                    "converge",
+                    "--home",
+                    str(homes.meiva_home),
+                    "--host-home",
+                    str(homes.host_home),
+                    "--out",
+                    str(out),
+                ],
+                process_environment(
+                    ProcessKind.DEPLOY_CHILD,
+                    environ={**os.environ, **network, "PATH": path_env},
+                    homes=homes,
+                ),
+                cwd=release,
+                # Use the native build ceiling shared with Cargo so signing and recovery can finish.
+                operation=DeployOperation.UV_PNPM,
+            )
+            return _helper_status(out, code, output)
     except Exception as error:
         return str(error) or type(error).__name__
 
 
-def _helper_status(code: int, output: str) -> dict[str, object] | str:
+def _helper_status(out: Path, code: int, output: str) -> dict[str, object] | str:
     try:
-        reply = object_of(json.loads, output)
-    except ValueError:
+        # The subprocess runner combines stdout and stderr, including tool warnings.
+        reply = object_of(json.loads, out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         reply = None
     if is_object_dict(reply):
         status = reply.get("status")

@@ -181,6 +181,18 @@ def test_next_pass_checks_once_and_keeps_the_running_job(unit_home: Path) -> Non
     assert set(login.events) == {"print", "--verify", "ping"}
 
 
+def test_current_repairs_writable_plist_without_reloading(unit_home: Path) -> None:
+    login = Login(unit_home)
+    assert login.reconcile().status == "rebuilt"
+    original = login.contents()
+    login.plist.chmod(0o664)
+    login.events.clear()
+    assert login.reconcile().status == "current"
+    assert stat.S_IMODE(login.plist.stat().st_mode) == 0o600
+    assert login.contents() == original
+    assert login.loaded and set(login.events) == {"print", "--verify", "ping"}
+
+
 @pytest.mark.parametrize(
     "failure", ["compile", "--force", "--verify", "identity", "missing", "locked", "headless"]
 )
@@ -292,6 +304,33 @@ def test_command_reports_identity_and_emits_parseable_failure(
     error = object_of(json.loads, capsys.readouterr().out)
     assert is_object_dict(error) and error["status"] == "error"
     assert "Aqua" in str(error["error"])
+
+
+@pytest.mark.parametrize("failure", ["", "headless"])
+def test_release_writes_a_private_result_file_on_success_and_error(
+    unit_home: Path, capsys: pytest.CaptureFixture[str], failure: str
+) -> None:
+    login = Login(unit_home)
+    login.failure = failure
+    out = unit_home / "helper.json"
+    code = report_update(
+        helper=serve(ScriptedHelper(ping=login.ping)),
+        env=login.env,
+        scratch=login.scratch,
+        allow_provision=False,
+        as_json=False,
+        out=out,
+    )
+    assert capsys.readouterr() == ("", "")
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    result = object_of(json.loads, out.read_text(encoding="utf-8"))
+    assert is_object_dict(result)
+    if failure:
+        assert code == 1 and result["status"] == "error" and "Aqua" in str(result["error"])
+    else:
+        assert code == 0 and result["status"] == "rebuilt"
+        assert result["source_hash"] == login.bundle.source_hash()
+        assert result["dr_preserved"] is True
 
 
 def test_failed_rollback_bootout_preserves_running_image_and_backups(unit_home: Path) -> None:

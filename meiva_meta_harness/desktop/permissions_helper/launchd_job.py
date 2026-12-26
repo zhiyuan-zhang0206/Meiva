@@ -104,7 +104,7 @@ def helper_job_plist_path(home: Path, *, facts: LaunchdFacts) -> Path:
 # Repair mode bits, never contents: a definition this user owns that still carries a group/other
 # write bit was installed before the writer set the mode explicitly (a 002 umask made it 0664), and
 # the repair applies only to regular files owned by this user.
-def repair_job_plist_mode(path: Path, *, uid: int) -> str | None:
+def repair_job_plist_mode(path: Path, *, uid: int, mode: int = LAUNCHD_PLIST_MODE) -> str | None:
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -113,12 +113,12 @@ def repair_job_plist_mode(path: Path, *, uid: int) -> str | None:
         return None
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
-        os.fchmod(fd, LAUNCHD_PLIST_MODE)
+        os.fchmod(fd, mode)
     finally:
         os.close(fd)
     return (
         f"repaired the installed helper definition {path}: mode "
-        f"{stat.S_IMODE(info.st_mode):04o} -> {LAUNCHD_PLIST_MODE:04o} "
+        f"{stat.S_IMODE(info.st_mode):04o} -> {mode:04o} "
         "(installed under a looser umask; contents untouched)"
     )
 
@@ -195,8 +195,8 @@ _EXIT_POLL_S = 0.1
 def _terminate_helper(pid: int, executable: Path, app_dir: Path) -> None:
     # Recheck the path on a PID-reuse-aware handle. Never follow a bundle symlink
     # to another executable, even if the scan found a process via that symlink.
-    expected = app_dir.parent.resolve() / executable.relative_to(app_dir.parent)
-    with suppress(psutil.NoSuchProcess):
+    expected = app_dir.resolve() / executable.relative_to(app_dir)
+    with suppress(psutil.NoSuchProcess, psutil.AccessDenied):
         process = psutil.Process(pid)
         if executable.resolve() == expected and Path(process.exe()).resolve() == expected:
             process.terminate()

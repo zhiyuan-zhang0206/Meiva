@@ -485,6 +485,9 @@ def converge(*, helper: HelperFactory, env: InstallEnv) -> None:
     install_and_load(app, rebuilt=rebuilt, helper=helper, env=env)
 
 
+_HELPER_PLIST_MODE = 0o600
+
+
 @dataclass(frozen=True, slots=True)
 class ReconcileResult:
     status: Literal["not_applicable", "skipped_unprovisioned", "current", "rebuilt", "reloaded"]
@@ -538,6 +541,8 @@ def _reconcile_installed(
         and job.loaded()
         and helper_answers_ping(helper, timers=build.timers, attempts=1)
     ):
+        if repair := repair_job_plist_mode(job.path, uid=facts.uid, mode=_HELPER_PLIST_MODE):
+            logger.info(repair)
         return ReconcileResult("current", expected, dr_preserved=True)
 
     _require_usable_socket_paths(home=home, helper_port=env.helper_port)
@@ -614,7 +619,7 @@ class _HelperJob:
             self.path.unlink(missing_ok=True)
             return
         body = previous if previous is not None else _job_definition(self.app, self.env)
-        write_launchd_plist(self.path, body, mode=0o600)
+        write_launchd_plist(self.path, body, mode=_HELPER_PLIST_MODE)
         if loaded and not self.loaded():
             self.bootstrap()
         if previous is None:
@@ -627,14 +632,14 @@ class _HelperJob:
         backup = stage.with_name(f"{stage.name}-backup")
         backup.mkdir(mode=0o700)
         if previous is not None:
-            write_launchd_plist(backup / self.path.name, previous, mode=0o600)
+            write_launchd_plist(backup / self.path.name, previous, mode=_HELPER_PLIST_MODE)
         undo = ExitStack()
         attempted = False
         try:
             self.retire()
             if rebuilt:
                 self.swap(stage, backup, undo)
-            write_launchd_plist(self.path, definition, mode=0o600)
+            write_launchd_plist(self.path, definition, mode=_HELPER_PLIST_MODE)
             attempted = True
             self.bootstrap()
         except BaseException as exc:

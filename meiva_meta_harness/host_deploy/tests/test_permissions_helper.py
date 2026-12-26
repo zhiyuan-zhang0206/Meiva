@@ -6,11 +6,23 @@ import pytest
 from base.host.env.process_lifecycle import DeployOperation
 from base.host.env.processes import ProcessHomes
 from meiva_meta_harness.host.system.systemd_supervisor import SystemdSupervisor
-from meiva_meta_harness.host_deploy import LaunchdSupervisor, converge_permissions_helper
+from meiva_meta_harness.host_deploy import (
+    HostLayout,
+    LaunchdSupervisor,
+    converge_permissions_helper,
+)
 
 
 class _Runner:
-    def __init__(self, code: int, output: str, *, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        code: int,
+        response: str | None,
+        *,
+        output: str = "tool warning",
+        error: Exception | None = None,
+    ) -> None:
+        self.response = response
         self.error = error
         self.reply = code, output
         self.calls: list[
@@ -29,6 +41,9 @@ class _Runner:
         self.calls.append((args, env, cwd, operation))
         if self.error is not None:
             raise self.error
+        if self.response is not None:
+            out = Path(args[args.index("--out") + 1])
+            _ = out.write_text(self.response, encoding="utf-8")
         return self.reply
 
 
@@ -62,6 +77,7 @@ def test_only_standard_mac_launch_agents_run_the_helper(tmp_path: Path) -> None:
     assert _converge(tmp_path, run, launchd=False) is None
     assert _converge(tmp_path, run, custom=True) is None
     assert run.calls == []
+    assert not (tmp_path / "host").exists()
 
 
 @pytest.mark.parametrize(
@@ -73,6 +89,10 @@ def test_helper_uses_release_and_deploy_homes(tmp_path: Path, status: str) -> No
     [(args, env, cwd, operation)] = run.calls
     release = (tmp_path / "release").resolve()
     assert cwd == release and operation is DeployOperation.UV_PNPM
+    out = Path(args[-1])
+    assert out.parent.parent == HostLayout(tmp_path / "host").deploy_staging_dir
+    assert out.parent.name.startswith(".helper-") and out.name == "helper.json"
+    assert not out.parent.exists()
     assert args == [
         str(release / ".venv/bin/python"),
         "-I",
@@ -86,26 +106,34 @@ def test_helper_uses_release_and_deploy_homes(tmp_path: Path, status: str) -> No
         str(tmp_path / "data"),
         "--host-home",
         str(tmp_path / "host"),
-        "--json",
+        "--out",
+        str(out),
     ]
     assert env is not None and env["PATH"] == "/opt/tools/bin"
     assert env["MEIVA_HOME"] == str(tmp_path / "data")
     assert env["MEIVA_NODE_HOME"] == str(tmp_path / "host")
 
 
-@pytest.mark.parametrize(
-    ("code", "output", "reason"),
-    [
-        (1, '{"status":"error","error":"build failed"}', "build failed"),
-        (124, "python timed out", "timed out"),
-        (0, "garbage", "invalid"),
-        (0, '{"status":"unknown"}', "invalid"),
-        (1, '{"status":"current"}', "exit=1"),
-    ],
-)
-def test_helper_rejects_bad_results(tmp_path: Path, code: int, output: str, reason: str) -> None:
-    result = _converge(tmp_path, _Runner(code, output))
-    assert isinstance(result, str) and reason in result
+def test_helper_reads_failure_from_file_even_with_noisy_output(tmp_path: Path) -> None:
+    run = _Runner(1, '{"status":"error","error":"build failed"}', output="log\nwarning")
+    assert _converge(tmp_path, run) == "build failed"
+    assert not Path(run.calls[0][0][-1]).parent.exists()
+
+
+@pytest.mark.parametrize("response", [None, "garbage", '{"status":"unknown"}', "[]"])
+def test_console_json_cannot_substitute_for_a_valid_result(
+    tmp_path: Path, response: str | None
+) -> None:
+    run = _Runner(0, response, output='{"status":"current"}')
+    assert _converge(tmp_path, run) == "invalid helper response"
+
+
+@pytest.mark.parametrize("response", [None, "garbage", '{"status":"current"}'])
+def test_failed_process_without_error_file_uses_last_line(
+    tmp_path: Path, response: str | None
+) -> None:
+    run = _Runner(124, response, output="log\npython timed out\n")
+    assert _converge(tmp_path, run) == "exit=124: python timed out"
 
 
 def test_helper_returns_launch_errors(tmp_path: Path) -> None:
