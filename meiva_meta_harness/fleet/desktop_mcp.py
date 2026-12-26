@@ -15,6 +15,7 @@ import stat
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
+from uuid import UUID
 
 from base.api_contracts.host.desktop_mcp import (
     DESKTOP_MCP_MAX_TRANSFER_BYTES,
@@ -57,6 +58,8 @@ _SOCKET_LINE_LIMIT = 64 * 1024 * 1024
 _SAVED_SCREENSHOT_RE = re.compile(r"^Saved screenshot to (.+)\.$", re.MULTILINE)
 _SNAPSHOT_STAMP_RE = re.compile(r"^agent-(?:[0-9a-f-]+|none)-(\d{8}T\d{12})\.png$")
 _log = logging.getLogger(__name__)
+CallerLookup = Callable[[UUID], tuple[str | None, int | None]]
+_MAX_CALLER_LABEL_LEN = 256
 
 
 def _http_error(status: int, message: str) -> tuple[int, bytes, str]:
@@ -297,7 +300,31 @@ def _sidecar_request_payload(req: DesktopPeerRequest, args: dict[str, object]) -
             payload["capture_file_ext"] = req.capture_file_ext
     else:
         payload["agent_id"] = None if req.agent_id is None else str(req.agent_id)
+    if req.caller_alias is not None:
+        payload["caller_alias"] = req.caller_alias
+    if req.caller_label is not None:
+        payload["caller_label"] = req.caller_label
     return payload
+
+
+async def _resolve_caller_metadata(
+    agent_id: UUID | None,
+    lookup: CallerLookup | None,
+) -> tuple[int | None, str | None]:
+    if agent_id is None or lookup is None:
+        return None, None
+    try:
+        raw_label, raw_alias = await asyncio.to_thread(lookup, agent_id)
+    except Exception as exc:
+        _log.warning("Could not resolve caller display metadata for %s: %s", agent_id, exc)
+        return None, None
+    alias = (
+        raw_alias
+        if isinstance(raw_alias, int) and not isinstance(raw_alias, bool) and raw_alias >= 0
+        else None
+    )
+    label = raw_label[:_MAX_CALLER_LABEL_LEN] if isinstance(raw_label, str) and raw_label else None
+    return alias, label
 
 
 def _collect_reply_artifact(
@@ -328,6 +355,7 @@ class DesktopMcpPeer:
         sidecar_timeout_s: float = DESKTOP_MCP_SIDECAR_TIMEOUT_S,
         chrome_socket: Path | None = None,
         computer_socket: Path | None = None,
+        caller_lookup: CallerLookup | None = None,
     ) -> None:
         self._local_host = local_host
         self._known_hosts = known_hosts
@@ -338,6 +366,7 @@ class DesktopMcpPeer:
         self._sidecar_timeout_s = sidecar_timeout_s
         self._chrome_socket = chrome_socket
         self._computer_socket = computer_socket
+        self._caller_lookup = caller_lookup
         self._stage_seq = itertools.count(1)
 
     def _resolve_socket(self, service: DesktopMcpService) -> Path:
@@ -354,7 +383,9 @@ class DesktopMcpPeer:
             return self._computer_socket
         return computer_mcp_socket(self._home)
 
-    async def forward_local(self, raw: bytes) -> DesktopPeerReply:
+    async def forward_local(
+        self, raw: bytes, *, caller_lookup: CallerLookup | None = None
+    ) -> DesktopPeerReply:
         """Handle one local `desktop-peer.sock` request from a sidecar on this Host."""
         try:
             request = DesktopForwardRequest.model_validate_json(raw)
@@ -372,6 +403,10 @@ class DesktopMcpPeer:
                 ok=False,
                 error=f"unknown host {target} (available: {available})",
             )
+        alias, label = await _resolve_caller_metadata(
+            request.agent_id,
+            caller_lookup if caller_lookup is not None else self._caller_lookup,
+        )
         peer_req = DesktopPeerRequest(
             source_host=self._local_host,
             target_host=target,
@@ -379,6 +414,8 @@ class DesktopMcpPeer:
             tool=request.tool,
             args=request.args,
             agent_id=request.agent_id,
+            caller_alias=alias,
+            caller_label=label,
             upload_file=request.upload_file,
             capture_file_ext=request.capture_file_ext,
             capture_target_path=request.capture_target_path,
@@ -497,13 +534,14 @@ async def _handle_local_client(
     peer: DesktopMcpPeer,
     reader: asyncio.StreamReader,
     writer: asyncio.StreamWriter,
+    caller_lookup: CallerLookup | None,
 ) -> None:
     try:
         with suppress(ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
             line = await reader.readline()
             if not line:
                 return
-            reply = await peer.forward_local(line)
+            reply = await peer.forward_local(line, caller_lookup=caller_lookup)
             writer.write((reply.model_dump_json() + "\n").encode("utf-8"))
             await writer.drain()
     finally:
@@ -519,6 +557,7 @@ async def serve_desktop_peer(
     ready: Callable[[], None],
     *,
     euid: int,
+    caller_lookup: CallerLookup | None = None,
 ) -> None:
     """Serve the owner-only (`0600`) local `desktop-peer.sock` listener until `stop`."""
     if path.parent == mcp_socket_fallback_dir():
@@ -534,7 +573,7 @@ async def serve_desktop_peer(
             raise ValueError("desktop-peer socket path already names an unrelated file")
         path.unlink()
     server = await asyncio.start_unix_server(
-        lambda r, w: _handle_local_client(peer, r, w),
+        lambda r, w: _handle_local_client(peer, r, w, caller_lookup),
         path=str(path),
         start_serving=False,
         limit=_SOCKET_LINE_LIMIT,

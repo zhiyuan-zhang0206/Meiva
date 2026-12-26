@@ -168,6 +168,8 @@ class DesktopForwardRequest(_Wire):
     tool: Annotated[str, Field(min_length=1, max_length=256)]
     args: dict[str, object]
     agent_id: UUID | None = None
+    caller_alias: Annotated[int, Field(ge=0)] | None = None
+    caller_label: Annotated[str, Field(max_length=256)] | None = None
     upload_file: DesktopFilePayload | None = None
     capture_file_ext: Annotated[str, Field(min_length=1, max_length=16)] | None = None
     capture_target_path: (
@@ -197,6 +199,8 @@ class DesktopPeerRequest(_Wire):
     tool: Annotated[str, Field(min_length=1, max_length=256)]
     args: dict[str, object]
     agent_id: UUID | None = None
+    caller_alias: Annotated[int, Field(ge=0)] | None = None
+    caller_label: Annotated[str, Field(max_length=256)] | None = None
     upload_file: DesktopFilePayload | None = None
     capture_file_ext: Annotated[str, Field(min_length=1, max_length=16)] | None = None
     capture_target_path: (

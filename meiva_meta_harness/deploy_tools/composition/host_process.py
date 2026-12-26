@@ -559,7 +559,9 @@ async def _run_live_services(
             ),
         )
         if peer is not None:
-            start_desktop_peer(side, peer, home, stop, euid=process.euid)
+            start_desktop_peer(
+                side, peer, home, stop, euid=process.euid, caller_lookup=sender_lookup
+            )
         if peer is not None and surface.conversation is not None:
             start_peer_listener(
                 side,

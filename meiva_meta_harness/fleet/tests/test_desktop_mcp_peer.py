@@ -199,11 +199,14 @@ async def _assert_forward_outcomes(peer_a: DesktopMcpPeer, seen_b: list[dict[str
             agent_id=_AGENT,
         )
         .model_dump_json()
-        .encode("utf-8")
+        .encode("utf-8"),
+        caller_lookup=lambda _agent: ("Track C Worker", 42),
     )
     assert ok_reply.ok is True
     assert seen_b[0]["source_host"] == "host-a"
     assert seen_b[0]["agent_id"] == str(_AGENT)
+    assert seen_b[0]["caller_alias"] == 42
+    assert seen_b[0]["caller_label"] == "Track C Worker"
 
 
 async def test_peer_admission_auth_unknown_and_unreachable_hosts(

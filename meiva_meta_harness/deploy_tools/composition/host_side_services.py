@@ -28,7 +28,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import HostSchedule
 from meiva_meta_harness.browser_http.external_mcp import EventHub
 from meiva_meta_harness.browser_http.server import BrowserListenerConfig
 from meiva_meta_harness.fleet.aliases import FleetAliasSync
-from meiva_meta_harness.fleet.desktop_mcp import serve_desktop_peer
+from meiva_meta_harness.fleet.desktop_mcp import CallerLookup, serve_desktop_peer
 from meiva_meta_harness.fleet.listener import PeerRoute, StreamPeerRoute
 from meiva_meta_harness.fleet.runtime import PeerWorker, serve_peer_worker
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
@@ -135,6 +135,7 @@ def start_desktop_peer(
     stop: asyncio.Event,
     *,
     euid: int,
+    caller_lookup: CallerLookup | None = None,
 ) -> None:
     desktop_mcp = peer.desktop_mcp
     if desktop_mcp is None:
@@ -142,5 +143,12 @@ def start_desktop_peer(
     socket_path = desktop_peer_socket(home)
     _ = side.start(
         "desktop peer",
-        lambda service: serve_desktop_peer(socket_path, desktop_mcp, stop, service.up, euid=euid),
+        lambda service: serve_desktop_peer(
+            socket_path,
+            desktop_mcp,
+            stop,
+            service.up,
+            euid=euid,
+            caller_lookup=caller_lookup,
+        ),
     )
