@@ -284,8 +284,9 @@ until the timer fires (or a newer prompt supersedes the request). The adapter bi
 from that `GENERIC` `RUNNING` row and, once the transcript ends with a terminal
 `PLANNER_RESPONSE` (`DONE`) for the latest input, every open tool call is a bound timed
 `schedule`, no unbound timer remains, and `GetCascadeTrajectory` confirms
-`CASCADE_RUN_STATUS_IDLE` with matching `numTotalSteps` and live steps restricted solely to
-those bound `GENERIC` `schedule` steps, releases the foreground turn into
+`CASCADE_RUN_STATUS_IDLE` with `numTotalSteps == len(steps)`, matching final `step_index`
+(real long transcripts can omit internal steps, so row count can trail `numTotalSteps`),
+and live steps restricted solely to those bound `GENERIC` `schedule` steps, releases the foreground turn into
 `BackgroundKind.SCHEDULE` without sending `session/cancel` (which kills the timer on `agy`
 1.6.4). A subsequent `session/prompt` sent while the timer is armed immediately causes `agy`
 1.6.4 to return `end_turn` for the superseded request while keeping the timer alive; the

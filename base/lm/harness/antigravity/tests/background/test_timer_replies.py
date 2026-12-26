@@ -527,3 +527,33 @@ async def test_cancel_during_followup_clears_held_schedule_without_stale_work(
         assert harness.session.active_turn_id is None
     finally:
         await harness.stop()
+
+
+async def test_held_schedule_detaches_when_transcript_skips_internal_step_index(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path, extra_args=("--test-hold-schedule-prompt",))
+    try:
+        await harness.session.deliver([HarnessInput.of("k1", "held-arm-gap")])
+        done = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "armed")
+        rows = harness.session.transcript().rows
+        # Transcript omitted internal step 3, so len(rows) == 4 while max step_index == 4 (5 steps).
+        assert len(rows) == 4
+        assert rows[-1].get("step_index") == 4
+        assert harness.session.active_turn_id is None
+        assert done.usage == Usage(200, 15, 0, 80)
+        assert not done.usage_uncertain
+        [item] = harness.session.background_work().items
+        assert item.kind is BackgroundKind.SCHEDULE
+        assert item.item_id == "conv-acp/task-2"
+
+        harness.release("fire-held-timer")
+        wake = await harness.wait_for_type(
+            TurnStarted,
+            lambda e: e.origin is TurnOrigin.HARNESS and e.cause is HarnessCause.SCHEDULED_WAKE,
+        )
+        wake_done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
+        assert wake_done.text == "woken"
+        assert not harness.session.background_work().items
+    finally:
+        await harness.stop()

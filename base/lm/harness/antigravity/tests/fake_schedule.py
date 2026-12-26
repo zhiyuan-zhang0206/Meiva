@@ -116,6 +116,11 @@ class HeldScheduleState:
             rawInput=params,
         )
         step = self._append_running_timer(params)
+        if "gap" in command:
+            with self.lock:
+                self.rows.append(
+                    {"step_index": len(self.rows), "type": "EPHEMERAL_INTERNAL", "status": "DONE"}
+                )
         self.append_row(
             {
                 "type": "PLANNER_RESPONSE",

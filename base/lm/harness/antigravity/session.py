@@ -83,13 +83,13 @@ TRANSCRIPT_POLL_SECONDS = 0.5
 def _trajectory_allows_schedule_detach(
     trajectory: Trajectory,
     *,
-    expected_steps: int,
+    expected_last_step: int,
     schedule_steps: frozenset[int],
 ) -> bool:
     if trajectory.status is not RunStatus.IDLE:
         return False
     steps = trajectory.steps
-    if not steps or len(steps) != expected_steps or trajectory.num_steps != len(steps):
+    if not steps or trajectory.num_steps != len(steps):
         return False
     live = [step for step in steps if live_step_status(step.status)]
     if not live:
@@ -100,7 +100,8 @@ def _trajectory_allows_schedule_detach(
         return False
     last = steps[-1]
     return (
-        last.kind == "CORTEX_STEP_TYPE_PLANNER_RESPONSE"
+        last.index == expected_last_step
+        and last.kind == "CORTEX_STEP_TYPE_PLANNER_RESPONSE"
         and last.status == "CORTEX_STEP_STATUS_DONE"
     )
 
@@ -529,26 +530,27 @@ class AgySession(SessionOperations):
             if self._transport is not transport or not await transport.acp.watch_stdout():
                 return
             transport.observe_children()
+            latest_transcript: TranscriptSnapshot | None = None
             if self._session_id is not None:
-                transcript = await asyncio.to_thread(
+                latest_transcript = await asyncio.to_thread(
                     self._subagents.read_transcript, self._session_id
                 )
                 if self._transport is not transport or not self._ledger.accepts(generation):
                     return
-                self._observe_compaction(transcript)
+                self._observe_compaction(latest_transcript)
             self._watch_output()
             turn = self._prompt_turn
             if turn is not None:
                 unacked = any(self._ledger.phase(key) is InputPhase.RECEIVED for key in turn.keys)
-                transcript = self._subagents.changed_parent(
+                changed = self._subagents.changed_parent(
                     self._session_id,
                     turn,
                     retry=unacked or self._background.has_unbound_timer,
                 )
-                if transcript is not None:
-                    self._release_record(turn, transcript)
-                self._observe_parent_activity(turn, transcript.rows if transcript else None)
-                self._maybe_detach_schedule_turn(transport, turn)
+                if changed is not None:
+                    self._release_record(turn, changed)
+                self._observe_parent_activity(turn, changed.rows if changed else None)
+                self._maybe_detach_schedule_turn(transport, turn, changed or latest_transcript)
 
     # meiva:note
     # On agy 1.6.4, an armed `schedule(DurationSeconds=...)` step stays RUNNING and keeps
@@ -605,26 +607,40 @@ class AgySession(SessionOperations):
         if timer_task_ids is None or not self._transcript_ends_answered(turn, transcript):
             return None
         rows = transcript.rows
+        last_step = rows[-1].get("step_index")
+        if type(last_step) is not int:
+            return None
         schedule_steps = frozenset(
             step_index
             for task_id, step_index, _, _ in parent_schedule_tasks(rows)
             if task_id in timer_task_ids
         )
-        return (len(rows), schedule_steps) if schedule_steps else None
+        return (last_step, schedule_steps) if schedule_steps else None
 
-    def _maybe_detach_schedule_turn(self, transport: AgyTransport, turn: PromptTurn) -> None:
-        if self._detach_task is not None and not self._detach_task.done():
+    def _maybe_detach_schedule_turn(
+        self,
+        transport: AgyTransport,
+        turn: PromptTurn,
+        transcript: TranscriptSnapshot | None,
+    ) -> None:
+        if (
+            (self._detach_task is not None and not self._detach_task.done())
+            or not self._background.has_open_timer
+            or self._background.has_unbound_timer
+            or not self._turn_ready_to_detach(turn)
+            or self._only_bound_schedule_tools_open() is None
+            or transcript is None
+        ):
             return
-        if not self._background.has_open_timer or self._background.has_unbound_timer:
-            return
-        transcript = self.transcript()
         candidate = self._schedule_detach_candidate(turn, transcript)
         if candidate is None:
             return
-        expected_steps, schedule_steps = candidate
+        expected_last_step, schedule_steps = candidate
         request = turn.latest
         self._detach_task = self._spawn(
-            self._check_schedule_detach(transport, turn, request, expected_steps, schedule_steps)
+            self._check_schedule_detach(
+                transport, turn, request, expected_last_step, schedule_steps
+            )
         )
 
     async def _check_schedule_detach(
@@ -632,7 +648,7 @@ class AgySession(SessionOperations):
         transport: AgyTransport,
         turn: PromptTurn,
         request: int,
-        expected_steps: int,
+        expected_last_step: int,
         schedule_steps: frozenset[int],
     ) -> None:
         try:
@@ -645,7 +661,7 @@ class AgySession(SessionOperations):
                 )
             return
         if not _trajectory_allows_schedule_detach(
-            trajectory, expected_steps=expected_steps, schedule_steps=schedule_steps
+            trajectory, expected_last_step=expected_last_step, schedule_steps=schedule_steps
         ):
             return
         transcript = await asyncio.to_thread(self.transcript)
@@ -655,7 +671,10 @@ class AgySession(SessionOperations):
             or turn.latest != request
         ):
             return
-        if self._schedule_detach_candidate(turn, transcript) != (expected_steps, schedule_steps):
+        if self._schedule_detach_candidate(turn, transcript) != (
+            expected_last_step,
+            schedule_steps,
+        ):
             return
         self._release_record(turn, transcript)
         projection = self._projection
