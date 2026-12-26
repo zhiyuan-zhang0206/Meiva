@@ -81,8 +81,9 @@ class FileMediaQuery(HostFileTarget):
     if_none_match: str | None = None
     # Saved rather than shown: the browser never renders the answer in place of the page.
     download: bool = False
-    # Shown inside a sandboxed HTML frame with an opaque-origin CSP.
-    preview: bool = False
+    # Only the browser gateway sets this. The original link still identifies the entry.
+    # Empty asks for the entry itself, otherwise a literal path below its site root.
+    site_path: Annotated[str, Field(max_length=2048)] | None = None
 
 
 class HostFileMediaRead(FileMediaQuery):
@@ -133,12 +134,16 @@ def _entries(
             )
 
 
-def _open_regular(target: Path, file: FileHold) -> tuple[Path, os.stat_result]:
+def _open_regular(
+    target: Path, file: FileHold, *, root: Path | None = None
+) -> tuple[Path, os.stat_result]:
     try:
         resolved = target.resolve(strict=True)
     except RuntimeError as exc:
         raise ValueError("The file has an invalid symbolic link") from exc
-    info = file.open(resolved)
+    if root is not None and not resolved.is_relative_to(root):
+        raise PermissionError("The file is outside this site")
+    info = file.open(resolved, confined=root is not None)
     if stat.S_ISDIR(info.st_mode):
         raise WorkspaceDirectoryError("Directories cannot be opened as a file")
     if not stat.S_ISREG(info.st_mode):
@@ -292,9 +297,13 @@ class OpenedFile:
     """An open regular file, in the hold of whoever asked for it."""
 
     file: FileHold
-    name: str
+    path: str
     size: int
     version: str
+
+    @property
+    def name(self) -> str:
+        return Path(self.path).name
 
 
 def open_host_file(
@@ -306,6 +315,15 @@ def open_host_file(
 ) -> OpenedFile:
     effective_workspace = workspace if policy is None else policy.target(workspace, ".")
     target = _resolve_target(effective_workspace, request, policy=policy)
-    _, shown_path, _ = _file_root(effective_workspace, target, policy)
-    _, info = _open_regular(target, file)
-    return OpenedFile(file, Path(shown_path).name or target.name, info.st_size, file_version(info))
+    _, shown_path, inside = _file_root(effective_workspace, target, policy)
+    root = None
+    if isinstance(request, FileMediaQuery) and request.site_path is not None:
+        # Only the owning Host knows the effective workspace and the filesystem.
+        # Compare against the link's parent as written: resolving a substituted
+        # parent symlink must never move an outside grant to a different directory.
+        root = effective_workspace if inside else target.parent
+        if request.site_path:
+            target = root / request.site_path
+            shown_path = request.site_path
+    _, info = _open_regular(target, file, root=root)
+    return OpenedFile(file, shown_path, info.st_size, file_version(info))

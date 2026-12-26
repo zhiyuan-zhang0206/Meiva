@@ -38,7 +38,7 @@ afterEach(cleanup);
 
 describe("ChatMarkdown", () => {
   it("shows a host image from the file's own address, without reading it first", async () => {
-    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
+    const workspace = { preview: vi.fn(), list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
     renderMarkdown(
       <ChatMarkdown
         content="![plot](./plot.png)"
@@ -69,7 +69,7 @@ describe("ChatMarkdown", () => {
       createdBlobs.push(blob);
       return origCreate(blob);
     };
-    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
+    const workspace = { preview: vi.fn(), list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
 
     renderMarkdown(
       <QueryClientProvider client={qc}>
@@ -96,7 +96,7 @@ describe("ChatMarkdown", () => {
     const browser = fakeBrowser({
       fetch: vi.fn(() => Promise.resolve(new Response("missing", { status: 404 }))),
     });
-    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
+    const workspace = { preview: vi.fn(), list: vi.fn(), content: vi.fn(), url: vi.fn((path: string) => `/media?path=${path}`) };
 
     renderMarkdown(
       <QueryClientProvider client={qc}>
@@ -115,7 +115,7 @@ describe("ChatMarkdown", () => {
 
   it("opens one reply-authored file in place with its original href and line range", () => {
     const onOpenFile = vi.fn();
-    const workspace = { list: vi.fn(), content: vi.fn(), url: vi.fn() };
+    const workspace = { preview: vi.fn(), list: vi.fn(), content: vi.fn(), url: vi.fn() };
     const href = "file:///tmp/%E6%8A%A5%E5%91%8A%20draft.md#L2-L4";
     renderMarkdown(
       <ChatMarkdown

@@ -12,7 +12,14 @@ import {
 
 export type FileRequest = (path: string, signal?: AbortSignal, body?: unknown) => Promise<unknown>;
 
+export interface HtmlPreview {
+  readonly url: string;
+  /** Empty for workspace paths, absolute directory for outside entries. */
+  readonly basePath: string;
+}
+
 export interface HostWorkspace {
+  preview(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<HtmlPreview>;
   list(path: string | undefined, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceDirListing>;
   content(path: string, signal: AbortSignal, sourceItemId?: string, via?: readonly string[]): Promise<WorkspaceFileResponse>;
   /** Address of the file's own bytes, for `src` and download links; the node serves byte ranges. */

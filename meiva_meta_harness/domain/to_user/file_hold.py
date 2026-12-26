@@ -33,11 +33,12 @@ class FileHold:
             self._released = True
             self._close_if_unused()
 
-    def open(self, path: Path) -> os.stat_result:
+    def open(self, path: Path, *, confined: bool = False) -> os.stat_result:
         with self._use():
             if self._handle is not None:
                 raise RuntimeError("the hold already has a file")
-            self._handle = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+            flags = os.O_RDONLY | os.O_NONBLOCK
+            self._handle = _open_resolved(path, flags) if confined else os.open(path, flags)
             return os.fstat(self._handle)
 
     def read(self, size: int, offset: int) -> tuple[bytes, os.stat_result]:
@@ -69,3 +70,18 @@ class FileHold:
         if self._released and not self._uses and self._handle is not None:
             handle, self._handle = self._handle, None
             os.close(handle)
+
+
+def _open_resolved(path: Path, flags: int) -> int:
+    # A confined read checked the canonical path. Do not follow a replacement symlink
+    # in any component between that check and the open, even on a writable workspace.
+    directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(path.anchor, directory)
+    try:
+        for part in path.parts[1:-1]:
+            child = os.open(part, directory, dir_fd=parent)
+            os.close(parent)
+            parent = child
+        return os.open(path.name, flags | os.O_NOFOLLOW, dir_fd=parent)
+    finally:
+        os.close(parent)

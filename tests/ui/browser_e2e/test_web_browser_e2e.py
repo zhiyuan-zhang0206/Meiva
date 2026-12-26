@@ -17,7 +17,7 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.domain.to_user.file_stream import HTML_QUOTE_BRIDGE_SCRIPT
+from meiva_meta_harness.browser_http.html_bridge import HTML_BRIDGE
 
 from .mock_state import (
     BUSY_AGENT_ID,
@@ -279,7 +279,7 @@ def _assert_malicious_html_isolated(
     harness: BrowserE2EHarness,
     recorder: _ErrorRecorder,
 ) -> None:
-    # Negative malicious HTML probe: expect real CSP block error for connect-src 'none'.
+    # Negative malicious HTML probe: the preview prefix excludes the main API.
     recorder.allow_console(
         r"content security policy|connect-src|failed to fetch|refused to connect"
     )
@@ -302,13 +302,14 @@ def _assert_malicious_html_isolated(
 
 def _open_dashboard_preview(page: Page) -> None:
     with page.expect_response(
-        lambda resp: "/files/media" in resp.url and "preview=1" in resp.url
+        lambda resp: "/api/preview/" in resp.url and DASHBOARD_HTML_PATH in resp.url
     ) as preview_resp_info:
         _open_workspace_file(page, "reports", "dashboard.html")
     preview_resp = preview_resp_info.value
     assert preview_resp.status == 200
-    assert preview_resp.headers["etag"].endswith('-preview-v1"')
-    assert "connect-src 'none'" in preview_resp.headers["content-security-policy"]
+    assert preview_resp.headers["etag"].endswith('-preview-v2"')
+    prefix = preview_resp.url.partition(DASHBOARD_HTML_PATH)[0]
+    assert f"connect-src {prefix};" in preview_resp.headers["content-security-policy"]
     assert "sandbox allow-scripts" in preview_resp.headers["content-security-policy"]
 
 
@@ -462,18 +463,17 @@ def test_status_panel_anti_429_zero_auto_refresh_storm(
 
 def _assert_preview_response(
     client: httpx.Client,
-    media_url: str,
+    preview_url: str,
     expected_preview: bytes,
 ) -> str:
-    preview = client.get(
-        media_url, params={"path": DASHBOARD_HTML_PATH, "host": NODE_ID, "preview": "1"}
-    )
+    preview = client.get(preview_url)
     assert preview.status_code == 200
     preview_etag = preview.headers["etag"]
-    assert preview_etag.endswith('-preview-v1"')
+    assert preview_etag.endswith('-preview-v2"')
     assert "sandbox allow-scripts" in preview.headers["content-security-policy"]
-    assert "connect-src 'none'" in preview.headers["content-security-policy"]
-    assert preview.headers["content-disposition"].startswith("inline;")
+    prefix = preview_url.partition(DASHBOARD_HTML_PATH)[0]
+    assert f"connect-src {prefix};" in preview.headers["content-security-policy"]
+    assert preview.headers["content-disposition"] == "inline"
     assert preview.headers["x-content-type-options"] == "nosniff"
     assert preview.headers["cross-origin-resource-policy"] == "same-origin"
     assert preview.content == expected_preview
@@ -492,40 +492,30 @@ def _assert_download_response(
     assert download.status_code == 200
     download_etag = download.headers["etag"]
     assert download_etag != preview_etag
-    assert "-preview-v1" not in download_etag
+    assert "-preview-v2" not in download_etag
     assert "content-security-policy" not in download.headers
     assert download.headers["content-disposition"].startswith("attachment;")
     assert download.content == raw_bytes
-    assert HTML_QUOTE_BRIDGE_SCRIPT not in download.content
+    assert HTML_BRIDGE not in download.content
 
 
 def _assert_range_and_etag(
     client: httpx.Client,
-    media_url: str,
+    preview_url: str,
     preview_etag: str,
     expected_preview: bytes,
 ) -> None:
-    params = {"path": DASHBOARD_HTML_PATH, "host": NODE_ID, "preview": "1"}
-    assert (
-        client.get(media_url, params=params, headers={"If-None-Match": preview_etag}).status_code
-        == 304
-    )
+    assert client.get(preview_url, headers={"If-None-Match": preview_etag}).status_code == 304
 
-    partial = client.get(
-        media_url, params=params, headers={"Range": "bytes=0-63", "If-Range": preview_etag}
-    )
+    partial = client.get(preview_url, headers={"Range": "bytes=0-63", "If-Range": preview_etag})
     assert partial.status_code == 206
     assert partial.headers["content-range"] == f"bytes 0-63/{len(expected_preview)}"
     assert partial.content == expected_preview[:64]
 
-    stale_range = client.get(
-        media_url, params=params, headers={"Range": "bytes=0-31", "If-Range": '"stale"'}
-    )
+    stale_range = client.get(preview_url, headers={"Range": "bytes=0-31", "If-Range": '"stale"'})
     assert stale_range.status_code == 200
     assert stale_range.content == expected_preview
-    assert (
-        client.get(media_url, params=params, headers={"Range": "bytes=999999-"}).status_code == 416
-    )
+    assert client.get(preview_url, headers={"Range": "bytes=999999-"}).status_code == 416
 
 
 def test_html_preview_download_raw_bytes_and_range_206(
@@ -533,13 +523,21 @@ def test_html_preview_download_raw_bytes_and_range_206(
 ) -> None:
     page, harness, _ = e2e_session
     raw_bytes = DASHBOARD_HTML.encode("utf-8")
-    expected_preview = raw_bytes + HTML_QUOTE_BRIDGE_SCRIPT
+    expected_preview = raw_bytes + HTML_BRIDGE
     media_url = f"{harness.origin}/api/agents/{IDLE_AGENT_ID}/files/media"
 
     with httpx.Client(trust_env=False, timeout=10.0) as client:
-        preview_etag = _assert_preview_response(client, media_url, expected_preview)
+        issue = client.post(
+            f"{harness.origin}/api/agents/{IDLE_AGENT_ID}/files/preview-token",
+            params={"host": NODE_ID},
+            json={"path": DASHBOARD_HTML_PATH},
+        )
+        preview_url = (
+            harness.origin + TypeAdapter(dict[str, str]).validate_json(issue.content)["url"]
+        )
+        preview_etag = _assert_preview_response(client, preview_url, expected_preview)
         _assert_download_response(client, media_url, raw_bytes, preview_etag)
-        _assert_range_and_etag(client, media_url, preview_etag, expected_preview)
+        _assert_range_and_etag(client, preview_url, preview_etag, expected_preview)
 
     # Verify clicking the UI Download button returns unmodified raw bytes as well.
     _open_idle_agent(page, harness.origin)
@@ -721,4 +719,51 @@ def test_dark_mode_html_iframe_transparent_and_sandboxed(
     assert backgrounds["containerBg"] is not None
     assert backgrounds["iframeBg"] != "rgb(255, 255, 255)", backgrounds
     assert backgrounds["containerBg"] != "rgb(255, 255, 255)", backgrounds
+    _assert_clean_workspace_url(page)
+
+
+def test_relative_site_assets_navigation_and_history(
+    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+) -> None:
+    page, harness, _ = e2e_session
+    site = harness.workspace / "site"
+    (site / "chapters").mkdir(parents=True)
+    _ = (site / "index.html").write_text("""
+        <!doctype html>
+        <link rel="stylesheet" href="./style.css">
+        <script type="module" src="./main.mjs"></script>
+        <p>Loading</p><a href="./chapters/one.htm#part"><span>Chapter</span></a>
+        <a href="../notes.md#heading">Notes</a><a href="./chapters/">Folder</a>
+    """)
+    _ = (site / "style.css").write_text("p { color: rgb(11, 22, 33) }")
+    _ = (site / "main.mjs").write_text("""
+        const data = await (await fetch("./data.json")).json();
+        document.querySelector("p").textContent = data.title;
+    """)
+    _ = (site / "data.json").write_text('{"title":"Ready"}')
+    _ = (site / "chapters" / "one.htm").write_text("""
+        <!doctype html><a href="#part">Jump</a><div style="height:150vh"></div>
+        <section id="part"><a href="../index.html">Home</a></section>
+    """)
+    _ = (harness.workspace / "notes.md").write_text("# Heading")
+    _open_idle_agent(page, harness.origin)
+    _open_workspace_file(page, "site", "index.html")
+    frame = page.frame_locator('[data-testid="workspace-html"]')
+    expect(frame.locator("p")).to_have_text("Ready")
+    expect(frame.locator("p")).to_have_css("color", "rgb(11, 22, 33)")
+    frame.get_by_text("Chapter").click()
+    expect(page.get_by_test_id("path-leaf")).to_have_text("one.htm")
+    expect(page.get_by_role("tab", name="one.htm")).to_have_attribute("aria-selected", "true")
+    expect(frame.locator("#part")).to_be_in_viewport()
+    frame.get_by_text("Home").click()
+    expect(page.get_by_test_id("path-leaf")).to_have_text("index.html")
+    _ = page.go_back()
+    expect(page.get_by_test_id("path-leaf")).to_have_text("one.htm")
+    _ = page.go_forward()
+    expect(page.get_by_test_id("path-leaf")).to_have_text("index.html")
+    frame.get_by_text("Notes").click()
+    expect(page.get_by_role("heading", name="Heading")).to_be_visible()
+    _ = page.go_back()
+    frame.get_by_text("Folder").click()
+    expect(page.get_by_role("tab", name="chapters")).to_have_attribute("aria-selected", "true")
     _assert_clean_workspace_url(page)

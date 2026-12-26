@@ -16,6 +16,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.file_rou
 )
 from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.to_user.file_stream import (
+    SITE_ENTRY_HEADER,
     FileStream,
     fixed_stream,
 )
@@ -36,7 +37,7 @@ _FORWARDED = (
     "Cache-Control",
     "Content-Disposition",
     "Content-Range",
-    "Content-Security-Policy",
+    SITE_ENTRY_HEADER,
     "Cross-Origin-Resource-Policy",
     "ETag",
     "X-Content-Type-Options",

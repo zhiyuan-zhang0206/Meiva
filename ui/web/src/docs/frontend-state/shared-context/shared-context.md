@@ -47,27 +47,24 @@ agent's home machine. `file:` URIs with an empty or localhost authority work too
 Root-relative paths denote local files; use a full HTTP(S) URL for a web route.
 There is no required assets directory, file copy or agent-owned HTTP server.
 
-The browser submits only a chain of file names. Every read traverses that
-chain again from `to_user.md`, checking each link in the current parent document.
-Deleted references stop resolving. Symlinked resources resolve to regular files;
-the root document and workspace reject symlinks. Filesystem access runs under
-the runner's OS identity. External URLs are never fetched by this resolver.
+Workbench renders HTML sites in an opaque sandbox. A browser session grants a
+short-lived read URL for the Agent's workspace, or just the entry's containing
+directory for a file outside it. The file's Host checks the resolved path on
+every read. Treat the URL as a credential. Use a dedicated directory for a
+site whose scripts should only have access to its own files.
 
-Each resource is bounded by `settings.to_user.max_resource_bytes` (64 MiB by default).
-The current transport buffers a bounded resource; it does not support ranges or large
-media streaming.
-Markdown stays capped by the configured `settings.to_user` limits — 1 MiB per
-document, 1024 local references and 16 linked-document hops by default. The default response for those files returns HTML as an attachment under the
-passive CSP without script permission. Adding `preview=1` (used by the workspace
-viewer when no `#L...` line range is requested) serves `.html` / `.htm` inline
-inside an opaque `null`-origin sandboxed iframe (`sandbox allow-scripts
-allow-forms allow-popups allow-popups-to-escape-sandbox`, no `allow-same-origin`
-or `allow-top-navigation`, `connect-src 'none'`, `frame-ancestors 'self'`) with a
-distinct preview `ETag` and a streaming selection-bridge `<script>` appended
-after the file bytes. The bridge relays only rendered selection text and
-viewport coordinates via `postMessage`, and the parent validates `event.source
-=== iframe.contentWindow` strictly before showing the shared `Quote selection`
-popover. Downloads (`&download=1`) and non-HTML files serve raw unmodified bytes.
+The URL keeps the document's path so browser resolution works for stylesheets,
+scripts, fonts, images and data. External stylesheets, scripts and fetches must
+stay under the same grant. The frame can load these assets without a session
+cookie. An ordinary download still returns the exact original bytes. The
+preview has its own validator and byte ranges because it adds a script for
+selection and navigation.
+
+The Workbench accepts messages only from its own frame. A fragment scrolls
+within the page. A relative file link opens the corresponding Workbench view
+and participates in Back and Forward. External web links open a new tab without
+a referrer. Refresh issues a fresh grant, including after a Host restart.
+
 The workspace viewer renders Markdown, sandboxed HTML previews, images, video,
 audio, PDF (the browser's viewer) and source code with line ranges; other binary
 files offer a download. Selecting rendered content in `to_user.md`, Markdown
@@ -155,7 +152,7 @@ The panel is a file viewer (decision record
   directory (decision record `docs/decisions/frontend/documents/2026-11-21-file-viewer-reach.md`).
 - **Width.** The panel can be dragged far to the left. The conversation keeps a 280 px minimum.
 - **Fill the page.** On desktop the viewer can take the conversation's place; the sidebar stays.
-- **What renders in place.** Markdown, images, video, audio, PDF (the browser's viewer) and source
+- **What renders in place.** Markdown, sandboxed HTML sites, images, video, audio, PDF (the browser's viewer) and source
   code with line ranges. Other binary files offer a download.
 - **Labels.** File names show without a type icon.
 - **Linked files.** A file the to-user document links to opens like any other file, under the same

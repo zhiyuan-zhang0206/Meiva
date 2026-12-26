@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -67,6 +67,7 @@ from meiva_meta_harness.host.net.browser_origins import Door
 from .chat_view import node_chat_view_router
 from .doors import Admit, Doors
 from .file_media import OpenFileStream, stream_file
+from .file_preview import preview_router
 from .fleet_activity import node_fleet_activity_router
 from .live_chat import (
     OpenConversationStream,
@@ -150,14 +151,12 @@ def _file_media_router(
         ] = None,
         *,
         download: bool = False,
-        preview: bool = False,
     ) -> Response:
         query = FileMediaQuery(
             path=path,
             source_item_id=source_item_id,
             via=via or [],
             download=download,
-            preview=preview,
         )
         return await stream_file(request, open_file, agent, query, updating)
 
@@ -254,13 +253,15 @@ def _agent_routes(
     @router.get(AGENT_FILES)
     async def workspace_files(
         agent: TargetRef,
-        mode: Literal["list", "content"],
+        mode: str,
         path: Annotated[str, Query(max_length=2048)] = "",
         source_item_id: Annotated[str | None, Query(min_length=1, max_length=200)] = None,
         via: Annotated[
             list[Annotated[str, Field(min_length=1, max_length=2048)]] | None, Query(max_length=8)
         ] = None,
     ) -> Response:
+        if mode not in {"list", "content"}:
+            raise HTTPException(404, "Unknown file route")
         return await invoke(
             "workspace_files",
             agent,
@@ -480,6 +481,9 @@ def build_browser_fastapi_app(
     doors.mount(sessions.router(), web)
     updating = updating if updating is not None else asyncio.Event()
     # Before the Agent routes: `files/media` would otherwise match `files/{mode}`.
+    doors.mount(
+        preview_router(sessions.authenticate, open_file, updating, monotonic, mint_session), web
+    )
     doors.mount(_file_media_router(sessions.authenticate_media, open_file, updating), web)
     doors.mount(
         _agent_routes(

@@ -11,6 +11,7 @@ import {
   AGENT_INBOX,
   AGENT_LABEL,
   AGENT_NEST,
+  AGENT_PREVIEW_TOKEN,
   AGENT_QUESTION_ANSWERS,
   AGENT_QUESTIONS,
   AGENT_STEPS,
@@ -20,6 +21,7 @@ import {
   AGENT_WORKSPACE_DOCUMENT,
   CHAT_LIVE_AGENTS_STREAM,
   COMMANDS,
+  PREVIEW_ROOT,
   USER_SEND_OPERATION_PREFIX,
 } from "@/lib/contracts/constants-generated";
 import { isAgentUuid, type WatchTarget, type AgentUuid, type AgentInspectStatistics, type AgentStepsSnapshot, type AnswerQuestions, type ChatQuote, type CommandItem, type ForkResultWire, type ForkSubmissionWire, type HostQuoteInput, type InboxDelivery, type InboxSubmissionWire, type LabelSubmissionWire, type QuestionSubmissionWire, type LiveChatViewChange, type LiveWorkspaceDocumentKind } from "@/lib/contracts/types";
@@ -199,6 +201,17 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
         content: async (path, signal, sourceItemId, via) => readWorkspaceFile(await scopedFileRequest(row, "workspace_files")(
           AGENT_FILES, signal, undefined, fileQuery(path, sourceItemId, via), { mode: "content" },
         )),
+        preview: async (path, signal, sourceItemId, via) => {
+          const reply = await scopedFileRequest(row, "workspace_files")(
+            AGENT_PREVIEW_TOKEN, signal, { path, source_item_id: sourceItemId, via },
+          );
+          if (!record(reply) || typeof reply.token !== "string" || !/^[\w-]+$/.test(reply.token) ||
+              typeof reply.url !== "string" || !reply.url.startsWith(`${PREVIEW_ROOT}/${reply.token}/`) ||
+              typeof reply.base_path !== "string" || (reply.base_path && !reply.base_path.startsWith("/"))) {
+            throw new ApiError(502, "Invalid HTML preview.");
+          }
+          return { url: reply.url, basePath: reply.base_path };
+        },
         url: (path, sourceItemId, via) => resource(row, AGENT_FILE_MEDIA, fileQuery(path, sourceItemId, via)),
       };
     },
