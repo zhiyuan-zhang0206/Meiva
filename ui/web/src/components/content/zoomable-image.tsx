@@ -122,7 +122,8 @@ export interface TimelineImageScopeValue {
 export const TimelineImageScopeContext = createContext<TimelineImageScopeValue | null>(null);
 export const TimelineItemImageBatchContext = createContext<ImageGateStore | null>(null);
 
-export function edgeToEdgeImageStyle(ratio: number): { width: string; height: string } {
+export function edgeToEdgeImageStyle(ratio: number): { width: string; height: string } | undefined {
+  if (!Number.isFinite(ratio) || ratio <= 0) return undefined;
   return {
     width: `min(var(--visual-viewport-width, 100vw), calc(var(--visual-viewport-height, 100dvh) * ${ratio}))`,
     height: `min(var(--visual-viewport-height, 100dvh), calc(var(--visual-viewport-width, 100vw) / ${ratio}))`,
@@ -156,6 +157,7 @@ export function ImageLightbox({
   const initialDims = normalizeImageDimensions(dimensions) ?? getCachedImageDimensions(src);
   const loadedRatio = loaded?.src === src ? loaded.ratio : null;
   const ratio = loadedRatio ?? (initialDims ? initialDims.width / initialDims.height : null);
+  const imgStyle = ratio !== null ? edgeToEdgeImageStyle(ratio) : undefined;
 
   const recordNaturalRatio = useCallback(
     (node: HTMLImageElement | null) => {
@@ -244,7 +246,7 @@ export function ImageLightbox({
         }
       }}
       className={cn(
-        "fixed inset-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100vw)] items-center justify-center p-0 outline-none",
+        "fixed left-0 top-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100vw)] items-center justify-center p-0 outline-none",
         FLEX,
       )}
     >
@@ -272,8 +274,8 @@ export function ImageLightbox({
           crossOrigin={imgCrossOrigin}
           loading={imgLoading}
           onLoad={(event) => recordNaturalRatio(event.currentTarget)}
-          style={ratio !== null ? edgeToEdgeImageStyle(ratio) : undefined}
-          className={cn("relative block object-contain", ratio === null && "h-full w-full")}
+          style={imgStyle}
+          className={cn("relative block object-contain", imgStyle === undefined && "h-full w-full")}
         />
       </div>
       <button

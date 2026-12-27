@@ -63,7 +63,9 @@ describe("ImageLightbox (edge-to-edge unified viewer)", () => {
     const closeBtn = screen.getByTestId("image-lightbox-close");
     expect(img).toBeTruthy();
 
-    // Container uses visual-viewport dimensions and zero padding.
+    // Container uses visual-viewport dimensions and zero padding (left-0 top-0 avoids inset-0 over-constraint).
+    expect(dialog.className).toContain("fixed left-0 top-0");
+    expect(dialog.className).not.toContain("inset-0");
     expect(dialog.className).toContain("p-0");
     expect(dialog.className).toContain("h-[var(--visual-viewport-height,100dvh)]");
     expect(dialog.className).toContain("w-[var(--visual-viewport-width,100vw)]");
@@ -86,12 +88,31 @@ describe("ImageLightbox (edge-to-edge unified viewer)", () => {
     expect(closeBtn.className).toContain("safe-area-inset-top");
   });
 
-  it("computes exact aspect-ratio-preserving edge-to-edge CSS expressions", () => {
+  it("computes exact aspect-ratio-preserving edge-to-edge CSS expressions and rejects invalid ratios", () => {
     const style = edgeToEdgeImageStyle(400 / 300);
     expect(style).toEqual({
       width: `min(var(--visual-viewport-width, 100vw), calc(var(--visual-viewport-height, 100dvh) * ${400 / 300}))`,
       height: `min(var(--visual-viewport-height, 100dvh), calc(var(--visual-viewport-width, 100vw) / ${400 / 300}))`,
     });
+    expect(edgeToEdgeImageStyle(0)).toBeUndefined();
+    expect(edgeToEdgeImageStyle(-1)).toBeUndefined();
+    expect(edgeToEdgeImageStyle(Number.NaN)).toBeUndefined();
+    expect(edgeToEdgeImageStyle(Number.POSITIVE_INFINITY)).toBeUndefined();
+  });
+
+  it("falls back to full-bleed contain when rounded dimensions yield a non-finite ratio", () => {
+    render(
+      <LightboxHarness
+        src="https://example.com/tiny-height.png"
+        dimensions={{ width: 100, height: 0.4 }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("open-trigger"));
+
+    const img = screen.getByTestId("image-lightbox").querySelector("img")!;
+    expect(img.className).toContain("h-full");
+    expect(img.className).toContain("w-full");
+    expect(img.getAttribute("style") ?? "").not.toContain("Infinity");
   });
 
   it("seeds exact aspect-ratio edge-to-edge sizing from known dimensions on first paint", () => {
