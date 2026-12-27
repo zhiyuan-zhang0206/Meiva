@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -40,6 +40,10 @@ from meiva_meta_harness.agent_host.invocation.hosted_memory import HostedMemory
 from meiva_meta_harness.agent_host.invocation.roster_changes import WatchedDict
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
+from meiva_meta_harness.domain.to_user.markdown_images import (
+    MarkdownImageCache,
+    enrich_item_markdown_images,
+)
 
 from ...projected_turn import ProjectedTurn
 from ...settlement.projection_store import latest_projected_turn
@@ -90,6 +94,7 @@ def host_delivery(
     turn_start: Callable[[UUID], None] | None = None,
     has_pending_fork: Callable[[UUID], bool] | None = None,
     drain_pending_forks: Callable[[UUID], Awaitable[bool]] | None = None,
+    workspaces: Mapping[UUID, Path] | None = None,
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
@@ -119,6 +124,14 @@ def host_delivery(
 
     def _publish_item(agent: UUID, item: TimelineItemV4) -> None:
         _ = loop.call_soon_threadsafe(watch.publish_upsert, agent, item)
+
+    image_cache = MarkdownImageCache()
+
+    def _enrich_item(agent: UUID, item: TimelineItemV4) -> TimelineItemV4:
+        workspace = None if workspaces is None else workspaces.get(agent)
+        return enrich_item_markdown_images(
+            item, workspace=workspace, policy=process.linked_files, cache=image_cache
+        )
 
     def _publish_delta(agent: UUID, item_id: str, rev: str, delta: str) -> None:
         _ = loop.call_soon_threadsafe(watch.publish_delta, agent, item_id, rev, delta)
@@ -174,6 +187,7 @@ def host_delivery(
         publish_item=_publish_item,
         publish_delta=_publish_delta,
         timeline_changed=timeline_changed,
+        enrich_item=_enrich_item if workspaces is not None else None,
         admit=admit,
         pending_change=lambda agent: (
             (has_pending_fork is not None and has_pending_fork(agent))

@@ -66,6 +66,7 @@ export function toBackendTimelineItem(
     quote: hostQuote(item, agent) ?? null,
     images: meta.images ? [...meta.images] : null,
     image_dimensions: meta.image_dimensions ? [...meta.image_dimensions] : null,
+    markdown_image_dimensions: meta.markdown_image_dimensions ? { ...meta.markdown_image_dimensions } : null,
     image_captions: meta.image_captions ? [...meta.image_captions] : null,
     files: meta.files ? [...meta.files] : meta.attachments?.map(({ id, ...file }) => ({
       ...file,

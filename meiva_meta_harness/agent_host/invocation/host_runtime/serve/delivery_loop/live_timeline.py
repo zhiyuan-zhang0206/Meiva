@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Collection, Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from datetime import datetime
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
+from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TurnStarted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.log import logger
@@ -58,11 +59,21 @@ class LiveTimeline:
     publish_item: Callable[[UUID, TimelineItemV4], None] | None
     publish_delta: Callable[[UUID, str, str, str], None] | None
     timeline_changed: Callable[[UUID], None] | None
+    enrich_item: Callable[[UUID, TimelineItemV4], TimelineItemV4] | None = None
 
     def changed(self, agent: UUID) -> None:
         if self.timeline_changed is not None:
             with _only_shown(agent):
                 self.timeline_changed(agent)
+
+    async def _publish_enriched(self, agent: UUID, item: TimelineItemV4) -> None:
+        if (
+            self.enrich_item is not None
+            and item.kind is TimelineItemKind.ASSISTANT_MESSAGE
+            and "![" in item.payload
+        ):
+            item = await asyncio.to_thread(self.enrich_item, agent, item)
+        self._publish(agent, item)
 
     def begin(
         self,
@@ -166,4 +177,4 @@ class LiveTimeline:
         else:
             _ = view.stream_revs.pop(item.item_id, None)
         if stored is not None:
-            self.publish_item(agent, stored)
+            await self._publish_enriched(agent, stored)

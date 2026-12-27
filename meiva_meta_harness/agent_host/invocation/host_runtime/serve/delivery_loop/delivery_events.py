@@ -73,11 +73,17 @@ class SessionEvents:
         publish_delta: Callable[[UUID, str, str, str], None] | None,
         timeline_changed: Callable[[UUID], None] | None,
         on_turn_finished: Callable[[], None] | None,
+        enrich_item: Callable[[UUID, TimelineItemV4], TimelineItemV4] | None = None,
     ) -> None:
         self._clock, self._driver = clock, driver
         self._records = LaneRecords(writes, clock.now)
         self._timeline = LiveTimeline(
-            self._records, clock.now, publish_item, publish_delta, timeline_changed
+            self._records,
+            clock.now,
+            publish_item,
+            publish_delta,
+            timeline_changed,
+            enrich_item=enrich_item,
         )
         self._lane_changed = writes.changes.mark
         self._mint_selection = mint_selection

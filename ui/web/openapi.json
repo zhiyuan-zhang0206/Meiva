@@ -4299,6 +4299,20 @@
             ],
             "title": "Image Dimensions"
           },
+          "markdown_image_dimensions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/ImageDimensions"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Markdown Image Dimensions"
+          },
           "image_captions": {
             "anyOf": [
               {

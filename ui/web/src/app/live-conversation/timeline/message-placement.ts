@@ -29,6 +29,7 @@ function localItem(send: LocalSend): BackendTimelineItem {
     files: send.files.length > 0 ? [...send.files] : null,
     images: null,
     image_dimensions: null,
+    markdown_image_dimensions: null,
     image_captions: null,
     runtimeQuoteEligible: false,
   };

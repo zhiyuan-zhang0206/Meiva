@@ -210,6 +210,7 @@ async def serve_host(
             turn_start=inherited_link.request_fill,
             has_pending_fork=fork_hooks.has_pending,
             drain_pending_forks=fork_hooks.drain_pending,
+            workspaces=local.registry.workspaces,
         )
         provider_roster.update(
             {agent: local.registry.agents[agent].harness for agent in client_run}

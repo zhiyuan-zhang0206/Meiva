@@ -1,9 +1,19 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createLazyChunk } from "@/components/content/lazy-chunk";
-import { ChatMarkdownRendererProvider, preloadChatMarkdown } from "@/components/content/markdown";
-import { MarkdownZoomableImage } from "@/components/content/zoomable-image";
+import {
+  ChatMarkdown,
+  ChatMarkdownRendererProvider,
+  preloadChatMarkdown,
+} from "@/components/content/markdown";
+import {
+  ImageGateStore,
+  MarkdownZoomableImage,
+  TimelineImageScopeContext,
+} from "@/components/content/zoomable-image";
+import { fakeBrowser } from "@/lib/browser/testing";
 import {
   INITIAL_IMAGE_GATE_TIMEOUT_MS,
   ITEM_IMAGE_BATCH_TIMEOUT_MS,
@@ -324,5 +334,89 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
     const slots = screen.getAllByTestId("timeline-image-slot");
     expect(slots).toHaveLength(2);
     expect(slots[0].style.width).toBe("300px");
+  });
+
+  it("reserves exact slots for workspace raster and SVG Markdown images when markdownImageDimensions is provided", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const svgBody = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"></svg>';
+    let resolveSvg!: (res: Response) => void;
+    const browser = fakeBrowser({
+      fetch: vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveSvg = resolve;
+          }),
+      ),
+    });
+    const workspace = {
+      preview: vi.fn(),
+      list: vi.fn(),
+      content: vi.fn(),
+      url: vi.fn((path: string) => `/media?path=${path}`),
+    };
+
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <TimelineView
+          threadKey="14"
+          items={[
+            makeItem({
+              item_id: "1.0",
+              kind: "assistant_message",
+              payload: "Initial",
+            }),
+          ]}
+        />
+        <TimelineImageScopeContext.Provider
+          value={{ initialRevealed: true, initialGate: new ImageGateStore(2500) }}
+        >
+          <ChatMarkdown
+            content={"![chart](./reports/my%20chart.png)\n\n![vec](./diagram.svg)"}
+            userImages={{
+              scope: "agent:node:1",
+              workspace,
+              base: "",
+              replyReference: true,
+              sourceItemId: "item-1",
+              markdownImageDimensions: {
+                "./reports/my chart.png": { width: 800, height: 400 },
+                "./diagram.svg": { width: 400, height: 300 },
+              },
+            }}
+            onOpenFile={() => undefined}
+          />
+        </TimelineImageScopeContext.Provider>
+      </QueryClientProvider>,
+      { browser },
+    );
+
+    // Raster image enters known slot immediately (no batch-pending 14x14 spinner).
+    expect(container.querySelectorAll('[data-testid="timeline-image-batch-pending"]')).toHaveLength(0);
+    const rasterSlot = container.querySelector<HTMLElement>('[data-testid="timeline-image-slot"]')!;
+    expect(rasterSlot.style.width).toBe("800px");
+    expect(rasterSlot.style.aspectRatio).toBe("800 / 400");
+    expect(rasterSlot.querySelector('[data-testid="timeline-image-placeholder"]')).not.toBeNull();
+
+    // SVG while blob fetch is pending reserves exact 400x300 box instead of 14x14 spinner.
+    const svgLoading = container.querySelector<HTMLElement>('[data-testid="svg-image-loading"]')!;
+    expect(svgLoading.style.width).toBe("400px");
+    expect(svgLoading.style.aspectRatio).toBe("400 / 300");
+
+    // Once SVG blob resolves, it transitions into a matching timeline-image-slot (0px shift).
+    act(() => {
+      resolveSvg(
+        new Response(new Blob([svgBody], { type: "image/svg+xml" }), {
+          status: 200,
+          headers: { "Content-Type": "image/svg+xml" },
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="svg-image-loading"]')).toBeNull();
+    });
+    const slots = container.querySelectorAll<HTMLElement>('[data-testid="timeline-image-slot"]');
+    expect(slots).toHaveLength(2);
+    expect(slots[1].style.width).toBe("400px");
+    expect(slots[1].style.aspectRatio).toBe("400 / 300");
   });
 });

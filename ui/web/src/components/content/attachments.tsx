@@ -34,6 +34,24 @@ function computeThumbnailBox(dims: ImageDimensions): ImageDimensions {
   };
 }
 
+function thumbnailFrameClass(compact: boolean, hasBox: boolean, loading: boolean): string {
+  if (compact) {
+    return cn(COMPACT_FRAME, loading && "bg-muted/30", OVERFLOW_HIDDEN);
+  }
+  if (hasBox) {
+    return cn(
+      "relative block max-w-[min(16rem,100%)] max-h-48 self-start rounded border border-border",
+      loading && "bg-muted/30",
+      OVERFLOW_HIDDEN,
+    );
+  }
+  return cn(
+    "relative block h-48 w-64 max-w-[min(16rem,100%)] self-start rounded border border-border",
+    loading && "bg-muted/25",
+    OVERFLOW_HIDDEN,
+  );
+}
+
 // meiva:note
 // Every thumbnail opens a lightbox on click instead of navigating away. `compact` is the
 // fixed square a list row holds; without it the frame follows the image's own dimensions.
@@ -107,21 +125,10 @@ export function Thumbnail({
             ? { width: `${box.width}px`, aspectRatio: `${resolvedDims.width} / ${resolvedDims.height}` }
             : undefined
         }
-        className={
-          compact
-            ? cn(COMPACT_FRAME, "cursor-zoom-in p-0", !loaded && !failed && "bg-muted/30", OVERFLOW_HIDDEN)
-            : box
-            ? cn(
-                "relative block max-w-[min(16rem,100%)] max-h-48 self-start rounded border border-border cursor-zoom-in p-0",
-                !loaded && !failed && "bg-muted/30",
-                OVERFLOW_HIDDEN,
-              )
-            : cn(
-                "relative block h-48 w-64 max-w-[min(16rem,100%)] self-start rounded border border-border cursor-zoom-in p-0",
-                !loaded && !failed && "bg-muted/25",
-                OVERFLOW_HIDDEN,
-              )
-        }
+        className={cn(
+          thumbnailFrameClass(compact, box !== null, !loaded && !failed),
+          "cursor-zoom-in p-0",
+        )}
       >
         {!loaded && !failed ? (
           <span
@@ -266,13 +273,21 @@ function ReadableAttachment({ file, agent, id, read, compact }: {
     if (preview.error) void preview.retry();
     else setRequested(true);
   }
-  // A row has no room for a file card that turns into a thumbnail once the image arrives.
-  if (compact && inline && preview.url === null && !preview.error) {
+  // Reserve the exact Thumbnail box (compact square or full scaled aspect box)
+  // while the inline image blob is in flight so arrival causes 0px vertical shift.
+  if (inline && preview.url === null && !preview.error) {
+    const dims = normalizeImageDimensions({ width: file.width, height: file.height });
+    const box = !compact && dims ? computeThumbnailBox(dims) : null;
     return (
       <span
         data-testid="attachment-loading"
         aria-label={file.name}
-        className={cn(COMPACT_FRAME, "items-center justify-center bg-muted/30", FLEX)}
+        style={
+          box && dims
+            ? { width: `${box.width}px`, aspectRatio: `${dims.width} / ${dims.height}` }
+            : undefined
+        }
+        className={cn(thumbnailFrameClass(compact, box !== null, true), "items-center justify-center", FLEX)}
       >
         <Spinner className="size-4" />
       </span>

@@ -207,6 +207,7 @@ export function makeItem(
     reasoning_tokens: overrides.reasoning_tokens,
     images: overrides.images ?? null,
     image_dimensions: overrides.image_dimensions ?? null,
+    markdown_image_dimensions: overrides.markdown_image_dimensions ?? null,
     files: overrides.files ?? null,
     image_captions: overrides.image_captions ?? null,
     sdk_calls: overrides.sdk_calls,
