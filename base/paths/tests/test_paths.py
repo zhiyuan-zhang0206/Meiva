@@ -73,3 +73,17 @@ def test_a_relative_home_is_refused_before_anything_is_created(
         paths.logs_dir(home=refused)
 
     assert list(tmp_path.iterdir()) == []
+
+
+def test_permissions_helper_app_path_is_pure_and_dir_ensures_owner_only_home(
+    tmp_path: Path,
+) -> None:
+    missing_home = tmp_path / "uncreated-home"
+
+    assert paths.permissions_helper_app_path(missing_home) == missing_home / "helper"
+    assert not missing_home.exists()
+
+    ensured = paths.permissions_helper_app_dir(home=missing_home)
+    assert ensured == missing_home / "helper"
+    assert missing_home.stat().st_mode & 0o777 == 0o700
+    assert not ensured.exists()

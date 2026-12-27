@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -22,7 +23,9 @@ from base.host.env.agent_env import GATEWAY_URL_ENV
 from base.host.env.harness_binaries import harness_unit_path
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
+from base.host.system import local_signing
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from base.paths import permissions_helper_app_path
 
 from ..config import LocalDeployConfig
 from ..contracts import SubprocessRunner
@@ -36,10 +39,11 @@ _POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds", "rust-builds")
 
 @dataclass(frozen=True, slots=True)
 class RustCrateSpec:
-    """Known workspace-independent Rust runtime crate and its compiled binary name."""
+    """Known workspace-independent Rust runtime crate, binary name, and codesign identifier."""
 
     rel_dir: str
     binary_name: str
+    codesign_identifier: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,9 +58,21 @@ class RustBuildResult:
 
 
 RUST_CRATES: Final[tuple[RustCrateSpec, ...]] = (
-    RustCrateSpec("meiva_meta_harness/desktop/rust_bridge", "meiva-mcp-bridge"),
-    RustCrateSpec("meiva_meta_harness/cli/rust_client", "meiva"),
-    RustCrateSpec("meiva_meta_harness/host_root/rust_supervisor", "meiva-host-root"),
+    RustCrateSpec(
+        "meiva_meta_harness/desktop/rust_bridge",
+        "meiva-mcp-bridge",
+        "com.meiva.mcp-bridge",
+    ),
+    RustCrateSpec(
+        "meiva_meta_harness/cli/rust_client",
+        "meiva",
+        "com.meiva.cli",
+    ),
+    RustCrateSpec(
+        "meiva_meta_harness/host_root/rust_supervisor",
+        "meiva-host-root",
+        "com.meiva.host-root",
+    ),
 )
 
 
@@ -405,18 +421,28 @@ def _rust_crate_inputs(crate_dir: Path) -> list[Path]:
     return inputs
 
 
+def _rust_signing_policy(*, platform: str, helper_dir: Path) -> tuple[str, Path | None]:
+    if platform != "darwin":
+        return ("none", None)
+    if local_signing.keychain_path(helper_dir).is_file():
+        return (f"darwin:cert:{local_signing.policy()}", helper_dir)
+    return ("darwin:adhoc:v1", None)
+
+
 def rust_build_digest(
     source_root: Path,
     crates: Sequence[RustCrateSpec],
     *,
     rustc_version: str,
+    signing_policy: str,
 ) -> str:
-    """Deterministic SHA-256 over crate manifests, lockfiles, build scripts, sources, and rustc."""
+    """Deterministic SHA-256 over crate inputs, rustc version, and signing policy."""
     sha = hashlib.sha256()
     sha.update(f"R {rustc_version.strip()}\n".encode())
+    sha.update(f"S {signing_policy}\n".encode())
     for spec in crates:
         crate_dir = source_root / spec.rel_dir
-        sha.update(f"C {spec.rel_dir} {spec.binary_name}\n".encode())
+        sha.update(f"C {spec.rel_dir} {spec.binary_name} {spec.codesign_identifier}\n".encode())
         for path in _rust_crate_inputs(crate_dir):
             rel = path.relative_to(crate_dir).as_posix()
             sha.update(f"F {rel}\0".encode() + path.read_bytes() + b"\0")
@@ -432,6 +458,44 @@ def _link_rust_binaries(
         _link(out_dir / spec.binary_name, pooled_bin / spec.binary_name)
 
 
+def _sign_staged_rust_binaries(
+    staged_binaries: Sequence[tuple[RustCrateSpec, Path]],
+    *,
+    source_root: Path,
+    env: dict[str, str],
+    signing_app_dir: Path | None,
+    run: SubprocessRunner,
+) -> None:
+    if signing_app_dir is not None:
+
+        def _signing_runner(cmd: list[str]) -> subprocess.CompletedProcess[bytes]:
+            rc, output = run(cmd, env, cwd=source_root, operation=DeployOperation.PREFLIGHT)
+            if rc != 0:
+                label = " ".join(cmd[:2])
+                raise local_signing.SigningIdentityError(
+                    f"{label} failed (rc={rc}): {output.strip()[-400:]}"
+                )
+            return subprocess.CompletedProcess(
+                args=cmd,
+                returncode=rc,
+                stdout=output.encode("utf-8"),
+                stderr=b"",
+            )
+
+        local_signing.require(_signing_runner, app_dir=signing_app_dir)
+    for spec, dest in staged_binaries:
+        cmd = local_signing.sign_binary_arguments(
+            dest,
+            identifier=spec.codesign_identifier,
+            app_dir=signing_app_dir,
+        )
+        rc, output = run(cmd, env, cwd=source_root, operation=DeployOperation.PREFLIGHT)
+        if rc != 0:
+            raise RuntimeError(
+                f"codesign failed for {spec.binary_name} (rc={rc}): {output.strip()[-400:]}"
+            )
+
+
 def _build_rust_crates(
     *,
     source_root: Path,
@@ -440,10 +504,13 @@ def _build_rust_crates(
     env: dict[str, str],
     staging: Path,
     pooled: Path,
+    platform: str,
+    signing_app_dir: Path | None,
     run: SubprocessRunner,
 ) -> None:
     staged_bin = staging / "bin"
     staged_bin.mkdir(parents=True)
+    staged_binaries: list[tuple[RustCrateSpec, Path]] = []
     for spec in crates:
         crate_dir = source_root / spec.rel_dir
         target_dir = staging / f"target-{spec.binary_name}"
@@ -469,7 +536,16 @@ def _build_rust_crates(
         dest = staged_bin / spec.binary_name
         _ = shutil.copy2(built, dest)
         dest.chmod(0o755)
+        staged_binaries.append((spec, dest))
         shutil.rmtree(target_dir, ignore_errors=True)
+    if platform == "darwin":
+        _sign_staged_rust_binaries(
+            staged_binaries,
+            source_root=source_root,
+            env=env,
+            signing_app_dir=signing_app_dir,
+            run=run,
+        )
     shutil.rmtree(pooled, ignore_errors=True)
     pooled.parent.mkdir(parents=True, exist_ok=True)
     _ = staging.replace(pooled)
@@ -522,6 +598,7 @@ def ensure_rust_builds(
     extra_path: str | None = None,
     path_env: str | None = None,
     meiva_home: Path | None = None,
+    platform: str | None = None,
 ) -> RustBuildResult:
     """Ensure content-hashed stripped release binaries for any Rust crates in `source_root`."""
     crates = discover_rust_crates(source_root)
@@ -536,7 +613,20 @@ def ensure_rust_builds(
         meiva_home=meiva_home,
         run=run,
     )
-    key = rust_build_digest(source_root, crates, rustc_version=rustc_out)[:16]
+    helper_dir = permissions_helper_app_path(
+        meiva_home if meiva_home is not None else user_home / ".meiva"
+    )
+    target_platform = sys.platform if platform is None else platform
+    signing_policy, signing_app_dir = _rust_signing_policy(
+        platform=target_platform,
+        helper_dir=helper_dir,
+    )
+    key = rust_build_digest(
+        source_root,
+        crates,
+        rustc_version=rustc_out,
+        signing_policy=signing_policy,
+    )[:16]
     pooled = _pool(host_home, "rust-builds") / key
     pooled_bin = pooled / "bin"
     binaries = tuple(spec.binary_name for spec in crates)
@@ -554,6 +644,8 @@ def ensure_rust_builds(
                 env=env,
                 staging=staging,
                 pooled=pooled,
+                platform=target_platform,
+                signing_app_dir=signing_app_dir,
                 run=run,
             )
         except Exception:

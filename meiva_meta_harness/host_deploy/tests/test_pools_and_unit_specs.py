@@ -1,6 +1,7 @@
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
@@ -9,7 +10,9 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.host.env.process_lifecycle import DeployOperation
+from base.host.system import local_signing
 from base.native_process.loaded_commit import ReleaseRecord
+from base.paths import permissions_helper_app_path
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva_meta_harness.host_deploy.config import (
     HostUnitConfig,
@@ -495,7 +498,28 @@ def _make_fake_cargo(bin_dir: Path) -> Path:
     return cargo
 
 
-def _fake_cargo_runner(calls: list[list[str]], *, rustc_version: list[str]):
+def _fake_security_reply(
+    argv: list[str], keychain: Path | None, identity: str | None, rival: Path | None
+) -> str:
+    if argv[1] == "find-identity":
+        return f'  1) ABCDEF "{identity or local_signing.IDENTITY_NAME}" (CSSMERR_TP_NOT_TRUSTED)\n'
+    if argv[1] == "list-keychains" and "-s" not in argv:
+        return "".join(f'    "{p}"\n' for p in (keychain, rival) if p is not None)
+    return ""
+
+
+def _fake_cargo_runner(
+    calls: list[list[str]],
+    *,
+    rustc_version: list[str],
+    envs: list[dict[str, str] | None] | None = None,
+    keychain_path: Path | None = None,
+    fail_prefix: Sequence[str] | None = None,
+    fail_output: str = "boom",
+    identity_name: str | None = None,
+    rival_path: Path | None = None,
+    ops: list[DeployOperation] | None = None,
+):
     def run(
         args: Sequence[str],
         env: dict[str, str] | None,
@@ -504,10 +528,16 @@ def _fake_cargo_runner(calls: list[list[str]], *, rustc_version: list[str]):
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        del cwd, operation
+        del cwd
         argv = list(args)
         calls.append(argv)
+        if envs is not None:
+            envs.append(env)
+        if ops is not None:
+            ops.append(operation)
         assert env is not None
+        if fail_prefix is not None and argv[: len(fail_prefix)] == list(fail_prefix):
+            return 1, fail_output
         if argv[-1] == "-vV":
             return 0, rustc_version[0]
         if "build" in argv:
@@ -518,6 +548,10 @@ def _fake_cargo_runner(calls: list[list[str]], *, rustc_version: list[str]):
             out.parent.mkdir(parents=True, exist_ok=True)
             _ = out.write_text(f"#!/bin/sh\necho {binary_name}\n", encoding="utf-8")
             out.chmod(0o755)
+            return 0, ""
+        if argv[0] == local_signing.SECURITY:
+            return 0, _fake_security_reply(argv, keychain_path, identity_name, rival_path)
+        if argv[0] == local_signing.CODESIGN:
             return 0, ""
         raise AssertionError(f"unexpected command: {argv}")
 
@@ -580,9 +614,18 @@ def _assert_rust_release_layout(
     assert (rel / "rust-bin" / "meiva").resolve() == (result.pool_dir / "bin" / "meiva").resolve()
 
 
+def _assert_adhoc_codesign_calls(calls: Sequence[list[str]], expected_ids: list[str]) -> None:
+    assert not any(argv[0] == local_signing.SECURITY for argv in calls)
+    codesign_calls = [argv for argv in calls if argv[0] == local_signing.CODESIGN]
+    assert [argv[1:6] for argv in codesign_calls] == [
+        ["--force", "--sign", "-", "--identifier", ident] for ident in expected_ids
+    ]
+
+
 def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
     host = tmp_path / "host"
     user_home = tmp_path / "user"
+    meiva_home = tmp_path / "isolated-meiva"
     cargo_bin = _make_fake_cargo(user_home / ".cargo" / "bin")
     calls: list[list[str]] = []
     run = _fake_cargo_runner(calls, rustc_version=["rustc 1.85.0\nhost: aarch64-apple-darwin\n"])
@@ -590,7 +633,13 @@ def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
     src1 = tmp_path / "src1"
     _seed_sample_crates(src1)
     r1 = shared_pools.ensure_rust_builds(
-        host, src1, user_home=user_home, path_env="/usr/bin:/bin", run=run
+        host,
+        src1,
+        user_home=user_home,
+        path_env="/usr/bin:/bin",
+        meiva_home=meiva_home,
+        platform="darwin",
+        run=run,
     )
     assert r1.built is True and r1.hit is False and r1.key is not None
     assert r1.binaries == ("meiva-mcp-bridge", "meiva")
@@ -602,6 +651,17 @@ def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
         and 'profile.release.strip="symbols"' in argv
         for argv in build_calls
     )
+    assert not permissions_helper_app_path(meiva_home).exists()
+    _assert_adhoc_codesign_calls(calls, ["com.meiva.mcp-bridge", "com.meiva.cli"])
+
+    expected_key = shared_pools.rust_build_digest(
+        src1,
+        shared_pools.discover_rust_crates(src1),
+        rustc_version="rustc 1.85.0\nhost: aarch64-apple-darwin\n",
+        signing_policy="darwin:adhoc:v1",
+    )[:16]
+    assert r1.key == expected_key
+
     rel1 = tmp_path / "releases" / "rel1"
     rel1.mkdir(parents=True)
     _assert_rust_release_layout(src1, rel1, r1)
@@ -610,10 +670,175 @@ def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
     _seed_sample_crates(src2)
     calls.clear()
     r2 = shared_pools.ensure_rust_builds(
-        host, src2, user_home=user_home, path_env="/usr/bin:/bin", run=run
+        host,
+        src2,
+        user_home=user_home,
+        path_env="/usr/bin:/bin",
+        meiva_home=meiva_home,
+        platform="darwin",
+        run=run,
     )
     assert r2.hit is True and r2.built is False and r2.key == r1.key
-    assert [argv for argv in calls if "build" in argv] == []
+    assert not any("build" in argv or argv[0] == local_signing.CODESIGN for argv in calls)
+
+
+def test_rust_builds_darwin_signs_with_local_keychain_and_passes_home(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    user_home = tmp_path / "user"
+    meiva_home = tmp_path / "meiva-home"
+    helper_dir = permissions_helper_app_path(meiva_home)
+    helper_dir.mkdir(parents=True)
+    keychain = local_signing.keychain_path(helper_dir)
+    _ = keychain.write_bytes(b"keychain")
+    _ = local_signing.password_path(helper_dir).write_text("pw-123\n", encoding="utf-8")
+    _ = _make_fake_cargo(user_home / ".cargo" / "bin")
+
+    calls: list[list[str]] = []
+    envs: list[dict[str, str] | None] = []
+    ops: list[DeployOperation] = []
+    rustc_ver = "rustc 1.85.0\nhost: aarch64-apple-darwin\n"
+    run = _fake_cargo_runner(
+        calls, rustc_version=[rustc_ver], envs=envs, ops=ops, keychain_path=keychain
+    )
+
+    src = tmp_path / "src"
+    _seed_sample_crates(src)
+    _ = _seed_rust_crate(src, "meiva_meta_harness/host_root/rust_supervisor", "meiva-host-root")
+    res = shared_pools.ensure_rust_builds(
+        host,
+        src,
+        user_home=user_home,
+        path_env="/usr/bin:/bin",
+        meiva_home=meiva_home,
+        platform="darwin",
+        run=run,
+    )
+    assert res.built is True and res.key is not None
+    expected_key = shared_pools.rust_build_digest(
+        src,
+        shared_pools.discover_rust_crates(src),
+        rustc_version=rustc_ver,
+        signing_policy=f"darwin:cert:{local_signing.policy()}",
+    )[:16]
+    assert res.key == expected_key
+
+    security_calls = [
+        (argv, env, op)
+        for argv, env, op in zip(calls, envs, ops, strict=True)
+        if argv[0] == local_signing.SECURITY
+    ]
+    assert security_calls[0][0][:2] == [local_signing.SECURITY, "unlock-keychain"]
+    assert all(
+        env is not None
+        and env["HOME"] == str(user_home.resolve())
+        and op == DeployOperation.PREFLIGHT
+        for _, env, op in security_calls
+    )
+    codesign_calls = [
+        (argv[:9], env is not None and env["HOME"] == str(user_home.resolve()), op)
+        for argv, env, op in zip(calls, envs, ops, strict=True)
+        if argv[0] == local_signing.CODESIGN
+    ]
+    cs_head = [local_signing.CODESIGN, "--force", "--sign", local_signing.IDENTITY_NAME]
+    cs_tail = ["--keychain", str(keychain), "--timestamp=none", "--identifier"]
+    ids = ("com.meiva.mcp-bridge", "com.meiva.cli", "com.meiva.host-root")
+    assert codesign_calls == [
+        ([*cs_head, *cs_tail, i], True, DeployOperation.PREFLIGHT) for i in ids
+    ]
+
+
+@pytest.mark.parametrize(
+    "failure_mode",
+    ["missing_password", "unlock_failed", "missing_identity", "rival_keychain", "codesign_failed"],
+)
+def test_rust_builds_darwin_cert_failures_fail_closed_without_polluting_pool(
+    tmp_path: Path, failure_mode: str
+) -> None:
+    host = tmp_path / "host"
+    user_home = tmp_path / "user"
+    meiva_home = tmp_path / "meiva-home"
+    helper_dir = permissions_helper_app_path(meiva_home)
+    helper_dir.mkdir(parents=True)
+    keychain = local_signing.keychain_path(helper_dir)
+    _ = keychain.write_bytes(b"keychain")
+    if failure_mode != "missing_password":
+        _ = local_signing.password_path(helper_dir).write_text("top-secret-pw\n", encoding="utf-8")
+    rival = tmp_path / "rival.keychain-db" if failure_mode == "rival_keychain" else None
+    if rival is not None:
+        _ = rival.write_bytes(b"keychain")
+    _ = _make_fake_cargo(user_home / ".cargo" / "bin")
+    calls: list[list[str]] = []
+    fail_prefix: Sequence[str] | None = (
+        (local_signing.SECURITY, "unlock-keychain")
+        if failure_mode == "unlock_failed"
+        else (local_signing.CODESIGN,)
+        if failure_mode == "codesign_failed"
+        else None
+    )
+    run = _fake_cargo_runner(
+        calls,
+        rustc_version=["rustc 1.85.0\nhost: aarch64-apple-darwin\n"],
+        keychain_path=keychain,
+        fail_prefix=fail_prefix,
+        fail_output="signing error",
+        identity_name="Other" if failure_mode == "missing_identity" else None,
+        rival_path=rival,
+    )
+    src = tmp_path / "src"
+    _seed_sample_crates(src)
+    expected_exc = (
+        RuntimeError if failure_mode == "codesign_failed" else local_signing.SigningIdentityError
+    )
+    with pytest.raises(expected_exc) as exc_info:
+        _ = shared_pools.ensure_rust_builds(
+            host,
+            src,
+            user_home=user_home,
+            path_env="/usr/bin:/bin",
+            meiva_home=meiva_home,
+            platform="darwin",
+            run=run,
+        )
+    assert "top-secret-pw" not in str(exc_info.value)
+    assert failure_mode == "codesign_failed" or not any(
+        argv[0] == local_signing.CODESIGN for argv in calls
+    )
+    assert list((host / "shared" / "rust-builds").iterdir()) == []
+    assert [p for p in (host / "shared").iterdir() if p.name.startswith(".tmp-rust-")] == []
+
+
+def test_rust_builds_linux_skips_security_and_codesign(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    user_home = tmp_path / "user"
+    meiva_home = tmp_path / "meiva-home"
+    helper_dir = permissions_helper_app_path(meiva_home)
+    helper_dir.mkdir(parents=True)
+    _ = local_signing.keychain_path(helper_dir).write_bytes(b"keychain")
+    _ = _make_fake_cargo(user_home / ".cargo" / "bin")
+    calls: list[list[str]] = []
+    rustc_ver = "rustc 1.85.0\nhost: x86_64-unknown-linux-gnu\n"
+    run = _fake_cargo_runner(calls, rustc_version=[rustc_ver])
+
+    src = tmp_path / "src"
+    _seed_sample_crates(src)
+    res = shared_pools.ensure_rust_builds(
+        host,
+        src,
+        user_home=user_home,
+        path_env="/usr/bin:/bin",
+        meiva_home=meiva_home,
+        platform="linux",
+        run=run,
+    )
+    assert res.built is True
+    assert not any(argv[0] in {local_signing.SECURITY, local_signing.CODESIGN} for argv in calls)
+    expected_key = shared_pools.rust_build_digest(
+        src,
+        shared_pools.discover_rust_crates(src),
+        rustc_version=rustc_ver,
+        signing_policy="none",
+    )[:16]
+    assert res.key == expected_key
 
 
 def test_rust_builds_invalidation_and_prune(tmp_path: Path) -> None:
@@ -642,10 +867,37 @@ def test_rust_builds_invalidation_and_prune(tmp_path: Path) -> None:
     shared_pools.install_rust_output(src, rel2)
 
     crates = shared_pools.discover_rust_crates(src)
-    base_digest = shared_pools.rust_build_digest(src, crates, rustc_version=rustc_version[0])
+    d_none = shared_pools.rust_build_digest(
+        src, crates, rustc_version=rustc_version[0], signing_policy="none"
+    )
+    d_adhoc = shared_pools.rust_build_digest(
+        src, crates, rustc_version=rustc_version[0], signing_policy="darwin:adhoc:v1"
+    )
+    d_cert = shared_pools.rust_build_digest(
+        src,
+        crates,
+        rustc_version=rustc_version[0],
+        signing_policy=f"darwin:cert:{local_signing.policy()}",
+    )
+    assert len({d_none, d_adhoc, d_cert}) == 3
+
+    renamed = (
+        shared_pools.RustCrateSpec(crates[0].rel_dir, crates[0].binary_name, "com.meiva.other"),
+        *crates[1:],
+    )
+    assert (
+        shared_pools.rust_build_digest(
+            src, renamed, rustc_version=rustc_version[0], signing_policy="none"
+        )
+        != d_none
+    )
+
     _ = (src / "meiva_meta_harness/desktop/rust_bridge/build.rs").write_text("fn main() {}\n")
     assert (
-        shared_pools.rust_build_digest(src, crates, rustc_version=rustc_version[0]) != base_digest
+        shared_pools.rust_build_digest(
+            src, crates, rustc_version=rustc_version[0], signing_policy="none"
+        )
+        != d_none
     )
 
     assert len(list((host / "shared" / "rust-builds").iterdir())) == 2
@@ -665,3 +917,64 @@ def test_rust_builds_missing_cargo_fails_closed_when_crates_present(tmp_path: Pa
             path_env="",
             run=_fake_cargo_runner([], rustc_version=["rustc 1.85.0"]),
         )
+
+
+@pytest.mark.requires_host("darwin")
+def test_rust_builds_real_adhoc_codesign_verifies_fixed_identifier(tmp_path: Path) -> None:
+    host = tmp_path / "host"
+    user_home = tmp_path / "user"
+    meiva_home = tmp_path / "meiva-no-keychain"
+    _ = _make_fake_cargo(user_home / ".cargo" / "bin")
+    src = tmp_path / "src"
+    _ = _seed_rust_crate(src, "meiva_meta_harness/host_root/rust_supervisor", "meiva-host-root")
+
+    def run(
+        args: Sequence[str],
+        env: dict[str, str] | None,
+        /,
+        *,
+        cwd: Path | None = None,
+        operation: DeployOperation = DeployOperation.PREFLIGHT,
+    ) -> tuple[int, str]:
+        del cwd, operation
+        argv = list(args)
+        if argv[-1] == "-vV":
+            return 0, "rustc 1.85.0\nhost: aarch64-apple-darwin\n"
+        if "build" in argv:
+            target_dir = Path(argv[argv.index("--target-dir") + 1])
+            out = target_dir / "release" / "meiva-host-root"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            _ = shutil.copyfile("/usr/bin/true", out)
+            out.chmod(0o755)
+            return 0, ""
+        assert argv[0] == local_signing.CODESIGN
+        done = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)  # noqa: S603
+        return done.returncode, done.stdout + done.stderr
+
+    res = shared_pools.ensure_rust_builds(
+        host,
+        src,
+        user_home=user_home,
+        path_env="/usr/bin:/bin",
+        meiva_home=meiva_home,
+        platform="darwin",
+        run=run,
+    )
+    assert res.pool_dir is not None
+    binary = res.pool_dir / "bin" / "meiva-host-root"
+    assert not permissions_helper_app_path(meiva_home).exists()
+    verified = subprocess.run(  # noqa: S603
+        [local_signing.CODESIGN, "--verify", "--strict", str(binary)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert verified.returncode == 0, verified.stderr
+    info = subprocess.run(  # noqa: S603
+        [local_signing.CODESIGN, "-dv", str(binary)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert info.returncode == 0, info.stderr
+    assert "Identifier=com.meiva.host-root" in (info.stdout + info.stderr)
