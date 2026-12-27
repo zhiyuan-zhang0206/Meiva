@@ -17,11 +17,6 @@ All four harnesses share the same empty conversation: a blank timeline and a
 composer that invites the first message. Native session context remains in
 the conversation once the timeline contains it.
 
-The schedules control page presents trigger kind and next fire, creates declarative
-triggers, and filters system, agent-owned, and completed rows. Declarative output is
-read from the schedule's `latest.log`; compatibility daemon rows retain their
-session-backed controls and log source.
-
 **Role**: served by the loopback web unit (`meiva.web.<node>`) started by
 the release's `web_entry.py`; its plist is installed outside this repo, and
 `host_deploy` builds the frontend and reloads the installed unit.
