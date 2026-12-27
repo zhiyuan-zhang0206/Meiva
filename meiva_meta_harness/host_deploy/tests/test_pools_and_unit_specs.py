@@ -3,7 +3,6 @@ import os
 import plistlib
 import shutil
 import subprocess
-import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -499,6 +498,16 @@ def _make_fake_cargo(bin_dir: Path) -> Path:
     return cargo
 
 
+def _fake_security_reply(
+    argv: list[str], keychain: Path | None, identity: str | None, rival: Path | None
+) -> str:
+    if argv[1] == "find-identity":
+        return f'  1) ABCDEF "{identity or local_signing.IDENTITY_NAME}" (CSSMERR_TP_NOT_TRUSTED)\n'
+    if argv[1] == "list-keychains" and "-s" not in argv:
+        return "".join(f'    "{p}"\n' for p in (keychain, rival) if p is not None)
+    return ""
+
+
 def _fake_cargo_runner(
     calls: list[list[str]],
     *,
@@ -507,6 +516,9 @@ def _fake_cargo_runner(
     keychain_path: Path | None = None,
     fail_prefix: Sequence[str] | None = None,
     fail_output: str = "boom",
+    identity_name: str | None = None,
+    rival_path: Path | None = None,
+    ops: list[DeployOperation] | None = None,
 ):
     def run(
         args: Sequence[str],
@@ -516,11 +528,13 @@ def _fake_cargo_runner(
         cwd: Path | None = None,
         operation: DeployOperation = DeployOperation.PREFLIGHT,
     ) -> tuple[int, str]:
-        del cwd, operation
+        del cwd
         argv = list(args)
         calls.append(argv)
         if envs is not None:
             envs.append(env)
+        if ops is not None:
+            ops.append(operation)
         assert env is not None
         if fail_prefix is not None and argv[: len(fail_prefix)] == list(fail_prefix):
             return 1, fail_output
@@ -536,15 +550,7 @@ def _fake_cargo_runner(
             out.chmod(0o755)
             return 0, ""
         if argv[0] == local_signing.SECURITY:
-            if argv[1] == "unlock-keychain":
-                return 0, ""
-            if argv[1] == "find-identity":
-                return 0, f'  1) ABCDEF "{local_signing.IDENTITY_NAME}" (CSSMERR_TP_NOT_TRUSTED)\n'
-            if argv[1] == "list-keychains":
-                if "-s" in argv:
-                    return 0, ""
-                listed = f'    "{keychain_path}"\n' if keychain_path is not None else ""
-                return 0, listed
+            return 0, _fake_security_reply(argv, keychain_path, identity_name, rival_path)
         if argv[0] == local_signing.CODESIGN:
             return 0, ""
         raise AssertionError(f"unexpected command: {argv}")
@@ -689,8 +695,11 @@ def test_rust_builds_darwin_signs_with_local_keychain_and_passes_home(tmp_path: 
 
     calls: list[list[str]] = []
     envs: list[dict[str, str] | None] = []
+    ops: list[DeployOperation] = []
     rustc_ver = "rustc 1.85.0\nhost: aarch64-apple-darwin\n"
-    run = _fake_cargo_runner(calls, rustc_version=[rustc_ver], envs=envs, keychain_path=keychain)
+    run = _fake_cargo_runner(
+        calls, rustc_version=[rustc_ver], envs=envs, ops=ops, keychain_path=keychain
+    )
 
     src = tmp_path / "src"
     _seed_sample_crates(src)
@@ -714,41 +723,34 @@ def test_rust_builds_darwin_signs_with_local_keychain_and_passes_home(tmp_path: 
     assert res.key == expected_key
 
     security_calls = [
-        (argv, env)
-        for argv, env in zip(calls, envs, strict=True)
+        (argv, env, op)
+        for argv, env, op in zip(calls, envs, ops, strict=True)
         if argv[0] == local_signing.SECURITY
     ]
     assert security_calls[0][0][:2] == [local_signing.SECURITY, "unlock-keychain"]
     assert all(
-        env is not None and env["HOME"] == str(user_home.resolve()) for _, env in security_calls
+        env is not None
+        and env["HOME"] == str(user_home.resolve())
+        and op == DeployOperation.PREFLIGHT
+        for _, env, op in security_calls
     )
-
     codesign_calls = [
-        (argv, env)
-        for argv, env in zip(calls, envs, strict=True)
+        (argv[:9], env is not None and env["HOME"] == str(user_home.resolve()), op)
+        for argv, env, op in zip(calls, envs, ops, strict=True)
         if argv[0] == local_signing.CODESIGN
     ]
-    assert len(codesign_calls) == 3
-    for (argv, env), expected_id in zip(
-        codesign_calls,
-        ("com.meiva.mcp-bridge", "com.meiva.cli", "com.meiva.host-root"),
-        strict=True,
-    ):
-        assert env is not None and env["HOME"] == str(user_home.resolve())
-        assert argv[:9] == [
-            local_signing.CODESIGN,
-            "--force",
-            "--sign",
-            local_signing.IDENTITY_NAME,
-            "--keychain",
-            str(keychain),
-            "--timestamp=none",
-            "--identifier",
-            expected_id,
-        ]
+    cs_head = [local_signing.CODESIGN, "--force", "--sign", local_signing.IDENTITY_NAME]
+    cs_tail = ["--keychain", str(keychain), "--timestamp=none", "--identifier"]
+    ids = ("com.meiva.mcp-bridge", "com.meiva.cli", "com.meiva.host-root")
+    assert codesign_calls == [
+        ([*cs_head, *cs_tail, i], True, DeployOperation.PREFLIGHT) for i in ids
+    ]
 
 
-@pytest.mark.parametrize("failure_mode", ["missing_password", "unlock_failed", "codesign_failed"])
+@pytest.mark.parametrize(
+    "failure_mode",
+    ["missing_password", "unlock_failed", "missing_identity", "rival_keychain", "codesign_failed"],
+)
 def test_rust_builds_darwin_cert_failures_fail_closed_without_polluting_pool(
     tmp_path: Path, failure_mode: str
 ) -> None:
@@ -761,28 +763,31 @@ def test_rust_builds_darwin_cert_failures_fail_closed_without_polluting_pool(
     _ = keychain.write_bytes(b"keychain")
     if failure_mode != "missing_password":
         _ = local_signing.password_path(helper_dir).write_text("top-secret-pw\n", encoding="utf-8")
+    rival = tmp_path / "rival.keychain-db" if failure_mode == "rival_keychain" else None
+    if rival is not None:
+        _ = rival.write_bytes(b"keychain")
     _ = _make_fake_cargo(user_home / ".cargo" / "bin")
-
     calls: list[list[str]] = []
-    fail_prefix: Sequence[str] | None = None
-    if failure_mode == "unlock_failed":
-        fail_prefix = (local_signing.SECURITY, "unlock-keychain")
-    elif failure_mode == "codesign_failed":
-        fail_prefix = (local_signing.CODESIGN,)
+    fail_prefix: Sequence[str] | None = (
+        (local_signing.SECURITY, "unlock-keychain")
+        if failure_mode == "unlock_failed"
+        else (local_signing.CODESIGN,)
+        if failure_mode == "codesign_failed"
+        else None
+    )
     run = _fake_cargo_runner(
         calls,
         rustc_version=["rustc 1.85.0\nhost: aarch64-apple-darwin\n"],
         keychain_path=keychain,
         fail_prefix=fail_prefix,
         fail_output="signing error",
+        identity_name="Other" if failure_mode == "missing_identity" else None,
+        rival_path=rival,
     )
-
     src = tmp_path / "src"
     _seed_sample_crates(src)
     expected_exc = (
-        local_signing.SigningIdentityError
-        if failure_mode in {"missing_password", "unlock_failed"}
-        else RuntimeError
+        RuntimeError if failure_mode == "codesign_failed" else local_signing.SigningIdentityError
     )
     with pytest.raises(expected_exc) as exc_info:
         _ = shared_pools.ensure_rust_builds(
@@ -795,8 +800,9 @@ def test_rust_builds_darwin_cert_failures_fail_closed_without_polluting_pool(
             run=run,
         )
     assert "top-secret-pw" not in str(exc_info.value)
-    if failure_mode != "codesign_failed":
-        assert not any(argv[0] == local_signing.CODESIGN for argv in calls)
+    assert failure_mode == "codesign_failed" or not any(
+        argv[0] == local_signing.CODESIGN for argv in calls
+    )
     assert list((host / "shared" / "rust-builds").iterdir()) == []
     assert [p for p in (host / "shared").iterdir() if p.name.startswith(".tmp-rust-")] == []
 
@@ -913,7 +919,7 @@ def test_rust_builds_missing_cargo_fails_closed_when_crates_present(tmp_path: Pa
         )
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS codesign required")
+@pytest.mark.requires_host("darwin")
 def test_rust_builds_real_adhoc_codesign_verifies_fixed_identifier(tmp_path: Path) -> None:
     host = tmp_path / "host"
     user_home = tmp_path / "user"

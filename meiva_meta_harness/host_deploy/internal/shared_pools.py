@@ -469,7 +469,7 @@ def _sign_staged_rust_binaries(
     if signing_app_dir is not None:
 
         def _signing_runner(cmd: list[str]) -> subprocess.CompletedProcess[bytes]:
-            rc, output = run(cmd, env, cwd=source_root, operation=DeployOperation.UV_PNPM)
+            rc, output = run(cmd, env, cwd=source_root, operation=DeployOperation.PREFLIGHT)
             if rc != 0:
                 label = " ".join(cmd[:2])
                 raise local_signing.SigningIdentityError(
@@ -489,7 +489,7 @@ def _sign_staged_rust_binaries(
             identifier=spec.codesign_identifier,
             app_dir=signing_app_dir,
         )
-        rc, output = run(cmd, env, cwd=source_root, operation=DeployOperation.UV_PNPM)
+        rc, output = run(cmd, env, cwd=source_root, operation=DeployOperation.PREFLIGHT)
         if rc != 0:
             raise RuntimeError(
                 f"codesign failed for {spec.binary_name} (rc={rc}): {output.strip()[-400:]}"

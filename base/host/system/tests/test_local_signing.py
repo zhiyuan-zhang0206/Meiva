@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -98,7 +97,40 @@ def test_require_validates_keychain_password_and_search_list(tmp_path: Path) -> 
     ] in calls
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS codesign required")
+def test_require_rejects_missing_identity_and_rival_keychain(tmp_path: Path) -> None:
+    app_dir = tmp_path / "helper"
+    app_dir.mkdir()
+    keychain = local_signing.keychain_path(app_dir)
+    _ = keychain.write_bytes(b"keychain")
+    _ = local_signing.password_path(app_dir).write_text("secret-pass\n", encoding="utf-8")
+
+    def no_identity(cmd: list[str]) -> subprocess.CompletedProcess[bytes]:
+        if cmd[1] == "find-identity":
+            return subprocess.CompletedProcess(cmd, 0, b"     0 identities found\n", b"")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    with pytest.raises(
+        local_signing.SigningIdentityError, match=f"no {local_signing.IDENTITY_NAME!r}"
+    ):
+        local_signing.require(no_identity, app_dir=app_dir)
+
+    rival = tmp_path / "rival.keychain-db"
+    _ = rival.write_bytes(b"keychain")
+
+    def with_rival(cmd: list[str]) -> subprocess.CompletedProcess[bytes]:
+        if cmd[1] == "find-identity":
+            out = f'  1) ABCDEF "{local_signing.IDENTITY_NAME}" (CSSMERR_TP_NOT_TRUSTED)\n'
+            return subprocess.CompletedProcess(cmd, 0, out.encode(), b"")
+        if cmd[1] == "list-keychains" and "-s" not in cmd:
+            out = f'    "{keychain}"\n    "{rival}"\n'
+            return subprocess.CompletedProcess(cmd, 0, out.encode(), b"")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    with pytest.raises(local_signing.SigningIdentityError, match="ambiguous"):
+        local_signing.require(with_rival, app_dir=app_dir)
+
+
+@pytest.mark.requires_host("darwin")
 def test_adhoc_codesign_sets_fixed_identifier_on_real_mach_o(tmp_path: Path) -> None:
     binary = tmp_path / "meiva-host-root"
     _ = shutil.copyfile("/usr/bin/true", binary)
