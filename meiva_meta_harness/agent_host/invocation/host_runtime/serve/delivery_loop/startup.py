@@ -38,11 +38,10 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection imp
     TurnEvidencePlan,
     external_evidence,
     meiva_evidence,
-    observed_turn,
     plan_turn_evidence,
+    settle_projection,
     settled_turn,
     show_turn,
-    write_projection,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     delivered_members,
@@ -158,39 +157,58 @@ def _already_projected(
     return True
 
 
-def _commit_projection(
+@dataclass(frozen=True, slots=True)
+class _SettledObservation:
+    observation: TurnObservation
+    members: tuple[int, ...]
+    stored: ProjectedTurn
+    profile: RecordProfile
+
+
+def _settle_observation(
     writes: HostLocalWrites,
     agent: UUID,
     observation: TurnObservation,
     profile: RecordProfile,
-    now: datetime,
-    analyses: RecordAnalysisBatch,
-) -> ProjectedCommit | None:
-    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+) -> _SettledObservation | None:
+    with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
         members = resolve_members(conn, observation)
         if _already_projected(conn, observation, members):
             return None
         if observation.status is ProjectedTurnStatus.COMPLETED:
             _check_committed_inputs(observation, delivered_members(conn, observation))
+        require_host_runner(hosted)
+        stored, _ = settle_projection(conn, observation, members=members)
+    return _SettledObservation(observation, members, stored, profile)
+
+
+def _show_observation(
+    writes: HostLocalWrites,
+    agent: UUID,
+    entry: _SettledObservation,
+    now: datetime,
+    analyses: RecordAnalysisBatch,
+) -> None:
     evidence = plan_turn_evidence(
-        observed_turn(observation),
+        entry.stored,
         lambda: (
-            meiva_evidence(observation.committed)
-            if profile.harness == "meiva"
+            meiva_evidence(entry.observation.committed)
+            if entry.profile.harness == "meiva"
             else external_evidence(
-                profile,
-                observed_turn(observation),
-                observation.input_keys[0] if observation.input_keys else None,
+                entry.profile,
+                entry.stored,
+                entry.observation.input_keys[0] if entry.observation.input_keys else None,
                 analyses=analyses,
                 input_keys=partial(_input_keys, writes, agent),
             )
         ),
     )
     with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
-        if _already_projected(conn, observation, members):
-            return None
         require_host_runner(hosted)
-        shown = write_projection(conn, observation, evidence, now=now)
+        current = read_projected_turn(conn, entry.stored.turn_key)
+        if current is None or current.published or current != entry.stored:
+            return
+        shown = show_turn(conn, current, evidence, now=now)
         # Whether the user still lacks a reply is known between two turns: another may have begun,
         # or stand behind this one in the record.
         if (
@@ -199,7 +217,6 @@ def _commit_projection(
             and not _awaited_inputs(conn, agent, shown)
         ):
             _ = mark_published(conn, shown)
-    return ProjectedCommit(observation, members)
 
 
 @contextmanager
@@ -414,28 +431,43 @@ def _new_turns(
         return tuple(observed for observed in observations if is_new(conn, observed))
 
 
-def _record_chunk(
+def _settle_chunk(
     writes: HostLocalWrites,
     now: datetime,
     profile_for: ProfileFor,
     agent: UUID,
     observations: Sequence[TurnObservation],
-    analyses: RecordAnalysisBatch,
-) -> ObservationCommit:
-    committed: list[ProjectedCommit] = []
-    all_gaps: list[ProjectionGap] = []
+) -> tuple[tuple[_SettledObservation, ...], tuple[ProjectionGap, ...]]:
+    settled: list[_SettledObservation] = []
+    gaps: list[ProjectionGap] = []
     for observed in observations:
         profile = profile_for(agent, observed.result.harness)
         if profile is None:
             raise ValueError(f"No delivery record profile for harness {observed.result.harness!r}")
         try:
-            projected = _commit_projection(writes, agent, observed, profile, now, analyses)
+            entry = _settle_observation(writes, agent, observed, profile)
         except (OSError, RuntimeError, ValueError) as error:
-            all_gaps.append(_observation_gap(observed, str(error), now))
+            gaps.append(_observation_gap(observed, str(error), now))
         else:
-            if projected is not None:
-                committed.append(projected)
-    return ObservationCommit(tuple(committed), tuple(all_gaps))
+            if entry is not None:
+                settled.append(entry)
+    return tuple(settled), tuple(gaps)
+
+
+def _show_chunk(
+    writes: HostLocalWrites,
+    now: datetime,
+    agent: UUID,
+    entries: Sequence[_SettledObservation],
+    analyses: RecordAnalysisBatch,
+) -> tuple[ProjectionGap, ...]:
+    gaps: list[ProjectionGap] = []
+    for entry in entries:
+        try:
+            _show_observation(writes, agent, entry, now, analyses)
+        except (OSError, RuntimeError, ValueError) as error:
+            gaps.append(_observation_gap(entry.observation, str(error), now))
+    return tuple(gaps)
 
 
 def _record_gaps(writes: HostLocalWrites, agent: UUID, gaps: Sequence[ProjectionGap]) -> None:
@@ -455,24 +487,36 @@ async def record_observations(
     *,
     analyses: RecordAnalysisBatch | None = None,
 ) -> ObservationCommit:
-    """Commit in record order, yielding between bounded groups of turn transactions."""
+    """Settle the whole batch before showing any turn, so earlier turns see later ones.
+
+    Both phases yield between bounded chunks and keep record order."""
     cache = RecordAnalysisBatch(load_record_analysis) if analyses is None else analyses
     now = clock.now()
-    committed: list[ProjectedCommit] = []
+    settled: list[_SettledObservation] = []
     all_gaps = list(gaps)
     new = await asyncio.to_thread(_new_turns, writes, agent, observations)
     for start in range(0, len(new), _REPLAY_CHUNK_SIZE):
-        result = await asyncio.to_thread(
-            _record_chunk,
+        chunk_settled, chunk_gaps = await asyncio.to_thread(
+            _settle_chunk,
             writes,
             now,
             profile_for,
             agent,
             new[start : start + _REPLAY_CHUNK_SIZE],
+        )
+        settled.extend(chunk_settled)
+        all_gaps.extend(chunk_gaps)
+        await asyncio.sleep(0)
+    for start in range(0, len(settled), _REPLAY_CHUNK_SIZE):
+        chunk_gaps = await asyncio.to_thread(
+            _show_chunk,
+            writes,
+            now,
+            agent,
+            settled[start : start + _REPLAY_CHUNK_SIZE],
             cache,
         )
-        committed.extend(result.turns)
-        all_gaps.extend(result.gaps)
+        all_gaps.extend(chunk_gaps)
         await asyncio.sleep(0)
     await asyncio.to_thread(cache.clear)
     for start in range(0, len(all_gaps), _REPLAY_CHUNK_SIZE):
@@ -480,4 +524,5 @@ async def record_observations(
             _record_gaps, writes, agent, all_gaps[start : start + _REPLAY_CHUNK_SIZE]
         )
         await asyncio.sleep(0)
-    return ObservationCommit(tuple(committed), tuple(all_gaps))
+    committed = tuple(ProjectedCommit(entry.observation, entry.members) for entry in settled)
+    return ObservationCommit(committed, tuple(all_gaps))

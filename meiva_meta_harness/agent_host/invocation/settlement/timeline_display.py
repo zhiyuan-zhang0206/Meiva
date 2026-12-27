@@ -164,13 +164,16 @@ def note_missing(
     """Say on the timeline that something is missing here, once for each `missing_id`.
 
     The note holds the place of what is missing, so it belongs to the same turn. A new one goes
-    directly before the row at `place`, or to the end."""
+    directly before the row at `place`, or to the end (also if making room fails)."""
+    attempted_placed = False
 
-    def write() -> None:
+    def write(*, placed: bool) -> None:
+        nonlocal attempted_placed
         existing = _STORE.get_item(conn, _note_id(missing_id))
         if existing is not None and existing.source == _NOT_SHOWN:
             return
-        before = None if existing is not None else place()
+        before = None if not placed or existing is not None else place()
+        attempted_placed = before is not None
         _ = _STORE.upsert_item(
             conn,
             TimelineItemWrite(
@@ -196,7 +199,9 @@ def note_missing(
             before_seq=None if before is None else _STORE.make_room(conn, before, 1),
         )
 
-    _ = show(conn, f"the note that {missing_id} is missing", write)
+    shown = show(conn, f"the note that {missing_id} is missing", lambda: write(placed=True))
+    if isinstance(shown, NotShown) and attempted_placed:
+        _ = show(conn, f"the note that {missing_id} is missing", lambda: write(placed=False))
 
 
 def missing_place(conn: Connection, missing_id: str) -> int | None:
