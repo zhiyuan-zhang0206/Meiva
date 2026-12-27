@@ -20,6 +20,8 @@ from .host_workspace import resolve_host_file_path
 
 _MAX_IMAGES_PER_ITEM = 64
 _MAX_CACHE_ENTRIES = 2048
+_MAX_DEST_LEN = 2048
+_MAX_TITLE_LEN = 2048
 _SUPPORTED_IMAGE_EXTS = frozenset(
     {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".svg"}
 )
@@ -139,12 +141,15 @@ def _skip_optional_title(text: str, idx: int) -> int | None:
     if i < n and text[i] in ('"', "'", "("):
         close_ch = ")" if text[i] == "(" else text[i]
         i += 1
-        while i < n and text[i] != close_ch:
+        limit = min(n, i + _MAX_TITLE_LEN)
+        while i < limit and text[i] != close_ch:
+            if _is_blank_line_break(text, i):
+                return None
             if text[i] == "\\" and i + 1 < n:
                 i += 2
                 continue
             i += 1
-        if i >= n:
+        if i >= limit or text[i] != close_ch:
             return None
         i += 1
         while i < n and text[i] in " \t\n\r":
@@ -163,25 +168,27 @@ def _skip_ws(text: str, idx: int) -> int:
 def _parse_angle_destination(text: str, idx: int) -> tuple[str, int] | None:
     n = len(text)
     i = idx + 1
+    limit = min(n, i + _MAX_DEST_LEN)
     chars: list[str] = []
-    while i < n and text[i] != ">" and text[i] not in "\n\r":
+    while i < limit and text[i] != ">" and text[i] not in "\n\r":
         if text[i] == "\\" and i + 1 < n:
             chars.append(text[i + 1])
             i += 2
             continue
         chars.append(text[i])
         i += 1
-    if i >= n or text[i] != ">":
+    if i >= limit or text[i] != ">":
         return None
     return "".join(chars), i + 1
 
 
-def _parse_bare_destination(text: str, idx: int) -> tuple[str, int]:
+def _parse_bare_destination(text: str, idx: int) -> tuple[str, int] | None:
     n = len(text)
     i = idx
+    limit = min(n, i + _MAX_DEST_LEN)
     chars: list[str] = []
     paren_depth = 0
-    while i < n:
+    while i < limit:
         ch = text[i]
         if ch == "\\" and i + 1 < n:
             chars.append(text[i + 1])
@@ -197,6 +204,8 @@ def _parse_bare_destination(text: str, idx: int) -> tuple[str, int]:
             paren_depth -= 1
         chars.append(ch)
         i += 1
+    if i >= limit and i < n and text[i] not in " \t\n\r)":
+        return None
     return "".join(chars), i
 
 
@@ -206,13 +215,12 @@ def _parse_link_destination(text: str, idx: int) -> tuple[str, int] | None:
     i = _skip_ws(text, idx)
     if i >= n or text[i] == ")":
         return None
-    if text[i] == "<":
-        parsed = _parse_angle_destination(text, i)
-        if parsed is None:
-            return None
-        dest, i = parsed
-    else:
-        dest, i = _parse_bare_destination(text, i)
+    parsed = (
+        _parse_angle_destination(text, i) if text[i] == "<" else _parse_bare_destination(text, i)
+    )
+    if parsed is None:
+        return None
+    dest, i = parsed
     after_title = _skip_optional_title(text, _skip_ws(text, i))
     if after_title is None or after_title >= n or text[after_title] != ")":
         return None
@@ -266,7 +274,7 @@ def extract_markdown_image_targets(markdown: str) -> tuple[str, ...]:
     if "![" not in markdown:
         return ()
     prose = _strip_fenced_code_blocks(markdown)
-    if "![" not in prose:
+    if "![" not in prose or ")" not in prose:
         return ()
     unmatched_ticks: set[int] = set()
     alt_closes = _match_image_alt_closes(prose, unmatched_ticks)

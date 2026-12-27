@@ -152,7 +152,14 @@ def test_enrich_item_and_page_round_trip_wire_json(tmp_path: Path) -> None:
 def test_extract_markdown_image_targets_is_linear_on_adversarial_inputs() -> None:
     import time
 
-    for payload in ("![" * 10_000, "![" * 10_000 + "]", "` a " * 10_000):
+    for payload in (
+        "![" * 10_000,
+        "![" * 10_000 + "]",
+        "` a " * 10_000,
+        "![a](" * 3_000,
+        "![a](<" * 3_000,
+        '![a](x "' * 3_000,
+    ):
         started = time.perf_counter()
         assert extract_markdown_image_targets(payload) == ()
         elapsed_ms = (time.perf_counter() - started) * 1000
