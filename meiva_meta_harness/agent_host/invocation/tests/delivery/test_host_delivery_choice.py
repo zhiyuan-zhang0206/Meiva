@@ -310,10 +310,10 @@ async def _wait_turn(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             turn = read_projected_turn_for_inbox(conn, inbox_id)
-        if turn is not None and (status is None or turn.status is status):
+        if turn is not None and turn.published and (status is None or turn.status is status):
             return turn
         await asyncio.sleep(0.02)
-    pytest.fail(f"inbox #{inbox_id} was not projected")
+    pytest.fail(f"inbox #{inbox_id} was not projected and published")
 
 
 async def _wait_batch(writes: HostLocalWrites, members: tuple[int, ...]) -> None:
