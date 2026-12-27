@@ -175,11 +175,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _open_idle_agent(page: Page, origin: str) -> None:
-    _ = page.goto(f"{origin}/", wait_until="domcontentloaded")
+    _ = page.goto(f"{origin}/?agent_id={IDLE_AGENT_ID}", wait_until="domcontentloaded")
+    expect(page.get_by_test_id("composer-input")).to_be_visible(timeout=15_000)
+
+
+def _ensure_sidebar_open(page: Page) -> None:
     idle_row = page.get_by_role("button", name="#101 · Idle Worker")
-    expect(idle_row).to_be_visible(timeout=15_000)
-    idle_row.click()
-    expect(idle_row).to_have_attribute("aria-current", "true")
+    if idle_row.count() > 0 and idle_row.is_visible():
+        return
+    mobile_btn = page.get_by_role("button", name="Open sidebar")
+    if mobile_btn.count() > 0 and mobile_btn.is_visible():
+        mobile_btn.click()
+    else:
+        desktop_btn = page.get_by_test_id("sidebar-toggle")
+        expect(desktop_btn).to_be_visible(timeout=10_000)
+        desktop_btn.click()
+    expect(idle_row).to_be_visible(timeout=10_000)
 
 
 def _open_context_panel(page: Page) -> None:
@@ -354,21 +365,36 @@ def _run_image_lightbox(
     expect(lightbox).to_be_visible(timeout=10_000)
     expect(page.get_by_test_id("image-lightbox-download")).to_be_visible()
     expect(page.get_by_test_id("image-lightbox-close")).to_be_visible()
+    lightbox_img = lightbox.locator("img")
+    fit_box = lightbox_img.bounding_box()
+    assert fit_box is not None, "Expected visible lightbox image bounding box in Fit mode"
     fit_shot = _shot(page, out_dir, "image-lightbox-fit.png")
 
-    lightbox.locator("img").click()
-    page.wait_for_timeout(200)
+    lightbox_img.click()
+    page.wait_for_timeout(250)
+    toggled_box = lightbox_img.bounding_box()
+    assert toggled_box is not None, "Expected visible lightbox image bounding box after zoom toggle"
+    assert round(toggled_box["width"], 1) != round(fit_box["width"], 1) or round(
+        toggled_box["height"], 1
+    ) != round(fit_box["height"], 1), (
+        f"Expected lightbox zoom toggle to resize image, got fit={fit_box} toggled={toggled_box}"
+    )
     zoomed_shot = _shot(page, out_dir, "image-lightbox-zoomed.png")
 
     page.keyboard.press("Escape")
     expect(lightbox).to_have_count(0)
-    return [fit_shot, zoomed_shot], {"dismissed_with_escape": True}
+    return [fit_shot, zoomed_shot], {
+        "dismissed_with_escape": True,
+        "fit_box": fit_box,
+        "toggled_box": toggled_box,
+    }
 
 
 def _run_fork_and_status(
     page: Page, harness: BrowserE2EHarness, out_dir: Path, _delay_ms: int
 ) -> tuple[list[str], dict[str, object]]:
     _open_idle_agent(page, harness.origin)
+    _ensure_sidebar_open(page)
     idle_row = page.get_by_role("button", name="#101 · Idle Worker")
     idle_row.click(button="right")
     fork_item = page.get_by_role("menuitem", name="Fork", exact=True)

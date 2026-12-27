@@ -99,7 +99,7 @@ def _prepare_web_dir(repo_root: Path, temp_root: Path, *, prebuilt: Path | None 
         candidate = Path(raw_prebuilt).resolve()
         if (candidate / ".next" / "BUILD_ID").is_file():
             return candidate
-        raise RuntimeError(f"{_PREBUILT_ENV}={candidate} does not contain .next/BUILD_ID")
+        raise RuntimeError(f"Prebuilt ui/web path {candidate} does not contain .next/BUILD_ID")
     src_web = repo_root / "ui" / "web"
     node_modules = src_web / "node_modules"
     if not node_modules.is_dir():
