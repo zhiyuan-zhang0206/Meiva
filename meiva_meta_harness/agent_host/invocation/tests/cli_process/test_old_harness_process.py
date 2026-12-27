@@ -113,7 +113,7 @@ class _Lane:
     def completed(self, inbox_id: int) -> bool:
         with self.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
             turn = read_projected_turn_for_inbox(conn, inbox_id)
-        return turn is not None and turn.status is ProjectedTurnStatus.COMPLETED
+        return turn is not None and turn.published and turn.status is ProjectedTurnStatus.COMPLETED
 
     @asynccontextmanager
     async def running(self) -> AsyncGenerator[None]:

@@ -243,7 +243,7 @@ async def test_idle_background_turn_tracks_schedule_command_subagent_and_foregro
     try:
         session = harness.session
         await session.deliver([HarnessInput.of("init", "next")])
-        _ = await harness.wait_for_type(TurnCompleted)
+        init_done = await harness.wait_for_type(TurnCompleted)
         sid = session.session_id
         assert sid is not None
         record = transcript_path(sid, home=harness.home)
@@ -263,7 +263,9 @@ async def test_idle_background_turn_tracks_schedule_command_subagent_and_foregro
         _assert_round2(session, harness.events, sid, now2)
 
         await session.deliver([HarnessInput.of("fg", "next")])
-        _ = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "OK")
+        _ = await harness.wait_for_type(
+            TurnCompleted, lambda e: e.text == "OK" and e.turn_id != init_done.turn_id
+        )
         assert sorted(i.item_id or "" for i in session.background_work().items) == [
             f"{sid}/task-7",
             f"{sid}/task-8",
@@ -372,7 +374,7 @@ async def test_begin_observes_idle_activity_written_before_foreground_turn(tmp_p
     try:
         session = harness.session
         await session.deliver([HarnessInput.of("init", "next")])
-        _ = await harness.wait_for_type(TurnCompleted)
+        init_done = await harness.wait_for_type(TurnCompleted)
         sid = session.session_id
         assert sid is not None
         record = transcript_path(sid, home=harness.home)
@@ -386,7 +388,9 @@ async def test_begin_observes_idle_activity_written_before_foreground_turn(tmp_p
             _timer_launch_row(base + 1, f"{sid}/task-{base + 1}", "gap"),
         )
         await session.deliver([HarnessInput.of("fg", "next")])
-        _ = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "OK")
+        _ = await harness.wait_for_type(
+            TurnCompleted, lambda e: e.text == "OK" and e.turn_id != init_done.turn_id
+        )
         [item] = session.background_work().items
         assert (item.kind, item.item_id) == (BackgroundKind.SCHEDULE, f"{sid}/task-{base + 1}")
     finally:
