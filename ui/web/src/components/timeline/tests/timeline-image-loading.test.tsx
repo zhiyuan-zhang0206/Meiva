@@ -12,6 +12,7 @@ import {
   ImageGateStore,
   MarkdownZoomableImage,
   TimelineImageScopeContext,
+  TimelineItemImageBatchContext,
 } from "@/components/content/zoomable-image";
 import { fakeBrowser } from "@/lib/browser/testing";
 import {
@@ -418,5 +419,51 @@ describe("TimelineView image placeholders and zero-jitter loading", () => {
     expect(slots).toHaveLength(2);
     expect(slots[1].style.width).toBe("400px");
     expect(slots[1].style.aspectRatio).toBe("400 / 300");
+  });
+
+  it("upgrades a post-reveal streaming Markdown image from batch-pending to a known slot when metadata arrives", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const scope = { initialRevealed: true, initialGate: new ImageGateStore(2500) };
+    const batch = new ImageGateStore(2500);
+    const workspace = {
+      preview: vi.fn(),
+      list: vi.fn(),
+      content: vi.fn(),
+      url: vi.fn((path: string) => `/media?path=${path}`),
+    };
+    const renderMsg = (dims?: Record<string, { width: number; height: number }>) => (
+      <QueryClientProvider client={qc}>
+        <TimelineImageScopeContext.Provider value={scope}>
+          <TimelineItemImageBatchContext.Provider value={batch}>
+            <ChatMarkdown
+              content="Streaming ![fig](./stream.png)"
+              userImages={{
+                scope: "agent:node:1",
+                workspace,
+                base: "",
+                replyReference: true,
+                sourceItemId: "stream-1",
+                markdownImageDimensions: dims,
+              }}
+              onOpenFile={() => undefined}
+            />
+          </TimelineItemImageBatchContext.Provider>
+        </TimelineImageScopeContext.Provider>
+      </QueryClientProvider>
+    );
+
+    const { container, rerender } = render(renderMsg(undefined));
+    expect(container.querySelectorAll('[data-testid="timeline-image-batch-pending"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-testid="timeline-image-slot"]')).toHaveLength(0);
+    expect(batch.getSnapshot().hasPending).toBe(true);
+
+    rerender(renderMsg({ "./stream.png": { width: 640, height: 360 } }));
+    expect(container.querySelectorAll('[data-testid="timeline-image-batch-pending"]')).toHaveLength(0);
+    const slot = container.querySelector<HTMLElement>('[data-testid="timeline-image-slot"]')!;
+    expect(slot.style.width).toBe("640px");
+    expect(slot.style.aspectRatio).toBe("640 / 360");
+    expect(slot.querySelector('[data-testid="timeline-image-placeholder"]')).not.toBeNull();
+    // Gate registration from batch-pending mode is released on upgrade.
+    expect(batch.getSnapshot().hasPending).toBe(false);
   });
 });

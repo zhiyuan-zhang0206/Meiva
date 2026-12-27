@@ -123,7 +123,7 @@ class LiveTimeline:
         Only the running turn has open steps. A record read later can still complete them."""
         with _only_shown(agent):
             for item in await self.records.close_steps(agent, running_turn):
-                self._publish(agent, item)
+                await self._publish_enriched(agent, item)
 
     async def mark_delivered(self, agent: UUID, inbox_ids: Sequence[int]) -> None:
         with _only_shown(agent):

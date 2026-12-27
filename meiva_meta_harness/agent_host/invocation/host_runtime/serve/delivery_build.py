@@ -95,6 +95,7 @@ def host_delivery(
     has_pending_fork: Callable[[UUID], bool] | None = None,
     drain_pending_forks: Callable[[UUID], Awaitable[bool]] | None = None,
     workspaces: Mapping[UUID, Path] | None = None,
+    image_cache: MarkdownImageCache | None = None,
 ) -> tuple[DeliveryService, dict[UUID, Harness], QuiesceGate]:
     del home
     configured_meiva = {agent for agent in active if is_built_in(harness.active_harness(agent))}
@@ -125,12 +126,12 @@ def host_delivery(
     def _publish_item(agent: UUID, item: TimelineItemV4) -> None:
         _ = loop.call_soon_threadsafe(watch.publish_upsert, agent, item)
 
-    image_cache = MarkdownImageCache()
+    resolved_image_cache = image_cache if image_cache is not None else MarkdownImageCache()
 
     def _enrich_item(agent: UUID, item: TimelineItemV4) -> TimelineItemV4:
         workspace = None if workspaces is None else workspaces.get(agent)
         return enrich_item_markdown_images(
-            item, workspace=workspace, policy=process.linked_files, cache=image_cache
+            item, workspace=workspace, policy=process.linked_files, cache=resolved_image_cache
         )
 
     def _publish_delta(agent: UUID, item_id: str, rev: str, delta: str) -> None:

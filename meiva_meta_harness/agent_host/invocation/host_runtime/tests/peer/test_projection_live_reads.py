@@ -287,3 +287,26 @@ async def test_timeline_query_and_live_publish_enrich_markdown_image_dimensions(
     assert published[2].meta.markdown_image_dimensions == {
         "./diagram.svg": ImageDimensions(width=400, height=300)
     }
+
+    # close_left_open also enriches streaming assistant rows containing Markdown images.
+    from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = TimelineStoreV4().append_item(
+            conn,
+            TimelineItemWrite(
+                item_id="left-open-img",
+                turn_id="turn-stale",
+                kind=TimelineItemKind.ASSISTANT_MESSAGE,
+                status=TimelineItemStatus.STREAMING,
+                show_timestamp=True,
+                payload="![chart](./diagram.svg)",
+                created_at=fixed_now().isoformat(),
+            ),
+        )
+    await live.close_left_open(AGENT, None)
+    assert enriched_calls == ["with-img", "left-open-img"]
+    assert published[-1].item_id == "left-open-img"
+    assert published[-1].meta.markdown_image_dimensions == {
+        "./diagram.svg": ImageDimensions(width=400, height=300)
+    }

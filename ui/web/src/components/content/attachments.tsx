@@ -40,13 +40,13 @@ function thumbnailFrameClass(compact: boolean, hasBox: boolean, loading: boolean
   }
   if (hasBox) {
     return cn(
-      "relative block max-w-[min(16rem,100%)] max-h-48 self-start rounded border border-border",
+      "relative max-w-[min(16rem,100%)] max-h-48 self-start rounded border border-border",
       loading && "bg-muted/30",
       OVERFLOW_HIDDEN,
     );
   }
   return cn(
-    "relative block h-48 w-64 max-w-[min(16rem,100%)] self-start rounded border border-border",
+    "relative h-48 w-64 max-w-[min(16rem,100%)] self-start rounded border border-border",
     loading && "bg-muted/25",
     OVERFLOW_HIDDEN,
   );
@@ -127,7 +127,7 @@ export function Thumbnail({
         }
         className={cn(
           thumbnailFrameClass(compact, box !== null, !loaded && !failed),
-          "cursor-zoom-in p-0",
+          "block cursor-zoom-in p-0",
         )}
       >
         {!loaded && !failed ? (

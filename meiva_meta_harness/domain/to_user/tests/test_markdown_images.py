@@ -147,3 +147,13 @@ def test_enrich_item_and_page_round_trip_wire_json(tmp_path: Path) -> None:
         _assistant_item("No images here", seq="3"), workspace=tmp_path, cache=cache
     )
     assert unchanged.meta.markdown_image_dimensions is None
+
+
+def test_extract_markdown_image_targets_is_linear_on_adversarial_inputs() -> None:
+    import time
+
+    for payload in ("![" * 10_000, "![" * 10_000 + "]", "` a " * 10_000):
+        started = time.perf_counter()
+        assert extract_markdown_image_targets(payload) == ()
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        assert elapsed_ms < 100, f"Extraction took {elapsed_ms:.1f}ms (expected < 100ms)"

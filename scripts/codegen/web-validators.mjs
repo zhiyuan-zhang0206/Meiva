@@ -176,7 +176,7 @@ function compileValidators(schemas, components) {
       (schema.additionalProperties !== undefined && schema.additionalProperties !== true);
 
     if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean' &&
-      (schema.additionalProperties === null || typeof schema.additionalProperties !== 'object')) {
+      (schema.additionalProperties === null || typeof schema.additionalProperties !== 'object' || Array.isArray(schema.additionalProperties))) {
       throw new Error(`Unsupported additionalProperties schema: ${JSON.stringify(schema.additionalProperties)}`);
     }
 

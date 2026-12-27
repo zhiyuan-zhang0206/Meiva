@@ -308,6 +308,15 @@ function TimelineMarkdownImg({
     activeOwnSettled = false;
     activeFailed = false;
     activeRevealedOnce = false;
+  } else if (
+    mountState.initialDims === null &&
+    explicitDims !== null &&
+    !activeOwnSettled &&
+    !activeFailed
+  ) {
+    // Upgrade streaming/batch-pending mounts into reserved slots once metadata arrives.
+    activeMount = { src, initialDims: explicitDims, mode: "known" };
+    setMountState(activeMount);
   }
 
   const { initialDims, mode } = activeMount;

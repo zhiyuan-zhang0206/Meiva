@@ -16,11 +16,14 @@ from pydantic import TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.ask import parse_ask_items
 from base.api_contracts.conversation.timeline_v4 import (
+    ItemUpsertFrame,
     QuestionsStepsFrame,
     RunStateFrame,
+    TimelineItemStatus,
     TimelineStreamFrame,
 )
 from base.api_contracts.conversation.user_delivery import StepItemIn
+from base.api_contracts.runtime_event import ImageDimensions
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,
@@ -44,6 +47,9 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
 from meiva_meta_harness.domain.peer_contract.trust import canonical_json
+from meiva_meta_harness.domain.timeline.mapping import publication_item_write
+from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
+from meiva_meta_harness.domain.to_user.markdown_images import MarkdownImageCache
 
 _T0 = datetime(2026, 12, 23, tzinfo=UTC)
 _FRAME: TypeAdapter[TimelineStreamFrame] = TypeAdapter(TimelineStreamFrame)
@@ -151,3 +157,57 @@ async def test_an_open_page_follows_questions_and_steps_and_catches_up_on_reconn
     _ = await agent_calls.apply_steps(AGENT, [], None)
     async with conversation.open_local(AGENT, after_rev=0) as frames:
         assert await _next(frames) == ([third], None)
+
+
+async def test_local_conversation_replay_enriches_markdown_image_dimensions(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    workspace = home / "ws"
+    workspace.mkdir()
+    _ = (workspace / "plot.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200"></svg>',
+        encoding="utf-8",
+    )
+    writes = _writes(home / "host")
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = TimelineStoreV4().append_item(
+            conn,
+            publication_item_write(
+                item_id="pub:img-1",
+                source_key="img-1",
+                content="Look ![plot](./plot.svg)",
+                created_at=_T0,
+                status=TimelineItemStatus.COMPLETED,
+            ),
+        )
+
+    async def resolve(alias: int) -> UUID | None:
+        del alias
+        return AGENT
+
+    def idle(_agent: UUID, _conn: Connection, _runner: Runner) -> RunStateFrame:
+        return RunStateFrame(run_status="idle")
+
+    cache = MarkdownImageCache()
+    conversation = LocalConversation(
+        writes,
+        ConversationStreams(),
+        resolve,
+        idle,
+        LocalFileWatch({}).follow,
+        workspaces={AGENT: workspace},
+        image_cache=cache,
+    )
+    async with conversation.open_local(AGENT, after_rev=0) as frames:
+        raw = await asyncio.wait_for(anext(frames), timeout=5)
+        data = next(
+            line.removeprefix("data: ")
+            for line in raw.decode().splitlines()
+            if line.startswith("data: ")
+        )
+        frame = _FRAME.validate_json(data)
+    assert isinstance(frame, ItemUpsertFrame)
+    assert frame.item.meta.markdown_image_dimensions == {
+        "./plot.svg": ImageDimensions(width=320, height=200)
+    }

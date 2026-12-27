@@ -76,16 +76,16 @@ def _is_local_image_href(href: str) -> bool:
     return True
 
 
-def _skip_inline_code(text: str, idx: int) -> int:
+def _skip_inline_code(text: str, idx: int, unmatched_ticks: set[int]) -> int:
     end = idx
     n = len(text)
     while end < n and text[end] == "`":
         end += 1
     tick_len = end - idx
-    close = text.find("`" * tick_len, end)
-    if close == -1:
+    if tick_len in unmatched_ticks:
         return end
-    # Ensure exact fence run length matches.
+    close = text.find("`" * tick_len, end)
+    # Ensure exact fence run length matches; cache dead lengths for O(N) total work.
     while close != -1:
         after = close + tick_len
         if after >= n or text[after] != "`":
@@ -93,28 +93,44 @@ def _skip_inline_code(text: str, idx: int) -> int:
         while after < n and text[after] == "`":
             after += 1
         close = text.find("`" * tick_len, after)
+    unmatched_ticks.add(tick_len)
     return end
 
 
-def _skip_alt_text(text: str, idx: int) -> int:
-    """Advance past `[alt]` starting at `[` (handling nested brackets and escapes)."""
-    depth = 1
-    i = idx + 1
+def _is_blank_line_break(text: str, idx: int) -> bool:
+    if text[idx] != "\n":
+        return False
     n = len(text)
-    while i < n and depth > 0:
-        ch = text[i]
+    j = idx + 1
+    while j < n and text[j] in " \t\r":
+        j += 1
+    return j < n and text[j] == "\n"
+
+
+def _match_image_alt_closes(prose: str, unmatched_ticks: set[int]) -> dict[int, int]:
+    """Map each `![` opening bracket index to its balanced `]` index in O(N) time."""
+    closes: dict[int, int] = {}
+    stack: list[int] = []
+    i = 0
+    n = len(prose)
+    while i < n:
+        ch = prose[i]
+        if ch == "`":
+            i = _skip_inline_code(prose, i, unmatched_ticks)
+            continue
         if ch == "\\" and i + 1 < n:
             i += 2
             continue
-        if ch == "`":
-            i = _skip_inline_code(text, i)
-            continue
         if ch == "[":
-            depth += 1
-        elif ch == "]":
-            depth -= 1
+            stack.append(i)
+        elif ch == "]" and stack:
+            open_idx = stack.pop()
+            if open_idx > 0 and prose[open_idx - 1] == "!":
+                closes[open_idx] = i
+        elif _is_blank_line_break(prose, i):
+            stack.clear()
         i += 1
-    return i if depth == 0 else -1
+    return closes
 
 
 def _skip_optional_title(text: str, idx: int) -> int | None:
@@ -230,12 +246,17 @@ def _strip_fenced_code_blocks(markdown: str) -> str:
     return "".join(kept)
 
 
-def _try_extract_image_at(prose: str, idx: int) -> tuple[str, int] | None:
+def _try_extract_image_at(
+    prose: str, idx: int, alt_closes: dict[int, int]
+) -> tuple[str, int] | None:
     n = len(prose)
     if prose[idx] != "!" or idx + 1 >= n or prose[idx + 1] != "[":
         return None
-    after_alt = _skip_alt_text(prose, idx + 1)
-    if after_alt == -1 or after_alt >= n or prose[after_alt] != "(":
+    close_idx = alt_closes.get(idx + 1)
+    if close_idx is None:
+        return None
+    after_alt = close_idx + 1
+    if after_alt >= n or prose[after_alt] != "(":
         return None
     return _parse_link_destination(prose, after_alt + 1)
 
@@ -247,6 +268,11 @@ def extract_markdown_image_targets(markdown: str) -> tuple[str, ...]:
     prose = _strip_fenced_code_blocks(markdown)
     if "![" not in prose:
         return ()
+    unmatched_ticks: set[int] = set()
+    alt_closes = _match_image_alt_closes(prose, unmatched_ticks)
+    if not alt_closes:
+        return ()
+    unmatched_ticks.clear()
     found: list[str] = []
     seen: set[str] = set()
     i = 0
@@ -254,12 +280,12 @@ def extract_markdown_image_targets(markdown: str) -> tuple[str, ...]:
     while i < n and len(found) < _MAX_IMAGES_PER_ITEM:
         ch = prose[i]
         if ch == "`":
-            i = _skip_inline_code(prose, i)
+            i = _skip_inline_code(prose, i, unmatched_ticks)
             continue
         if ch == "\\" and i + 1 < n:
             i += 2
             continue
-        parsed = _try_extract_image_at(prose, i)
+        parsed = _try_extract_image_at(prose, i, alt_closes)
         if parsed is None:
             i += 1
             continue
