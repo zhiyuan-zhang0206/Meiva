@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 import os
@@ -49,7 +50,14 @@ from meiva_meta_harness.domain.to_user.host_workspace import (
 )
 from meiva_meta_harness.host.net.browser_origins import admit, local_browser_origins
 
-from .mock_state import MockClusterState, write_fixture_home, write_fixture_workspace
+from .mock_state import (
+    SAMPLE_ATTACHMENT_ID,
+    SAMPLE_ATTACHMENT_NAME,
+    MockClusterState,
+    sample_attachment_png_bytes,
+    write_fixture_home,
+    write_fixture_workspace,
+)
 
 _NOT_BUILT = shutil.ignore_patterns("node_modules", ".next", "coverage", "*.test.*")
 _HOP_BY_HOP = frozenset(
@@ -85,13 +93,13 @@ def _node_binary() -> Path:
     return Path(found).resolve()
 
 
-def _prepare_web_dir(repo_root: Path, temp_root: Path) -> Path:
-    prebuilt = os.environ.get(_PREBUILT_ENV)
-    if prebuilt:
-        candidate = Path(prebuilt).resolve()
+def _prepare_web_dir(repo_root: Path, temp_root: Path, *, prebuilt: Path | None = None) -> Path:
+    raw_prebuilt = str(prebuilt) if prebuilt is not None else os.environ.get(_PREBUILT_ENV)
+    if raw_prebuilt:
+        candidate = Path(raw_prebuilt).resolve()
         if (candidate / ".next" / "BUILD_ID").is_file():
             return candidate
-        raise RuntimeError(f"{_PREBUILT_ENV}={candidate} does not contain .next/BUILD_ID")
+        raise RuntimeError(f"Prebuilt ui/web path {candidate} does not contain .next/BUILD_ID")
     src_web = repo_root / "ui" / "web"
     node_modules = src_web / "node_modules"
     if not node_modules.is_dir():
@@ -285,6 +293,31 @@ def _agent_routes(state: MockClusterState) -> list[Route]:
     ]
 
 
+async def _attachment_response(state: MockClusterState, request: Request) -> Response:
+    attachment_id = _path_param(request, "attachment")
+    if attachment_id != SAMPLE_ATTACHMENT_ID:
+        return JSONResponse({"error": "attachment not found"}, status_code=404)
+    raw_offset = request.query_params.get("offset", "0")
+    if not raw_offset.isdigit():
+        return JSONResponse({"error": "invalid offset"}, status_code=400)
+    offset = int(raw_offset)
+    payload = sample_attachment_png_bytes()
+    if offset > len(payload):
+        return JSONResponse({"error": "offset out of range"}, status_code=400)
+    if state.media_delay_ms > 0:
+        await asyncio.sleep(state.media_delay_ms / 1000.0)
+    return JSONResponse(
+        {
+            "id": SAMPLE_ATTACHMENT_ID,
+            "name": SAMPLE_ATTACHMENT_NAME,
+            "size": len(payload),
+            "content_type": "image/png",
+            "data": base64.b64encode(payload[offset:]).decode("ascii"),
+            "next_offset": None,
+        }
+    )
+
+
 def _file_routes(state: MockClusterState) -> list[Route]:
     policy = LinkedFilePolicy(user_home=state.home, darwin=sys.platform == "darwin")
 
@@ -323,6 +356,8 @@ def _file_routes(state: MockClusterState) -> list[Route]:
         return Response(result.model_dump_json(), media_type="application/json")
 
     async def agent_file_media(request: Request) -> Response:
+        if state.media_delay_ms > 0:
+            await asyncio.sleep(state.media_delay_ms / 1000.0)
         query = _media_query(request)
         hold = FileHold()
         try:
@@ -360,8 +395,12 @@ def _file_routes(state: MockClusterState) -> list[Route]:
             headers=headers,
         )
 
+    async def agent_attachment(request: Request) -> Response:
+        return await _attachment_response(state, request)
+
     return [
         Route(routes.AGENT_WORKSPACE_DOCUMENT, agent_workspace_doc, methods=["GET"]),
+        Route(routes.AGENT_ATTACHMENT, agent_attachment, methods=["GET"]),
         Route(routes.AGENT_FILE_MEDIA, agent_file_media, methods=["GET"]),
         Route(routes.AGENT_FILES, agent_files, methods=["GET"]),
     ]
@@ -513,7 +552,7 @@ def _wait_ready(origin: str) -> str:
 
 
 @contextmanager
-def start_harness(repo_root: Path) -> Generator[BrowserE2EHarness]:
+def start_harness(repo_root: Path, *, prebuilt: Path | None = None) -> Generator[BrowserE2EHarness]:
     """Build or reuse `ui/web`, boot Next.js + single-origin ASGI proxy, and tear down cleanly."""
     scratch = repo_root / "tmp"
     scratch.mkdir(exist_ok=True)
@@ -522,7 +561,7 @@ def start_harness(repo_root: Path) -> Generator[BrowserE2EHarness]:
         workspace = write_fixture_workspace(temp_root / "workspace")
         home = write_fixture_home(temp_root / "home")
         state = MockClusterState(workspace=workspace, home=home)
-        web_dir = _prepare_web_dir(repo_root, temp_root)
+        web_dir = _prepare_web_dir(repo_root, temp_root, prebuilt=prebuilt)
         next_port = _free_port()
         proxy_port = _free_port()
         node = _node_binary()

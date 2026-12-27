@@ -1,3 +1,6 @@
 [uses]
+"__main__.py" = ["driver.py"]
+"driver.py" = ["mock_state.py", "server.py"]
 "server.py" = ["mock_state.py"]
+"test_driver_cli.py" = ["driver.py", "mock_state.py", "server.py"]
 "test_web_browser_e2e.py" = ["mock_state.py", "server.py"]

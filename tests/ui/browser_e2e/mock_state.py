@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import struct
+import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,8 +25,67 @@ SOURCE_FILE_PATH = "src/app.py"
 DASHBOARD_HTML_PATH = "reports/dashboard.html"
 MALICIOUS_HTML_PATH = "reports/malicious.html"
 SUBDIR_README_PATH = "subdir/readme.md"
+CHART_PNG_PATH = "assets/chart.png"
+DIAGRAM_SVG_PATH = "assets/diagram.svg"
+CHART_PNG_SIZE = (640, 400)
+DIAGRAM_SVG_SIZE = (400, 300)
+SAMPLE_ATTACHMENT_ID = "00000000-0000-4000-8000-00000000f0a1"
+SAMPLE_ATTACHMENT_NAME = "sample-upload.png"
+SAMPLE_ATTACHMENT_SIZE = (800, 400)
+MEDIA_ANCHOR_TEXT = "Media anchor below images."
 HOME_NOTES_DIR = "external_notes"
 HOME_GUIDE_PATH = "external_notes/nested/guide.md"
+
+DIAGRAM_SVG = """\
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <rect width="400" height="300" rx="12" fill="#f1f5f9" stroke="#334155" stroke-width="4" />
+  <rect x="44" y="130" width="56" height="120" rx="6" fill="#2563eb" />
+  <rect x="128" y="80" width="56" height="170" rx="6" fill="#0d9488" />
+  <rect x="212" y="150" width="56" height="100" rx="6" fill="#ea580c" />
+  <rect x="296" y="100" width="56" height="150" rx="6" fill="#475569" />
+  <text x="200" y="48" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">SVG 400x300</text>
+</svg>
+"""
+
+
+def _png_chunk(tag: bytes, payload: bytes) -> bytes:
+    body = tag + payload
+    return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def make_solid_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """Build a valid deterministic RGB PNG image using stdlib zlib/struct."""
+    r, g, b = rgb
+    border = (234, 88, 12)
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)  # filter type 0 (None)
+        if y < 6 or y >= height - 6:
+            rows.extend(bytes(border) * width)
+        else:
+            inner_rgb = bytes(
+                (
+                    min(255, r + (y * 20) // max(1, height)),
+                    min(255, g + (y * 15) // max(1, height)),
+                    b,
+                )
+            )
+            rows.extend(bytes(border) * 6)
+            rows.extend(inner_rgb * max(0, width - 12))
+            rows.extend(bytes(border) * min(6, width))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), level=6))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def sample_attachment_png_bytes() -> bytes:
+    """Return deterministic bytes for the mocked inline image attachment."""
+    return make_solid_png(SAMPLE_ATTACHMENT_SIZE[0], SAMPLE_ATTACHMENT_SIZE[1], (88, 28, 135))
+
 
 TO_USER_MARKDOWN = """\
 # Release Summary
@@ -170,6 +231,14 @@ def write_fixture_workspace(root: Path) -> Path:
         target = root / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(body.encode("utf-8"))
+    binary_files = {
+        CHART_PNG_PATH: make_solid_png(CHART_PNG_SIZE[0], CHART_PNG_SIZE[1], (30, 64, 175)),
+        DIAGRAM_SVG_PATH: DIAGRAM_SVG.encode("utf-8"),
+    }
+    for rel_path, raw in binary_files.items():
+        target = root / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
     return root
 
 
@@ -285,6 +354,7 @@ class MockClusterState:
     balance_refresh_calls: int = 0
     balance_refresh_status: Literal[200, 429] = 200
     fail_questions: bool = False
+    media_delay_ms: int = 0
     api_agents_calls: int = 0
     fork_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     inbox_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
@@ -318,9 +388,69 @@ class MockClusterState:
         self.balance_refresh_calls = 0
         self.balance_refresh_status = 200
         self.fail_questions = False
+        self.media_delay_ms = 0
         self.api_agents_calls = 0
         self.fork_requests.clear()
         self.inbox_requests.clear()
+
+    def seed_media_timeline(self, agent_id: str = IDLE_AGENT_ID) -> str:
+        """Append a deterministic message with workspace raster/SVG images and an inline PNG attachment."""
+        items = self.timelines.setdefault(agent_id, [])
+        seq = str(len(items) + 1)
+        rev_num = self.revs.get(agent_id, 0) + 1
+        self.revs[agent_id] = rev_num
+        rev = str(rev_num)
+        now = _iso_utc()
+        item_id = f"{agent_id}:msg:media:{rev}"
+        png_bytes = sample_attachment_png_bytes()
+        item: dict[str, object] = {
+            "seq": seq,
+            "rev": rev,
+            "item_id": item_id,
+            "turn_id": f"turn-media-{rev}",
+            "parent_item_id": None,
+            "kind": "assistant_message",
+            "status": "completed",
+            "note_type": None,
+            "note_harness": None,
+            "source": None,
+            "show_timestamp": True,
+            "payload": (
+                "Generated visual fixtures:\n\n"
+                f"![Sample chart](./{CHART_PNG_PATH})\n\n"
+                f"![Sample diagram](./{DIAGRAM_SVG_PATH})\n\n"
+                f"{MEDIA_ANCHOR_TEXT}"
+            ),
+            "body_state": "available",
+            "created_at": now,
+            "started_at": now,
+            "ended_at": now,
+            "inbox_id": None,
+            "meta": {
+                "markdown_image_dimensions": {
+                    f"./{CHART_PNG_PATH}": {
+                        "width": CHART_PNG_SIZE[0],
+                        "height": CHART_PNG_SIZE[1],
+                    },
+                    f"./{DIAGRAM_SVG_PATH}": {
+                        "width": DIAGRAM_SVG_SIZE[0],
+                        "height": DIAGRAM_SVG_SIZE[1],
+                    },
+                },
+                "files": [
+                    {
+                        "name": SAMPLE_ATTACHMENT_NAME,
+                        "size": len(png_bytes),
+                        "content_type": "image/png",
+                        "url": f"host-attachment:{agent_id}:{SAMPLE_ATTACHMENT_ID}",
+                        "width": SAMPLE_ATTACHMENT_SIZE[0],
+                        "height": SAMPLE_ATTACHMENT_SIZE[1],
+                    }
+                ],
+            },
+        }
+        items.append(item)
+        return item_id
 
     def roster_frame(self, *, reset: bool, added: list[dict[str, object]] | None = None) -> str:
         payload = {

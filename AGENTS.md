@@ -90,6 +90,7 @@ permanent repository code. Do not bake transitional shims into the repository.
 
 | Task | Reference |
 |---|---|
+| Locate product features, invariants, entries, and verification commands | [Feature map](docs/feature-map.md) |
 | Set up development | [Development setup](docs/conventions/dev-setup.md) |
 | Refresh a checkout's venv after a lock change | [Development setup](docs/conventions/dev-setup.md#refreshing-a-venv-after-a-lock-change) |
 | Design or review an architectural change | [Design Principles v2](docs/conventions/architecture/design-principles.md) |

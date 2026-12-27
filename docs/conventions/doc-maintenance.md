@@ -140,6 +140,7 @@ paths:
 | MCP integrations | `docs/mcps/mcps.md` |
 | Test suite | `tests/docs/tests.md` |
 | Ops scripts | `scripts/docs/scripts.md` |
+| Product surface / user-visible capability or verification entry | `docs/feature-map.md` |
 Process, rule, and observed-behaviour changes → the doc that owns them:
 
 | Change | Doc |
