@@ -190,11 +190,26 @@ pub fn safe_extract_tar_gz_with_limit(
                         "tar archive exceeds maximum entry count ({MAX_ARCHIVE_ENTRIES})"
                     ));
                 }
+                let etype = entry.header().entry_type();
+                if etype == EntryType::XGlobalHeader {
+                    // `git archive <commit-sha>` emits a PAX global extended header (`g`);
+                    // Python's tarfile skips it automatically. Count its declared size against
+                    // the byte cap and skip without path validation or extraction.
+                    let size = entry.header().size().map_err(|err| {
+                        format!("invalid tar entry size for XGlobalHeader: {err}")
+                    })?;
+                    declared_bytes = declared_bytes.saturating_add(size);
+                    if declared_bytes > max_extracted_bytes {
+                        return Err(format!(
+                            "tar archive declared size exceeds {max_extracted_bytes} bytes"
+                        ));
+                    }
+                    continue;
+                }
                 let raw_name = entry.path_bytes();
                 let name_str = std::str::from_utf8(raw_name.as_ref())
                     .map_err(|_| "tar member path is not valid UTF-8".to_owned())?;
                 let target = validate_member_path(name_str, &resolved_root)?;
-                let etype = entry.header().entry_type();
                 if !is_allowed_entry_type(etype) {
                     return Err(format!(
                         "Unsupported entry type in tar archive for {name_str:?}: {etype:?}"
@@ -298,6 +313,9 @@ pub fn safe_extract_tar_gz_with_limit(
         for entry_res in entries {
             let mut entry = entry_res.map_err(|err| format!("corrupt tar entry: {err}"))?;
             let etype = entry.header().entry_type();
+            if etype == EntryType::XGlobalHeader {
+                continue;
+            }
             if !is_allowed_entry_type(etype) {
                 return Err(format!("Unsupported entry type in tar archive: {etype:?}"));
             }
