@@ -14,18 +14,28 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.clock.tests.fakes import system_clock
+from meiva_meta_harness.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    scan_external_record,
+)
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
     LaneRecords,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.startup import (
+    record_observations,
 )
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnFailure,
     ProjectedTurnResult,
     ProjectedTurnStatus,
+    ProviderTurn,
     TurnObservation,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
     NO_EVIDENCE,
+    RecordProfile,
     TurnEvidencePlan,
     show_turn,
     write_projection,
@@ -36,15 +46,21 @@ from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
 )
 from meiva_meta_harness.agent_host.invocation.settlement.open_turn import (
     OpenTurn,
+    read_open_turn,
     record_open_turn,
 )
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import unpublished_turns
 from meiva_meta_harness.agent_host.invocation.tests.record_recovery.claude_record_fixture import (
+    SESSION,
     QueuedLane,
     accept_batch,
     from_user,
+    record_config,
+    record_driver,
     record_host,
+    record_path,
     record_time,
+    write_turn,
 )
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from meiva_meta_harness.domain.timeline.mapping import timeline_item_write_from_item
@@ -315,3 +331,183 @@ async def test_a_turn_that_is_shown_again_moves_no_row(
         assert show_turn(conn, turn, evidence, now=_at(9)) == turn
 
         assert _rows(conn) == rows
+
+
+def _failed_harness_turn(turn: str, minute: int, detail: str) -> TurnObservation:
+    return TurnObservation(
+        ProjectedTurnResult(harness="claude_code", session_id=SESSION, provider_turn_id=turn),
+        ProjectedTurnStatus.FAILED,
+        origin="harness",
+        failure_reason=ProjectedTurnFailure.PROVIDER_FAILED,
+        failure_detail=detail,
+        started_at=_at(minute).isoformat(),
+        ended_at=_at(minute + 1).isoformat(),
+    )
+
+
+def _show_claude_live(
+    conn: Connection,
+    item_id: str,
+    payload: str,
+    *,
+    provider_turn_id: str,
+    status: TimelineItemStatus = TimelineItemStatus.COMPLETED,
+) -> TimelineItemV4:
+    step = TimelineItem.model_validate(
+        {"item_id": item_id, "kind": "assistant_message", "payload": payload}
+    )
+    return TimelineStoreV4().upsert_item(
+        conn,
+        timeline_item_write_from_item(
+            step,
+            item_id=item_id,
+            turn_id=f"live:{provider_turn_id}",
+            status=status,
+            harness=Harness.CLAUDE_CODE,
+            session_id=SESSION,
+            provider_turn_id=provider_turn_id,
+        ),
+    )
+
+
+async def test_batch_projection_places_earlier_failed_turn_before_later_input_turn(
+    tmp_path: Path,
+) -> None:
+    """When one batch holds an earlier failed harness turn and a later closed input turn whose
+    live reply uses a different provider_turn_id, settling the batch first places the earlier
+    turn before the later turn's input and reply rows."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _, key = accept_batch(writes, from_user("Second"))
+    write_turn(record_path(config), key, "Second", at=_at(2))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = _show_claude_live(
+            conn, "live-reply", "live second reply", provider_turn_id="live-second"
+        )
+        assert read_open_turn(conn) is None
+    source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
+    [new_turn] = scan_external_record(source, SESSION, (key,), now=_at(3)).turns
+    assert new_turn.result.provider_turn_id != "live-second"
+    old_turn = _failed_harness_turn("old-harness", 0, "old harness failed")
+    profile = RecordProfile("claude_code", config.provider_home, config.workspace)
+
+    commit = await record_observations(
+        writes, system_clock(), lambda _a, _h: profile, AGENT, (old_turn, new_turn), ()
+    )
+
+    assert commit.gaps == ()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not unpublished_turns(conn)
+        shown = _shown(conn)
+    assert shown.index("old harness failed") < shown.index("Second")
+    assert shown.index("Second") < shown.index("live second reply")
+
+
+async def test_batch_projection_orders_two_harness_turns_when_later_has_live_row(
+    tmp_path: Path,
+) -> None:
+    """Two harness-origin turns in one batch stay in record order when the later turn already has
+    a live row with the same provider_turn_id and host_open_turn is closed."""
+    home = tmp_path.resolve()
+    writes = record_host(home, QueuedLane())
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = _show_claude_live(conn, "new-live", "new live", provider_turn_id="new-harness")
+        assert read_open_turn(conn) is None
+    old_turn = _failed_harness_turn("old-harness", 0, "old failed")
+    new_turn = _failed_harness_turn("new-harness", 2, "new failed")
+    profile = RecordProfile("claude_code", home / "claude", home / "workspace")
+
+    commit = await record_observations(
+        writes, system_clock(), lambda _a, _h: profile, AGENT, (old_turn, new_turn), ()
+    )
+
+    assert commit.gaps == ()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not unpublished_turns(conn)
+        assert _shown(conn) == ["old failed", "new live", "new failed"]
+
+
+async def test_batch_projection_orders_across_replay_chunk_boundary(tmp_path: Path) -> None:
+    """An earlier turn in chunk 0 sees a later turn in chunk 1 because settling runs across the
+    whole batch before any turn is shown."""
+    home = tmp_path.resolve()
+    writes = record_host(home, QueuedLane())
+    # Exceeds startup._REPLAY_CHUNK_SIZE (32) so turn 0 and the last turn land in different chunks.
+    total = 34
+    turns = tuple(
+        _failed_harness_turn(f"turn-{idx:02d}", idx * 2, f"turn-{idx:02d}") for idx in range(total)
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = _show_claude_live(
+            conn, "live-last", "live last", provider_turn_id=f"turn-{total - 1:02d}"
+        )
+        assert read_open_turn(conn) is None
+    profile = RecordProfile("claude_code", home / "claude", home / "workspace")
+
+    commit = await record_observations(
+        writes, system_clock(), lambda _a, _h: profile, AGENT, turns, ()
+    )
+
+    assert commit.gaps == ()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not unpublished_turns(conn)
+        shown = _shown(conn)
+    assert shown == [
+        *(f"turn-{idx:02d}" for idx in range(total - 1)),
+        "live last",
+        f"turn-{total - 1:02d}",
+    ]
+
+
+async def test_batch_projection_preserves_streaming_row_then_catches_up_in_order(
+    tmp_path: Path,
+) -> None:
+    """A streaming turn keeps its live row unmoved during batch projection; once it ends,
+    catch_up_timeline restores all turns in strict record order."""
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    _, second_key = accept_batch(writes, from_user("Second"))
+    write_turn(record_path(config), second_key, "Second", at=_at(2))
+    lane = LaneRecords(writes, record_time)
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = _show_claude_live(
+            conn, "live-reply", "live second reply", provider_turn_id="live-second"
+        )
+    third_id, third_key = accept_batch(writes, from_user("Third"))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        at = _at(4).isoformat()
+        record_open_turn(
+            conn, OpenTurn("claude_code", SESSION, "streaming-turn", at, at, (third_id,))
+        )
+        draft = _show_claude_live(
+            conn,
+            "streaming-draft",
+            "streaming",
+            provider_turn_id="streaming-turn",
+            status=TimelineItemStatus.STREAMING,
+        )
+    source = ExternalRecordSource("claude_code", config.provider_home, config.workspace)
+    [new_turn] = scan_external_record(source, SESSION, (second_key,), now=_at(3)).turns
+    old_turn = _failed_harness_turn("old-harness", 0, "old failed")
+    profile = RecordProfile("claude_code", config.provider_home, config.workspace)
+
+    commit = await record_observations(
+        writes, system_clock(), lambda _a, _h: profile, AGENT, (old_turn, new_turn), ()
+    )
+
+    assert commit.gaps == ()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert [row for row in _rows(conn) if row.item_id == "streaming-draft"] == [draft]
+        assert unpublished_turns(conn)
+
+    write_turn(record_path(config), third_key, "Third", at=_at(4))
+    await lane.end_turn(AGENT, ProviderTurn(SESSION, "streaming-turn"))
+    driver = record_driver(writes, config)
+    _ = await driver.startup(AGENT)
+    assert await driver.catch_up(AGENT, lambda: False)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert not unpublished_turns(conn)
+        shown = _shown(conn)
+    assert shown.index("old failed") < shown.index("Second")
+    assert shown.index("Second") < shown.index("live second reply")
+    assert shown.index("live second reply") < shown.index("Third")

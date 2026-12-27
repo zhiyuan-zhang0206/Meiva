@@ -338,13 +338,24 @@ def settled_turn(
     return cut_short
 
 
+def settle_projection(
+    conn: Connection,
+    observation: TurnObservation,
+    *,
+    members: Sequence[int] | None = None,
+) -> tuple[ProjectedTurn, tuple[int, ...]]:
+    """Settle one turn and its ordered inbox inputs, before showing it."""
+    resolved_members = resolve_members(conn, observation) if members is None else tuple(members)
+    settled = settled_turn(conn, observation, resolved_members)
+    turn = write_projected_turn(conn, settled, inbox_ids=resolved_members)
+    return turn, resolved_members
+
+
 def write_projection(
     conn: Connection, observation: TurnObservation, evidence: TurnEvidencePlan, *, now: datetime
 ) -> ProjectedTurn | NotShown:
     """Settle one turn, and show it."""
-    members = resolve_members(conn, observation)
-    settled = settled_turn(conn, observation, members)
-    turn = write_projected_turn(conn, settled, inbox_ids=members)
+    turn, _ = settle_projection(conn, observation)
     return show_turn(conn, turn, evidence, now=now)
 
 
@@ -500,6 +511,7 @@ __all__ = [
     "meiva_evidence",
     "observed_turn",
     "plan_turn_evidence",
+    "settle_projection",
     "show_turn",
     "write_projection",
 ]
