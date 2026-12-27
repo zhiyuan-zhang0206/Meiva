@@ -179,6 +179,9 @@ class TimelineItemMeta(_Wire):
     image_dimensions: tuple[ImageDimensions | None, ...] | None = Field(
         default=None, exclude_if=_omitted
     )
+    markdown_image_dimensions: dict[str, ImageDimensions] | None = Field(
+        default=None, exclude_if=_omitted
+    )
     image_captions: tuple[str, ...] | None = Field(default=None, exclude_if=_omitted)
     files: tuple[TimelineUploadFile, ...] | None = Field(default=None, exclude_if=_omitted)
     attachments: tuple[AttachmentInfo, ...] | None = Field(default=None, exclude_if=_omitted)

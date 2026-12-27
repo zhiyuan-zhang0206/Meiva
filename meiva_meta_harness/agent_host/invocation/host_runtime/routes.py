@@ -84,6 +84,10 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
+from meiva_meta_harness.domain.to_user.markdown_images import (
+    MarkdownImageCache,
+    enrich_page_markdown_images,
+)
 from meiva_meta_harness.domain.upload_delivery.host_attachments import AttachmentConflictError
 
 from .capabilities.bindings import OPERATIONS
@@ -205,6 +209,7 @@ class LocalRoutes(UserRouteActions):
     watch: ConversationStreams | None = None
     workspaces: Mapping[UUID, Path] = field(default_factory=dict[UUID, Path])
     linked_files: LinkedFilePolicy | None = None
+    image_cache: MarkdownImageCache = field(default_factory=MarkdownImageCache)
     questions: HostQuestions | None = None
     steps: HostSteps | None = None
     models: Mapping[UUID, LiveHostModel] = field(default_factory=dict[UUID, LiveHostModel])
@@ -646,7 +651,13 @@ class LocalRoutes(UserRouteActions):
                     conn, before_seq=before_seq, after_seq=after_seq, limit=query.limit
                 )
                 run = self.read_run(agent, conn, hosted.runner)
-            return page.to_wire(run=run, server_now=server_now)
+            wire = page.to_wire(run=run, server_now=server_now)
+            return enrich_page_markdown_images(
+                wire,
+                workspace=self.workspaces.get(agent),
+                policy=self.linked_files,
+                cache=self.image_cache,
+            )
 
         wire = await asyncio.to_thread(read_page)
         return 200, wire.model_dump_json().encode(), "application/json"

@@ -284,6 +284,7 @@ export const ItemView = memo(function ItemView({
                 scope: `${current?.agent}:${current?.inspector?.node}`,
                 workspace: openReplyFile ? current?.workspace : undefined,
                 base: "", replyReference: true, sourceItemId: replySource,
+                markdownImageDimensions: item.markdown_image_dimensions ?? undefined,
               } : undefined}
             />
           </div>

@@ -3,7 +3,8 @@ import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getCachedImageDimensions } from "@/lib/timeline/image-dimensions-cache";
-import { Thumbnail } from "../attachments";
+import { renderWithProviders } from "@/test-support/render";
+import { Thumbnail, MessageAttachment } from "../attachments";
 import { triggerImageDownload } from "../image-lightbox";
 import {
   computeSwipeDismissOpacity,
@@ -629,5 +630,70 @@ describe("ImageLightbox (unified edge-to-edge viewer)", () => {
     fireEvent.click(screen.getByTestId("zoomable-image"));
     expect(screen.getByTestId("image-lightbox")).toBeTruthy();
     expect(screen.getByTestId("image-lightbox-download")).toBeTruthy();
+  });
+
+  it("reserves exact thumbnail slots for non-compact ReadableAttachment while blob is loading and falls back on error", async () => {
+    let resolveBlob!: (blob: Blob) => void;
+    let rejectLegacy!: (err: Error) => void;
+    const readAttachment = vi.fn((id: string) =>
+      id === "known"
+        ? new Promise<Blob>((resolve) => {
+            resolveBlob = resolve;
+          })
+        : new Promise<Blob>((_, reject) => {
+            rejectLegacy = reject;
+          }),
+    );
+
+    renderWithProviders(
+      <>
+        <MessageAttachment
+          host={{ agent: "7", readAttachment }}
+          file={{
+            name: "diagram.png",
+            content_type: "image/png",
+            size: 1024,
+            url: "host-attachment:7:known",
+            width: 800,
+            height: 400,
+          }}
+        />
+        <MessageAttachment
+          host={{ agent: "7", readAttachment }}
+          file={{
+            name: "legacy.png",
+            content_type: "image/png",
+            size: 2048,
+            url: "host-attachment:7:legacy",
+          }}
+        />
+      </>,
+    );
+
+    const loaders = screen.getAllByTestId("attachment-loading");
+    expect(loaders).toHaveLength(2);
+    // Known dimensions reserve exact scaled 256x128 box matching Thumbnail.
+    expect(loaders[0].style.width).toBe("256px");
+    expect(loaders[0].style.aspectRatio).toBe("800 / 400");
+    expect(screen.queryByTestId("timeline-upload-file")).toBeNull();
+    // Missing dimensions reserve the fixed h-48 w-64 box matching Thumbnail.
+    expect(loaders[1].className).toContain("h-48");
+    expect(loaders[1].className).toContain("w-64");
+
+    // Failed fetch gracefully falls back to the file card (never stuck spinning).
+    rejectLegacy(new Error("boom"));
+    await waitFor(() => {
+      expect(screen.getByTestId("timeline-upload-file")).toBeTruthy();
+    });
+    // Still-loading known attachment keeps its reserved box.
+    expect(screen.getAllByTestId("attachment-loading")).toHaveLength(1);
+
+    resolveBlob(new Blob(["png"], { type: "image/png" }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("attachment-loading")).toBeNull();
+    });
+    const thumb = screen.getByTestId("attach-thumbnail");
+    expect(thumb.style.width).toBe("256px");
+    expect(thumb.style.aspectRatio).toBe("800 / 400");
   });
 });

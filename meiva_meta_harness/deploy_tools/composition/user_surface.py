@@ -96,6 +96,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules import (
 )
 from meiva_meta_harness.browser_http.notification_wire import NotificationSnapshot
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.to_user.markdown_images import MarkdownImageCache
 from meiva_meta_harness.fleet.activity import pull_activity
 from meiva_meta_harness.fleet.runtime import PeerWorker
 from meiva_meta_harness.fleet.user.conversation import ConversationEndpoint
@@ -319,6 +320,7 @@ def compose_user_surface(
     clients: PreparedClients,
     usage: HostUsageServices,
     watch: ConversationStreams,
+    image_cache: MarkdownImageCache | None = None,
     quiesce: QuiesceGate,
     peer: PeerWorker | None,
     displays: Callable[[UUID], bool],
@@ -346,6 +348,7 @@ def compose_user_surface(
         harness.projection,
         process.clock.monotonic,
     )
+    shared_image_cache = image_cache if image_cache is not None else MarkdownImageCache()
     local_routes = LocalRoutes(
         writes,
         delivery_service,
@@ -359,6 +362,7 @@ def compose_user_surface(
         watch=watch,
         workspaces=registry.workspaces,
         linked_files=process.linked_files,
+        image_cache=shared_image_cache,
         questions=HostQuestions(writes, process.clock.now),
         steps=HostSteps(writes, process.clock.now),
         models=registry.view(harness.live_model),
@@ -406,6 +410,9 @@ def compose_user_surface(
         local_routes.agent_by_alias,
         local_routes.read_run,
         LocalFileWatch(registry.workspaces, process.linked_files).follow,
+        workspaces=registry.workspaces,
+        linked_files=process.linked_files,
+        image_cache=shared_image_cache,
     )
     conversation = _relay_conversation(op_relay, local_conversation)
     files = FileEndpoint(

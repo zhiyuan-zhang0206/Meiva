@@ -279,6 +279,17 @@ def _read_file(target: Path, shown_path: str, root: FileRoot) -> WorkspaceFileRe
         )
 
 
+def resolve_host_file_path(
+    workspace: Path,
+    href: str,
+    *,
+    policy: LinkedFilePolicy | None = None,
+) -> Path:
+    """Resolve a Markdown/UI local file reference with the exact workspace link policy."""
+    effective_workspace = workspace if policy is None else policy.target(workspace, ".")
+    return _resolve_href(effective_workspace, href, policy=policy, document=None)
+
+
 def watched_path(
     workspace: Path, request: HostFileTarget, *, policy: LinkedFilePolicy | None = None
 ) -> Path | None:

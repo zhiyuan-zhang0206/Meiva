@@ -595,6 +595,9 @@ export interface components {
         TimelineItemMeta: {
             images?: string[] | null;
             image_dimensions?: (components["schemas"]["ImageDimensions"] | null)[] | null;
+            markdown_image_dimensions?: {
+                [key: string]: components["schemas"]["ImageDimensions"];
+            } | null;
             image_captions?: string[] | null;
             files?: components["schemas"]["TimelineUploadFile"][] | null;
             attachments?: components["schemas"]["AttachmentInfo"][] | null;

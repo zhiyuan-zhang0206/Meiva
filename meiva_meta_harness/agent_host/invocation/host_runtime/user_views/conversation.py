@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -17,6 +19,11 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
 from meiva_meta_harness.domain.to_user.file_watch import WatchTarget
+from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
+from meiva_meta_harness.domain.to_user.markdown_images import (
+    MarkdownImageCache,
+    enrich_item_markdown_images,
+)
 from meiva_meta_harness.domain.to_user.questions import open_question_ids
 from meiva_meta_harness.domain.to_user.steps.host_store import read_agent_steps
 
@@ -38,12 +45,19 @@ class LocalConversation:
         resolve_alias: Callable[[int], Awaitable[UUID | None]],
         read_run: Callable[[UUID, Connection, Runner], RunStateFrame],
         follow_files: FollowFiles,
+        *,
+        workspaces: Mapping[UUID, Path] | None = None,
+        linked_files: LinkedFilePolicy | None = None,
+        image_cache: MarkdownImageCache | None = None,
     ) -> None:
         self.writes = writes
         self.streams = streams
         self.resolve_alias = resolve_alias
         self.read_run = read_run
         self.follow_files = follow_files
+        self.workspaces = workspaces
+        self.linked_files = linked_files
+        self.image_cache = image_cache
         self.host = writes.node.local_node
 
     async def agent(self, address: UUID | int) -> UUID:
@@ -82,16 +96,27 @@ class LocalConversation:
 
         def read_replay(cursor: int) -> ConversationReplay:
             with self.writes.local_turn_transaction(agent, write=False) as (conn, hosted):
-                return ConversationReplay(
-                    _STORE.read_changes_since(conn, cursor),
-                    (
-                        self.read_run(agent, conn, hosted.runner),
-                        QuestionsStepsFrame(
-                            open_question_ids=open_question_ids(conn),
-                            steps_updated_at=read_agent_steps(conn).updated_at,
-                        ),
+                changes = _STORE.read_changes_since(conn, cursor)
+                state = (
+                    self.read_run(agent, conn, hosted.runner),
+                    QuestionsStepsFrame(
+                        open_question_ids=open_question_ids(conn),
+                        steps_updated_at=read_agent_steps(conn).updated_at,
                     ),
                 )
+            workspace = None if self.workspaces is None else self.workspaces.get(agent)
+            if workspace is not None and changes.items:
+                enriched = tuple(
+                    enrich_item_markdown_images(
+                        item,
+                        workspace=workspace,
+                        policy=self.linked_files,
+                        cache=self.image_cache,
+                    )
+                    for item in changes.items
+                )
+                changes = replace(changes, items=enriched)
+            return ConversationReplay(changes, state)
 
         try:
             async with self.streams.subscribe(

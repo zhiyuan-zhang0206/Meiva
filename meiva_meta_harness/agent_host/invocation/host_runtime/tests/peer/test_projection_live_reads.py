@@ -5,6 +5,13 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+    TimelineItemV4,
+    TimelinePageV4,
+)
+from base.api_contracts.runtime_event import ImageDimensions
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
@@ -25,6 +32,8 @@ from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from ...capabilities.user.contracts import HarnessTransition
 from ...interactions.runtime_overrides import prepare_handoff
 from ...routes import LocalRoutes
+from ...serve.delivery_loop.lane_records import LaneRecords
+from ...serve.delivery_loop.live_timeline import LiveTimeline
 from ..host_fixture import fixed_now, fixture_host, submit_chat
 
 _OBJECT = TypeAdapter(dict[str, JsonValue])
@@ -178,3 +187,126 @@ async def test_handoff_counts_only_pending_inputs_and_excludes_autonomous_replie
     assert f"Unprocessed inbox: {0 if running else 1}." in payload
     assert "Visible reply: Projected reply" in payload
     assert "waiting input" not in payload
+
+
+async def test_timeline_query_and_live_publish_enrich_markdown_image_dimensions(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    _ = (ws / "diagram.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300"></svg>',
+        encoding="utf-8",
+    )
+    writes = fixture_host(tmp_path)
+    inbox_id = submit_chat(writes, "![ignored](./diagram.svg)")
+    _record_turn(writes, "img-reply", inbox_id, reply_text="See ![chart](./diagram.svg)")
+    reader = ProjectionReader(writes, now=fixed_now)
+    routes = LocalRoutes(
+        writes,
+        _IdleDelivery(),
+        {AGENT: Harness.CLAUDE_CODE},
+        _USER,
+        projection=reader,
+        workspaces={AGENT: ws},
+    )
+    status, raw, _ = await routes.apply_user(
+        "timeline",
+        AGENT,
+        _OBJECT.dump_json({"agent": str(AGENT)}),
+    )
+    assert status == 200
+    page = TimelinePageV4.model_validate_json(raw)
+    assert page.items[0].meta.markdown_image_dimensions is None
+    assert page.items[1].meta.markdown_image_dimensions == {
+        "./diagram.svg": ImageDimensions(width=400, height=300)
+    }
+
+    published: list[TimelineItemV4] = []
+    enriched_calls: list[str] = []
+
+    def enrich(agent: UUID, item: TimelineItemV4) -> TimelineItemV4:
+        assert agent == AGENT
+        enriched_calls.append(item.item_id)
+        return item.model_copy(
+            update={
+                "meta": item.meta.model_copy(
+                    update={
+                        "markdown_image_dimensions": {
+                            "./diagram.svg": ImageDimensions(width=400, height=300)
+                        }
+                    }
+                )
+            }
+        )
+
+    live = LiveTimeline(
+        records=LaneRecords(writes, fixed_now),
+        now=fixed_now,
+        publish_item=lambda _agent, item: published.append(item),
+        publish_delta=None,
+        timeline_changed=None,
+        enrich_item=enrich,
+    )
+    await live._publish_enriched(
+        AGENT,
+        TimelineItemV4(
+            seq="1",
+            rev="1",
+            item_id="user-1",
+            kind=TimelineItemKind.USER_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            payload="![chart](./diagram.svg)",
+        ),
+    )
+    await live._publish_enriched(
+        AGENT,
+        TimelineItemV4(
+            seq="2",
+            rev="1",
+            item_id="text-only",
+            kind=TimelineItemKind.ASSISTANT_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            payload="no images",
+        ),
+    )
+    await live._publish_enriched(
+        AGENT,
+        TimelineItemV4(
+            seq="3",
+            rev="1",
+            item_id="with-img",
+            kind=TimelineItemKind.ASSISTANT_MESSAGE,
+            status=TimelineItemStatus.COMPLETED,
+            payload="![chart](./diagram.svg)",
+        ),
+    )
+    assert enriched_calls == ["with-img"]
+    assert published[0].meta.markdown_image_dimensions is None
+    assert published[1].meta.markdown_image_dimensions is None
+    assert published[2].meta.markdown_image_dimensions == {
+        "./diagram.svg": ImageDimensions(width=400, height=300)
+    }
+
+    # close_left_open also enriches streaming assistant rows containing Markdown images.
+    from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        _ = TimelineStoreV4().append_item(
+            conn,
+            TimelineItemWrite(
+                item_id="left-open-img",
+                turn_id="turn-stale",
+                kind=TimelineItemKind.ASSISTANT_MESSAGE,
+                status=TimelineItemStatus.STREAMING,
+                show_timestamp=True,
+                payload="![chart](./diagram.svg)",
+                created_at=fixed_now().isoformat(),
+            ),
+        )
+    await live.close_left_open(AGENT, None)
+    assert enriched_calls == ["with-img", "left-open-img"]
+    assert published[-1].item_id == "left-open-img"
+    assert published[-1].meta.markdown_image_dimensions == {
+        "./diagram.svg": ImageDimensions(width=400, height=300)
+    }

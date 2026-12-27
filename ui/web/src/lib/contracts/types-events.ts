@@ -38,6 +38,7 @@ export interface BackendTimelineItem {
   readonly reasoning_tokens?: number | null;
   readonly images?: string[] | null;
   readonly image_dimensions?: (Schemas["ImageDimensions"] | null)[] | null;
+  readonly markdown_image_dimensions?: Record<string, Schemas["ImageDimensions"]> | null;
   readonly files?: Schemas["TimelineUploadFile"][] | null;
   readonly image_captions?: string[] | null;
   readonly sdk_calls?: Schemas["SdkCall"][] | null;

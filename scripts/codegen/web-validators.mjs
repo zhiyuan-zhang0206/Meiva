@@ -173,9 +173,10 @@ function compileValidators(schemas, components) {
       schema.maximum !== undefined || schema.exclusiveMaximum !== undefined;
     const hasArr = schema.items !== undefined || schema.minItems !== undefined || schema.maxItems !== undefined;
     const hasObj = schema.properties !== undefined || schema.required !== undefined ||
-      schema.additionalProperties === false;
+      (schema.additionalProperties !== undefined && schema.additionalProperties !== true);
 
-    if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean') {
+    if (schema.additionalProperties !== undefined && typeof schema.additionalProperties !== 'boolean' &&
+      (schema.additionalProperties === null || typeof schema.additionalProperties !== 'object' || Array.isArray(schema.additionalProperties))) {
       throw new Error(`Unsupported additionalProperties schema: ${JSON.stringify(schema.additionalProperties)}`);
     }
 
@@ -197,8 +198,12 @@ function compileValidators(schemas, components) {
       const props = schema.properties
         ? `{${Object.entries(schema.properties).map(([k, ps]) => `${k === '__proto__' ? '["__proto__"]' : JSON.stringify(k)}:(x,q,z)=>${emit(ps, 'x', 'q', 'z')}`).join(',')}}`
         : '0';
-      const closed = schema.additionalProperties === false ? 1 : 0;
-      return `O(${v},${p},${req},${props},${closed},${s})`;
+      const extra = schema.additionalProperties === false
+        ? '1'
+        : schema.additionalProperties && typeof schema.additionalProperties === 'object'
+          ? `(x,q,z)=>${emit(schema.additionalProperties, 'x', 'q', 'z')}`
+          : '0';
+      return `O(${v},${p},${req},${props},${extra},${s})`;
     };
 
     if (schema.type !== undefined) {
@@ -287,7 +292,7 @@ function compileValidators(schemas, components) {
     'function S(d,p,mn,mx,r,f,s){if(typeof d!=="string")return E(p,"must be string",s);if(mn>0||mx>=0){const l=uLen(d);if(mn>0&&l<mn)return E(p,`must NOT have fewer than ${mn} characters`,s);if(mx>=0&&l>mx)return E(p,`must NOT have more than ${mx} characters`,s);}if(r&&!r.test(d))return E(p,`must match pattern "${r.source}"`,s);if(f&&!F[f](d))return E(p,`must match format "${f}"`,s);return true;}',
     'function N(d,p,i,mn,xm,mx,xx,s){if(typeof d!=="number"||(i?!isI(d):!isF(d)))return E(p,i?"must be integer":"must be number",s);if(mn!==null&&d<mn)return E(p,`must be >= ${mn}`,s);if(xm!==null&&d<=xm)return E(p,`must be > ${xm}`,s);if(mx!==null&&d>mx)return E(p,`must be <= ${mx}`,s);if(xx!==null&&d>=xx)return E(p,`must be < ${xx}`,s);return true;}',
     'function A(d,p,mn,mx,fn,s){if(!Array.isArray(d))return E(p,"must be array",s);if(mn>0&&d.length<mn)return E(p,`must NOT have fewer than ${mn} items`,s);if(mx>=0&&d.length>mx)return E(p,`must NOT have more than ${mx} items`,s);if(fn){for(let i=0;i<d.length;i+=1){if(!fn(d[i],`${p}/${i}`,s))return false;}}return true;}',
-    'function O(d,p,req,props,closed,s){if(!isObj(d))return E(p,"must be object",s);if(req){for(let i=0;i<req.length;i+=1){const k=req[i];if(!hasOwn.call(d,k)||d[k]===undefined)return E(p,`must have required property \'${k}\'`,s);}}if(props){for(const k in props){if(hasOwn.call(d,k)&&d[k]!==undefined){const q=`${p}/${k.replace(/~/g,"~0").replace(/\\//g,"~1")}`;if(!props[k](d[k],q,s))return false;}}}if(closed){for(const k in d){if(hasOwn.call(d,k)&&(!props||!hasOwn.call(props,k)))return E(p,`must NOT have additional properties \'${k}\'`,s);}}return true;}',
+    'function O(d,p,req,props,closed,s){if(!isObj(d))return E(p,"must be object",s);if(req){for(let i=0;i<req.length;i+=1){const k=req[i];if(!hasOwn.call(d,k)||d[k]===undefined)return E(p,`must have required property \'${k}\'`,s);}}if(props){for(const k in props){if(hasOwn.call(d,k)&&d[k]!==undefined){const q=`${p}/${k.replace(/~/g,"~0").replace(/\\//g,"~1")}`;if(!props[k](d[k],q,s))return false;}}}if(closed===1){for(const k in d){if(hasOwn.call(d,k)&&(!props||!hasOwn.call(props,k)))return E(p,`must NOT have additional properties \'${k}\'`,s);}}else if(closed){for(const k in d){if(hasOwn.call(d,k)&&(!props||!hasOwn.call(props,k))){const q=`${p}/${k.replace(/~/g,"~0").replace(/\\//g,"~1")}`;if(!closed(d[k],q,s))return false;}}}return true;}',
     'function meivaCompareCodePoints(left,right){const a=Array.from(left);const b=Array.from(right);const length=Math.min(a.length,b.length);for(let i=0;i<length;i+=1){const x=a[i].codePointAt(0);const y=b[i].codePointAt(0);if(x!==y)return x<y?-1:1;}return a.length===b.length?0:a.length<b.length?-1:1;}',
     'function wrap(fn,lists){function check(v){_e=null;const ok=fn(v,"",0);if(!ok){check.errors=_e;_e=null;return false;}if(lists){const all=lists(v);for(let j=0;j<all.length;j+=1){const vals=all[j];if(!vals)continue;for(let i=1;i<vals.length;i+=1){if(meivaCompareCodePoints(vals[i-1],vals[i])>=0){check.errors=[{instancePath:"",message:vals[i-1]===vals[i]?"must be unique":"must be sorted"}];return false;}}}}check.errors=null;return true;}check.errors=null;return check;}',
     ...regexLines,

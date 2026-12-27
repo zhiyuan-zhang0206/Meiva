@@ -23,7 +23,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { PythonCode } from "@/components/content/python-code";
 import { MarkdownZoomableImage } from "../zoomable-image";
 import type { HostWorkspace } from "@/lib/transport/host/live";
-import { MIN_W_0 } from "@/lib/layout/layout";
+import { FLEX, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
+import type { ImageDimensions } from "@/lib/timeline/image-dimensions-cache";
 import {
   defaultMarkdownMath,
   hasMathSyntax,
@@ -148,6 +149,33 @@ export interface UserImages {
   replyReference?: boolean;
   sourceItemId?: string;
   via?: readonly string[];
+  markdownImageDimensions?: Readonly<Record<string, ImageDimensions>>;
+}
+
+function lookupImageDimensions(
+  map: Readonly<Record<string, ImageDimensions>> | undefined,
+  key: string | null | undefined,
+): ImageDimensions | undefined {
+  if (!map || !key) return undefined;
+  const candidates = [key];
+  try {
+    const decoded = decodeURIComponent(key);
+    if (decoded !== key) candidates.push(decoded);
+  } catch {
+    // Malformed percent-encoding stays literal.
+  }
+  const expanded: string[] = [];
+  for (const candidate of candidates) {
+    expanded.push(candidate);
+    if (candidate.startsWith("./")) expanded.push(candidate.slice(2));
+    else if (!candidate.startsWith("/") && !candidate.startsWith("~/")) expanded.push(`./${candidate}`);
+  }
+  for (const candidate of expanded) {
+    if (!Object.hasOwn(map, candidate)) continue;
+    const hit = map[candidate];
+    if (hit.width > 0 && hit.height > 0) return hit;
+  }
+  return undefined;
 }
 
 function pathBasename(path: string): string | undefined {
@@ -162,10 +190,43 @@ function pathBasename(path: string): string | undefined {
   }
 }
 
-function SvgUserImage({ url, alt, downloadName }: { url: string; alt?: string; downloadName?: string }) {
+function SvgUserImage({
+  url,
+  alt,
+  downloadName,
+  dimensions,
+}: {
+  url: string;
+  alt?: string;
+  downloadName?: string;
+  dimensions?: ImageDimensions;
+}) {
   const svg = useSvgImageUrl(url, true);
   if (svg.error) return <span>{alt}</span>;
   if (!svg.url) {
+    if (dimensions) {
+      return (
+        <span
+          data-testid="svg-image-loading"
+          aria-label={alt !== undefined && alt !== "" ? alt : "Loading image"}
+          style={{
+            width: `${dimensions.width}px`,
+            aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+          }}
+          className={cn(
+            "relative my-1 inline-block max-w-full rounded border border-border bg-muted/30 align-middle",
+            OVERFLOW_HIDDEN,
+          )}
+        >
+          <span
+            aria-hidden="true"
+            className={cn("pointer-events-none absolute inset-0 items-center justify-center", FLEX)}
+          >
+            <Spinner className="size-4" />
+          </span>
+        </span>
+      );
+    }
     return (
       <span
         data-testid="svg-image-loading"
@@ -176,7 +237,16 @@ function SvgUserImage({ url, alt, downloadName }: { url: string; alt?: string; d
       </span>
     );
   }
-  return <MarkdownZoomableImage src={svg.url} alt={alt} isSvg downloadName={downloadName} />;
+  return (
+    <MarkdownZoomableImage
+      src={svg.url}
+      alt={alt}
+      isSvg
+      downloadName={downloadName}
+      width={dimensions?.width}
+      height={dimensions?.height}
+    />
+  );
 }
 
 function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserImages }) {
@@ -185,9 +255,20 @@ function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserIm
   if (path === null || !workspace) return <span>{alt}</span>;
   const url = workspace.url(path, user.sourceItemId, user.via);
   const downloadName = pathBasename(path);
+  const dimensions =
+    lookupImageDimensions(user.markdownImageDimensions, src) ??
+    lookupImageDimensions(user.markdownImageDimensions, path);
   return isSvgPath(path)
-    ? <SvgUserImage url={url} alt={alt} downloadName={downloadName} />
-    : <MarkdownZoomableImage src={url} alt={alt} downloadName={downloadName} />;
+    ? <SvgUserImage url={url} alt={alt} downloadName={downloadName} dimensions={dimensions} />
+    : (
+      <MarkdownZoomableImage
+        src={url}
+        alt={alt}
+        downloadName={downloadName}
+        width={dimensions?.width}
+        height={dimensions?.height}
+      />
+    );
 }
 
 function hostResourcePath(user: UserImages, reference: string): string | null {

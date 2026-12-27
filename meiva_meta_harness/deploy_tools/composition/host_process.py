@@ -115,6 +115,7 @@ from meiva_meta_harness.deploy_tools.composition.roster_streams import (
     compose_roster_streams,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal
+from meiva_meta_harness.domain.to_user.markdown_images import MarkdownImageCache
 from meiva_meta_harness.fleet.activity import activity_peer_route
 from meiva_meta_harness.fleet.config import PeerConfig
 from meiva_meta_harness.fleet.fleet_activity import (
@@ -171,6 +172,7 @@ async def serve_host(
         )
         delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()
+        image_cache = MarkdownImageCache()
         shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
         lifecycle = LifecycleAccess(shells=shells)
         sdk = await _start_sdk(serving, process, writes, home, delivery)
@@ -210,6 +212,8 @@ async def serve_host(
             turn_start=inherited_link.request_fill,
             has_pending_fork=fork_hooks.has_pending,
             drain_pending_forks=fork_hooks.drain_pending,
+            workspaces=local.registry.workspaces,
+            image_cache=image_cache,
         )
         provider_roster.update(
             {agent: local.registry.agents[agent].harness for agent in client_run}
@@ -235,6 +239,7 @@ async def serve_host(
                 provider_roster,
                 quiesce,
                 watch,
+                image_cache,
                 shells,
                 lifecycle,
                 usage,
@@ -304,6 +309,7 @@ async def _run_live_services(
     provider_roster: dict[UUID, Harness],
     quiesce: QuiesceGate,
     watch: ConversationStreams,
+    image_cache: MarkdownImageCache,
     shells: HostShells,
     lifecycle: LifecycleAccess,
     usage: HostUsageServices,
@@ -504,6 +510,7 @@ async def _run_live_services(
             clients=clients,
             usage=usage,
             watch=watch,
+            image_cache=image_cache,
             quiesce=quiesce,
             peer=peer,
             displays=displays,

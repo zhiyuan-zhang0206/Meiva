@@ -74,6 +74,7 @@ class DeliveryService(SessionEvents):
         publish_item: Callable[[UUID, TimelineItemV4], None] | None = None,
         publish_delta: Callable[[UUID, str, str, str], None] | None = None,
         timeline_changed: Callable[[UUID], None] | None = None,
+        enrich_item: Callable[[UUID, TimelineItemV4], TimelineItemV4] | None = None,
         admit: Callable[[UUID], Awaitable[bool]] | None = None,
         pending_change: Callable[[UUID], bool] | None = None,
         holds_turn: Callable[[UUID], bool] | None = None,
@@ -94,6 +95,7 @@ class DeliveryService(SessionEvents):
             publish_delta=publish_delta,
             timeline_changed=timeline_changed,
             on_turn_finished=on_turn_finished,
+            enrich_item=enrich_item,
         )
         self._writes = writes
         self._sender_lookup, self._hosted_context = sender_lookup, hosted_context

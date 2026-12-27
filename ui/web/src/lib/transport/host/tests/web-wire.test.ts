@@ -153,3 +153,22 @@ it("validates ForkSubmission and ForkResult wire contracts", () => {
   expect(validateForkResult({ ...base, status: "pending" })).toBe(false);
   expect(validateForkResult(base)).toBe(false);
 });
+
+it("rejects non-positive entries in timeline markdown_image_dimensions", () => {
+  const validPage = examples.timeline.valid as {
+    items: Record<string, unknown>[];
+    [key: string]: unknown;
+  };
+  const baseItem = validPage.items[0];
+  const baseMeta = (baseItem.meta as Record<string, unknown> | undefined) ?? {};
+  const withDims = (dims: unknown) => ({
+    ...validPage,
+    items: [{ ...baseItem, meta: { ...baseMeta, markdown_image_dimensions: dims } }],
+  });
+  expect(
+    readTimelinePageV4(withDims({ "./a.png": { width: 320, height: 240 } })).items[0].meta
+      ?.markdown_image_dimensions,
+  ).toEqual({ "./a.png": { width: 320, height: 240 } });
+  expect(() => readTimelinePageV4(withDims({ "./a.png": { width: 0, height: 10 } }))).toThrow();
+  expect(() => readTimelinePageV4(withDims({ "./a.png": { width: 10, height: -1 } }))).toThrow();
+});
