@@ -1,20 +1,18 @@
 "use client";
 
-import { X } from "lucide-react";
-import type { ComponentPropsWithoutRef, ReactNode, RefObject } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import {
   createContext,
   useCallback,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
 
+import { ImageLightbox, edgeToEdgeImageStyle } from "./image-lightbox";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/format/utils";
 import { FLEX, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
@@ -24,6 +22,8 @@ import {
   setCachedImageDimensions,
   type ImageDimensions,
 } from "@/lib/timeline/image-dimensions-cache";
+
+export { ImageLightbox, edgeToEdgeImageStyle };
 
 export interface ImageGateSnapshot {
   readonly hasPending: boolean;
@@ -122,86 +122,6 @@ export interface TimelineImageScopeValue {
 export const TimelineImageScopeContext = createContext<TimelineImageScopeValue | null>(null);
 export const TimelineItemImageBatchContext = createContext<ImageGateStore | null>(null);
 
-function ImageLightbox({
-  open,
-  onClose,
-  src,
-  alt,
-  triggerRef,
-}: {
-  open: boolean;
-  onClose: () => void;
-  src: string;
-  alt: string;
-  triggerRef: RefObject<HTMLElement | null>;
-}) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const trigger = triggerRef.current;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    dialogRef.current?.focus();
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      if (trigger && (trigger instanceof HTMLButtonElement || trigger.tabIndex >= 0)) {
-        trigger.focus();
-      }
-    };
-  }, [open, onClose, triggerRef]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div
-      ref={dialogRef}
-      role="dialog"
-      aria-modal="true"
-      aria-label={alt || "Open image"}
-      data-testid="image-lightbox"
-      tabIndex={-1}
-      className={cn("fixed inset-0 z-50 items-center justify-center p-4 outline-none", FLEX)}
-    >
-      <button
-        type="button"
-        aria-label={"Close image"}
-        data-testid="image-lightbox-backdrop"
-        onClick={(event) => {
-          event.stopPropagation();
-          onClose();
-        }}
-        className="absolute inset-0 cursor-zoom-out bg-black/80"
-      />
-      <div
-        role="presentation"
-        className="contents"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
-      >
-        <img src={src} alt={alt} className="relative max-h-[80vh] max-w-[80vw] rounded object-contain shadow-2xl" />
-      </div>
-      <button
-        type="button"
-        aria-label={"Close image"}
-        data-testid="image-lightbox-close"
-        onClick={(event) => {
-          event.stopPropagation();
-          onClose();
-        }}
-        className="absolute right-4 top-4 z-10 rounded p-2 text-white/80 hover:bg-white/10 hover:text-white"
-      >
-        <X className="size-5" />
-      </button>
-    </div>,
-    document.body,
-  );
-}
 
 // meiva:note
 // To user document images open at full size on click: the inline image is a button, and the enlarged copy is portalled to document.body (Escape, the close button, or a click on the backdrop dismisses it). Portalling is required because the document pane scrolls inside a contained box, which would clip a fixed layer.
@@ -213,6 +133,8 @@ export function ZoomableImage({
   buttonClassName,
   overlay,
   onError,
+  isSvg,
+  downloadName,
 }: {
   onError?: () => void;
   src: string;
@@ -220,6 +142,8 @@ export function ZoomableImage({
   className?: string;
   buttonClassName?: string;
   overlay?: ReactNode;
+  isSvg?: boolean;
+  downloadName?: string;
 }) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -241,13 +165,23 @@ export function ZoomableImage({
         <img src={src} alt={alt} onError={onError} loading="lazy" className={cn("max-w-full rounded border border-border object-contain", className)} />
         {overlay}
       </button>
-      <ImageLightbox open={open} onClose={close} src={src} alt={alt} triggerRef={buttonRef} />
+      <ImageLightbox
+        open={open}
+        onClose={close}
+        src={src}
+        alt={alt}
+        triggerRef={buttonRef}
+        isSvg={isSvg}
+        downloadName={downloadName}
+      />
     </>
   );
 }
 
 type MarkdownZoomableImageProps = Omit<ComponentPropsWithoutRef<"img">, "src"> & {
   src?: string;
+  isSvg?: boolean;
+  downloadName?: string;
 };
 
 const IDLE_GATE_SNAPSHOT: ImageGateSnapshot = {
@@ -272,15 +206,32 @@ function parseHtmlDimension(value: string | number | undefined): number | null {
 // meiva:note
 // Default Markdown images sit directly inside <p> (and optionally <a>), keeping valid inline HTML with no wrapper span or corner button: standalone images show `cursor-zoom-in` and open the portalled document.body lightbox on click, whereas images nested inside a Markdown link (`[a_&]:cursor-pointer`) leave link activation untouched; browser <img> elements fetch authenticated workspace bytes directly. Inside a TimelineImageScope, images reserve known-dimension <span> slots with a centered Spinner or coordinate unknown-dimension loads through the timeline's initial-reveal / per-item batch gate to prevent vertical layout shift.
 // meiva:link ui/web/src/docs/frontend-components/markdown-surfaces.md
-export function MarkdownZoomableImage({ src, alt, ...props }: MarkdownZoomableImageProps) {
+export function MarkdownZoomableImage({ src, alt, isSvg, downloadName, ...props }: MarkdownZoomableImageProps) {
   const timelineScope = useContext(TimelineImageScopeContext);
   if (!src) {
     return <img {...props} src={undefined} alt={alt} />;
   }
   if (timelineScope !== null) {
-    return <TimelineMarkdownImg {...props} src={src} alt={alt ?? ""} scope={timelineScope} />;
+    return (
+      <TimelineMarkdownImg
+        {...props}
+        src={src}
+        alt={alt ?? ""}
+        scope={timelineScope}
+        isSvg={isSvg}
+        downloadName={downloadName}
+      />
+    );
   }
-  return <ZoomableMarkdownImg {...props} src={src} alt={alt ?? ""} />;
+  return (
+    <ZoomableMarkdownImg
+      {...props}
+      src={src}
+      alt={alt ?? ""}
+      isSvg={isSvg}
+      downloadName={downloadName}
+    />
+  );
 }
 
 type TimelineMarkdownMode = "known" | "initial-scope" | "item-batch" | "plain";
@@ -313,11 +264,15 @@ function TimelineMarkdownImg({
   src,
   alt,
   scope,
+  isSvg,
+  downloadName,
   ...props
 }: Omit<ComponentPropsWithoutRef<"img">, "src" | "alt"> & {
   src: string;
   alt: string;
   scope: TimelineImageScopeValue;
+  isSvg?: boolean;
+  downloadName?: string;
 }) {
   const id = useId();
   const batch = useContext(TimelineItemImageBatchContext);
@@ -504,7 +459,16 @@ function TimelineMarkdownImg({
         ) : null}
         {img}
       </span>
-      <ImageLightbox open={open} onClose={close} src={src} alt={alt} triggerRef={imgRef} />
+      <ImageLightbox
+        open={open}
+        onClose={close}
+        src={src}
+        alt={alt}
+        triggerRef={imgRef}
+        dimensions={slotDims}
+        isSvg={isSvg}
+        downloadName={downloadName}
+      />
     </>
   );
 }
@@ -512,8 +476,15 @@ function TimelineMarkdownImg({
 function ZoomableMarkdownImg({
   src,
   alt,
+  isSvg,
+  downloadName,
   ...props
-}: Omit<ComponentPropsWithoutRef<"img">, "src" | "alt"> & { src: string; alt: string }) {
+}: Omit<ComponentPropsWithoutRef<"img">, "src" | "alt"> & {
+  src: string;
+  alt: string;
+  isSvg?: boolean;
+  downloadName?: string;
+}) {
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), [setOpen]);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -537,7 +508,15 @@ function ZoomableMarkdownImg({
   return (
     <>
       {img}
-      <ImageLightbox open={open} onClose={close} src={src} alt={alt} triggerRef={imgRef} />
+      <ImageLightbox
+        open={open}
+        onClose={close}
+        src={src}
+        alt={alt}
+        triggerRef={imgRef}
+        isSvg={isSvg}
+        downloadName={downloadName}
+      />
     </>
   );
 }

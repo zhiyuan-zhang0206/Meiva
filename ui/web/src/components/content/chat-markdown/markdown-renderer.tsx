@@ -150,7 +150,19 @@ export interface UserImages {
   via?: readonly string[];
 }
 
-function SvgUserImage({ url, alt }: { url: string; alt?: string }) {
+function pathBasename(path: string): string | undefined {
+  const clean = path.split(/[?#]/, 1)[0];
+  const slash = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
+  const leaf = (slash >= 0 ? clean.slice(slash + 1) : clean).trim();
+  if (!leaf) return undefined;
+  try {
+    return decodeURIComponent(leaf);
+  } catch {
+    return leaf;
+  }
+}
+
+function SvgUserImage({ url, alt, downloadName }: { url: string; alt?: string; downloadName?: string }) {
   const svg = useSvgImageUrl(url, true);
   if (svg.error) return <span>{alt}</span>;
   if (!svg.url) {
@@ -164,7 +176,7 @@ function SvgUserImage({ url, alt }: { url: string; alt?: string }) {
       </span>
     );
   }
-  return <MarkdownZoomableImage src={svg.url} alt={alt} />;
+  return <MarkdownZoomableImage src={svg.url} alt={alt} isSvg downloadName={downloadName} />;
 }
 
 function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserImages }) {
@@ -172,9 +184,10 @@ function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserIm
   const workspace = user.workspace;
   if (path === null || !workspace) return <span>{alt}</span>;
   const url = workspace.url(path, user.sourceItemId, user.via);
+  const downloadName = pathBasename(path);
   return isSvgPath(path)
-    ? <SvgUserImage url={url} alt={alt} />
-    : <MarkdownZoomableImage src={url} alt={alt} />;
+    ? <SvgUserImage url={url} alt={alt} downloadName={downloadName} />
+    : <MarkdownZoomableImage src={url} alt={alt} downloadName={downloadName} />;
 }
 
 function hostResourcePath(user: UserImages, reference: string): string | null {

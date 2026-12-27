@@ -265,7 +265,16 @@ describe("ItemView: attach interleaving + lightbox (user 2026-08-27)", () => {
     expect(document.activeElement).toBe(lightbox);
     expect(document.body.style.overflow).toBe("hidden");
     fireEvent.keyDown(lightbox, { key: "Tab" });
-    expect(document.activeElement).toBe(lightbox);
+    const downloadBtn = screen.getByTestId("image-lightbox-download");
+    const closeBtn = screen.getByTestId("image-lightbox-close");
+    expect(document.activeElement).toBe(downloadBtn);
+    fireEvent.keyDown(downloadBtn, { key: "Tab" });
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(closeBtn, { key: "Tab" });
+    expect(lightbox.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).toBe(downloadBtn);
+    fireEvent.keyDown(downloadBtn, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(closeBtn);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByTestId("attach-lightbox")).toBeNull();
     expect(document.activeElement).toBe(thumb0);

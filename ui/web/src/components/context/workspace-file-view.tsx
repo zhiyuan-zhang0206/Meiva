@@ -424,6 +424,8 @@ export function WorkspaceFileView({ target, agentId, onQuote, onIsDirectory, use
               <ZoomableImage
                 src={(isSvg ? svg.url : rawUrl) ?? ""}
                 alt={data.name}
+                isSvg={isSvg}
+                downloadName={data.name}
                 onError={reportMediaFailure}
                 className="max-w-full max-h-[70vh] rounded border shadow-sm object-contain"
               />
