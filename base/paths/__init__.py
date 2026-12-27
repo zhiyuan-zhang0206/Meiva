@@ -127,13 +127,21 @@ def permissions_helper_socket(home: Path, port: int) -> Path:
     return run_dir(home) / f"permissions-helper.{port}.sock"
 
 
+def permissions_helper_app_path(home: Path) -> Path:
+    """Stable install directory path for the macOS permissions-helper app (`<home>/helper`).
+
+    Pure: the path only; does not ensure `home` or create the directory.
+    """
+    return home / "helper"
+
+
 def permissions_helper_app_dir(*, home: Path) -> Path:
     """Stable install directory for the macOS permissions-helper app.
 
     The app lives outside the source checkout so a release checkout cannot
     replace it or change its freshness metadata beneath a running helper.
     """
-    return _root(home) / "helper"
+    return permissions_helper_app_path(_root(home))
 
 
 def vault_dir(*, home: Path) -> Path:
