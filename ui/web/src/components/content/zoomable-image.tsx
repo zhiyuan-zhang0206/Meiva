@@ -122,20 +122,60 @@ export interface TimelineImageScopeValue {
 export const TimelineImageScopeContext = createContext<TimelineImageScopeValue | null>(null);
 export const TimelineItemImageBatchContext = createContext<ImageGateStore | null>(null);
 
-function ImageLightbox({
+export function edgeToEdgeImageStyle(ratio: number): { width: string; height: string } {
+  return {
+    width: `min(var(--visual-viewport-width, 100vw), calc(var(--visual-viewport-height, 100dvh) * ${ratio}))`,
+    height: `min(var(--visual-viewport-height, 100dvh), calc(var(--visual-viewport-width, 100vw) / ${ratio}))`,
+  };
+}
+
+export function ImageLightbox({
   open,
   onClose,
   src,
   alt,
   triggerRef,
+  testId = "image-lightbox",
+  imgCrossOrigin,
+  imgLoading,
+  dimensions,
 }: {
   open: boolean;
   onClose: () => void;
   src: string;
   alt: string;
   triggerRef: RefObject<HTMLElement | null>;
+  testId?: string;
+  imgCrossOrigin?: ComponentPropsWithoutRef<"img">["crossOrigin"];
+  imgLoading?: ComponentPropsWithoutRef<"img">["loading"];
+  dimensions?: ImageDimensions | null;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const [loaded, setLoaded] = useState<{ src: string; ratio: number } | null>(null);
+
+  const initialDims = normalizeImageDimensions(dimensions) ?? getCachedImageDimensions(src);
+  const loadedRatio = loaded?.src === src ? loaded.ratio : null;
+  const ratio = loadedRatio ?? (initialDims ? initialDims.width / initialDims.height : null);
+
+  const recordNaturalRatio = useCallback(
+    (node: HTMLImageElement | null) => {
+      if (!node?.complete) return;
+      const w = node.naturalWidth;
+      const h = node.naturalHeight;
+      if (w > 0 && h > 0) {
+        const nextRatio = w / h;
+        if (Number.isFinite(nextRatio) && nextRatio > 0) {
+          setCachedImageDimensions(src, w, h);
+          setLoaded((prev) =>
+            prev?.src === src && prev.ratio === nextRatio
+              ? prev
+              : { src, ratio: nextRatio },
+          );
+        }
+      }
+    },
+    [src],
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -143,7 +183,30 @@ function ImageLightbox({
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key === "Tab") {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]):not([tabindex="-1"]), [href], [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        event.preventDefault();
+        if (focusables.length === 0) {
+          dialog.focus();
+          return;
+        }
+        const active = document.activeElement;
+        const idx = active instanceof HTMLElement ? focusables.indexOf(active) : -1;
+        const nextIdx = event.shiftKey
+          ? (idx <= 0 ? focusables.length - 1 : idx - 1)
+          : (idx < 0 || idx === focusables.length - 1 ? 0 : idx + 1);
+        focusables[nextIdx].focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     dialogRef.current?.focus();
@@ -159,17 +222,35 @@ function ImageLightbox({
   if (!open) return null;
 
   return createPortal(
+    // meiva:note
+    // Full-viewport edge-to-edge image viewer portalled to document.body to escape
+    // scroll/stacking containment. Known aspect ratios (prop, cache, or naturalWidth/Height)
+    // size the <img> itself to touch at least one pair of viewport edges without cropping,
+    // distortion, or inflating a transparent click-blocking box; clicking the backdrop, the
+    // dialog edge, the close button, or pressing Escape dismisses while keeping right-click
+    // image saving intact.
+    // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <div
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={alt || "Open image"}
-      data-testid="image-lightbox"
+      data-testid={testId}
       tabIndex={-1}
-      className={cn("fixed inset-0 z-50 items-center justify-center p-4 outline-none", FLEX)}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+      className={cn(
+        "fixed inset-0 z-50 h-[var(--visual-viewport-height,100dvh)] w-[var(--visual-viewport-width,100vw)] items-center justify-center p-0 outline-none",
+        FLEX,
+      )}
     >
       <button
         type="button"
+        tabIndex={-1}
         aria-label={"Close image"}
         data-testid="image-lightbox-backdrop"
         onClick={(event) => {
@@ -184,7 +265,16 @@ function ImageLightbox({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => event.stopPropagation()}
       >
-        <img src={src} alt={alt} className="relative max-h-[80vh] max-w-[80vw] rounded object-contain shadow-2xl" />
+        <img
+          ref={recordNaturalRatio}
+          src={src}
+          alt={alt}
+          crossOrigin={imgCrossOrigin}
+          loading={imgLoading}
+          onLoad={(event) => recordNaturalRatio(event.currentTarget)}
+          style={ratio !== null ? edgeToEdgeImageStyle(ratio) : undefined}
+          className={cn("relative block object-contain", ratio === null && "h-full w-full")}
+        />
       </div>
       <button
         type="button"
@@ -194,7 +284,7 @@ function ImageLightbox({
           event.stopPropagation();
           onClose();
         }}
-        className="absolute right-4 top-4 z-10 rounded p-2 text-white/80 hover:bg-white/10 hover:text-white"
+        className="absolute right-[max(0.75rem,env(safe-area-inset-right))] top-[max(0.75rem,env(safe-area-inset-top))] z-10 rounded-full bg-black/50 p-2 text-white/90 transition-colors hover:bg-black/70 hover:text-white"
       >
         <X className="size-5" />
       </button>
@@ -504,7 +594,7 @@ function TimelineMarkdownImg({
         ) : null}
         {img}
       </span>
-      <ImageLightbox open={open} onClose={close} src={src} alt={alt} triggerRef={imgRef} />
+      <ImageLightbox open={open} onClose={close} src={src} alt={alt} triggerRef={imgRef} dimensions={slotDims} />
     </>
   );
 }

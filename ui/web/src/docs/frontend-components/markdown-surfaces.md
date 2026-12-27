@@ -54,10 +54,19 @@ hold the initial cold-load reveal until settled (bounded at 2.5s) or preload hid
 their `TimelineItemImageBatch` and reveal together in one commit (bounded at 3s) so multi-image
 messages never step-shift the timeline.
 Standalone images carry `cursor-zoom-in` and open the shared `document.body`
-lightbox portal (`data-testid="image-lightbox"`, dismissed via `Escape`, the
-close button, or clicking the `cursor-zoom-out` backdrop) when clicked directly;
-portalling to `document.body` escapes `content-visibility: auto` containment on
-timeline rows. Images nested inside a Markdown link (`[![alt](img)](url)`) take
+edge-to-edge `ImageLightbox` portal (`data-testid="image-lightbox"`, or
+`data-testid="attach-lightbox"` when opened from timeline attachment thumbnails
+in `components/content/attachments.tsx`) when clicked directly. Portalling to
+`document.body` escapes `content-visibility: auto` containment on timeline rows.
+The lightbox pins to `--visual-viewport-width` / `--visual-viewport-height` with
+zero padding and computes exact aspect-ratio-preserving dimensions (`min(...)`
+over `naturalWidth / naturalHeight`, seeded from known `dimensions` or the image
+dimensions cache) so both oversized and small images scale flush to at least one
+pair of viewport edges without cropping, distortion, borders, rounded corners,
+or drop shadows, while keeping the `<img>` box tight for right-click saving. It
+is dismissed via `Escape`, the safe-area-offset semi-opaque circular close button,
+or clicking the `cursor-zoom-out` backdrop (with `Tab` / `Shift+Tab` focus
+trapped inside the modal). Images nested inside a Markdown link (`[![alt](img)](url)`) take
 `[a_&]:cursor-pointer` and skip the lightbox on click so enclosing external or
 workspace file links activate normally (when `src` is empty or stripped by
 sanitization, the static fallback `<img>` renders without lightbox wiring;

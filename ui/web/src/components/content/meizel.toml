@@ -1,6 +1,7 @@
 exports = ["attachments.tsx", "code-highlighter-preloader.tsx", "copy-button.tsx", "file-path-utils.ts", "lazy-chunk.ts", "chat-markdown", "markdown.tsx", "python-code.tsx", "quote-block.tsx", "zoomable-image.tsx"]
 
 [uses]
+"attachments.tsx" = ["zoomable-image.tsx"]
 "chat-markdown" = ["copy-button.tsx", "file-path-utils.ts", "lazy-chunk.ts", "mermaid-code.tsx", "python-code.tsx", "zoomable-image.tsx"]
 "code-highlighter-preloader.tsx" = ["python-code.tsx"]
 "lazy-chunk.ts" = []
@@ -8,7 +9,7 @@ exports = ["attachments.tsx", "code-highlighter-preloader.tsx", "copy-button.tsx
 "markdown.tsx" = ["lazy-chunk.ts", "chat-markdown", "zoomable-image.tsx"]
 "python-code.tsx" = ["copy-button.tsx", "lazy-chunk.ts"]
 "quote-block.tsx" = ["markdown.tsx"]
-"tests" = ["chat-markdown", "copy-button.tsx", "file-path-utils.ts", "fixtures", "lazy-chunk.ts", "markdown.tsx", "mermaid-code.tsx", "python-code.tsx"]
+"tests" = ["attachments.tsx", "chat-markdown", "copy-button.tsx", "file-path-utils.ts", "fixtures", "lazy-chunk.ts", "markdown.tsx", "mermaid-code.tsx", "python-code.tsx", "zoomable-image.tsx"]
 
 [purity]
 "file-path-utils.ts" = "strict"

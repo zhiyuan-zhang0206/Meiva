@@ -6,9 +6,9 @@
 // one order: its quote, its attachments as they were added, then its text.
 
 import { FileText } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useCallback, useRef, useState } from "react";
 
+import { ImageLightbox } from "@/components/content/zoomable-image";
 import { Spinner } from "@/components/ui/spinner";
 import type { DrawnFile, TimelineUploadFile } from "@/lib/contracts/types";
 import { useHostFileSave, useHostFileUrl } from "@/lib/context/host-file-url";
@@ -50,13 +50,11 @@ export function Thumbnail({
   onError?: () => void;
   compact?: boolean;
 }) {
-  // Click-to-zoom overlay: no navigation (the old
-  // <a target="_blank"> opened the raw data-URI in a new tab). Click anywhere
-  // on the backdrop (or the image) or press Escape to close. While open the
-  // dialog holds focus (Tab is trapped — the dialog is the only focusable
-  // node), background scroll is locked, and closing returns focus to the
-  // trigger button.
+  // Click-to-zoom overlay: delegates to the shared edge-to-edge ImageLightbox portal
+  // (no navigation away, Escape / backdrop / close button dismiss, Tab trapped inside
+  // the modal, scroll locked, focus returned to the trigger button).
   const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
   const [lockedLayout, setLockedLayout] = useState<{ src: string; dims: ImageDimensions | null }>(
     () => ({
       src,
@@ -66,7 +64,6 @@ export function Thumbnail({
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
 
   let resolvedDims = lockedLayout.dims;
@@ -88,31 +85,6 @@ export function Thumbnail({
     },
     [src],
   );
-
-  useEffect(() => {
-    if (!open) return;
-    const prevOverflow = document.body.style.overflow;
-    const trigger = buttonRef.current;
-    document.body.style.overflow = "hidden";
-    dialogRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setOpen(false);
-      } else if (e.key === "Tab") {
-        // meiva:note
-        // Focus trap: keep Tab inside the modal instead of escaping to the
-        // background content behind the overlay.
-        e.preventDefault();
-        dialogRef.current?.focus();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-      trigger?.focus();
-    };
-  }, [open]);
 
   // meiva:note
   // Lock the thumbnail frame on first paint so network decode causes 0px vertical
@@ -185,41 +157,17 @@ export function Thumbnail({
           )}
         />
       </button>
-      {open
-        ? createPortal(
-            // meiva:note
-            // Full-page image viewer: the
-            // overlay must cover the whole viewport and sit above every
-            // interactive control, and the enlarged image takes 60-80% of the
-            // screen (big images scale down to fit, small ones keep their
-            // natural size — contain, never stretched). It is mounted at
-            // document.body (same pattern the Radix dialogs use), outside the
-            // timeline's scroll container and its stacking contexts: inline,
-            // the backdrop was once clipped to the row's box (~440x861 vs the
-            // 1182x839 viewport) and the z-30 scroll-to-bottom button painted
-            // above the z-50 backdrop.
-            <div
-              ref={dialogRef}
-              role="dialog"
-              aria-modal="true"
-              aria-label={alt}
-              data-testid="attach-lightbox"
-              tabIndex={-1}
-              onClick={() => setOpen(false)}
-              className={cn("fixed inset-0 z-50 cursor-zoom-out items-center justify-center bg-black/80 p-4 outline-none", FLEX)}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- user upload / attach media, not a static asset */}
-              <img
-                src={src}
-                alt={alt}
-                crossOrigin="use-credentials"
-                loading="lazy"
-                className="max-h-[80vh] max-w-[80vw] rounded object-contain shadow-2xl"
-              />
-            </div>,
-            document.body,
-          )
-        : null}
+      <ImageLightbox
+        open={open}
+        onClose={close}
+        src={src}
+        alt={alt}
+        triggerRef={buttonRef}
+        testId="attach-lightbox"
+        imgCrossOrigin="use-credentials"
+        imgLoading="lazy"
+        dimensions={resolvedDims}
+      />
     </>
   );
 }
