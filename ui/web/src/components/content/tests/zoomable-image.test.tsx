@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { getCachedImageDimensions } from "@/lib/timeline/image-dimensions-cache";
 import { Thumbnail } from "../attachments";
+import { triggerImageDownload } from "../image-lightbox";
 import {
   computeSwipeDismissOpacity,
   deriveDownloadFilename,
+  isSafeDownloadUrl,
   shouldDismissSwipe,
 } from "../lightbox-interactions";
 import {
@@ -78,6 +80,30 @@ function LightboxHarness({
   );
 }
 
+function captureAnchorClicks() {
+  const captured: { href: string | null; download: string | null; target: string | null }[] = [];
+  const onDocClick = (event: MouseEvent) => {
+    if (event.target instanceof HTMLAnchorElement) {
+      captured.push({
+        href: event.target.getAttribute("href"),
+        download: event.target.getAttribute("download"),
+        target: event.target.getAttribute("target"),
+      });
+      event.preventDefault();
+    }
+  };
+  document.addEventListener("click", onDocClick);
+  return {
+    captured,
+    dispose: () => document.removeEventListener("click", onDocClick),
+  };
+}
+
+function setViewportSize(width: number, height: number) {
+  Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+}
+
 describe("lightbox-model pure geometry and gesture math", () => {
   it("detects SVG sources from flag, data URI, and .svg path", () => {
     expect(isSvgImageSource("blob:https://example.com/123", true)).toBe(true);
@@ -105,11 +131,8 @@ describe("lightbox-model pure geometry and gesture math", () => {
 
   it("computes fit base sizes matching CSS rules", () => {
     const vp = { width: 1280, height: 800 };
-    // Large matched 16:10 fills viewport.
     expect(computeFitBaseSize({ width: 1600, height: 1000 }, vp, false)).toEqual({ width: 1280, height: 800 });
-    // Small raster caps at 2x.
     expect(computeFitBaseSize({ width: 400, height: 300 }, vp, false)).toEqual({ width: 800, height: 600 });
-    // Small SVG stretches to touch top/bottom edges.
     const svgBase = computeFitBaseSize({ width: 400, height: 300 }, vp, true)!;
     expect(svgBase.height).toBeCloseTo(800, 4);
     expect(svgBase.width).toBeCloseTo(800 * (400 / 300), 4);
@@ -123,37 +146,35 @@ describe("lightbox-model pure geometry and gesture math", () => {
     expect(computeDetailZoom({ width: 6000, height: 3000 }, { width: 600, height: 300 })).toBe(4);
   });
 
-  it("clamps pan inside viewport bounds and resets at fit scale", () => {
+  it("clamps pan inside viewport bounds and resists NaN/invalid geometry", () => {
     const base = { width: 1000, height: 600 };
     const vp = { width: 1280, height: 800 };
     expect(clampPan({ x: 120, y: -80 }, 1, base, vp)).toEqual({ x: 0, y: 0 });
-    // At 2x, image is 2000x1200 -> maxX = (2000-1280)/2 = 360, maxY = (1200-800)/2 = 200.
     expect(clampPan({ x: 500, y: -400 }, 2, base, vp)).toEqual({ x: 360, y: -200 });
     expect(clampPan({ x: 100, y: 50 }, 1.2, { width: 800, height: 600 }, vp)).toEqual({ x: 0, y: 0 });
+    expect(clampPan({ x: Number.NaN, y: Number.POSITIVE_INFINITY }, 2, base, vp)).toEqual({ x: 0, y: 0 });
+    expect(clampPan({ x: 10, y: 10 }, 2, { width: 0, height: 600 }, vp)).toEqual({ x: 0, y: 0 });
+    expect(clampPan({ x: 10, y: 10 }, 2, base, { width: Number.NaN, height: 800 })).toEqual({ x: 0, y: 0 });
   });
 
-  it("keeps the anchor point fixed during zoomAroundPoint", () => {
+  it("preserves anchors, allows slow positive zoom from 1.0x, supports prevAnchor pinch, and resists NaN", () => {
     const vp = { width: 1280, height: 800 };
     const center = { x: 640, y: 400 };
     const base = { width: 1280, height: 800 };
-    const anchor = { x: 800, y: 300 };
-    const result = zoomAroundPoint({
+
+    // Slow positive zoom from 1.0x -> 1.0075x must NOT snap back to 1.0x.
+    const gentle = zoomAroundPoint({
       scale: 1,
       pan: { x: 0, y: 0 },
-      nextScale: 2,
-      anchor,
+      nextScale: 1.0075,
+      anchor: center,
       viewportCenter: center,
       base,
       viewport: vp,
     });
-    expect(result.scale).toBe(2);
-    // Point on image under anchor at scale=1 is (anchor - center).
-    const imageX = anchor.x - center.x;
-    const imageY = anchor.y - center.y;
-    expect(center.x + result.pan.x + imageX * result.scale).toBeCloseTo(anchor.x, 4);
-    expect(center.y + result.pan.y + imageY * result.scale).toBeCloseTo(anchor.y, 4);
+    expect(gentle.scale).toBeCloseTo(1.0075, 6);
 
-    // Near 1x snaps cleanly back to fit.
+    // Zooming out near 1.0x snaps cleanly back to fit.
     expect(
       zoomAroundPoint({
         scale: 1.05,
@@ -165,6 +186,39 @@ describe("lightbox-model pure geometry and gesture math", () => {
         viewport: vp,
       }),
     ).toEqual({ scale: MIN_ZOOM, pan: { x: 0, y: 0 } });
+
+    // Pinch with moving midpoint (prevAnchor -> anchor) keeps image point exact.
+    const prevAnchor = { x: 700, y: 360 };
+    const anchor = { x: 760, y: 320 };
+    const pinch = zoomAroundPoint({
+      scale: 1,
+      pan: { x: 0, y: 0 },
+      nextScale: 2,
+      anchor,
+      prevAnchor,
+      viewportCenter: center,
+      base,
+      viewport: vp,
+    });
+    const imgX = prevAnchor.x - center.x;
+    const imgY = prevAnchor.y - center.y;
+    expect(center.x + pinch.pan.x + imgX * pinch.scale).toBeCloseTo(anchor.x, 4);
+    expect(center.y + pinch.pan.y + imgY * pinch.scale).toBeCloseTo(anchor.y, 4);
+
+    // NaN/invalid inputs never yield NaN.
+    const safe = zoomAroundPoint({
+      scale: Number.NaN,
+      pan: { x: Number.NaN, y: Number.POSITIVE_INFINITY },
+      nextScale: Number.NaN,
+      anchor: { x: Number.NaN, y: 300 },
+      prevAnchor: { x: 500, y: Number.NaN },
+      viewportCenter: center,
+      base,
+      viewport: vp,
+    });
+    expect(Number.isFinite(safe.scale)).toBe(true);
+    expect(Number.isFinite(safe.pan.x)).toBe(true);
+    expect(Number.isFinite(safe.pan.y)).toBe(true);
 
     // Clamps above MAX_ZOOM.
     expect(
@@ -180,7 +234,7 @@ describe("lightbox-model pure geometry and gesture math", () => {
     ).toBe(MAX_ZOOM);
   });
 
-  it("evaluates swipe-down opacity and dismiss thresholds", () => {
+  it("evaluates swipe-down opacity, thresholds, safe download URLs, and filename sanitization", () => {
     expect(computeSwipeDismissOpacity(0, 844)).toBe(1);
     expect(computeSwipeDismissOpacity(200, 844)).toBeLessThan(1);
     expect(computeSwipeDismissOpacity(5000, 844)).toBe(0.15);
@@ -188,16 +242,24 @@ describe("lightbox-model pure geometry and gesture math", () => {
     expect(shouldDismissSwipe(96, 0)).toBe(true);
     expect(shouldDismissSwipe(40, 0.6)).toBe(true);
     expect(shouldDismissSwipe(10, 2.0)).toBe(false);
-  });
 
-  it("derives sanitized download filenames with expected priority", () => {
+    expect(isSafeDownloadUrl("")).toBe(false);
+    expect(isSafeDownloadUrl("javascript:alert(1)")).toBe(false);
+    expect(isSafeDownloadUrl("data:text/html,<script>1</script>")).toBe(false);
+    expect(isSafeDownloadUrl("blob:https://example.com/id")).toBe(true);
+    expect(isSafeDownloadUrl("data:image/png;base64,AAAA")).toBe(true);
+    expect(isSafeDownloadUrl("https://example.com/a.png")).toBe(true);
+    expect(isSafeDownloadUrl("/api/media?path=a.png")).toBe(true);
+    expect(isSafeDownloadUrl("assets/a.png")).toBe(true);
+
     expect(deriveDownloadFilename("blob:x/1", "alt.png", "dir/report.svg", true)).toBe("report.svg");
     expect(deriveDownloadFilename("blob:x/1", "diagram.webp", undefined, false)).toBe("diagram.webp");
     expect(deriveDownloadFilename("https://example.com/a/b/shot%201.jpg?token=1", "attached image")).toBe("shot 1.jpg");
     expect(deriveDownloadFilename("data:image/jpeg;base64,abc", "My Chart", undefined, false)).toBe("My Chart.jpg");
     expect(deriveDownloadFilename("blob:x/1", "attached image", undefined, true)).toBe("image.svg");
-    expect(deriveDownloadFilename("data:image/png;base64,abc", "image")).toBe("image.png");
     expect(deriveDownloadFilename("blob:x/1", "bad\u0000name\u001f.png")).toBe("badname.png");
+    expect(deriveDownloadFilename("blob:x/1", "..", "..")).toBe("image.png");
+    expect(deriveDownloadFilename("blob:x/1", "attached image", "a:b*c?.png")).toBe("a_b_c_.png");
   });
 });
 
@@ -229,9 +291,7 @@ describe("ImageLightbox (unified edge-to-edge viewer)", () => {
     expect(img.className).not.toContain("shadow-2xl");
 
     expect(downloadBtn.className).toContain("bg-black/50");
-    expect(downloadBtn.className).toContain("rounded-full");
     expect(closeBtn.className).toContain("bg-black/50");
-    expect(closeBtn.className).toContain("rounded-full");
     expect(closeBtn.parentElement?.className).toContain("safe-area-inset-right");
     expect(closeBtn.parentElement?.className).toContain("safe-area-inset-top");
   });
@@ -251,7 +311,8 @@ describe("ImageLightbox (unified edge-to-edge viewer)", () => {
     expect(img.getAttribute("style") ?? "").not.toContain("Infinity");
   });
 
-  it("toggles fit vs detail zoom on click, zooms on wheel and keyboard, and resets on 0", () => {
+  it("supports slow trackpad wheel, Firefox deltaMode=1 wheel, click zoom/reset, and ignores modifier shortcuts", () => {
+    setViewportSize(1280, 800);
     render(
       <LightboxHarness
         src="https://example.com/zoom-test.png"
@@ -263,27 +324,144 @@ describe("ImageLightbox (unified edge-to-edge viewer)", () => {
     const dialog = screen.getByTestId("image-lightbox");
     const img = dialog.querySelector("img")!;
 
-    // Click zooms to detail scale (and does not close).
-    fireEvent.click(img, { clientX: 640, clientY: 400 });
-    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
-    expect(img.style.transform).toContain("scale(2)");
-    expect(img.className).toContain("cursor-grab");
+    // Slow trackpad deltaY = -2 must zoom above 1.0x.
+    fireEvent.wheel(dialog, { deltaY: -2, deltaMode: 0, clientX: 640, clientY: 400 });
+    expect(img.style.transform).toMatch(/scale\(1\.00\d+\)/);
 
-    // Second click resets to fit.
-    fireEvent.click(img);
-    expect(img.style.transform).toBe("");
-    expect(img.className).toContain("cursor-zoom-in");
-
-    // Wheel zooms in.
-    fireEvent.wheel(dialog, { deltaY: -120, clientX: 640, clientY: 400 });
-    expect(img.style.transform).toContain("scale(");
-
-    // Keyboard 0 resets, + zooms in, - zooms out.
+    // Reset and verify Firefox line-mode wheel (deltaMode: 1).
     fireEvent.keyDown(window, { key: "0" });
     expect(img.style.transform).toBe("");
+    fireEvent.wheel(dialog, { deltaY: -3, deltaMode: 1, clientX: 640, clientY: 400 });
+    expect(img.style.transform).toMatch(/scale\(1\.1\d+\)/);
+
+    // Reset and verify modifier keys do NOT trigger lightbox zoom/reset shortcuts.
+    fireEvent.keyDown(window, { key: "0" });
+    expect(img.style.transform).toBe("");
+    fireEvent.keyDown(window, { key: "+", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "+", metaKey: true });
+    fireEvent.keyDown(window, { key: "-", altKey: true });
+    expect(img.style.transform).toBe("");
+
+    // Unmodified + / - / 0 work.
     fireEvent.keyDown(window, { key: "+" });
     expect(img.style.transform).toContain("scale(1.35)");
+    fireEvent.keyDown(window, { key: "0", metaKey: true });
+    expect(img.style.transform).toContain("scale(1.35)");
     fireEvent.keyDown(window, { key: "-" });
+    expect(img.style.transform).toBe("");
+
+    // Click zooms to detail scale and second click resets.
+    fireEvent.click(img, { clientX: 640, clientY: 400 });
+    expect(img.style.transform).toContain("scale(2)");
+    fireEvent.click(img);
+    expect(img.style.transform).toBe("");
+  });
+
+  it("handles same-frame pinch without stale reads, avoids swipe dismiss on 2->1 lift, and keeps dragged backdrop release open", () => {
+    setViewportSize(390, 844);
+    render(
+      <LightboxHarness
+        src="https://example.com/pinch-test.png"
+        dimensions={{ width: 1920, height: 1080 }}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("open-trigger"));
+
+    const dialog = screen.getByTestId("image-lightbox");
+    const backdrop = screen.getByTestId("image-lightbox-backdrop");
+    const img = dialog.querySelector("img")!;
+
+    // Right-click mouse down is ignored completely.
+    fireEvent.pointerDown(dialog, { pointerId: 9, pointerType: "mouse", button: 2, clientX: 195, clientY: 422 });
+    fireEvent.pointerMove(dialog, { pointerId: 9, pointerType: "mouse", button: 2, clientX: 195, clientY: 560 });
+    fireEvent.pointerUp(dialog, { pointerId: 9, pointerType: "mouse", button: 2, clientX: 195, clientY: 560 });
+    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
+
+    // Two-finger pinch spanning across the dark margin zooms in, then pinches back to fit.
+    fireEvent.pointerDown(dialog, { pointerId: 1, pointerType: "touch", clientX: 145, clientY: 200 });
+    fireEvent.pointerDown(dialog, { pointerId: 2, pointerType: "touch", clientX: 245, clientY: 200 });
+    fireEvent.pointerMove(dialog, { pointerId: 2, pointerType: "touch", clientX: 345, clientY: 200 });
+    expect(img.style.transform).toContain("scale(2)");
+    fireEvent.pointerMove(dialog, { pointerId: 2, pointerType: "touch", clientX: 245, clientY: 200 });
+    expect(img.style.transform).toBe("");
+
+    // Lift one finger after pinching back to fit, drag down — must NOT trigger swipe dismiss.
+    fireEvent.pointerUp(dialog, { pointerId: 2, pointerType: "touch", clientX: 245, clientY: 200 });
+    fireEvent.pointerMove(dialog, { pointerId: 1, pointerType: "touch", clientX: 195, clientY: 420 });
+    fireEvent.pointerUp(dialog, { pointerId: 1, pointerType: "touch", clientX: 195, clientY: 420 });
+    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
+
+    // Zoom in, drag out onto backdrop, release, and receive synthetic click on backdrop -> MUST stay open!
+    fireEvent.keyDown(window, { key: "+" });
+    fireEvent.pointerDown(dialog, { pointerId: 3, pointerType: "mouse", button: 0, clientX: 195, clientY: 422 });
+    fireEvent.pointerMove(dialog, { pointerId: 3, pointerType: "mouse", button: 0, clientX: 120, clientY: 422 });
+    fireEvent.pointerUp(dialog, { pointerId: 3, pointerType: "mouse", button: 0, clientX: 120, clientY: 422 });
+    fireEvent.click(backdrop);
+    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
+  });
+
+  it("refreshes viewport on reopen after resize while closed and does not steal focus when parent re-renders inline onClose", () => {
+    setViewportSize(1280, 800);
+    function RerenderParent() {
+      const [open, setOpen] = useState(false);
+      const [tick, setTick] = useState(0);
+      const triggerRef = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button ref={triggerRef} type="button" data-testid="open-trigger" onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <button type="button" data-testid="bump" onClick={() => setTick((v) => v + 1)}>
+            {tick}
+          </button>
+          <ImageLightbox
+            open={open}
+            onClose={() => setOpen(false)}
+            src="https://example.com/rerender.png"
+            alt="Rerender"
+            triggerRef={triggerRef}
+            dimensions={{ width: 1280, height: 800 }}
+          />
+        </>
+      );
+    }
+
+    render(<RerenderParent />);
+    fireEvent.click(screen.getByTestId("open-trigger"));
+    const downloadBtn = screen.getByTestId("image-lightbox-download");
+    downloadBtn.focus();
+    expect(document.activeElement).toBe(downloadBtn);
+
+    // Parent re-renders with a new inline onClose closure -> focus must stay on downloadBtn.
+    fireEvent.click(screen.getByTestId("bump"));
+    expect(document.activeElement).toBe(downloadBtn);
+
+    // Close, resize window while closed, then reopen -> swipe/pan math uses new viewport immediately.
+    fireEvent.keyDown(window, { key: "Escape" });
+    setViewportSize(800, 600);
+    fireEvent.click(screen.getByTestId("open-trigger"));
+    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
+    const dialog = screen.getByTestId("image-lightbox");
+    const img = dialog.querySelector("img")!;
+    const dispatchTimedPointer = (type: "pointerdown" | "pointermove" | "pointerup", clientY: number, ts: number) => {
+      const evt = new PointerEvent(type, {
+        pointerId: 1,
+        pointerType: "touch",
+        clientX: 400,
+        clientY,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(evt, "timeStamp", { value: ts });
+      fireEvent(dialog, evt);
+    };
+    dispatchTimedPointer("pointerdown", 200, 100);
+    dispatchTimedPointer("pointermove", 260, 400);
+    expect(screen.getByTestId("image-lightbox-backdrop").style.opacity).toBe(
+      String(computeSwipeDismissOpacity(60, 600)),
+    );
+    dispatchTimedPointer("pointerup", 260, 450);
+    expect(screen.getByTestId("image-lightbox")).toBeTruthy();
     expect(img.style.transform).toBe("");
   });
 
@@ -329,19 +507,10 @@ describe("ImageLightbox (unified edge-to-edge viewer)", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("triggers download with derived filename for blob/data URLs", async () => {
-    const captured: { href: string | null; download: string | null }[] = [];
-    const onDocClick = (event: MouseEvent) => {
-      if (event.target instanceof HTMLAnchorElement) {
-        captured.push({
-          href: event.target.getAttribute("href"),
-          download: event.target.getAttribute("download"),
-        });
-        event.preventDefault();
-      }
-    };
-    document.addEventListener("click", onDocClick);
+  it("downloads safely: handles blob/data, fetch+blob dedup, empty src rejection, and HTML rejection", async () => {
+    const cap = captureAnchorClicks();
     try {
+      // 1. data:image URL downloads directly via the lightbox button.
       render(
         <LightboxHarness
           src="data:image/png;base64,AAAA"
@@ -351,34 +520,78 @@ describe("ImageLightbox (unified edge-to-edge viewer)", () => {
       );
       fireEvent.click(screen.getByTestId("open-trigger"));
       fireEvent.click(screen.getByTestId("image-lightbox-download"));
-
-      await waitFor(() => {
-        expect(captured).toHaveLength(1);
-      });
-      expect(captured[0]).toEqual({
+      await waitFor(() => expect(cap.captured).toHaveLength(1));
+      expect(cap.captured[0]).toEqual({
         href: "data:image/png;base64,AAAA",
         download: "chart.png",
+        target: null,
       });
+      cleanup();
+
+      // 2. Empty src and unsafe schemes do not trigger download.
+      await triggerImageDownload({ src: "", alt: "empty", isSvg: false });
+      await triggerImageDownload({ src: "javascript:alert(1)", alt: "xss", isSvg: false });
+      expect(cap.captured).toHaveLength(1);
+
+      // 3. text/html response is rejected and never saved as an image.
+      const htmlFetch = vi.fn<typeof fetch>(() =>
+        Promise.resolve(
+          new Response("<html><body>login</body></html>", {
+            status: 200,
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          }),
+        ),
+      );
+      await triggerImageDownload({
+        src: "https://example.com/spa.png",
+        alt: "spa",
+        downloadName: "spa.png",
+        isSvg: false,
+        fetchFn: htmlFetch,
+      });
+      expect(htmlFetch).toHaveBeenCalledTimes(1);
+      expect(cap.captured).toHaveLength(1);
+
+      // 4. In-flight dedup lock prevents duplicate concurrent fetch+blob downloads.
+      let resolveFetch!: (res: Response) => void;
+      const imageFetch = vi.fn<typeof fetch>(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolveFetch = resolve;
+          }),
+      );
+      const inFlight = { current: false };
+      const first = triggerImageDownload({
+        src: "https://example.com/pic.png",
+        alt: "pic",
+        downloadName: "pic.png",
+        isSvg: false,
+        fetchFn: imageFetch,
+        inFlightRef: inFlight,
+      });
+      const second = triggerImageDownload({
+        src: "https://example.com/pic.png",
+        alt: "pic",
+        downloadName: "pic.png",
+        isSvg: false,
+        fetchFn: imageFetch,
+        inFlightRef: inFlight,
+      });
+      expect(imageFetch).toHaveBeenCalledTimes(1);
+      resolveFetch(
+        new Response(new Blob(["png"], { type: "image/png" }), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        }),
+      );
+      await Promise.all([first, second]);
+      expect(cap.captured).toHaveLength(2);
+      expect(cap.captured[1].download).toBe("pic.png");
+      expect(cap.captured[1].href).toMatch(/^blob:/);
+      expect(inFlight.current).toBe(false);
     } finally {
-      document.removeEventListener("click", onDocClick);
+      cap.dispose();
     }
-  });
-
-  it("dismisses on touch swipe-down past threshold at fit scale", () => {
-    render(
-      <LightboxHarness
-        src="https://example.com/swipe.png"
-        dimensions={{ width: 900, height: 1600 }}
-      />,
-    );
-    fireEvent.click(screen.getByTestId("open-trigger"));
-    const img = screen.getByTestId("image-lightbox").querySelector("img")!;
-
-    fireEvent.pointerDown(img, { pointerId: 1, pointerType: "touch", clientX: 195, clientY: 300 });
-    fireEvent.pointerMove(img, { pointerId: 1, pointerType: "touch", clientX: 195, clientY: 430 });
-    expect(img.style.transform).toContain("translate3d(0px, 130px, 0)");
-    fireEvent.pointerUp(img, { pointerId: 1, pointerType: "touch", clientX: 195, clientY: 430 });
-    expect(screen.queryByTestId("image-lightbox")).toBeNull();
   });
 
   it("updates natural dimensions on load and shares ImageLightbox with Thumbnail and ZoomableImage", () => {

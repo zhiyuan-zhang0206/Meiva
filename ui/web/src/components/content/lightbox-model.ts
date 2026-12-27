@@ -125,20 +125,40 @@ export function computeDetailZoom(
   return clamp(Math.max(DEFAULT_DETAIL_ZOOM, natural.width / base.width), DEFAULT_DETAIL_ZOOM, MAX_DETAIL_ZOOM);
 }
 
+function isFiniteNumber(value: number): boolean {
+  return Number.isFinite(value);
+}
+
+function sanitizePoint(point: LightboxPoint, fallback: LightboxPoint): LightboxPoint {
+  return {
+    x: isFiniteNumber(point.x) ? point.x : fallback.x,
+    y: isFiniteNumber(point.y) ? point.y : fallback.y,
+  };
+}
+
 export function clampPan(
   pan: LightboxPoint,
   scale: number,
   base: LightboxSize | null,
   viewport: LightboxSize,
 ): LightboxPoint {
-  if (!Number.isFinite(scale) || scale <= PAN_EPSILON || !base) {
+  if (
+    !Number.isFinite(scale) ||
+    scale <= PAN_EPSILON ||
+    !base ||
+    !isPositiveFinite(base.width) ||
+    !isPositiveFinite(base.height) ||
+    !isPositiveFinite(viewport.width) ||
+    !isPositiveFinite(viewport.height)
+  ) {
     return { x: 0, y: 0 };
   }
+  const safePan = sanitizePoint(pan, { x: 0, y: 0 });
   const maxX = Math.max(0, (base.width * scale - viewport.width) / 2);
   const maxY = Math.max(0, (base.height * scale - viewport.height) / 2);
   return {
-    x: normalizeZero(clamp(pan.x, -maxX, maxX)),
-    y: normalizeZero(clamp(pan.y, -maxY, maxY)),
+    x: normalizeZero(clamp(safePan.x, -maxX, maxX)),
+    y: normalizeZero(clamp(safePan.y, -maxY, maxY)),
   };
 }
 
@@ -147,6 +167,7 @@ export function zoomAroundPoint({
   pan,
   nextScale,
   anchor,
+  prevAnchor,
   viewportCenter,
   base,
   viewport,
@@ -155,21 +176,31 @@ export function zoomAroundPoint({
   pan: LightboxPoint;
   nextScale: number;
   anchor: LightboxPoint;
+  prevAnchor?: LightboxPoint;
   viewportCenter: LightboxPoint;
   base: LightboxSize | null;
   viewport: LightboxSize;
 }): LightboxTransform {
-  const clampedScale = clamp(nextScale, MIN_ZOOM, MAX_ZOOM);
-  if (clampedScale <= SNAP_FIT_SCALE) {
+  const safeScale = isPositiveFinite(scale) ? scale : MIN_ZOOM;
+  const safeNextScale = isPositiveFinite(nextScale) ? nextScale : safeScale;
+  const clampedScale = clamp(safeNextScale, MIN_ZOOM, MAX_ZOOM);
+  // Only snap back to fit when zooming out (or already at fit) so slow
+  // positive wheel/trackpad deltas like 1.0 -> 1.0075 are never swallowed.
+  if (clampedScale <= MIN_ZOOM || (safeNextScale <= safeScale && clampedScale <= SNAP_FIT_SCALE)) {
     return { scale: MIN_ZOOM, pan: { x: 0, y: 0 } };
   }
-  const safeScale = isPositiveFinite(scale) ? scale : MIN_ZOOM;
-  const dx = anchor.x - viewportCenter.x;
-  const dy = anchor.y - viewportCenter.y;
+  const safeCenter = sanitizePoint(viewportCenter, { x: 0, y: 0 });
+  const safeAnchor = sanitizePoint(anchor, safeCenter);
+  const safePrevAnchor = prevAnchor ? sanitizePoint(prevAnchor, safeAnchor) : safeAnchor;
+  const safePan = sanitizePoint(pan, { x: 0, y: 0 });
+  const dx0 = safePrevAnchor.x - safeCenter.x;
+  const dy0 = safePrevAnchor.y - safeCenter.y;
+  const dx1 = safeAnchor.x - safeCenter.x;
+  const dy1 = safeAnchor.y - safeCenter.y;
   const factor = clampedScale / safeScale;
   const nextPan = {
-    x: dx - (dx - pan.x) * factor,
-    y: dy - (dy - pan.y) * factor,
+    x: dx1 - (dx0 - safePan.x) * factor,
+    y: dy1 - (dy0 - safePan.y) * factor,
   };
   return {
     scale: clampedScale,

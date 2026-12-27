@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import {
   computeSwipeDismissOpacity,
   deriveDownloadFilename,
+  isSafeDownloadUrl,
   shouldDismissSwipe,
 } from "./lightbox-interactions";
 import {
@@ -34,6 +35,9 @@ import {
 } from "@/lib/timeline/image-dimensions-cache";
 
 export { edgeToEdgeImageStyle } from "./lightbox-model";
+
+const SUPPRESS_CLICK_MS = 400;
+const DOWNLOAD_REVOKE_DELAY_MS = 60_000;
 
 interface LightboxViewState {
   readonly key: string;
@@ -64,7 +68,7 @@ interface GestureState {
   moved: boolean;
   pinchPrevDist: number;
   pinchPrevMid: LightboxPoint;
-  suppressClick: boolean;
+  suppressClickUntil: number;
 }
 
 function makeGestureState(): GestureState {
@@ -78,7 +82,7 @@ function makeGestureState(): GestureState {
     moved: false,
     pinchPrevDist: 0,
     pinchPrevMid: { x: 0, y: 0 },
-    suppressClick: false,
+    suppressClickUntil: 0,
   };
 }
 
@@ -118,40 +122,68 @@ function clickDownloadAnchor(href: string, filename: string, openInNewTab = fals
   anchor.remove();
 }
 
-async function triggerImageDownload({
+function captureActivePointers(target: HTMLElement, pointerIds: Iterable<number>): void {
+  for (const id of pointerIds) {
+    try {
+      target.setPointerCapture(id);
+    } catch {
+      // Synthetic pointer events in test environments may not support pointer capture.
+    }
+  }
+}
+
+export async function triggerImageDownload({
   src,
   alt,
   downloadName,
   isSvg,
   imgCrossOrigin,
+  fetchFn = fetch,
+  inFlightRef,
 }: {
   src: string;
   alt: string;
   downloadName?: string;
   isSvg: boolean;
   imgCrossOrigin?: ComponentPropsWithoutRef<"img">["crossOrigin"];
+  fetchFn?: typeof fetch;
+  inFlightRef?: { current: boolean };
 }): Promise<void> {
-  const filename = deriveDownloadFilename(src, alt, downloadName, isSvg);
-  const lower = src.trim().toLowerCase();
-  if (lower.startsWith("blob:") || lower.startsWith("data:")) {
-    clickDownloadAnchor(src, filename);
-    return;
-  }
+  if (!isSafeDownloadUrl(src)) return;
+  if (inFlightRef?.current) return;
+  if (inFlightRef) inFlightRef.current = true;
   try {
-    const response = await fetch(src, {
-      credentials: imgCrossOrigin === "use-credentials" ? "include" : "same-origin",
-    });
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
+    const filename = deriveDownloadFilename(src, alt, downloadName, isSvg);
+    const lower = src.trim().toLowerCase();
+    if (lower.startsWith("blob:") || lower.startsWith("data:image/")) {
+      clickDownloadAnchor(src, filename);
+      return;
     }
-    const blob = await response.blob();
-    const objectUrl = URL.createObjectURL(blob);
-    clickDownloadAnchor(objectUrl, filename);
-    window.setTimeout(() => {
-      URL.revokeObjectURL(objectUrl);
-    }, 1000);
-  } catch {
-    clickDownloadAnchor(src, filename, true);
+    let gotHtml = false;
+    try {
+      const response = await fetchFn(src, {
+        credentials: imgCrossOrigin === "use-credentials" ? "include" : "same-origin",
+      });
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+      if (contentType.includes("text/html")) {
+        gotHtml = true;
+        throw new Error("Unexpected HTML response");
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      clickDownloadAnchor(objectUrl, filename);
+      window.setTimeout(() => {
+        URL.revokeObjectURL(objectUrl);
+      }, DOWNLOAD_REVOKE_DELAY_MS);
+    } catch {
+      if (gotHtml) return;
+      clickDownloadAnchor(src, filename, true);
+    }
+  } finally {
+    if (inFlightRef) inFlightRef.current = false;
   }
 }
 
@@ -184,8 +216,20 @@ export function ImageLightbox({
   const pointersRef = useRef<Map<number, LightboxPoint>>(new Map());
   const gestureRef = useRef<GestureState>(makeGestureState());
   const wheelSettleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const downloadingRef = useRef(false);
+
   const [loaded, setLoaded] = useState<{ src: string; size: LightboxSize } | null>(null);
-  const [viewport, setViewport] = useState<LightboxSize>(readViewportSize);
+  const [viewportState, setViewportState] = useState<{ open: boolean; size: LightboxSize }>(() => ({
+    open,
+    size: readViewportSize(),
+  }));
+
+  // Refresh viewport synchronously on open so resizes while closed are never stale.
+  let viewport = viewportState.size;
+  if (viewportState.open !== open) {
+    viewport = open ? readViewportSize() : viewportState.size;
+    setViewportState({ open, size: viewport });
+  }
 
   const viewKey = `${open ? "1" : "0"}:${src}`;
   const [rawView, setRawView] = useState<LightboxViewState>({
@@ -202,30 +246,53 @@ export function ImageLightbox({
   const imgStyle = ratio !== null ? edgeToEdgeImageStyle(ratio, naturalSize, resolvedIsSvg) : undefined;
   const baseSize = computeFitBaseSize(naturalSize, viewport, resolvedIsSvg);
 
-  const stateRef = useRef({ view, viewport, naturalSize, baseSize });
+  // Refs synced synchronously in callbacks (updateView / handleResize) plus committed
+  // in useLayoutEffect so rapid same-frame events never read stale state.
+  const liveViewRef = useRef<LightboxViewState>(view);
+  const viewKeyRef = useRef(viewKey);
+  const viewportRef = useRef<LightboxSize>(viewport);
+  const naturalSizeRef = useRef<LightboxSize | null>(naturalSize);
+  const baseSizeRef = useRef<LightboxSize | null>(baseSize);
+  const resolvedIsSvgRef = useRef(resolvedIsSvg);
+  const onCloseRef = useRef(onClose);
+  const triggerRefHolder = useRef(triggerRef);
+
   useLayoutEffect(() => {
-    stateRef.current = { view, viewport, naturalSize, baseSize };
+    liveViewRef.current = view;
+    viewKeyRef.current = viewKey;
+    viewportRef.current = viewport;
+    naturalSizeRef.current = naturalSize;
+    baseSizeRef.current = baseSize;
+    resolvedIsSvgRef.current = resolvedIsSvg;
+    onCloseRef.current = onClose;
+    triggerRefHolder.current = triggerRef;
   });
 
   const updateView = useCallback(
     (updater: (prev: LightboxViewState) => Omit<LightboxViewState, "key">) => {
-      setRawView((prev) => {
-        const current = prev.key === viewKey ? prev : { key: viewKey, ...DEFAULT_VIEW_BASE };
-        const next = updater(current);
-        return { key: viewKey, ...next };
-      });
+      const activeKey = viewKeyRef.current;
+      const current =
+        liveViewRef.current.key === activeKey
+          ? liveViewRef.current
+          : { key: activeKey, ...DEFAULT_VIEW_BASE };
+      const next: LightboxViewState = { key: activeKey, ...updater(current) };
+      liveViewRef.current = next;
+      setRawView(next);
     },
-    [viewKey],
+    [setRawView],
   );
 
   const applyZoomAt = useCallback(
-    (nextScale: number, anchor: LightboxPoint, interacting: boolean) => {
-      const { view: cur, viewport: vp, baseSize: base } = stateRef.current;
+    (nextScale: number, anchor: LightboxPoint, interacting: boolean, prevAnchor?: LightboxPoint) => {
+      const cur = liveViewRef.current;
+      const vp = viewportRef.current;
+      const base = baseSizeRef.current;
       const result = zoomAroundPoint({
         scale: cur.scale,
         pan: cur.pan,
         nextScale,
         anchor,
+        prevAnchor,
         viewportCenter: { x: vp.width / 2, y: vp.height / 2 },
         base,
         viewport: vp,
@@ -262,20 +329,31 @@ export function ImageLightbox({
     [src],
   );
 
+  // Reset active pointers and gestures when switching images while open.
+  useEffect(() => {
+    pointersRef.current.clear();
+    gestureRef.current = makeGestureState();
+  }, [src]);
+
+  // Modal lifecycle effect: depends strictly on [open] so parent re-renders with
+  // fresh onClose closures never re-run focus or interrupt active gestures.
   useEffect(() => {
     if (!open) return;
     pointersRef.current.clear();
     gestureRef.current = makeGestureState();
+    const freshVp = readViewportSize();
+    viewportRef.current = freshVp;
 
-    const trigger = triggerRef.current;
+    const trigger = triggerRefHolder.current.current;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
     const handleResize = () => {
       const nextVp = readViewportSize();
-      setViewport(nextVp);
-      const { naturalSize: nat } = stateRef.current;
-      const nextBase = computeFitBaseSize(nat, nextVp, resolvedIsSvg);
+      viewportRef.current = nextVp;
+      setViewportState({ open: true, size: nextVp });
+      const nextBase = computeFitBaseSize(naturalSizeRef.current, nextVp, resolvedIsSvgRef.current);
+      baseSizeRef.current = nextBase;
       updateView((cur) => ({
         ...cur,
         pan: clampPan(cur.pan, cur.scale, nextBase, nextVp),
@@ -288,25 +366,29 @@ export function ImageLightbox({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        onClose();
+        onCloseRef.current();
         return;
       }
-      if (event.key === "+" || event.key === "=") {
-        event.preventDefault();
-        const { view: cur, viewport: vp } = stateRef.current;
-        applyZoomAt(cur.scale * KEYBOARD_ZOOM_STEP, { x: vp.width / 2, y: vp.height / 2 }, false);
-        return;
-      }
-      if (event.key === "-" || event.key === "_") {
-        event.preventDefault();
-        const { view: cur, viewport: vp } = stateRef.current;
-        applyZoomAt(cur.scale / KEYBOARD_ZOOM_STEP, { x: vp.width / 2, y: vp.height / 2 }, false);
-        return;
-      }
-      if (event.key === "0") {
-        event.preventDefault();
-        resetView();
-        return;
+      if (!event.metaKey && !event.ctrlKey && !event.altKey) {
+        if (event.key === "+" || event.key === "=") {
+          event.preventDefault();
+          const cur = liveViewRef.current;
+          const vp = viewportRef.current;
+          applyZoomAt(cur.scale * KEYBOARD_ZOOM_STEP, { x: vp.width / 2, y: vp.height / 2 }, false);
+          return;
+        }
+        if (event.key === "-" || event.key === "_") {
+          event.preventDefault();
+          const cur = liveViewRef.current;
+          const vp = viewportRef.current;
+          applyZoomAt(cur.scale / KEYBOARD_ZOOM_STEP, { x: vp.width / 2, y: vp.height / 2 }, false);
+          return;
+        }
+        if (event.key === "0") {
+          event.preventDefault();
+          resetView();
+          return;
+        }
       }
       if (event.key === "Tab") {
         const dialog = dialogRef.current;
@@ -337,16 +419,25 @@ export function ImageLightbox({
     const onWheel = (event: WheelEvent) => {
       if (event.deltaY === 0) return;
       event.preventDefault();
-      const { view: cur } = stateRef.current;
+      const cur = liveViewRef.current;
+      const vp = viewportRef.current;
+      const deltaPx =
+        event.deltaMode === 1
+          ? event.deltaY * 16
+          : event.deltaMode === 2
+            ? event.deltaY * vp.height
+            : event.deltaY;
       const sensitivity = event.ctrlKey ? 0.01 : 0.0025;
-      const factor = Math.exp(-event.deltaY * sensitivity);
+      const factor = Math.exp(-deltaPx * sensitivity);
       applyZoomAt(cur.scale * factor, { x: event.clientX, y: event.clientY }, true);
       if (wheelSettleTimerRef.current !== null) {
         clearTimeout(wheelSettleTimerRef.current);
       }
       wheelSettleTimerRef.current = setTimeout(() => {
         wheelSettleTimerRef.current = null;
-        updateView((prev) => ({ ...prev, interacting: false }));
+        if (gestureRef.current.mode === "none") {
+          updateView((prev) => ({ ...prev, interacting: false }));
+        }
       }, 120);
     };
     dialogEl?.addEventListener("wheel", onWheel, { passive: false });
@@ -365,17 +456,19 @@ export function ImageLightbox({
         trigger.focus();
       }
     };
-  }, [open, onClose, triggerRef, resolvedIsSvg, applyZoomAt, resetView, updateView]);
+  }, [open, applyZoomAt, resetView, updateView]);
 
-  const handlePointerDown = (event: ReactPointerEvent<HTMLImageElement>) => {
-    if (event.pointerType === "mouse" && event.button !== 0) return;
-    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Synthetic pointer events in test environments may not support pointer capture.
+  const isClickSuppressed = () => performance.now() < gestureRef.current.suppressClickUntil;
+
+  const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest("[data-lightbox-controls]")) {
+      return;
     }
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const g = gestureRef.current;
+
     if (pointersRef.current.size === 2) {
       const pinch = twoPointerMetrics(pointersRef.current.values());
       if (pinch) {
@@ -383,13 +476,15 @@ export function ImageLightbox({
         g.pinchPrevDist = pinch.dist;
         g.pinchPrevMid = pinch.mid;
         g.moved = true;
-        g.suppressClick = true;
+        g.suppressClickUntil = performance.now() + SUPPRESS_CLICK_MS;
+        captureActivePointers(event.currentTarget, pointersRef.current.keys());
         updateView((cur) => ({ ...cur, interacting: true, dragging: false }));
       }
       return;
     }
+
     if (pointersRef.current.size === 1) {
-      const { view: cur } = stateRef.current;
+      const cur = liveViewRef.current;
       g.mode = "pending";
       g.startPoint = { x: event.clientX, y: event.clientY };
       g.startPan = cur.pan;
@@ -397,11 +492,10 @@ export function ImageLightbox({
       g.lastTime = event.timeStamp;
       g.velocityY = 0;
       g.moved = false;
-      g.suppressClick = false;
     }
   };
 
-  const handlePointerMove = (event: ReactPointerEvent<HTMLImageElement>) => {
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(event.pointerId)) return;
     pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
     const g = gestureRef.current;
@@ -409,28 +503,22 @@ export function ImageLightbox({
     if (g.mode === "pinch" && pointersRef.current.size >= 2) {
       const pinch = twoPointerMetrics(pointersRef.current.values());
       if (pinch && g.pinchPrevDist > 0 && pinch.dist > 0) {
-        const { view: cur, viewport: vp, baseSize: base } = stateRef.current;
+        const cur = liveViewRef.current;
+        const vp = viewportRef.current;
+        const base = baseSizeRef.current;
         const zoomed = zoomAroundPoint({
           scale: cur.scale,
           pan: cur.pan,
           nextScale: cur.scale * (pinch.dist / g.pinchPrevDist),
           anchor: pinch.mid,
+          prevAnchor: g.pinchPrevMid,
           viewportCenter: { x: vp.width / 2, y: vp.height / 2 },
           base,
           viewport: vp,
         });
-        const movedPan = clampPan(
-          {
-            x: zoomed.pan.x + (pinch.mid.x - g.pinchPrevMid.x),
-            y: zoomed.pan.y + (pinch.mid.y - g.pinchPrevMid.y),
-          },
-          zoomed.scale,
-          base,
-          vp,
-        );
         updateView(() => ({
           scale: zoomed.scale,
-          pan: movedPan,
+          pan: zoomed.pan,
           swipeY: 0,
           interacting: true,
           dragging: false,
@@ -448,14 +536,18 @@ export function ImageLightbox({
       g.moved = true;
     }
 
-    const { view: cur, viewport: vp, baseSize: base } = stateRef.current;
+    const cur = liveViewRef.current;
+    const vp = viewportRef.current;
+    const base = baseSizeRef.current;
     if (g.mode === "pending") {
       if (cur.scale > PAN_EPSILON) {
         if (g.moved) {
           g.mode = "pan";
+          captureActivePointers(event.currentTarget, pointersRef.current.keys());
         }
       } else if (event.pointerType === "touch" && dy > 8 && dy > Math.abs(dx) * 1.2) {
         g.mode = "swipe";
+        captureActivePointers(event.currentTarget, pointersRef.current.keys());
       }
     }
 
@@ -487,7 +579,7 @@ export function ImageLightbox({
     }
   };
 
-  const handlePointerEnd = (event: ReactPointerEvent<HTMLImageElement>) => {
+  const handlePointerEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.has(event.pointerId)) return;
     pointersRef.current.delete(event.pointerId);
     try {
@@ -499,31 +591,31 @@ export function ImageLightbox({
     }
     const g = gestureRef.current;
     if (g.mode === "pinch") {
+      g.suppressClickUntil = performance.now() + SUPPRESS_CLICK_MS;
       if (pointersRef.current.size === 1) {
         const remaining = pointersRef.current.values().next().value;
-        if (remaining) {
-          const { view: cur } = stateRef.current;
-          g.mode = cur.scale > PAN_EPSILON ? "pan" : "pending";
-          g.startPoint = remaining;
+        const cur = liveViewRef.current;
+        if (remaining && cur.scale > PAN_EPSILON) {
+          g.mode = "pan";
+          g.startPoint = { ...remaining };
           g.startPan = cur.pan;
-          g.suppressClick = true;
-          updateView((prev) => ({ ...prev, interacting: cur.scale > PAN_EPSILON, dragging: cur.scale > PAN_EPSILON }));
+          g.moved = true;
+          updateView((prev) => ({ ...prev, interacting: true, dragging: true }));
           return;
         }
       }
       g.mode = "none";
-      g.suppressClick = true;
       updateView((prev) => ({ ...prev, interacting: false, dragging: false }));
       return;
     }
 
     if (g.mode === "swipe") {
-      const { view: cur } = stateRef.current;
+      const cur = liveViewRef.current;
       const shouldClose = event.type === "pointerup" && shouldDismissSwipe(cur.swipeY, g.velocityY);
       g.mode = "none";
-      g.suppressClick = true;
+      g.suppressClickUntil = performance.now() + SUPPRESS_CLICK_MS;
       if (shouldClose) {
-        onClose();
+        onCloseRef.current();
         return;
       }
       updateView((prev) => ({ ...prev, swipeY: 0, interacting: false, dragging: false }));
@@ -532,31 +624,45 @@ export function ImageLightbox({
 
     if (g.mode === "pan") {
       g.mode = "none";
-      g.suppressClick = true;
+      g.suppressClickUntil = performance.now() + SUPPRESS_CLICK_MS;
       updateView((prev) => ({ ...prev, interacting: false, dragging: false }));
       return;
     }
 
     g.mode = "none";
     if (g.moved) {
-      g.suppressClick = true;
+      g.suppressClickUntil = performance.now() + SUPPRESS_CLICK_MS;
     }
   };
 
   const handleImageClick = (event: React.MouseEvent<HTMLImageElement>) => {
     event.stopPropagation();
-    const g = gestureRef.current;
-    if (g.suppressClick) {
-      g.suppressClick = false;
-      return;
-    }
-    const { view: cur, naturalSize: nat, baseSize: base } = stateRef.current;
+    if (isClickSuppressed()) return;
+    const cur = liveViewRef.current;
     if (cur.scale > PAN_EPSILON) {
       resetView();
       return;
     }
-    const detailZoom = computeDetailZoom(nat, base);
+    const detailZoom = computeDetailZoom(naturalSizeRef.current, baseSizeRef.current);
     applyZoomAt(detailZoom, { x: event.clientX, y: event.clientY }, false);
+  };
+
+  const handleDismissClick = (event: React.MouseEvent<HTMLElement>) => {
+    event.stopPropagation();
+    if (isClickSuppressed()) return;
+    onCloseRef.current();
+  };
+
+  const handleDownloadClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    void triggerImageDownload({
+      src,
+      alt,
+      downloadName,
+      isSvg: resolvedIsSvgRef.current,
+      imgCrossOrigin,
+      inFlightRef: downloadingRef,
+    });
   };
 
   if (!open) return null;
@@ -575,8 +681,9 @@ export function ImageLightbox({
     // Full-viewport image viewer portalled to document.body to escape scroll/stacking
     // containment. Bitmaps cap auto-upscale at 2x natural pixels while SVGs and large
     // images scale flush to the visual viewport; click toggles fit vs detail zoom anchored
-    // at the pointer, wheel/pinch zoom continuously, dragging pans when zoomed, touch
-    // swipe-down dismisses at fit scale, and right-click image saving stays native.
+    // at the pointer, wheel/pinch zoom continuously, dragging pans when zoomed (pointer
+    // capture activates only after crossing drag/swipe/pinch thresholds), touch swipe-down
+    // dismisses at fit scale, and right-click image saving stays native.
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-noninteractive-element-interactions
     <div
       ref={dialogRef}
@@ -585,10 +692,13 @@ export function ImageLightbox({
       aria-label={alt || "Open image"}
       data-testid={testId}
       tabIndex={-1}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
       onClick={(event) => {
         if (event.target === event.currentTarget) {
-          event.stopPropagation();
-          onClose();
+          handleDismissClick(event);
         }
       }}
       className={cn(
@@ -603,10 +713,7 @@ export function ImageLightbox({
         aria-label={"Close image"}
         data-testid="image-lightbox-backdrop"
         style={{ opacity: backdropOpacity }}
-        onClick={(event) => {
-          event.stopPropagation();
-          onClose();
-        }}
+        onClick={handleDismissClick}
         className={cn(
           "absolute inset-0 cursor-zoom-out bg-black/80",
           !view.interacting && "transition-opacity duration-150 ease-out",
@@ -622,10 +729,6 @@ export function ImageLightbox({
         loading={imgLoading}
         onLoad={(event) => recordNaturalRatio(event.currentTarget)}
         onClick={handleImageClick}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerEnd}
-        onPointerCancel={handlePointerEnd}
         style={{
           ...imgStyle,
           transform: transformValue,
@@ -638,22 +741,19 @@ export function ImageLightbox({
           !view.interacting && "transition-transform duration-150 ease-out",
         )}
       />
-      <div className={cn("absolute right-[max(0.75rem,env(safe-area-inset-right))] top-[max(0.75rem,env(safe-area-inset-top))] z-10 items-center gap-2", FLEX)}>
+      <div
+        data-lightbox-controls=""
+        className={cn(
+          "absolute right-[max(0.75rem,env(safe-area-inset-right))] top-[max(0.75rem,env(safe-area-inset-top))] z-10 items-center gap-2",
+          FLEX,
+        )}
+      >
         <button
           type="button"
           aria-label={"Download image"}
           title={"Download original"}
           data-testid="image-lightbox-download"
-          onClick={(event) => {
-            event.stopPropagation();
-            void triggerImageDownload({
-              src,
-              alt,
-              downloadName,
-              isSvg: resolvedIsSvg,
-              imgCrossOrigin,
-            });
-          }}
+          onClick={handleDownloadClick}
           className="rounded-full bg-black/50 p-2 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/70 hover:text-white"
         >
           <Download className="size-5" />
@@ -665,7 +765,7 @@ export function ImageLightbox({
           data-testid="image-lightbox-close"
           onClick={(event) => {
             event.stopPropagation();
-            onClose();
+            onCloseRef.current();
           }}
           className="rounded-full bg-black/50 p-2 text-white/90 backdrop-blur-sm transition-colors hover:bg-black/70 hover:text-white"
         >

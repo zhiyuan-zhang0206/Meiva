@@ -69,11 +69,25 @@ function stripControlChars(value: string): string {
   return out;
 }
 
+export function isSafeDownloadUrl(src: string): boolean {
+  const trimmed = src.trim();
+  if (!trimmed) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith("blob:") || lower.startsWith("data:image/")) return true;
+  if (lower.startsWith("http:") || lower.startsWith("https:")) return true;
+  if (trimmed.startsWith("//")) return true;
+  if (trimmed.startsWith("/") || trimmed.startsWith("./") || trimmed.startsWith("../")) return true;
+  // Relative paths without any URL scheme are safe; reject unknown schemes like javascript:.
+  return !/^[a-z][a-z0-9+.-]*:/i.test(trimmed);
+}
+
 function sanitizeFilename(raw: string): string {
   const withoutControls = stripControlChars(raw).trim();
   const segments = withoutControls.split(/[/\\]+/).filter((part) => part.length > 0);
   const leaf = segments.length > 0 ? segments[segments.length - 1] : "";
-  return leaf.trim();
+  const replaced = leaf.replace(/[:*?"<>|]/g, "_").trim();
+  if (!replaced || /^\.+$/.test(replaced)) return "";
+  return replaced;
 }
 
 function extractKnownExt(name: string): string | null {
