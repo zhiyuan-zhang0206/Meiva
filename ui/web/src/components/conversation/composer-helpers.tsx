@@ -2,6 +2,7 @@
 
 import { FileText, RotateCcw, ZoomIn } from "lucide-react";
 
+import { isSvgPath } from "@/components/content/file-path-utils";
 import { ZoomableImage } from "@/components/content/zoomable-image";
 import { type SlashAutocompleteHandle } from "@/components/conversation/slash-autocomplete";
 import { cn, formatFileSize } from "@/lib/format/utils";
@@ -49,6 +50,8 @@ export function ComposerAttachmentStrip({
             <ZoomableImage
               src={att.previewUrl}
               alt={att.name}
+              downloadName={att.name}
+              isSvg={att.contentType === "image/svg+xml" || isSvgPath(att.name)}
               buttonClassName="group/thumb"
               className={cn(
                 "h-14 w-14 rounded border border-border object-cover",

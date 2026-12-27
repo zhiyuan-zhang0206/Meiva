@@ -59,14 +59,20 @@ edge-to-edge `ImageLightbox` portal (`data-testid="image-lightbox"`, or
 in `components/content/attachments.tsx`) when clicked directly. Portalling to
 `document.body` escapes `content-visibility: auto` containment on timeline rows.
 The lightbox pins to `--visual-viewport-width` / `--visual-viewport-height` with
-zero padding and computes exact aspect-ratio-preserving dimensions (`min(...)`
-over `naturalWidth / naturalHeight`, seeded from known `dimensions` or the image
-dimensions cache) so both oversized and small images scale flush to at least one
-pair of viewport edges without cropping, distortion, borders, rounded corners,
-or drop shadows, while keeping the `<img>` box tight for right-click saving. It
-is dismissed via `Escape`, the safe-area-offset semi-opaque circular close button,
-or clicking the `cursor-zoom-out` backdrop (with `Tab` / `Shift+Tab` focus
-trapped inside the modal). Images nested inside a Markdown link (`[![alt](img)](url)`) take
+zero padding and computes exact aspect-ratio-preserving dimensions via the pure
+`lightbox-model.ts` / `lightbox-interactions.ts` helpers (rendered by `image-lightbox.tsx`): large images and SVGs scale flush to at least one
+pair of viewport edges, while small raster bitmaps cap initial auto-upscale at
+`2×` natural pixels to stay crisp. All zoom/pan/gesture interactions stay
+centered on the same geometry model without cropping, distortion, borders,
+rounded corners, or drop shadows: clicking the image toggles fit vs detail zoom
+anchored at the pointer, wheel/trackpad and touch pinch zoom continuously in
+`[1×, 5×]`, dragging pans when zoomed (clamped inside the viewport), touch
+swipe-down dismisses at fit scale with fading backdrop opacity, `+`/`-`/`0`
+zoom and reset from the keyboard, and native right-click saving stays intact.
+The top-right pill bar offers two safe-area-offset controls — download original
+(`image-lightbox-download`) and close (`image-lightbox-close`) — with `Tab` /
+`Shift+Tab` focus trapped across both buttons and `Escape` or clicking the
+`cursor-zoom-out` backdrop dismissing the modal. Images nested inside a Markdown link (`[![alt](img)](url)`) take
 `[a_&]:cursor-pointer` and skip the lightbox on click so enclosing external or
 workspace file links activate normally (when `src` is empty or stripped by
 sanitization, the static fallback `<img>` renders without lightbox wiring;

@@ -41,12 +41,14 @@ export function Thumbnail({
   src,
   alt,
   dimensions,
+  downloadName,
   onError,
   compact = false,
 }: {
   src: string;
   alt: string;
   dimensions?: { readonly width: number; readonly height: number } | null;
+  downloadName?: string;
   onError?: () => void;
   compact?: boolean;
 }) {
@@ -167,6 +169,7 @@ export function Thumbnail({
         imgCrossOrigin="use-credentials"
         imgLoading="lazy"
         dimensions={resolvedDims}
+        downloadName={downloadName}
       />
     </>
   );
@@ -299,6 +302,7 @@ function UploadedFileCard({ file, onDownload, download, compact }: {
       <Thumbnail
         src={file.url}
         alt={file.name}
+        downloadName={file.name}
         dimensions={dims}
         compact={compact}
         onError={() => setImgFailed(true)}
