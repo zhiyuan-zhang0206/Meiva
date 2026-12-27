@@ -12,7 +12,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use meiva_host_root::archive::safe_extract_tar_gz;
+use meiva_host_root::archive::{
+    extract_release_archive, safe_extract_tar_gz, safe_extract_tar_gz_with_limit,
+};
 use meiva_host_root::config::load_root_config;
 use meiva_host_root::fs_ops::{atomic_symlink, HostLayout};
 use meiva_host_root::host_units::{FakeUnitRenderer, NoopPermissionsHelperConverger};
@@ -633,6 +635,110 @@ exit 9
             assert_ne!(alive, 0, "grandchild {gc_pid} survived timeout kill");
         }
     }
+}
+
+#[test]
+fn tar_extracts_real_git_archive_skipping_pax_global_header() {
+    let tmp = TempDir::new("git-archive-pax");
+    let repo = tmp.path.join("repo");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+
+    let _ = run_git(&["init", "-b", "main"]);
+    write_file(
+        &repo.join("pyproject.toml"),
+        b"[project]\nname = \"demo\"\n",
+        0o644,
+    );
+    write_file(&repo.join("pkg/mod.py"), b"VALUE = 42\n", 0o644);
+    let _ = run_git(&["add", "."]);
+    let _ = run_git(&["commit", "-m", "initial"]);
+    let sha = run_git(&["rev-parse", "HEAD"]);
+
+    let raw_tar = tmp.path.join("release.tar");
+    let _ = run_git(&[
+        "archive",
+        "--format=tar",
+        "--output",
+        raw_tar.to_str().expect("utf8 path"),
+        &sha,
+    ]);
+    let raw_bytes = fs::read(&raw_tar).expect("read raw tar");
+    // Sanity check that git archive actually emitted a PAX global extended header (`g`).
+    assert_eq!(
+        raw_bytes[156], b'g',
+        "expected git archive to emit XGlobalHeader"
+    );
+
+    let archive_gz = tmp.path.join("release.tar.gz");
+    fs::write(&archive_gz, gzip_bytes(&raw_bytes)).expect("write tar.gz");
+
+    let dest = tmp.path.join("extract");
+    let root = extract_release_archive(&archive_gz, &dest).expect("extract git archive");
+    assert_eq!(root, dest);
+    assert_eq!(
+        fs::read_to_string(dest.join("pkg/mod.py")).expect("read extracted file"),
+        "VALUE = 42\n"
+    );
+    assert!(
+        !dest.join("pax_global_header").exists(),
+        "pax_global_header must never be written to disk"
+    );
+}
+
+#[test]
+fn tar_skips_pax_global_header_and_enforces_size_limit() {
+    let tmp = TempDir::new("pax-global-limits");
+
+    // Small XGlobalHeader (even with an unsafe header name) is skipped without extraction.
+    let small_pax = pax_record("comment", SHA_A);
+    let safe_gz = build_raw_entries_archive(&[
+        ("../pax_global_header", b'g', &small_pax, ""),
+        ("hello.txt", b'0', b"world", ""),
+    ]);
+    let safe_path = tmp.path.join("safe.tar.gz");
+    fs::write(&safe_path, safe_gz).expect("write safe tar.gz");
+    let safe_dest = tmp.path.join("safe-dest");
+    safe_extract_tar_gz_with_limit(&safe_path, &safe_dest, 4096).expect("small XGlobalHeader ok");
+    assert_eq!(
+        fs::read_to_string(safe_dest.join("hello.txt")).expect("read hello.txt"),
+        "world"
+    );
+    assert!(!safe_dest.join("pax_global_header").exists());
+    assert!(!tmp.path.join("pax_global_header").exists());
+
+    // Oversized XGlobalHeader must still be rejected by max_extracted_bytes.
+    let huge_body = vec![b'a'; 2048];
+    let huge_gz = build_raw_entries_archive(&[
+        ("pax_global_header", b'g', &huge_body, ""),
+        ("hello.txt", b'0', b"world", ""),
+    ]);
+    let huge_path = tmp.path.join("huge.tar.gz");
+    fs::write(&huge_path, huge_gz).expect("write huge tar.gz");
+    let huge_dest = tmp.path.join("huge-dest");
+    let err = safe_extract_tar_gz_with_limit(&huge_path, &huge_dest, 1024)
+        .expect_err("oversized XGlobalHeader must fail");
+    assert!(err.contains("exceeds"), "err={err}");
+    assert!(!huge_dest.join("hello.txt").exists());
+    assert!(!huge_dest.join("pax_global_header").exists());
 }
 
 proptest! {
