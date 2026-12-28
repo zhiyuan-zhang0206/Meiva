@@ -20,7 +20,7 @@ import sys
 import tempfile
 import time
 from collections.abc import AsyncGenerator, Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -105,12 +105,17 @@ from scripts.ci.scale_benchmark_report import (
     ScaleProfile,
     check_invariants,
     check_ratio,
+    check_steer_coverage,
     percentile_ms,
     render_markdown,
 )
 
 _BASE_TIME = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 _SQLITE_TIMEOUT_S = 5.0
+# How long a first turn waits for its paired steer; shorter than the wait for all messages, so a
+# steer that never lands ends in a report. Reaching it leaves the steer path untested,
+# which `check_steer_coverage` reports.
+_STEER_HOLD_S = 20.0
 
 
 def _agent_uuid(offset: int, index: int) -> UUID:
@@ -190,7 +195,9 @@ class _BenchmarkSession:
     harness = "codex"
     generation = 1
 
-    def __init__(self, agent: UUID, turn_delay_s: float, stats: _BenchStats) -> None:
+    def __init__(
+        self, agent: UUID, turn_delay_s: float, stats: _BenchStats, *, hold_for_steer: bool
+    ) -> None:
         self._agent = agent
         self._turn_delay_s = turn_delay_s
         self._stats = stats
@@ -199,6 +206,11 @@ class _BenchmarkSession:
         self._active_turn: str | None = None
         self._accepting_steer = False
         self.turn_started = asyncio.Event()
+        # A steer reaches the session only after several durable commits, which take longer than
+        # `turn_delay_s` once many agents commit at once.
+        self._steer_landed = asyncio.Event()
+        if not hold_for_steer:
+            self._steer_landed.set()
         self._tasks: list[asyncio.Task[None]] = []
         self.session_id = f"bench-{agent.hex[:12]}"
 
@@ -229,6 +241,10 @@ class _BenchmarkSession:
 
     async def _complete_later(self, turn_id: str) -> None:
         await asyncio.sleep(self._turn_delay_s)
+        with suppress(TimeoutError):
+            async with asyncio.timeout(_STEER_HOLD_S):
+                _ = await self._steer_landed.wait()
+        self._steer_landed.set()
         if self._active_turn == turn_id:
             self._accepting_steer, self._active_turn = False, None
         self._stream.put_nowait(
@@ -255,6 +271,7 @@ class _BenchmarkSession:
         if not self._accepting_steer or self._active_turn != command.turn_id:
             return False
         self._stats.steers_accepted += 1
+        self._steer_landed.set()
         self._stream.put_nowait(InputInContext(command.input.key, command.turn_id, self.generation))
         return True
 
@@ -292,8 +309,10 @@ class _BenchmarkDriver:
         stats: _BenchStats,
         *,
         turn_delay_s: float,
+        steer_receivers: frozenset[UUID],
         now_fn: Callable[[], datetime],
     ) -> None:
+        self._steer_receivers = steer_receivers
         self._writes, self._stats, self._turn_delay_s, self._now = (
             writes,
             stats,
@@ -316,7 +335,12 @@ class _BenchmarkDriver:
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
         del first
-        session = _BenchmarkSession(agent, self._turn_delay_s, self._stats)
+        session = _BenchmarkSession(
+            agent,
+            self._turn_delay_s,
+            self._stats,
+            hold_for_steer=agent in self._steer_receivers,
+        )
         self.sessions[agent] = session
         await session.start()
         return session
@@ -653,7 +677,11 @@ async def run_mesh_benchmark(profile: ScaleProfile) -> MeshReport:
         waker = QueueWake(asyncio.get_running_loop())
         writes = HostLocalWrites(node, lambda _p, _a: True, waker)
         driver = _BenchmarkDriver(
-            writes, stats, turn_delay_s=profile.turn_delay_s, now_fn=clock.now
+            writes,
+            stats,
+            turn_delay_s=profile.turn_delay_s,
+            steer_receivers=frozenset(agent_ids[: profile.concurrent_steers]),
+            now_fn=clock.now,
         )
         turn_counter = 0
 
@@ -840,7 +868,7 @@ def run_benchmark(profile: ScaleProfile) -> BenchmarkReport:
         sys.version.split()[0],
         mesh,
         roster,
-        tuple(check_invariants(mesh.invariants)),
+        (*check_invariants(mesh.invariants), *check_steer_coverage(mesh)),
     )
 
 
