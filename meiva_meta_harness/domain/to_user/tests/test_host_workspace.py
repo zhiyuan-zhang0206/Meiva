@@ -77,3 +77,8 @@ def test_passive_content_type_falls_back_when_guess_type_returns_none(
 )
 def test_passive_content_type_keeps_active_types_as_octet_stream(name: str) -> None:
     assert passive_content_type(name) == "application/octet-stream"
+
+
+@pytest.mark.parametrize("name", ["scan.pdf.gz", "photo.png.gz", "clip.mp4.xz", "report.pdf.bz2"])
+def test_passive_content_type_does_not_name_what_is_inside_a_compressed_file(name: str) -> None:
+    assert passive_content_type(name) == "application/octet-stream"

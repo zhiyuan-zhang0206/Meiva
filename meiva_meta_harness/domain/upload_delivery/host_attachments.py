@@ -43,7 +43,8 @@ class _Wire(BaseModel):
 
 
 class AttachmentChunk(_Wire):
-    name: Annotated[str, Field(min_length=1, max_length=200)]
+    # As long as a filesystem lets a name be; `clean_filename` shortens it to what is stored.
+    name: Annotated[str, Field(min_length=1, max_length=255)]
     sha256: Digest
     size: Annotated[int, Field(gt=0, le=MAX_UPLOAD_BYTES)]
     offset: Annotated[int, Field(ge=0, le=MAX_UPLOAD_BYTES)]
@@ -133,8 +134,6 @@ def _digest(blob: Blob) -> str:
 
 
 def stage_attachment(conn: Connection, part: AttachmentPart) -> int:
-    if not part.name.isprintable():
-        raise ValueError("Invalid attachment name")
     name = clean_filename(part.name)
     block = base64.b64decode(part.data, validate=True)
     end = part.offset + len(block)
