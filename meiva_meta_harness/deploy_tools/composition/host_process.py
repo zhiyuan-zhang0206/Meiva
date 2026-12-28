@@ -287,6 +287,7 @@ def _schedule_engine(
         on_change=writes.changes.mark_schedule_runtime,
     )
     workers.release_schedules = engine.release
+    workers.reload_schedules = engine.reload
     return engine
 
 

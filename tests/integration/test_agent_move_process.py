@@ -208,9 +208,7 @@ async def _row(host: _Host, ready: Callable[[dict[str, JsonValue]], bool]) -> di
     return row
 
 
-def _leave_work_behind(home: Path, workspace: Path) -> None:
-    """A file in the workspace and a schedule that has not fired."""
-    _ = (workspace / "data.bin").write_bytes(_BYTES)
+def _store_schedule(home: Path, schedule_id: int, run_at: datetime, message: str) -> None:
     with AGENT_DB.write(
         home / "state" / "agents" / str(AGENT) / "agent.db", darwin=False, timeout_s=3
     ) as conn:
@@ -219,17 +217,23 @@ def _leave_work_behind(home: Path, workspace: Path) -> None:
             NewSchedule(
                 name="Later",
                 description="",
-                trigger=ScheduleTrigger(kind="at", timezone="UTC", run_at=_DUE),
+                trigger=ScheduleTrigger(kind="at", timezone="UTC", run_at=run_at),
                 action="message",
                 timeout_seconds=30,
-                next_fire_at=_DUE,
+                next_fire_at=run_at,
                 created_by=None,
                 target_agent_uuid=str(AGENT),
-                message="wake",
+                message=message,
             ),
             now=datetime.now(UTC),
-            schedule_id=17,
+            schedule_id=schedule_id,
         )
+
+
+def _leave_work_behind(home: Path, workspace: Path) -> None:
+    """A file in the workspace and a schedule that has not fired."""
+    _ = (workspace / "data.bin").write_bytes(_BYTES)
+    _store_schedule(home, 17, _DUE, "wake")
 
 
 async def _assert_arrived(target: _Host, workspace: Path) -> None:
@@ -274,6 +278,7 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
         _ = moving.exception()
         await target.kill()
         _release(target)
+        _store_schedule(source.home, 18, datetime.now(UTC), "came due while held")
         await source.start()
         await target.start()
 
@@ -285,6 +290,7 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
         _ = await _row(source, lambda row: row["node"] == _FROM and "moving_to" not in row)
         _ = await _row(target, lambda row: row["node"] == _FROM)
         assert not (target.home / workspace.relative_to(source.home)).exists()
+        _ = await get_when(source.client, _TIMELINE, _answered("came due while held"))
         await _exchange(source, "after the cancel")
 
         # What the killed target had already placed does not stand in the way of a later move.
