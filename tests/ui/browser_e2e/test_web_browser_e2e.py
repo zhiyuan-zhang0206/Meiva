@@ -35,7 +35,7 @@ from .mock_state import (
     SOURCE_FILE_PATH,
     TO_USER_PATH,
 )
-from .pages import DESKTOP, ErrorRecorder, recorded_page
+from .pages import DESKTOP, ErrorRecorder, answered, recorded_page
 from .server import BrowserE2EHarness
 
 _BACKGROUNDS = TypeAdapter(dict[str, str | None])
@@ -137,7 +137,8 @@ def test_to_user_markdown_quote_roundtrip_and_jump_back(
     expect(composer_quote).to_contain_text("Release Summary")
 
     page.get_by_test_id("composer-input").fill("Explain this summary")
-    page.get_by_test_id("composer-send").click()
+    with answered(page, "/inbox"):
+        page.get_by_test_id("composer-send").click()
 
     sent_button = page.get_by_role("button", name=f"Quoted · {TO_USER_PATH}")
     expect(sent_button).to_be_visible(timeout=10_000)
@@ -188,7 +189,8 @@ def test_source_code_file_quote_with_line_range_highlights_lines(
     expect(composer_quote).to_contain_text(expected_label)
 
     page.get_by_test_id("composer-input").fill("Review compute_score")
-    page.get_by_test_id("composer-send").click()
+    with answered(page, "/inbox"):
+        page.get_by_test_id("composer-send").click()
 
     sent_button = page.get_by_role("button", name=expected_label)
     expect(sent_button).to_be_visible(timeout=10_000)

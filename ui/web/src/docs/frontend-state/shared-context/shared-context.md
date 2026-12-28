@@ -193,4 +193,6 @@ This is not an offline document store or an archival snapshot.
 
 On desktop the home page mounts the Workbench for every selected agent (the document
 area owns its empty state); on narrow viewports the header's toggle
-opens the same Workbench as the reading view.
+opens the same Workbench as the reading view. There it covers the conversation, so selecting another
+agent, opening New Agent, or a Back or Forward that does either closes it; a history entry with a
+file open shows that file again.

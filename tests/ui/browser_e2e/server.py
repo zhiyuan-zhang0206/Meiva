@@ -36,6 +36,7 @@ from starlette.routing import Route
 
 from base.api_contracts.conversation.live_chat import ChatViewWrite
 from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
+from base.api_contracts.host.create_agent import CreateAgentSubmission
 from base.api_contracts.web.submissions import QuestionSubmission
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
@@ -64,11 +65,13 @@ from meiva_meta_harness.host.net.browser_origins import (
 from .mock_state import (
     SAMPLE_ATTACHMENT_ID,
     SAMPLE_ATTACHMENT_NAME,
+    FrameQueue,
     MockClusterState,
     sample_attachment_png_bytes,
     write_fixture_home,
     write_fixture_workspace,
 )
+from .new_agent_options import NEW_AGENT_OPTIONS
 
 _NOT_BUILT = shutil.ignore_patterns("node_modules", ".next", "coverage", "*.test.*")
 _HOP_BY_HOP = frozenset(
@@ -83,7 +86,6 @@ _HOP_BY_HOP = frozenset(
         "upgrade",
     }
 )
-_PREBUILT_ENV = "MEIVA_WEB_E2E_PREBUILT"
 LOGIN_PASSWORD = "fixture-browser-e2e-password"  # noqa: S105 - fixture credential of a throwaway server
 _KEEPALIVE_SECONDS = 5.0
 _MEDIA_POLL_SECONDS = 0.02
@@ -107,13 +109,14 @@ def _node_binary() -> Path:
     return Path(found).resolve()
 
 
-def _prepare_web_dir(repo_root: Path, temp_root: Path, *, prebuilt: Path | None = None) -> Path:
-    raw_prebuilt = str(prebuilt) if prebuilt is not None else os.environ.get(_PREBUILT_ENV)
-    if raw_prebuilt:
-        candidate = Path(raw_prebuilt).resolve()
-        if (candidate / ".next" / "BUILD_ID").is_file():
-            return candidate
-        raise RuntimeError(f"Prebuilt ui/web path {candidate} does not contain .next/BUILD_ID")
+def _prebuilt_web(path: Path) -> Path:
+    web = path.resolve()
+    if (web / ".next" / "BUILD_ID").is_file():
+        return web
+    raise RuntimeError(f"Prebuilt ui/web path {web} does not contain .next/BUILD_ID")
+
+
+def _build_web(repo_root: Path, temp_root: Path) -> Path:
     src_web = repo_root / "ui" / "web"
     node_modules = src_web / "node_modules"
     if not node_modules.is_dir():
@@ -148,7 +151,7 @@ type _Authorized = Callable[[Request], bool]
 
 async def _sse_stream(
     request: Request,
-    queue: asyncio.Queue[str],
+    queue: FrameQueue,
     initial_frames: list[str],
     cleanup: object,
     authorized: _Authorized,
@@ -165,6 +168,8 @@ async def _sse_stream(
             except TimeoutError:
                 yield keepalive
                 continue
+            if frame is None:
+                break
             yield frame.encode("utf-8")
     finally:
         if callable(cleanup):
@@ -228,7 +233,7 @@ def _core_routes(state: MockClusterState, authorized: _Authorized) -> list[Route
         return JSONResponse({"ok": True})
 
     async def live_agents_stream(request: Request) -> Response:
-        queue: asyncio.Queue[str] = asyncio.Queue()
+        queue: FrameQueue = asyncio.Queue()
         state.roster_subscribers.add(queue)
         initial = [state.roster_frame(reset=True)]
         return StreamingResponse(
@@ -250,6 +255,23 @@ def _core_routes(state: MockClusterState, authorized: _Authorized) -> list[Route
         Route(routes.NOTIFICATIONS, notifications_get, methods=["GET"]),
         Route(routes.ATTENTION_FOCUS, attention_focus, methods=["POST"]),
         Route(routes.CHAT_LIVE_AGENTS_STREAM, live_agents_stream, methods=["GET"]),
+    ]
+
+
+def _new_agent_routes(state: MockClusterState) -> list[Route]:
+    async def create_options(_request: Request) -> Response:
+        return JSONResponse(NEW_AGENT_OPTIONS.model_dump(mode="json"))
+
+    async def create_agent(request: Request) -> Response:
+        submission = CreateAgentSubmission.model_validate_json(await request.body())
+        created = state.create_agent(submission)
+        if created is None:
+            return JSONResponse({"error": state.create_failure}, status_code=503)
+        return JSONResponse(created.model_dump(mode="json"), status_code=201)
+
+    return [
+        Route(routes.AGENT_CREATE_OPTIONS, create_options, methods=["GET"]),
+        Route(routes.AGENTS, create_agent, methods=["POST"]),
     ]
 
 
@@ -286,14 +308,18 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
 
     async def agent_stream(request: Request) -> Response:
         agent_id = _path_param(request, "agent")
-        queue: asyncio.Queue[str] = asyncio.Queue()
+        queue: FrameQueue = asyncio.Queue()
         subscribers = state.agent_subscribers.setdefault(agent_id, set())
         subscribers.add(queue)
+        raw_rev = request.query_params.get("after_rev")
+        after_rev = None if raw_rev is None else int(raw_rev)
+        state.stream_requests.append((agent_id, after_rev))
+        missed = [] if after_rev is None else state.missed_frames(agent_id, after_rev)
         return StreamingResponse(
             _sse_stream(
                 request,
                 queue,
-                [state.run_state_frame(agent_id)],
+                [state.run_state_frame(agent_id), *missed],
                 lambda: subscribers.discard(queue),
                 authorized,
                 b": keepalive\n\n",
@@ -310,7 +336,8 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
 
     async def agent_inbox(request: Request) -> Response:
         body = await _json_body(request)
-        return JSONResponse(state.record_inbox_message(_path_param(request, "agent"), body))
+        status, payload = state.answer_send(_path_param(request, "agent"), body)
+        return JSONResponse(payload, status_code=status)
 
     async def agent_fork(request: Request) -> Response:
         body = await _json_body(request)
@@ -362,11 +389,10 @@ def _media_route(state: MockClusterState) -> Route:
     async def agent_file_media(request: Request) -> Response:
         await _until_media_served(state)
         query = _media_query(request)
+        workspace = state.workspace_of(_path_param(request, "agent"))
         hold = FileHold()
         try:
-            opened = await asyncio.to_thread(
-                open_host_file, state.workspace, query, hold, policy=policy
-            )
+            opened = await asyncio.to_thread(open_host_file, workspace, query, hold, policy=policy)
             stream = file_stream(opened, query)
         except WorkspaceDirectoryError:
             hold.release()
@@ -407,7 +433,7 @@ def _file_routes(state: MockClusterState) -> list[Route]:
     async def agent_workspace_doc(request: Request) -> Response:
         if _path_param(request, "kind") != "to-user":
             return JSONResponse({"error": "document unavailable"}, status_code=404)
-        doc_path = state.workspace / "to_user.md"
+        doc_path = state.workspace_of(_path_param(request, "agent")) / "to_user.md"
         stat_info = doc_path.stat()
         modified = datetime.fromtimestamp(stat_info.st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         return JSONResponse(
@@ -428,7 +454,7 @@ def _file_routes(state: MockClusterState) -> list[Route]:
         )
         try:
             result = await asyncio.to_thread(
-                read_host_workspace, state.workspace, query, policy=policy
+                read_host_workspace, state.workspace_of(str(query.agent)), query, policy=policy
             )
         except WorkspaceDirectoryError:
             return JSONResponse({"code": "file_is_directory"}, status_code=400)
@@ -499,9 +525,11 @@ def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> St
             timeout=httpx.Timeout(30.0),
         ) as client:
             proxy_clients.append(client)
+            state.loop = asyncio.get_running_loop()
             try:
                 yield
             finally:
+                state.loop = None
                 proxy_clients.clear()
 
     async def proxy_next(request: Request) -> Response:
@@ -532,13 +560,13 @@ def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> St
 
     @asynccontextmanager
     async def open_file(
-        _agent: UUID | int, query: FileMediaQuery, _hint: str | None
+        agent: UUID | int, query: FileMediaQuery, _hint: str | None
     ) -> AsyncGenerator[FileStream]:
         policy = LinkedFilePolicy(user_home=state.home, darwin=sys.platform == "darwin")
         with FileHold() as hold:
             try:
                 opened = await asyncio.to_thread(
-                    open_host_file, state.workspace, query, hold, policy=policy
+                    open_host_file, state.workspace_of(str(agent)), query, hold, policy=policy
                 )
             except (OSError, ValueError):
                 yield fixed_stream(404, b"", "application/octet-stream")
@@ -564,6 +592,7 @@ def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> St
         *_core_routes(state, sessions.authorized),
         *_agent_routes(state, sessions.authorized),
         *_question_routes(state),
+        *_new_agent_routes(state),
         *_file_routes(state),
         *_status_routes(state),
     ]
@@ -626,16 +655,28 @@ def _wait_ready(origin: str) -> str:
 
 
 @contextmanager
+def _scratch(repo_root: Path) -> Generator[Path]:
+    root = repo_root / "tmp"
+    root.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root, prefix="web-browser-e2e-") as made:
+        yield Path(made)
+
+
+@contextmanager
+def built_web(repo_root: Path) -> Generator[Path]:
+    """Build `ui/web` as it is now into a directory that `start_harness` can serve."""
+    with _scratch(repo_root) as temp_root:
+        yield _build_web(repo_root, temp_root)
+
+
+@contextmanager
 def start_harness(repo_root: Path, *, prebuilt: Path | None = None) -> Generator[BrowserE2EHarness]:
     """Build or reuse `ui/web`, boot Next.js + single-origin ASGI proxy, and tear down cleanly."""
-    scratch = repo_root / "tmp"
-    scratch.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=scratch, prefix="web-browser-e2e-") as made:
-        temp_root = Path(made)
+    with _scratch(repo_root) as temp_root:
         workspace = write_fixture_workspace(temp_root / "workspace")
         home = write_fixture_home(temp_root / "home")
         state = MockClusterState(workspace=workspace, home=home)
-        web_dir = _prepare_web_dir(repo_root, temp_root, prebuilt=prebuilt)
+        web_dir = _prebuilt_web(prebuilt) if prebuilt else _build_web(repo_root, temp_root)
         next_port = _free_port()
         proxy_port = _free_port()
         node = _node_binary()

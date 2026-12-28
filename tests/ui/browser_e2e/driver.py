@@ -180,24 +180,25 @@ def _open_idle_agent(page: Page, origin: str) -> None:
 
 
 def _ensure_sidebar_open(page: Page) -> None:
-    idle_row = page.get_by_role("button", name="#101 · Idle Worker")
-    if idle_row.count() > 0 and idle_row.is_visible():
-        return
-    mobile_btn = page.get_by_role("button", name="Open sidebar")
-    if mobile_btn.count() > 0 and mobile_btn.is_visible():
-        mobile_btn.click()
-    else:
-        desktop_btn = page.get_by_test_id("sidebar-toggle")
-        expect(desktop_btn).to_be_visible(timeout=10_000)
-        desktop_btn.click()
+    """The row shows an open list, a button a closed one; both arrive after the page does."""
+    idle_row = page.get_by_role("button", name="#101 · Idle Worker").filter(visible=True)
+    opener = page.get_by_role("button", name="Open sidebar").or_(
+        page.get_by_test_id("sidebar-toggle")
+    )
+    opener = opener.filter(visible=True)
+    expect(idle_row.or_(opener).first).to_be_visible(timeout=10_000)
+    if idle_row.count() == 0:
+        opener.click()
     expect(idle_row).to_be_visible(timeout=10_000)
 
 
 def _open_context_panel(page: Page) -> None:
-    toggle = page.get_by_test_id("context-panel-toggle")
-    if toggle.count() > 0 and toggle.is_visible():
+    tabs = page.get_by_role("tablist", name="Workbench tabs")
+    toggle = page.get_by_test_id("context-panel-toggle").filter(visible=True)
+    expect(tabs.or_(toggle).first).to_be_visible(timeout=10_000)
+    if tabs.count() == 0:
         toggle.click()
-    expect(page.get_by_role("tablist", name="Workbench tabs")).to_be_visible(timeout=10_000)
+    expect(tabs).to_be_visible(timeout=10_000)
 
 
 def _open_workspace_file(page: Page, folder: str, filename: str) -> None:

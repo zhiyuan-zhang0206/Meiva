@@ -111,6 +111,13 @@ export function HomePageView(props: HomePageProps) {
   const sidebarCollapsed = !isNarrow && !sidebar.open;
   const diagnostics = usePage().diagnostics;
   const [mobileContextOpen, setMobileContextOpen] = useState(false);
+  // On a phone the Workbench covers the view it was opened over, so a change of view closes it.
+  // A file restored with the new view opens it again in the layout effect below.
+  const [contextAddress, setContextAddress] = useState(selectedAddress);
+  if (contextAddress !== selectedAddress) {
+    setContextAddress(selectedAddress);
+    setMobileContextOpen(false);
+  }
   const session = useBrowser().session;
   const [currentChoices, setCurrentChoices] = useState<Record<string, string>>({});
   const [activityFocus, setActivityFocus] = useState<{ agent: AgentUuid; section: ActivitySection } | null>(null);
