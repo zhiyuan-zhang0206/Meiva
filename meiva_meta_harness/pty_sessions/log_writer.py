@@ -19,11 +19,13 @@ from meiva.support.sessions.log_prefix import session_log_header
 # Open `path` for a session's transcript and write the identity line only to a file this call
 # created; the descriptor and whether the file is new go back to the caller.
 def open_session_log(path: Path, name: str, *, pid: int | None = None) -> tuple[int, bool]:
-    flags = os.O_WRONLY | getattr(os, "O_BINARY", 0)
+    # Every write lands at the end of the file as it is then: `meiva logs rotate` truncates a
+    # transcript under its open session, and a kept offset would leave a hole of NULs before it.
+    flags = os.O_WRONLY | os.O_APPEND | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags | os.O_CREAT | os.O_EXCL, 0o644)
     except FileExistsError:
-        return os.open(path, flags | os.O_APPEND), False
+        return os.open(path, flags), False
     try:
         created_at = datetime.fromtimestamp(os.fstat(fd).st_mtime, tz=UTC)
         header = session_log_header(name, pid=pid, now=created_at)
