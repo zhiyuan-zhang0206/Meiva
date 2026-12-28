@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from base.host.env.agent_slices import AgentSlices, LlmCallPolicy
 from meiva_harness.lm.catalog import ModelCatalog
-from meiva_harness.lm.errors import ErrorClass, classify_error, emit_provider_error
+from meiva_harness.lm.errors import (
+    ErrorClass,
+    ErrorClassification,
+    classify_error,
+    emit_provider_error,
+)
 
 
 class LLMStreamError(Exception):
@@ -71,6 +76,7 @@ class FatalProviderError(Exception):
         status: int | None = None,
         context_overflow: bool = False,
         billing: bool = False,
+        invalid_key: bool = False,
     ) -> None:
         super().__init__(message)
         self.error_class = error_class
@@ -83,6 +89,22 @@ class FatalProviderError(Exception):
         self.context_overflow = context_overflow
         # True when the account is out of credit or quota.
         self.billing = billing
+        # True when the provider does not accept the API key itself, which a 401 always says.
+        self.invalid_key = invalid_key or status == 401
+
+
+# meiva:note
+# Google answers a wrong or expired key with 400 INVALID_ARGUMENT, not 401, and names the key only
+# in the message.
+_GOOGLE_KEY_REFUSALS = ("api key not valid", "api key expired")
+
+
+def refuses_the_key(classification: ErrorClassification) -> bool:
+    """Whether the provider refused the API key itself, not what the request asked for."""
+    if classification.status == 401:
+        return True
+    message = (classification.error_message or "").lower()
+    return classification.status == 400 and any(said in message for said in _GOOGLE_KEY_REFUSALS)
 
 
 # Provider error types that are deterministic within a turn — retrying cannot flip
@@ -163,6 +185,7 @@ def classify_and_log_provider_error(
         status=classification.status,
         context_overflow=context_overflow,
         billing=classification.billing,
+        invalid_key=refuses_the_key(classification),
     )
 
 
