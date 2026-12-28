@@ -88,6 +88,7 @@ class ClaudeSender:
     _posted: dict[str, _Process | None] = field(default_factory=dict, init=False)
     # Messages this process already resumed the session with.
     _resumed: set[str] = field(default_factory=set, init=False)
+    _cli_missing: bool = field(default=False, init=False)
     _unsent: list[BridgePayload] = field(default_factory=list, init=False)
     _status: AttachedRunStatus | None = field(default=None, init=False)
     _items_since_status: bool = field(default=False, init=False)
@@ -218,7 +219,7 @@ class ClaudeSender:
                 uploads_dir=self.uploads_dir,
                 allow_inline_images=inline_images,
             )
-        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
             _log.warning(
                 "Failed to stage attachments for inbox %d (%s)",
                 item.inbox_id,
@@ -269,29 +270,36 @@ class ClaudeSender:
         self._posted[operation] = (owner.pid, owner.started_at_ms)
         _log.info("Sent inbox %d to Claude Code PID %d", item.inbox_id, owner.pid)
 
+    def _find_cli(self, item: BridgeInboxItem) -> ClaudeResumeOptions | None:
+        try:
+            options = self.resume_options()
+        except OSError as error:
+            if not self._cli_missing:
+                _log.warning("Inbox %d waits for the Claude CLI: %s", item.inbox_id, error)
+            self._cli_missing = True
+            return None
+        self._cli_missing = False
+        return options
+
     async def _launch_turn(
         self,
         item: BridgeInboxItem,
         cwd: Path,
         harness_input: HarnessInput,
+        options: ClaudeResumeOptions,
         wake: asyncio.Event,
     ) -> None:
-        options = self.resume_options()
-
         async def on_admitted() -> None:
-            await self._ack_item(item)
+            # The turn goes on without the Host: the next sweep finds the message in the record.
+            try:
+                await self._ack_item(item)
+            except httpx.HTTPError as error:
+                _log.warning("Inbox %d is not acked yet (%s)", item.inbox_id, type(error).__name__)
             wake.set()
 
         try:
             await self.run_turn(options, cwd, harness_input, on_admitted, wake.set)
-        except (
-            OSError,
-            RuntimeError,
-            TimeoutError,
-            ValueError,
-            TransportClosedError,
-            httpx.TransportError,
-        ) as error:
+        except (OSError, RuntimeError, TimeoutError, ValueError, TransportClosedError) as error:
             _log.warning(
                 "Claude resume turn for inbox %d ended before clean completion (%s)",
                 item.inbox_id,
@@ -322,12 +330,17 @@ class ClaudeSender:
             return False
         if cwd is None or operation in self._resumed:
             return False
+        options = self._find_cli(item)
+        if options is None:
+            return False
         harness_input = await self._build_input(item)
         if harness_input is None:
             return False
         _ = self._posted.pop(operation, None)
         self._resumed.add(operation)
-        self._active_turn = tasks.create_task(self._launch_turn(item, cwd, harness_input, wake))
+        self._active_turn = tasks.create_task(
+            self._launch_turn(item, cwd, harness_input, options, wake)
+        )
         return False
 
     async def sweep(

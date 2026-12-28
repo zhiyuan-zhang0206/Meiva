@@ -315,28 +315,29 @@ def test_claude_record_holds_user_input_until_assistant_and_repeats_after_restar
     assert (fresh.item.payload, fresh.follows) == ("Fresh", None)
 
 
-def test_claude_record_rejects_unknown_reasoning_effort(tmp_path: Path) -> None:
+def test_an_effort_level_this_release_does_not_know_is_reported_as_none(tmp_path: Path) -> None:
     record_path = tmp_path / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
-    _write_jsonl(
-        record_path,
-        [
-            {
-                "type": "assistant",
-                "uuid": "a1",
-                "timestamp": "2026-12-21T19:00:00Z",
-                "perTurnEffort": "ultra-secret-new",
-                "message": {
-                    "id": "msg_bad",
-                    "role": "assistant",
-                    "model": "claude-opus-5-5",
-                    "content": [{"type": "text", "text": "x"}],
-                },
-            }
-        ],
-    )
+
+    def answer(uuid: str, effort: str) -> dict[str, object]:
+        return {
+            "type": "assistant",
+            "uuid": uuid,
+            "timestamp": "2026-12-21T19:00:00Z",
+            "perTurnEffort": effort,
+            "message": {
+                "id": f"msg_{uuid}",
+                "role": "assistant",
+                "model": "claude-opus-5-5",
+                "content": [{"type": "text", "text": uuid}],
+            },
+        }
+
+    _write_jsonl(record_path, [answer("a1", "high")])
     reader = ClaudeRecord(record_path, session_id=_SESSION_ID)
-    with pytest.raises(ValueError, match="Unknown Claude reasoning effort"):
-        _ = reader.read()
+    assert len(reader.read()) == 1 and reader.last_effort == "high"
+    _append_jsonl(record_path, [answer("a2", "level-of-a-newer-cli")])
+    assert len(reader.read()) == 1
+    assert (reader.last_model, reader.last_effort) == ("claude-opus-5-5", None)
 
 
 def test_claude_liveness_tracks_bg_commands_recursive_subagents_and_completion(

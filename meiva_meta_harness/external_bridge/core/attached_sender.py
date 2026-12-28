@@ -76,7 +76,7 @@ class AttachedSender:
                 RuntimeError,
                 TimeoutError,
                 ValueError,
-                httpx.TransportError,
+                httpx.HTTPError,
             ) as error:
                 _log.warning(
                     "Failed to stage attachments for inbox %d (%s)",

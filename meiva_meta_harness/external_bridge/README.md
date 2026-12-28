@@ -4,8 +4,9 @@ The Bridge connects this machine's native Claude Code, Codex and Antigravity
 sessions to its Meiva Host. One process serves all of them. Every 3 seconds it
 reads the list of claimed sessions from `GET /bridge/v1/bindings`; a session
 that appears gets its own task, and the task ends when the binding is revoked.
-A failing session retries after 15 seconds without disturbing the others, and a
-Host restart is waited out.
+A failing session retries after 15 seconds without disturbing the others. A Host
+that is restarting or answers with a server error (5xx) is waited out: the
+session goes on, and what the Host did not take is sent again.
 
 A session joins by calling `claim_identity` on the Host's
 [local MCP surface](../browser_http/external_mcp/README.md#local-bridged-mcp).
@@ -208,6 +209,8 @@ turn, or starts one when the session is idle.
   the message (`origin.msg_id`) is the admission evidence.
 - Each owning process gets a message once. If it ends without that row, the next
   owner, or the resume below, gets the message again under the same ID.
+- A suspended process accepts a message and reads nothing. The Bridge gives up after 5
+  seconds and tries again on the next sweep.
 - The socket carries text only, so attachments, images included, are staged as
   files and named in the message.
 - A session that holds or refuses messages from other sessions
@@ -224,7 +227,8 @@ in the session's working directory. Admission is confirmed from the echoed
 deterministic UUIDv5 (`key_uuid(native_key)`), while `InputInContext` waits
 until an `assistant`, `stop_hook_summary`, error, or interrupt row releases the
 held `user_message` draft. An item whose UUID the JSONL transcript already
-holds is not sent again.
+holds is not sent again. While no `claude` executable is found, the item stays
+pending.
 
 Timeline projections reuse `base/lm/harness/claude/transcript/parse.py` and
 `Projector`, covering `user_message` (including inline base64 images packed
@@ -233,7 +237,7 @@ under the SSE inline budget), `assistant_message`, `reasoning` (with
 `call-started` timestamps when recorded), and `system_note`
 (`compact_summary`, `background_task`, `scheduled_wake`). Model and reasoning
 effort come from `assistant.message.model` / `requestedModel` and
-`perTurnEffort` / `effort` (validated against `EFFORT_VOCAB`).
+`perTurnEffort` / `effort`. A level outside `EFFORT_VOCAB` is reported as none.
 
 Liveness follows the
 [canonical vocabulary](../../docs/conventions/architecture/vocabulary.md#agent-liveness-and-descendant-vocabulary),

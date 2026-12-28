@@ -1,3 +1,4 @@
+import asyncio
 import json
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
@@ -13,17 +14,19 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
+    MAX_BRIDGE_BODY_BYTES,
     BridgeAck,
     BridgeBinding,
     BridgeEvents,
     BridgeHint,
     BridgeInboxItem,
     BridgePage,
+    BridgePayload,
     BridgeProjection,
     BridgePull,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.harness.values import AttachedRunStatus, TimelineItem
 from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityServer
 from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
 from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
@@ -172,6 +175,58 @@ async def test_events_the_host_could_not_take_are_sent_again(tmp_path: Path) -> 
     (batch,) = host.events
     (status,) = batch.events
     assert isinstance(status, BridgeStatus)
+
+
+async def test_events_go_out_in_requests_the_host_takes(tmp_path: Path) -> None:
+    host = _Host()
+    # Few enough events for one batch, and together over the size of one request.
+    texts = ["\x01" * 128 * 1024 for _ in range(50)]
+    payloads: list[BridgePayload] = [
+        BridgeProjection(
+            provider_turn_id="turn",
+            provider_item_id=f"item-{index}",
+            follows=None,
+            item=TimelineItem(item_id=f"item-{index}", kind="reasoning", payload=text),
+        )
+        for index, text in enumerate(texts)
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if len(request.content) > MAX_BRIDGE_BODY_BYTES:
+            return httpx.Response(413)
+        return host.handle(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        with _sender(tmp_path, http) as sender:
+            await sender.bridge.deliver(unsent := list(payloads))
+    assert unsent == []
+    assert [event for batch in host.events for event in batch.events] == payloads
+
+
+@pytest.mark.parametrize("path", [BRIDGE_HINTS, BRIDGE_PULL, BRIDGE_EVENTS])
+async def test_a_host_that_fails_a_request_does_not_end_the_session(
+    tmp_path: Path, path: str
+) -> None:
+    host = _Host()
+    failures = 0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal failures
+        if request.url.path == path and failures < 2:
+            failures += 1
+            return httpx.Response(500)
+        return host.handle(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        with _sender(tmp_path, http) as sender:
+            run = asyncio.create_task(sender.run())
+            async with asyncio.timeout(10):
+                while (failures < 2 or not host.requests) and not run.done():
+                    await asyncio.sleep(0.01)
+            assert not run.done()
+            _ = run.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await run
 
 
 async def test_record_items_while_idle_repeat_the_status_that_closes_their_turn(
