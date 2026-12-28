@@ -35,6 +35,8 @@ def _make_agent_db(
     *,
     inbox: Sequence[tuple[str, str, str, str, str | None]] = (),
     turns: Sequence[tuple[str, str, str | None, str | None]] = (),
+    background_turns: Sequence[tuple[str, str, str | None, str | None]] = (),
+    open_turn: tuple[str, str] | None = None,
     usage: Sequence[tuple[str, int, int, int, int, int | None, float | None]] = (),
     label_override: tuple[bool, str | None] = (False, None),
 ) -> Path:
@@ -52,16 +54,28 @@ def _make_agent_db(
                 """,
                 (f"op-{agent}-{idx}", principal, key, f"digest-{idx}", kind, content, received_at),
             )
-        for turn_key, status, started_at, ended_at in turns:
+        for origin, (turn_key, status, started_at, ended_at) in (
+            *(("input", turn) for turn in turns),
+            *(("harness", turn) for turn in background_turns),
+        ):
             reason = "provider_failed" if status == "failed" else None
             _ = conn.execute(
                 """
                 INSERT INTO host_projected_turns
                     (turn_key, origin, status, result_json, failure_reason,
                      started_at, ended_at, projection_version)
-                VALUES (?, 'input', ?, '{}', ?, ?, ?, 1)
+                VALUES (?, ?, ?, '{}', ?, ?, ?, 1)
                 """,
-                (turn_key, status, reason, started_at, ended_at),
+                (turn_key, origin, status, reason, started_at, ended_at),
+            )
+        if open_turn is not None:
+            _ = conn.execute(
+                """
+                INSERT INTO host_open_turn
+                    (singleton, harness, provider_turn_id, started_at, inbox_ids)
+                VALUES (1, 'antigravity', 'open', ?, ?)
+                """,
+                open_turn,
             )
         for idx, (occurred_at, calls, tin, tout, treas, cread, cost) in enumerate(usage, start=1):
             _ = conn.execute(
@@ -156,6 +170,71 @@ def test_single_window_aggregates_all_metrics_and_excludes_agents(tmp_path: Path
     assert res.metrics.cost_usd == pytest.approx(0.623457)
     assert [a.agent for a in res.top_agents] == [_AGENT_B, _AGENT_A]
     assert [s.turn_key for s in res.failed_turns] == ["t3", "t2"]
+
+
+def _failed_keys(tmp_path: Path) -> tuple[int, int, list[tuple[str, str]]]:
+    res = read_local_fleet_activity(tmp_path / "agents", since=_BASE, observed_at=_OBSERVED)
+    assert res.metrics.failed_turns == sum(agent.failed_turns for agent in res.top_agents)
+    samples = [(sample.turn_key, sample.status) for sample in res.failed_turns]
+    return res.metrics.turns, res.metrics.failed_turns, samples
+
+
+@pytest.mark.parametrize(
+    "next_input_started",
+    # The input is recorded while the last tool still runs, or just after that tool's row.
+    ["2026-12-26T01:01:50Z", "2026-12-26T01:02:13Z"],
+)
+@pytest.mark.parametrize("next_input_is_open", [False, True])
+def test_a_background_turn_cut_short_by_a_new_input_is_not_a_failure(
+    tmp_path: Path, next_input_started: str, next_input_is_open: bool
+) -> None:
+    closed = [("next", "completed", next_input_started, "2026-12-26T01:04:00Z")]
+    _ = _make_agent_db(
+        tmp_path / "agents",
+        _AGENT_A,
+        turns=[] if next_input_is_open else closed,
+        background_turns=[("bg", "interrupted", "2026-12-26T01:01:00Z", "2026-12-26T01:02:00Z")],
+        open_turn=(next_input_started, "[7]") if next_input_is_open else None,
+    )
+    assert _failed_keys(tmp_path) == (1 if next_input_is_open else 2, 0, [])
+
+
+def test_real_failures_and_cuts_still_count_next_to_a_new_input(tmp_path: Path) -> None:
+    agents_dir = tmp_path / "agents"
+    _ = _make_agent_db(
+        agents_dir,
+        _AGENT_A,
+        turns=[
+            ("before", "completed", "2026-12-26T01:00:10Z", "2026-12-26T01:00:50Z"),
+            ("cut-input", "interrupted", "2026-12-26T01:02:05Z", "2026-12-26T01:02:20Z"),
+            ("after", "completed", "2026-12-26T01:02:25Z", "2026-12-26T01:03:00Z"),
+        ],
+        background_turns=[
+            ("bg-failed", "failed", "2026-12-26T01:01:00Z", "2026-12-26T01:02:00Z"),
+            # Only turns without an input follow within the window.
+            ("bg-cut", "interrupted", "2026-12-26T01:03:10Z", "2026-12-26T01:03:20Z"),
+            ("bg-next", "completed", "2026-12-26T01:03:30Z", "2026-12-26T01:03:40Z"),
+        ],
+        open_turn=("2026-12-26T01:03:45Z", "[]"),
+    )
+    _ = _make_agent_db(
+        agents_dir,
+        _AGENT_B,
+        turns=[("resumed", "completed", "2026-12-26T01:02:31Z", "2026-12-26T01:03:00Z")],
+        background_turns=[
+            ("bg-late", "interrupted", "2026-12-26T01:01:00Z", "2026-12-26T01:02:00Z")
+        ],
+    )
+    assert _failed_keys(tmp_path) == (
+        8,
+        4,
+        [
+            ("bg-cut", "interrupted"),
+            ("cut-input", "interrupted"),
+            ("bg-late", "interrupted"),
+            ("bg-failed", "failed"),
+        ],
+    )
 
 
 def test_zero_messages_advances_watermark_and_include_messages_false_keeps_count(

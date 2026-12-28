@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
@@ -28,6 +28,10 @@ _log = logging.getLogger(__name__)
 _MTIME_SLACK_S = 60.0
 # Per-turn duration clamp to keep zombie turns or clock jumps from skewing work totals.
 MAX_TURN_WORK_SECONDS = 7200.0
+# How long after a harness-started turn's last record row the input that preempted it may begin its
+# own turn. Observed preempting inputs began at most 13 s after that row; after a real cut the next
+# input turn began minutes later or never.
+_PREEMPTING_INPUT_WINDOW = timedelta(seconds=30)
 
 type LocalUserMessageKind = Literal["user", "question_answer"]
 type LocalFailedTurnStatus = Literal["failed", "interrupted"]
@@ -35,9 +39,10 @@ type LocalFailedTurnStatus = Literal["failed", "interrupted"]
 _INBOX_ROWS: TypeAdapter[list[tuple[int, str, str, LocalUserMessageKind, str, str | None]]] = (
     TypeAdapter(list[tuple[int, str, str, LocalUserMessageKind, str, str | None]])
 )
-_TURN_ROWS: TypeAdapter[list[tuple[str, str, str | None, str | None]]] = TypeAdapter(
-    list[tuple[str, str, str | None, str | None]]
-)
+_TURN_ROWS: TypeAdapter[
+    list[tuple[str, Literal["input", "harness"], str, str | None, str | None]]
+] = TypeAdapter(list[tuple[str, Literal["input", "harness"], str, str | None, str | None]])
+_OPEN_INPUT_TURN_ROW: TypeAdapter[tuple[str | None] | None] = TypeAdapter(tuple[str | None] | None)
 _USAGE_ROWS: TypeAdapter[list[tuple[str, int, int, int, int, int | None, float | None]]] = (
     TypeAdapter(list[tuple[str, int, int, int, int, int | None, float | None]])
 )
@@ -62,7 +67,7 @@ class _TurnRow:
     agent: UUID
     label: str | None
     turn_key: str
-    status: str
+    failure: LocalFailedTurnStatus | None
     started_at: datetime | None
     ended_at: datetime
 
@@ -241,23 +246,52 @@ def _parse_inbox_rows(
     return messages
 
 
+def _turn_failure(
+    origin: Literal["input", "harness"],
+    status: str,
+    started_at: datetime | None,
+    ended_at: datetime,
+    input_starts: list[datetime],
+) -> LocalFailedTurnStatus | None:
+    if status == "failed":
+        return "failed"
+    if status != "interrupted":
+        return None
+    # A new input cuts short a turn the harness started by itself: normal, not a failure.
+    if (
+        origin == "harness"
+        and started_at is not None
+        and any(started_at < start <= ended_at + _PREEMPTING_INPUT_WINDOW for start in input_starts)
+    ):
+        return None
+    return "interrupted"
+
+
 def _parse_turn_rows(
     agent: UUID,
     label: str | None,
-    turn_rows: list[tuple[str, str, str | None, str | None]],
+    turn_rows: list[tuple[str, Literal["input", "harness"], str, str | None, str | None]],
+    open_input_started: str | None,
     *,
     since_utc: datetime | None,
     upper_utc: datetime,
 ) -> list[_TurnRow]:
+    raw_starts = [started for _, origin, _, started, _ in turn_rows if origin == "input"]
+    input_starts = [
+        start
+        for raw in (*raw_starts, open_input_started)
+        if raw is not None and (start := _parse_utc(raw)) is not None
+    ]
     turns: list[_TurnRow] = []
-    for turn_key, status, raw_started, raw_ended in turn_rows:
+    for turn_key, origin, status, raw_started, raw_ended in turn_rows:
         if raw_ended is None:
             continue
         ended_at = _parse_utc(raw_ended)
         if ended_at is None or not _in_window(ended_at, since_utc, upper_utc):
             continue
         started_at = None if raw_started is None else _parse_utc(raw_started)
-        turns.append(_TurnRow(agent, label, turn_key, status, started_at, ended_at))
+        failure = _turn_failure(origin, status, started_at, ended_at, input_starts)
+        turns.append(_TurnRow(agent, label, turn_key, failure, started_at, ended_at))
     return turns
 
 
@@ -321,9 +355,14 @@ def _read_agent_db(
         ).fetchall
         inbox_rows = _INBOX_ROWS.validate_python(object_of(raw_inbox), strict=True)
         raw_turns = conn.execute(
-            "SELECT turn_key, status, started_at, ended_at FROM host_projected_turns"
+            "SELECT turn_key, origin, status, started_at, ended_at FROM host_projected_turns"
         ).fetchall
         turn_rows = _TURN_ROWS.validate_python(object_of(raw_turns), strict=True)
+        # A turn joins `host_projected_turns` only when it ends, so the preempting one may still be here.
+        raw_open = conn.execute(
+            "SELECT started_at FROM host_open_turn WHERE json_array_length(inbox_ids) > 0"
+        ).fetchone
+        open_row = _OPEN_INPUT_TURN_ROW.validate_python(object_of(raw_open), strict=True)
         raw_usage = conn.execute(
             """
             SELECT occurred_at, calls, tokens_in, tokens_out, tokens_reasoning,
@@ -335,7 +374,14 @@ def _read_agent_db(
 
     return _ScannedDb(
         _parse_inbox_rows(agent, label, inbox_rows, since_utc=since_utc, upper_utc=upper_utc),
-        _parse_turn_rows(agent, label, turn_rows, since_utc=since_utc, upper_utc=upper_utc),
+        _parse_turn_rows(
+            agent,
+            label,
+            turn_rows,
+            None if open_row is None else open_row[0],
+            since_utc=since_utc,
+            upper_utc=upper_utc,
+        ),
         _parse_usage_rows(agent, label, usage_rows, since_utc=since_utc, upper_utc=upper_utc),
     )
 
@@ -477,16 +523,15 @@ def _aggregate_turns(
         bucket = _agent_bucket(buckets, turn.agent, turn.label)
         bucket.turns += 1
         bucket.active_work_seconds += seconds
-        if turn.status in ("failed", "interrupted"):
+        if turn.failure is not None:
             failed_count += 1
             bucket.failed_turns += 1
-            status: LocalFailedTurnStatus = "failed" if turn.status == "failed" else "interrupted"
             failed_samples.append(
                 LocalFailedTurn(
                     agent=turn.agent,
                     label=turn.label,
                     turn_key=turn.turn_key,
-                    status=status,
+                    status=turn.failure,
                     started_at=turn.started_at,
                     ended_at=turn.ended_at,
                 )
