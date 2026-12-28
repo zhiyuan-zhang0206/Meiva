@@ -347,6 +347,7 @@ async def test_server_exits_after_answering_an_activation_of_another_commit(
         ).to_json(),
         encoding="utf-8",
     )
+    (harness_root(harness.meiva_home) / "releases" / NEW_SHA).mkdir()
     server = build_server(
         harness.root,
         effects=harness.effects,

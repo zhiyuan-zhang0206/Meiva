@@ -154,6 +154,12 @@ def render_root_plist(
     )
 
 
+def _systemd_environment(key: str, value: str) -> str:
+    """One `Environment=` line. systemd expands `%` there, which a proxy URL has in its password."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'Environment="{key}={escaped}"'
+
+
 def render_root_systemd_unit(
     config: RootConfig,
     *,
@@ -163,7 +169,7 @@ def render_root_systemd_unit(
     """Render the `systemd --user` unit file for a Linux node's `meiva-root` daemon."""
     exec_start = shlex.join(_program_arguments(config, python_bin=python_bin, root_bin=root_bin))
     env_lines = "\n".join(
-        f'Environment="{key}={value}"' for key, value in sorted(_root_environment(config).items())
+        _systemd_environment(key, value) for key, value in sorted(_root_environment(config).items())
     )
     return (
         "[Unit]\n"

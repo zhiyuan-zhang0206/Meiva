@@ -292,6 +292,21 @@ pub fn load_root_config(
             deploy.min_free_mb
         ));
     }
+    let ports = [
+        ("port", parsed.port),
+        ("deploy.browser_port", deploy.browser_port),
+        ("deploy.web_port", deploy.web_port),
+        ("deploy.root_port", deploy.root_port),
+    ];
+    if let Some((name, _)) = ports.iter().find(|(_, port)| *port == 0) {
+        return Err(format!("{name} must be in 1..=65535, got 0"));
+    }
+    if deploy.web_port == deploy.browser_port {
+        return Err(format!(
+            "deploy.web_port ({}) must be distinct from deploy.browser_port",
+            deploy.web_port
+        ));
+    }
     for (name, port) in [
         ("local port", parsed.port),
         ("browser_port", deploy.browser_port),
@@ -533,6 +548,27 @@ mod tests {
         let err = load_root_config(&host_home, &user_home, None).expect_err("collision rejected");
         assert!(err.contains("distinct ports"), "{err}");
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn ports_that_no_two_servers_can_share_are_refused() {
+        let root = temp_dir("ports");
+        for (ports, reason) in [
+            (r#""web_port": 8280, "browser_port": 8280"#, "distinct from"),
+            (r#""web_port": 18283"#, "distinct from"),
+            (r#""browser_port": 18283"#, "distinct from"),
+            (r#""root_port": 0"#, "deploy.root_port must be in 1..=65535"),
+            (r#""web_port": 0"#, "deploy.web_port must be in 1..=65535"),
+        ] {
+            let text = format!(
+                r#"{{"node": "demo", "deploy": {{"python_bin": "/opt/python",
+                    "host_label": "meiva.host.demo", {ports}}}}}"#
+            );
+            fs::write(root.join("host.json"), text).expect("write host.json");
+            let err = load_root_config(&root, &root, None).expect_err(ports);
+            assert!(err.contains(reason), "{ports}: {err}");
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -19,6 +19,7 @@ from base.api_contracts.host.root import (
     RootLifecycleRequest,
 )
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
+from base.paths import harness_root
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
     ServiceRef,
@@ -39,7 +40,7 @@ from meiva_meta_harness.host_root.lifecycle import (
     start_services,
     stop_services,
 )
-from meiva_meta_harness.host_root.staging import stage_release
+from meiva_meta_harness.host_root.staging import run_default_prune_steps, stage_release
 
 from .root_fixture import (
     BRIDGE_LABEL,
@@ -143,6 +144,64 @@ def _stage_release(harness: RootHarness) -> None:
     )
 
 
+def _stage_harness(harness: RootHarness) -> Path:
+    release = harness_root(harness.meiva_home) / "releases" / NEW_SHA
+    release.mkdir()
+    return release
+
+
+def test_a_stop_names_a_host_whose_state_is_unknown(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path)
+    service = ServiceRef(HOST_LABEL, UID)
+    harness.supervisor.set_status(service, ProcessStatus(ServiceState.UNKNOWN))
+    reply = stop_services(harness.root, RootLifecycleRequest(), effects=harness.effects)
+    assert reply.ok and HOST_LABEL in reply.stopped_or_started
+    assert reply.degraded == (
+        "host: it was stopped without waiting for its turns, because its state is unknown",
+    )
+
+    harness.supervisor.set_status(service, ProcessStatus(ServiceState.UNKNOWN))
+    forced = RootLifecycleRequest(drain_timeout_s=0.0)
+    assert stop_services(harness.root, forced, effects=harness.effects).degraded == ()
+
+
+def test_a_stop_names_a_bridge_that_it_cannot_stop(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path)
+    assert harness.bridge_plist is not None
+    _ = harness.bridge_plist.write_bytes(plistlib.dumps({"Label": BRIDGE_LABEL}))
+    reply = stop_services(harness.root, RootLifecycleRequest(), effects=harness.effects)
+    assert reply.ok and BRIDGE_LABEL not in reply.stopped_or_started
+    (line,) = reply.degraded
+    assert line.startswith(f"{BRIDGE_LABEL}: Bridge plist ProgramArguments")
+
+    without = RootLifecycleRequest(include_bridges=False)
+    assert stop_services(harness.root, without, effects=harness.effects).degraded == ()
+
+
+def test_an_activation_without_the_harness_of_its_release_changes_nothing(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path, with_bridge=False)
+    _stage_release(harness)
+    request = RootActivateRequest(release_id="rel-new")
+    reply = activate_release(harness.root, request, effects=harness.effects)
+    assert reply.ok is False and reply.error is not None
+    assert f"the Meiva Harness of commit {NEW_SHA} is not installed" in reply.error
+    assert harness.activate_specs == [] and harness.supervisor.calls == []
+
+    release = _stage_harness(harness)
+    assert activate_release(harness.root, request, effects=harness.effects).ok
+    assert [spec.harness_release for spec in harness.activate_specs] == [release]
+
+
+def test_a_start_without_the_harness_of_its_release_says_so(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path)
+    _ = stop_services(harness.root, RootLifecycleRequest(), effects=harness.effects)
+    (harness_root(harness.meiva_home) / "releases" / OLD_SHA).rmdir()
+    reply = start_services(harness.root, RootLifecycleRequest(), effects=harness.effects)
+    assert reply.ok and HOST_LABEL in reply.stopped_or_started
+    (line,) = reply.degraded
+    assert line.startswith(f"harness: the Meiva Harness of commit {OLD_SHA} is not installed")
+
+
 def _stage_bridge_python(harness: RootHarness) -> None:
     python = bridge_release_python(harness.meiva_home, "rel-new")
     python.parent.mkdir(parents=True)
@@ -153,6 +212,7 @@ def test_a_release_is_active_without_the_bridges_it_cannot_move(tmp_path: Path) 
     """One has no interpreter in this release, the other's plist is damaged."""
     harness = RootHarness(tmp_path)
     _stage_release(harness)
+    _ = _stage_harness(harness)
     broken = write_dummy_plist(harness.agents_dir, "meiva.bridge.codex.19", ["/py"])
     _ = broken.write_text("<plist>", encoding="utf-8")
     assert harness.bridge_plist is not None
@@ -194,6 +254,7 @@ def test_an_activation_fails_closed_when_release_is_not_staged(tmp_path: Path) -
 def test_an_activation_fails_when_another_release_serves_after_its_bridges(tmp_path: Path) -> None:
     harness = RootHarness(tmp_path)
     _stage_release(harness)
+    _ = _stage_harness(harness)
     _stage_bridge_python(harness)
     spoken = harness.supervisor.health
 
@@ -215,6 +276,7 @@ def test_an_activation_fails_when_no_agents_database_opens_after_its_bridges(
     """The Host restarted while the Bridges moved, and then opened no database."""
     harness = RootHarness(tmp_path)
     _stage_release(harness)
+    _ = _stage_harness(harness)
     _stage_bridge_python(harness)
     left_out = UnstartedAgent(agent=UUID(int=7), reason="its database did not open")
     harness.supervisor.beside = BesideCoreHealth(
@@ -236,6 +298,7 @@ def test_an_activation_fails_when_no_agents_database_opens_after_its_bridges(
 def test_a_bridge_that_cannot_be_moved_leaves_the_activation_active(tmp_path: Path) -> None:
     harness = RootHarness(tmp_path)
     _stage_release(harness)
+    _ = _stage_harness(harness)
     _stage_bridge_python(harness)
 
     harness.supervisor.unwritable = {BRIDGE_LABEL}
@@ -314,6 +377,48 @@ def test_bridge_helpers_retarget_validate_and_prune(tmp_path: Path) -> None:
     assert set(removed) == {"rel-2", "rel-3"}
     assert (releases / "rel-1").is_dir()
     assert (releases / "rel-4").is_dir()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"<plist><key>Label</key></plist>",
+        b'<?xml version="1.0" encoding="no-such-encoding"?><plist><dict/></plist>',
+        b"<plist><date>soon</date></plist>",
+    ],
+)
+def test_a_damaged_bridge_plist_is_listed_and_keeps_every_bridge_release(
+    tmp_path: Path, raw: bytes
+) -> None:
+    harness = RootHarness(tmp_path)
+    releases = bridge_releases_dir(harness.meiva_home)
+    names = ("rel-1", "rel-2", "rel-3", "rel-4")
+    for age, name in enumerate(names):
+        (releases / name).mkdir(parents=True)
+        os.utime(releases / name, (age + 1, age + 1))
+    assert harness.bridge_plist is not None
+    intact = harness.bridge_plist.read_bytes()
+    _ = harness.bridge_plist.write_bytes(raw)
+    found = discover_bridges(harness.agents_dir)
+    assert found.units == () and len(found.unreadable) == 1
+
+    def prune() -> tuple[str, dict[str, str], list[str]]:
+        summary = run_default_prune_steps(
+            config=harness.config,
+            layout=harness.layout,
+            release_id="rel-new",
+            sha=NEW_SHA,
+            keep_staging=(),
+        )
+        return summary.status, summary.errors, sorted(path.name for path in releases.iterdir())
+
+    status, errors, kept = prune()
+    assert kept == list(names)
+    assert status == "failed" and BRIDGE_LABEL in errors["bridges"]
+
+    _ = harness.bridge_plist.write_bytes(intact)
+    status, errors, kept = prune()
+    assert (status, errors) == ("ok", {}) and len(kept) < len(names)
 
 
 def test_wrapped_bridge_preserves_launcher_and_counts_the_interpreter_release(

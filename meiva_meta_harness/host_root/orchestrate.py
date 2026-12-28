@@ -350,7 +350,7 @@ def fleet_stop(
         action="stop",
         ok=ok,
         hosts=ordered,
-        summary=f"{stopped_count}/{len(ordered)} host(s) stopped",
+        summary=_with_degraded(f"{stopped_count}/{len(ordered)} host(s) stopped", ordered),
     )
 
 

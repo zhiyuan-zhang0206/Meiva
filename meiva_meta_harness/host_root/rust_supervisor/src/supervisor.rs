@@ -177,14 +177,55 @@ fn launchd_service_pid(output: &str) -> Option<u32> {
     children.trim().parse::<u32>().ok().filter(|pid| *pid > 0)
 }
 
-fn is_launchctl_not_running(output: &str) -> bool {
-    output.lines().any(|line| {
-        line.trim()
-            .strip_prefix("state")
-            .and_then(|r| r.trim_start().strip_prefix('='))
-            .map(str::trim)
-            .is_some_and(|rhs| rhs == "not running" || rhs.starts_with("not running "))
+fn launchctl_states(output: &str) -> impl Iterator<Item = &str> {
+    output.lines().filter_map(|line| {
+        let rest = line.trim().strip_prefix("state")?;
+        rest.trim_start().strip_prefix('=').map(str::trim)
     })
+}
+
+fn is_launchctl_not_running(output: &str) -> bool {
+    launchctl_states(output).any(|rhs| rhs == "not running" || rhs.starts_with("not running "))
+}
+
+/// What `launchctl print` says of a loaded job. One that launchd holds back between two starts is
+/// "spawn scheduled": it has no process.
+fn launchd_job_status(output: &str) -> ProcessStatus {
+    if is_launchctl_not_running(output) {
+        return ProcessStatus::stopped();
+    }
+    if let Some(pid) = launchd_service_pid(output) {
+        return ProcessStatus::running(pid);
+    }
+    let waits = parse_launchctl_pid(output).is_none()
+        && launchctl_states(output)
+            .next()
+            .is_some_and(|state| !state.is_empty() && state != "running");
+    if waits {
+        ProcessStatus::stopped()
+    } else {
+        ProcessStatus::unknown()
+    }
+}
+
+/// What `systemctl show` says of a unit. It prints the properties in an order of its own, whatever
+/// order they were asked for in, so each is read by its name.
+fn systemd_unit_status(output: &str) -> ProcessStatus {
+    let property = |name: &str| {
+        output
+            .lines()
+            .filter_map(|line| line.trim().split_once('='))
+            .find_map(|(key, value)| (key == name).then_some(value))
+    };
+    if property("LoadState") == Some("not-found") {
+        return ProcessStatus::not_loaded();
+    }
+    let pid = property("MainPID").and_then(|raw| raw.parse::<u32>().ok());
+    match (property("ActiveState"), pid) {
+        (Some("active"), Some(pid)) if pid > 0 => ProcessStatus::running(pid),
+        (Some(_), _) => ProcessStatus::stopped(),
+        (None, _) => ProcessStatus::unknown(),
+    }
 }
 
 fn parse_loopback_ports_from_lsof(output: &str) -> Vec<u16> {
@@ -374,13 +415,7 @@ impl ServiceSupervisor for LaunchdSupervisor {
         if code != 0 {
             return ProcessStatus::unknown();
         }
-        if is_launchctl_not_running(&output) {
-            return ProcessStatus::stopped();
-        }
-        match launchd_service_pid(&output) {
-            Some(pid) => ProcessStatus::running(pid),
-            None => ProcessStatus::unknown(),
-        }
+        launchd_job_status(&output)
     }
 
     fn remove(&self, service: &ServiceRef, unit_path: Option<&Path>) -> Result<(), String> {
@@ -501,7 +536,6 @@ impl ServiceSupervisor for SystemdSupervisor {
                 "ActiveState",
                 "-p",
                 "MainPID",
-                "--value",
                 &unit,
             ],
         ) else {
@@ -510,21 +544,7 @@ impl ServiceSupervisor for SystemdSupervisor {
         if code != 0 {
             return ProcessStatus::unknown();
         }
-        let lines: Vec<&str> = out.lines().map(str::trim).collect();
-        let load = lines.first().copied().unwrap_or("");
-        let active = lines.get(1).copied().unwrap_or("");
-        let pid = lines
-            .get(2)
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        if load == "not-found" {
-            return ProcessStatus::not_loaded();
-        }
-        if active == "active" && pid > 0 {
-            ProcessStatus::running(pid)
-        } else {
-            ProcessStatus::stopped()
-        }
+        systemd_unit_status(&out)
     }
 
     fn remove(&self, service: &ServiceRef, unit_path: Option<&Path>) -> Result<(), String> {
@@ -769,6 +789,47 @@ mod tests {
 
         let lsof = "p4242\nn127.0.0.1:18281\nn*:8290\nn127.0.0.1:18281\n";
         assert_eq!(parse_loopback_ports_from_lsof(lsof), vec![18281, 8290]);
+    }
+
+    #[test]
+    fn a_job_that_launchd_holds_back_is_stopped_and_an_unclear_answer_is_unknown() {
+        for (output, expected) in [
+            (
+                "\tstate = running\n\tpid = 4242\n",
+                ProcessStatus::running(4242),
+            ),
+            ("\tstate = not running\n", ProcessStatus::stopped()),
+            ("\tstate = spawn scheduled\n", ProcessStatus::stopped()),
+            ("\tstate = running\n", ProcessStatus::unknown()),
+            ("\tpath = /srv/job.plist\n", ProcessStatus::unknown()),
+        ] {
+            assert_eq!(launchd_job_status(output), expected, "{output}");
+        }
+    }
+
+    #[test]
+    fn a_systemd_unit_is_read_by_the_names_of_its_properties() {
+        for (output, expected) in [
+            (
+                "MainPID=4242\nLoadState=loaded\nActiveState=active\n",
+                ProcessStatus::running(4242),
+            ),
+            (
+                "LoadState=loaded\nActiveState=active\nMainPID=4242\n",
+                ProcessStatus::running(4242),
+            ),
+            (
+                "MainPID=0\nLoadState=loaded\nActiveState=failed\n",
+                ProcessStatus::stopped(),
+            ),
+            (
+                "MainPID=0\nLoadState=not-found\nActiveState=inactive\n",
+                ProcessStatus::not_loaded(),
+            ),
+            ("", ProcessStatus::unknown()),
+        ] {
+            assert_eq!(systemd_unit_status(output), expected, "{output}");
+        }
     }
 
     #[test]

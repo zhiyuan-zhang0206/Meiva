@@ -168,7 +168,14 @@ def _drain_host_if_running(
     effects: RootEffects,
 ) -> DrainOutcome:
     """Have the Host end its turns. One that cannot be asked is stopped all the same, and named."""
-    if timeout_s <= 0 or effects.supervisor.status(service).state is not ServiceState.RUNNING:
+    if timeout_s <= 0:
+        return DrainOutcome()
+    state = effects.supervisor.status(service).state
+    if state is ServiceState.UNKNOWN:
+        _log.warning("whether %s runs is unknown; it is stopped without waiting", service.label)
+        unknown = "host: it was stopped without waiting for its turns, because its state is unknown"
+        return DrainOutcome(degraded=(unknown,))
+    if state is not ServiceState.RUNNING:
         return DrainOutcome()
     unasked = "host: it was stopped without waiting for its turns, because it did not answer"
     started_at = effects.clock()
@@ -223,16 +230,17 @@ def stop_services(
     layout = HostLayout(host.host_home)
     try:
         installed = find_installed_services(host, effects)
-        bridges = discover_bridges(host.agents_dir).units if req.include_bridges else ()
+        found = discover_bridges(host.agents_dir) if req.include_bridges else DiscoveredBridges()
         for one in installed.hosts():
             outcome = _drain_host_if_running(
                 host, one.service, timeout_s=req.drain_timeout_s, effects=effects
             )
             drain_outcomes.append(outcome)
             degraded += outcome.degraded
-        for service in _stop_order(installed, bridges, effects.uid):
+        for service in _stop_order(installed, found.units, effects.uid):
             effects.supervisor.stop(service)
             stopped.append(service.label)
+        degraded += found.unreadable
         degraded += [
             f"{service.label}: it runs, and its definition does not say whether it is of this Host"
             for service in installed.unreadable
@@ -392,9 +400,10 @@ def start_services(
         require_nothing_at_odds(
             host, read.config, read.units, read.installed, release=release, effects=effects
         )
-        harness = harness_release(read.config, commit)
-        if harness is not None:
-            atomic_symlink(harness.parent.parent / "current", harness)
+        with beside.step("harness"):
+            harness = harness_release(read.config, commit)
+            if harness is not None:
+                atomic_symlink(harness.parent.parent / "current", harness)
         read.units.install_launchers(layout)
         _ = remove_replaced(
             read.installed, read.units, supervisor=effects.supervisor, beside=beside

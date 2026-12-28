@@ -549,12 +549,13 @@ def test_a_host_whose_core_serves_is_ok_and_named_with_what_is_down(tmp_path: Pa
         client = RootControlClient(client=http)
         status = fleet_status(targets, client)
         started = fleet_start(targets, client, RootLifecycleRequest())
+        stopped = fleet_stop(targets, client, RootLifecycleRequest())
         updated = fleet_update(targets, client, archive=_dummy_archive(tmp_path))
-    assert status.ok and started.ok and updated.ok
+    assert status.ok and started.ok and stopped.ok and updated.ok
     assert [host.status for host in status.hosts] == ["healthy", "degraded", "degraded"]
     assert status.summary == "1/3 host(s) healthy; degraded: air (1), studio (1)"
     assert status.hosts[2].degraded == ("web: it does not serve /login",)
-    for result in (started, updated):
+    for result in (started, stopped, updated):
         by_node = {host.node: host for host in result.hosts}
         assert by_node["air"].status == "degraded" and by_node["air"].degraded == (line,)
         assert by_node["studio"].degraded == ()
