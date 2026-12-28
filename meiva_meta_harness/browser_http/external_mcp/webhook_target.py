@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 from collections.abc import Callable, Mapping, Sequence
@@ -16,6 +17,14 @@ _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
+async def _start_of(reply: httpx.Response, limit: int) -> bytes:
+    # A reply that is packed although `identity` was asked for is not unpacked: a few KiB of it can
+    # hold gigabytes.
+    if limit == 0 or reply.headers.get("content-encoding", "identity") != "identity":
+        return b""
+    return await anext(reply.aiter_bytes(limit), b"")
+
+
 @dataclass(frozen=True, slots=True)
 class WebhookTarget:
     """A callback URL and the addresses its host was checked to have.
@@ -28,28 +37,49 @@ class WebhookTarget:
     addresses: tuple[str, ...]
 
     async def post(
-        self, client: httpx.AsyncClient, *, content: bytes, headers: Mapping[str, str]
+        self,
+        client: httpx.AsyncClient,
+        *,
+        content: bytes,
+        headers: Mapping[str, str],
+        deadline_s: float,
+        reply_limit: int = 0,
     ) -> httpx.Response:
+        """The receiver's status, with at most the first `reply_limit` bytes of its body.
+
+        `deadline_s` ends the whole exchange: the timeouts below start again with every byte.
+        """
         named = httpx.URL(self.url)
         # The addresses share one connect budget, so a host with many dead ones holds nobody up.
         timeout = httpx.Timeout(_TIMEOUT_S, connect=_TIMEOUT_S / len(self.addresses))
 
         async def send(address: str) -> httpx.Response:
-            return await client.post(
+            async with client.stream(
+                "POST",
                 named.copy_with(host=address),
                 content=content,
-                headers={**headers, "Host": named.netloc.decode("ascii")},
+                headers={
+                    **headers,
+                    "Host": named.netloc.decode("ascii"),
+                    "Accept-Encoding": "identity",
+                },
                 extensions={"sni_hostname": named.raw_host.decode("ascii")},
                 follow_redirects=False,
                 timeout=timeout,
-            )
+            ) as reply:
+                body = await _start_of(reply, reply_limit)
+                return httpx.Response(reply.status_code, content=body)
 
         *others, last = self.addresses
-        for address in others:
-            # Nothing was sent yet, so the next address can still be asked.
-            with suppress(httpx.ConnectError, httpx.ConnectTimeout):
-                return await send(address)
-        return await send(last)
+        try:
+            async with asyncio.timeout(deadline_s):
+                for address in others:
+                    # Nothing was sent yet, so the next address can still be asked.
+                    with suppress(httpx.ConnectError, httpx.ConnectTimeout):
+                        return await send(address)
+                return await send(last)
+        except TimeoutError as exc:
+            raise httpx.ReadTimeout("The webhook receiver did not finish its reply") from exc
 
 
 def _is_disallowed_ip(raw_ip: str, *, allow_loopback: bool, allow_fake_ip: bool = False) -> bool:
@@ -86,14 +116,8 @@ def _is_access(scheme: str, *, allow_loopback: bool, is_loopback_name: bool) -> 
     return scheme == "https" or (scheme == "http" and allow_loopback and is_loopback_name)
 
 
-def resolve_webhook_target(
-    url: str,
-    *,
-    allow_loopback: bool = False,
-    allow_fake_ip: bool = False,
-    resolve_host: Callable[[str], Sequence[str]] | None = None,
-) -> WebhookTarget:
-    """Check `url` and every address its host has now; the target keeps those addresses."""
+def _checked_url(url: str, *, allow_loopback: bool) -> tuple[str, str]:
+    """`url` without surrounding space, and its host name, when its text alone allows a webhook."""
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.casefold()
@@ -107,7 +131,22 @@ def resolve_webhook_target(
         raise ValueError("Webhook URL must not embed credentials")
     if parsed.fragment:
         raise ValueError("Webhook URL must not contain a fragment")
+    try:
+        _ = httpx.URL(cleaned)
+    except httpx.InvalidURL as exc:
+        raise ValueError(f"Webhook URL is malformed: {exc}") from exc
+    return cleaned, hostname
 
+
+def resolve_webhook_target(
+    url: str,
+    *,
+    allow_loopback: bool = False,
+    allow_fake_ip: bool = False,
+    resolve_host: Callable[[str], Sequence[str]] | None = None,
+) -> WebhookTarget:
+    """Check `url` and every address its host has now; the target keeps those addresses."""
+    cleaned, hostname = _checked_url(url, allow_loopback=allow_loopback)
     try:
         ip_literal = ipaddress.ip_address(hostname)
     except ValueError:
