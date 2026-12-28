@@ -22,6 +22,15 @@ def test_the_display_rule_after_another_wake_has_three_exceptions() -> None:
     assert [line[:2] for line in rules.splitlines() if line[:1].isdigit()] == ["1.", "2.", "3."]
 
 
+@pytest.mark.parametrize("harness", list(Harness))
+def test_a_finished_result_is_not_held_back_for_the_others(harness: Harness) -> None:
+    text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
+    rules = text.split("## When to surface to the user")[1].split("\n# ")[0]
+    assert "as soon as it stands on its own, also when a peer did the work" in rules
+    assert "Do not hold a finished result back" in rules
+    assert "when all of it is finished" not in rules
+
+
 def test_a_reply_is_kept_short_unless_the_agent_is_set_otherwise() -> None:
     usual, off = prompt_settings(), prompt_settings(prompt_output_conciseness_enabled=False)
     texts = [
@@ -29,6 +38,14 @@ def test_a_reply_is_kept_short_unless_the_agent_is_set_otherwise() -> None:
         for settings in (usual, off)
     ]
     assert ["\n# Keep replies short\n" in text for text in texts] == [True, False]
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_a_short_reply_still_says_what_is_in_doubt(harness: Harness) -> None:
+    text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
+    rule = text.split("\n# Keep replies short\n")[1].split("\n# ")[0]
+    assert "reads only its opening lines" in rule
+    assert "A doubt or a failed check stays in the message" in rule
 
 
 @pytest.mark.parametrize("harness", list(Harness))
