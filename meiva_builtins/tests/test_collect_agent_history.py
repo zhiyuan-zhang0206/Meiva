@@ -7,6 +7,9 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
+import subprocess
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Protocol, TextIO, cast
@@ -15,6 +18,7 @@ import pytest
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from meiva.support.packages.skills import builtin_skills, converge_skills
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
 
@@ -455,3 +459,23 @@ def test_a_quoted_file_cannot_close_its_fence(tmp_path: Path) -> None:
     _ = _write(tmp_path / ".claude/CLAUDE.md", "````\n# Not a heading of the report\n````")
 
     assert "`````\n````\n# Not a heading of the report\n````\n`````" in _run(tmp_path)
+
+
+def test_the_first_command_of_the_guide_runs_from_the_installed_skills(tmp_path: Path) -> None:
+    guide_skill = builtin_skills(Path(__file__).resolve().parents[2])["meiva-guide"]
+    _ = converge_skills(tmp_path / ".meiva/skills", {guide_skill.name: guide_skill})
+    _ = _write(tmp_path / ".claude/CLAUDE.md", "Use tabs.\n")
+    guide = guide_skill.source / "onboarding/migrate-from/import-history.md"
+    command = re.search(r"```bash\n(.*?)```", guide.read_text(encoding="utf-8"), re.DOTALL)
+    assert command is not None
+
+    done = subprocess.run(  # noqa: S603 - the guide's own command, on a home written here
+        ["bash", "-c", command[1]],
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path), "MEIVA_PYTHON": sys.executable},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert "CLAUDE.md" in done.stdout

@@ -9,7 +9,7 @@ A script collects and withholds; you judge what is worth keeping; the user corre
 ## 1. Show what will be read
 
 ```bash
-MIGRATE=~/.meiva/host/current/meiva_builtins/skills/platform/meiva-guide/onboarding/migrate-from
+MIGRATE=~/.meiva/skills/meiva-guide/onboarding/migrate-from
 "$MEIVA_PYTHON" "$MIGRATE/scripts/collect_agent_history.py" --dry-run
 ```
 

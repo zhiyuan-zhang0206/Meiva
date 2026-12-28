@@ -8,12 +8,10 @@ import chatroom_render as cr
 import chatroom_serial as ss
 import chatroom_state as cs
 
-# The helper inside the running release, the same path on every host (`<host_home>/current`).
-_RELEASE_SCRIPT = (
-    ".meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py"
-)
-ROOM_SCRIPT = f'"$HOME/{_RELEASE_SCRIPT}"'
-REPLY_COMMAND = f'"$MEIVA_PYTHON" ~/{_RELEASE_SCRIPT}'
+# The copy each Host makes of its release's built-in skills when it starts: one path on every machine.
+_SCRIPT_IN_HOME = ".meiva/skills/meiva-chatroom/scripts/room.py"
+ROOM_SCRIPT = f'"$HOME/{_SCRIPT_IN_HOME}"'
+REPLY_COMMAND = f'"$MEIVA_PYTHON" ~/{_SCRIPT_IN_HOME}'
 
 Sender = Callable[[str, str], None]
 

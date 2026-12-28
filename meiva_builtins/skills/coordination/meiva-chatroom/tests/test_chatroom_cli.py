@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -14,6 +15,7 @@ import pytest
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from meiva.support.packages.skills import builtin_skills, converge_skills
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
 
@@ -71,6 +73,7 @@ M = cast(
 ).load_chatroom_modules()
 room = M.room
 SKILL_DIR = Path(__file__).resolve().parents[1]
+REPO = SKILL_DIR.parents[3]
 SCRIPT = SKILL_DIR / "scripts" / "room.py"
 NOW = datetime(2026, 11, 25, 13, 45, tzinfo=UTC)
 
@@ -411,7 +414,7 @@ def test_remote_post_sends_the_body_over_stdin_and_wakes_from_here(
     )
     assert argv[:6] == ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "main-mini"]
     assert argv[6] == (
-        'python3 "$HOME/.meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py" post --room /r/o.md '
+        'python3 "$HOME/.meiva/skills/meiva-chatroom/scripts/room.py" post --room /r/o.md '
         "--from 00000000-0000-7000-8000-000000000101 --stdin --plan-only --mention 00000000-0000-7000-8000-000000000102 --caller 00000000-0000-7000-8000-000000000101"
     )
     assert stdin == body
@@ -429,9 +432,9 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
 ) -> None:
     rec = Recorder()
     rec.fake_home = tmp_path / "home"
-    release_skills = rec.fake_home / ".meiva/host/current/meiva_builtins/skills/coordination"
-    release_skills.mkdir(parents=True)
-    (release_skills / "meiva-chatroom").symlink_to(SKILL_DIR)
+    # What a Host does when it starts, so the path the script uses is checked against the real one.
+    chatroom = builtin_skills(REPO)["meiva-chatroom"]
+    _ = converge_skills(rec.fake_home / ".meiva/skills", {chatroom.name: chatroom})
     md = tmp_path / "ws" / "rooms" / "topic.md"
     spec = f"ubuntu:{md}"
     code, out = run(
@@ -485,6 +488,8 @@ def test_remote_room_end_to_end_through_a_loopback_ssh(
         and f"Room: {spec}" in wake
         and "across machines" in wake
     )
+    reply_script = re.search(r'"\$MEIVA_PYTHON" ~/(\S+) post ', wake)
+    assert reply_script is not None and (rec.fake_home / reply_script[1]).is_file()
 
     _, status = run(
         ["status", "--room", spec],
