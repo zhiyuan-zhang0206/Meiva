@@ -80,6 +80,21 @@ def expect_on_top(target: Locator) -> None:
     )
 
 
+@contextmanager
+def answered(page: Page, route: str) -> Generator[None]:
+    """Leave the block once the host has answered the POST made in it.
+
+    The page shows a send or an answer before the host has it, so what the page shows does not say
+    that the host's record is there to read.
+    """
+    with page.expect_response(
+        lambda response: (
+            response.request.method == "POST" and response.url.partition("?")[0].endswith(route)
+        )
+    ):
+        yield
+
+
 def alerts(page: Page) -> Locator:
     """Next's own, always empty, route announcer is an alert too."""
     return page.locator('[role="alert"]:not(#__next-route-announcer__)')
@@ -103,6 +118,13 @@ class Journey:
             target.tap()
         else:
             target.click()
+
+    def send(self, text: str | None = None) -> None:
+        """Send the text, or what the composer holds, and wait for the host's answer."""
+        if text is not None:
+            self.page.get_by_test_id("composer-input").fill(text)
+        with answered(self.page, "/inbox"):
+            self.press(self.page.get_by_test_id("composer-send"))
 
     def expect_agent(self, alias: str, label: str, message: str) -> None:
         """The address, the bar and the messages all name one Agent, and nothing covers them."""

@@ -28,12 +28,6 @@ def _message(journey: Journey, text: str) -> Locator:
     return journey.page.get_by_role("log").get_by_text(text, exact=True)
 
 
-def _send(journey: Journey, text: str | None = None) -> None:
-    if text is not None:
-        journey.page.get_by_test_id("composer-input").fill(text)
-    journey.press(journey.page.get_by_test_id("composer-send"))
-
-
 def _expect_returned(journey: Journey, reason: str) -> None:
     """The message left the conversation, and the composer has it with the reason."""
     expect(alerts(journey.page)).to_have_text(f"{reason} {_BACK}")
@@ -68,7 +62,7 @@ def _quote_greeting(journey: Journey) -> None:
 def test_a_sent_message_is_there_once_and_stays_after_a_reload(journey: Journey) -> None:
     _open_idle(journey)
     expect(journey.page.get_by_test_id("composer-send")).to_be_disabled()
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_sent_once(journey)
     [body] = _sent_bodies(journey)
     assert body["content"] == _TEXT
@@ -82,7 +76,7 @@ def test_a_sent_message_is_there_once_and_stays_after_a_reload(journey: Journey)
 def test_a_quoted_message_is_sent_with_its_source(journey: Journey) -> None:
     _open_idle(journey)
     _quote_greeting(journey)
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_sent_once(journey)
     expect(journey.page.get_by_test_id("composer-quote")).to_have_count(0)
     # The greeting itself, and its quote on the sent message.
@@ -100,12 +94,12 @@ def test_a_lost_quote_is_named_and_the_message_can_go_without_it(journey: Journe
     _open_idle(journey)
     _quote_greeting(journey)
     journey.state.quotes_lost = True
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_returned(journey, "Rejected: The quoted message is unavailable.")
     expect(page.get_by_test_id("composer-quote")).to_contain_text(IDLE_TEXT)
 
     journey.press(page.get_by_role("button", name="Remove quote"))
-    _send(journey)
+    journey.send()
     _expect_sent_once(journey)
     refused, sent = _sent_bodies(journey)
     assert "quote" not in sent
@@ -117,11 +111,11 @@ def test_an_unreachable_host_gives_the_message_back_to_be_sent_again(journey: Jo
     journey.recorder.allow_console(r"status of 503")
     _open_idle(journey)
     journey.state.fail_sends = "unreachable"
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_returned(journey, "The agent's machine can't be reached.")
 
     journey.state.fail_sends = None
-    _send(journey)
+    journey.send()
     _expect_sent_once(journey)
     first, second = _sent_bodies(journey)
     assert first == second
@@ -133,7 +127,7 @@ def test_a_message_whose_answer_was_lost_leaves_the_composer_when_it_shows_up(
     journey.recorder.allow_console(r"status of 503")
     _open_idle(journey)
     journey.state.fail_sends = "unconfirmed"
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_returned(journey, "No answer from the agent's machine. It may have been sent.")
 
     journey.state.drop_streams()
@@ -145,11 +139,11 @@ def test_sending_again_after_a_lost_answer_does_not_double_the_message(journey: 
     journey.recorder.allow_console(r"status of 503")
     _open_idle(journey)
     journey.state.fail_sends = "unconfirmed"
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_returned(journey, "No answer from the agent's machine. It may have been sent.")
 
     journey.state.fail_sends = None
-    _send(journey)
+    journey.send()
     _expect_sent_once(journey)
     first, second = _sent_bodies(journey)
     assert first["operation_key"] == second["operation_key"]
@@ -160,7 +154,7 @@ def test_sending_again_after_a_lost_answer_does_not_double_the_message(journey: 
 def test_a_reconnected_stream_adds_what_was_missed_and_repeats_nothing(journey: Journey) -> None:
     state = journey.state
     _open_idle(journey)
-    _send(journey, _TEXT)
+    journey.send(_TEXT)
     _expect_sent_once(journey)
 
     # The answer is written while no stream is open.

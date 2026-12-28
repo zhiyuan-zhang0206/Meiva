@@ -95,8 +95,7 @@ def test_a_refused_agent_keeps_the_form_and_is_created_on_the_next_try(journey: 
     assert state.create_requests == [wanted, wanted]
 
     # It is an Agent like the others: in the list, and ready to be written to.
-    page.get_by_test_id("composer-input").fill("Welcome aboard.")
-    journey.press(page.get_by_test_id("composer-send"))
+    journey.send("Welcome aboard.")
     expect_on_top(page.get_by_role("log").get_by_text("Welcome aboard.", exact=True))
     [(agent, _)] = state.inbox_requests
     assert agent == CREATED_AGENT_ID

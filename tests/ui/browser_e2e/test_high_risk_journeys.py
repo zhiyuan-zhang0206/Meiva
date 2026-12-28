@@ -33,7 +33,7 @@ from .mock_state import (
     SAMPLE_ATTACHMENT_SIZE,
     UNREAD_AGENT_ID,
 )
-from .pages import Journey, alerts, expect_on_top
+from .pages import Journey, alerts, answered, expect_on_top
 from .server import LOGIN_PASSWORD
 
 _UNREAD_TEXT = "Finished while you were away."
@@ -262,6 +262,11 @@ def _expect_draft_kept(card: Locator) -> None:
     expect(card.get_by_role("textbox", name="Note (optional)")).to_have_value(_NOTE)
 
 
+def _submit(journey: Journey) -> None:
+    with answered(journey.page, "/questions/answers"):
+        journey.press(journey.page.get_by_role("button", name="Submit"))
+
+
 def _expect_answered(journey: Journey) -> None:
     page = journey.page
     expect(page.get_by_test_id("composer-dock")).to_have_count(0)
@@ -285,8 +290,7 @@ def test_answering_questions_settles_them_all(journey: Journey) -> None:
     _ = page.reload(wait_until="domcontentloaded")
     _choose_waiting(journey, card)
 
-    submit = page.get_by_role("button", name="Submit")
-    expect(submit).to_be_disabled()
+    expect(page.get_by_role("button", name="Submit")).to_be_disabled()
     journey.press(page.get_by_role("button", name="Next question"))
     page.get_by_role("textbox", name="Your answer").fill("Harbor")
     # Going back and forth keeps both drafts.
@@ -294,7 +298,7 @@ def test_answering_questions_settles_them_all(journey: Journey) -> None:
     _expect_draft_kept(card)
     journey.press(page.get_by_role("button", name="Next question"))
     expect(page.get_by_role("textbox", name="Your answer")).to_have_value("Harbor")
-    journey.press(submit)
+    _submit(journey)
 
     _expect_answered(journey)
     [(agent, _, body)] = state.answer_requests
@@ -319,13 +323,12 @@ def test_a_failed_answer_keeps_the_draft_and_is_sent_again_as_the_same_one(
     card = _open_deploy_question(journey)
     _choose_waiting(journey, card)
     state.fail_answers = True
-    submit = page.get_by_role("button", name="Submit")
-    journey.press(submit)
+    _submit(journey)
     expect(alerts(page)).to_contain_text("Submit failed")
     _expect_draft_kept(card)
 
     state.fail_answers = False
-    journey.press(submit)
+    _submit(journey)
     _expect_answered(journey)
     first, second = state.answer_requests
     assert first == second
@@ -338,15 +341,14 @@ def test_an_answer_to_a_changed_set_is_reviewed_before_it_counts(journey: Journe
     card = _open_deploy_question(journey)
     _choose_waiting(journey, card)
     state.ask(IDLE_AGENT_ID, 12, "Who announces it?", TextQuestion(type=QuestionType.TEXT))
-    submit = page.get_by_role("button", name="Submit")
-    journey.press(submit)
+    _submit(journey)
     expect(page.get_by_text("The questions changed. Review them and submit again.")).to_be_visible()
     expect(alerts(page)).to_have_count(0)
     _expect_draft_kept(card)
     assert [question.id for question in state.open_questions[IDLE_AGENT_ID]] == [11, 12]
 
     journey.press(page.get_by_role("button", name="Next question"))
-    journey.press(submit)
+    _submit(journey)
     _expect_answered(journey)
     assert state.answer_requests[-1][2].results == [*_ANSWERED, QuestionResult(id=12)]
 
@@ -413,8 +415,7 @@ def test_an_expired_session_signs_in_again_and_returns_to_the_same_agent(journey
     _sign_in(journey, LOGIN_PASSWORD)
     journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
     # The new session is a working one: the message now goes out.
-    page.get_by_test_id("composer-input").fill("Are you done?")
-    journey.press(page.get_by_test_id("composer-send"))
+    journey.send("Are you done?")
     expect_on_top(page.get_by_text("Are you done?", exact=True))
     [(agent, body)] = state.inbox_requests
     assert (agent, body["content"]) == (BUSY_AGENT_ID, "Are you done?")
