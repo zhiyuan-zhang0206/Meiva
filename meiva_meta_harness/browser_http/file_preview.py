@@ -25,6 +25,7 @@ from meiva_meta_harness.domain.to_user.file_stream import (
     FileStream,
     condition_stream,
 )
+from meiva_meta_harness.domain.to_user.host_links import written_path
 from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery, HostFileTarget
 
 from .contracts.routes import AGENT_PREVIEW_TOKEN, PREVIEW_FILE, PREVIEW_ROOT
@@ -78,6 +79,14 @@ class _Sites:
             raise HTTPException(403, "Preview unavailable", headers={"Cache-Control": "no-store"})
         self.entries[token] = now + _IDLE_SECONDS, grant[1]
         return grant[1]
+
+
+def _require_file_link(href: str) -> None:
+    """Refuse at the gateway what no Host opens as a file link."""
+    try:
+        _ = written_path(href)
+    except ValueError as exc:
+        raise HTTPException(404, "Invalid preview path") from exc
 
 
 def _prefix(token: str) -> str:
@@ -163,8 +172,7 @@ def preview_router(
         target: HostFileTarget,
         host: Annotated[str | None, Query(max_length=128)] = None,
     ) -> Response:
-        if not target.path or not target.path.isprintable():
-            raise HTTPException(404, "Invalid preview path")
+        _require_file_link(target.path)
         entry = FileMediaQuery(
             path=target.path, source_item_id=target.source_item_id, via=target.via, site_root=""
         )
@@ -185,13 +193,10 @@ def preview_router(
 
     @router.get(PREVIEW_FILE)
     async def resource(request: Request, token: str, rel_path: str) -> Response:
-        if (
-            not rel_path.isprintable()
-            or len(rel_path) > 2048
-            or "\\" in rel_path
-            or any(part in {"", ".", ".."} for part in rel_path.split("/"))
-        ):
+        if len(rel_path) > 2048 or any(part in {"", ".", ".."} for part in rel_path.split("/")):
             raise HTTPException(404, "Invalid preview path")
+        # The router has decoded the name, so it is a literal one.
+        _require_file_link(quote(rel_path))
         site = sites.visit(token)
         origin = admission_of(request).origin
         if origin is None:
