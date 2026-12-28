@@ -244,7 +244,7 @@ def _stage_auto_screenshot(
     """Persist chrome-devtools-mcp's >=2 MB temp screenshot under `<home>/logs/browser/screenshots`."""
     if result.is_error:
         return result
-    dumped = result.model_dump(mode="json", by_alias=True)
+    dumped = result.model_dump(mode="json", by_alias=True, exclude_none=True)
     text = text_of(result)
     match = _SAVED_SCREENSHOT_RE.search(text)
     if match is None:
@@ -320,7 +320,7 @@ class ChromeMcpDaemon:
         # `chrome-devtools-mcp` has no TTL concept, so `renew_page` is
         # implemented entirely on this side (see `page_lifecycle`).
         catalog = [
-            public_page_schema(tool).model_dump(mode="json", by_alias=True)
+            public_page_schema(tool).model_dump(mode="json", by_alias=True, exclude_none=True)
             for tool in shared_catalog(list(tools.values()))
         ] + [renew_page_tool_dump()]
         return [_with_host_schema(entry) for entry in catalog]

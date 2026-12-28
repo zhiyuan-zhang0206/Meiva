@@ -13,6 +13,9 @@ is caught at construction rather than on the wire.
             {"id": 0, "method": "ping"}
   Response: {"id": 1, "ok": true,  "result": ...}   # tool dicts / CallToolResult dump / None
             {"id": 2, "ok": false, "error": "message"}
+
+The bridge passes tool dicts and results on to the MCP client as they are. MCP has optional
+members but no nullable ones, so an unset member is left out (`exclude_none`), never sent as null.
 """
 
 from __future__ import annotations
