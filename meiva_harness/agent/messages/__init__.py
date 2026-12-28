@@ -90,7 +90,7 @@ def _stamp_created_at(kwargs: dict[str, object], created_at: datetime | None) ->
 # its result, so the model sees it at its next step. Content blocks are interleaved per file —
 # `[text(notice), text(line1), media1, text(line2), media2, ...]` — so every media block sits
 # directly after its own caption line (the timeline reads that pairing structurally via
-# `base/agents/history/timeline._attach_image_captions`).
+# `meiva_harness/history/timeline._attach_image_captions`).
 # `created_at` is also the moment the message is put into the context (`meiva_picked_up_at`): the
 # caller builds it at the injection point.
 def attach_message(
