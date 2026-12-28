@@ -82,8 +82,7 @@ and stopped through their SDK context. Browser MCP bounds that close using
 the owner plan. The keeper, browser MCP, computer MCP and shared MCP daemon
 use the signal helpers in `base/daemon/shutdown.py`.
 
-[`health_ports.py`](../../../../base/host/env/health_ports.py) defines the health services and their override fields.
-[`port_table.py`](../../../../base/host/env/port_table.py) supplies their default port numbers.
+[`port_table.py`](../../../../base/host/env/port_table.py) holds the fixed port numbers.
 Composition roots can read the live environment through [`registry.py`](../registry.py)
 before passing explicit inputs to the process table.
 A shell command that may [move to the background](../../../../meiva/shell/docs/auto-background.md)

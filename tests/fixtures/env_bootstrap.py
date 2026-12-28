@@ -145,7 +145,6 @@ def _assert_env_precedes_project_imports() -> None:
 _assert_env_precedes_project_imports()
 
 # These owners are settings-free: isolate ports before a subject chooses to boot config.
-from base.host.env.health_ports import HEALTH_PORT_OVERRIDES
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.tests import port_lease
 from base.native_process.os_platform import raise_fd_limit
@@ -170,10 +169,7 @@ def _pin_setting(field: str, value: object) -> None:
     os.environ[key] = str(value)
 
 
-_HEALTH_PORT_FIELDS = tuple(HEALTH_PORT_OVERRIDES.values())
-_ports = iter(_reserve_distinct_ports(len(_HEALTH_PORT_FIELDS) + 6 + len(FIXED_PORTS)))
-for _health_port_field in _HEALTH_PORT_FIELDS:
-    _pin_setting(_health_port_field, next(_ports))
+_ports = iter(_reserve_distinct_ports(6 + len(FIXED_PORTS)))
 _pin_setting("gateway_health_url", f"http://127.0.0.1:{next(_ports)}/api/health")
 _pin_setting("frontend_healthcheck_url", f"http://127.0.0.1:{next(_ports)}")
 _pin_setting("gateway_port", next(_ports))

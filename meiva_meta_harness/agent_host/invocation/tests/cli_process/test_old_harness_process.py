@@ -37,6 +37,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
 )
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    WAIT_S,
     accept,
     delivery_writes,
     wait_for,
@@ -125,7 +126,7 @@ class _Lane:
             stop.set()
             self.wake.set()
             self.delivery.wake_all()
-            await asyncio.wait_for(worker, 10)
+            await asyncio.wait_for(worker, WAIT_S)
 
 
 @pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX, Harness.CLAUDE_CODE])
@@ -225,7 +226,7 @@ async def test_a_stop_ends_a_process_whose_session_waits_to_be_bound(tmp_path: P
             assert cli.is_running()
             stop.set()
             _ = await asyncio.to_thread(cli.wait, HARNESS_KILL_S)
-        await asyncio.wait_for(worker, 10)
+        await asyncio.wait_for(worker, WAIT_S)
         assert lane.recorded_pid() is None
     finally:
         with suppress(psutil.NoSuchProcess):
@@ -248,7 +249,14 @@ async def test_a_process_that_does_not_stop_keeps_the_session_closed_and_says_so
             async with lane.running():
                 with monkeypatch.context() as patch:
                     patch.setattr(harness_process, "stop_owned_tree", survive)
+
                     # The queue sweep of a Host wakes the lane like this.
+                    def swept_until_noted() -> bool:
+                        lane.wake.set()
+                        return bool(lane.notes())
+
+                    await wait_for(swept_until_noted, "the refused stop left no note")
+                    # More sweeps add no second note.
                     for _ in range(50):
                         lane.wake.set()
                         await asyncio.sleep(0.02)

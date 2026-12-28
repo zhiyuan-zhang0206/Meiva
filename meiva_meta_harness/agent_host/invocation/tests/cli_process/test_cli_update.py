@@ -8,7 +8,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -28,9 +27,11 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTur
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    WAIT_S,
     accept,
     delivery_writes,
     wait_for,
+    wait_found,
     wait_turn,
 )
 from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_facts
@@ -106,7 +107,7 @@ async def _running(tmp_path: Path) -> AsyncGenerator[_Lane]:
     finally:
         stop.set()
         lane.delivery.wake_all()
-        await asyncio.wait_for(worker, 20)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_the_next_turn_resumes_the_session_on_the_replaced_cli(tmp_path: Path) -> None:
@@ -163,7 +164,7 @@ async def test_background_work_ends_and_the_agent_is_told(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize("replaced", ["launcher", "binary"])
 @pytest.mark.parametrize("start", ['exec "$0.binary" "$@"', '"$0.binary" "$@"; exit $?'])
-def test_both_the_launcher_and_the_binary_it_starts_are_watched(
+async def test_both_the_launcher_and_the_binary_it_starts_are_watched(
     tmp_path: Path, start: str, replaced: str
 ) -> None:
     # Any native program would do, but macOS kills a copy of one of its own.
@@ -180,14 +181,12 @@ def test_both_the_launcher_and_the_binary_it_starts_are_watched(
         start_new_session=True,
     ) as process:
         try:
-            running = running_binary(process.pid)
-            for _ in range(250):
-                if running is not None and running.path == real:
-                    break
-                time.sleep(0.02)
+
+            def started() -> FileIdentity | None:
                 running = running_binary(process.pid)
-            assert running is not None
-            assert running.path == real
+                return running if running is not None and running.path == real else None
+
+            running = await wait_found(started, "the launcher did not start the binary")
             files = {"launcher": FileIdentity.of(paths["launcher"]), "binary": running}
             assert not any(file.replaced for file in files.values())
             staged = Path(shutil.copy(paths[replaced], tmp_path / "new"))

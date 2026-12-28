@@ -1,4 +1,4 @@
-"""The `/healthz` payload `base.daemon.health` serves, and the health ports."""
+"""The `/healthz` payload `base.daemon.health` serves."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from base.daemon import health
-from base.host.env.health_ports import health_port
 from base.native_process import loaded_commit
 from base.paths import meiva_home
 from meiva_meta_harness.agent_host.daemon.tests._health_helpers import (
@@ -59,21 +58,3 @@ async def test_healthz_retains_explicit_loaded_image_after_source_changes(
         assert image.sha == sha
     finally:
         await health.stop_health_server(server)
-
-
-def test_health_port_env_override() -> None:
-    environment = {"MEIVA_AGENT_HOST_HEALTH_PORT": "9999"}
-
-    def read(name: str) -> str | None:
-        return environment.get(f"MEIVA_{name.upper()}")
-
-    assert health_port("agent_host", read_field=read) == 9999
-
-
-def test_health_port_unknown_raises_key_error() -> None:
-    """Unregistered daemon name — fail fast (no silent fallback)."""
-    with pytest.raises(KeyError):
-        health_port(
-            "never_registered_daemon",
-            read_field=lambda _name: None,
-        )
