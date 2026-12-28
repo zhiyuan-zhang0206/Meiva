@@ -5,7 +5,7 @@ exports = ["delivery", "file_hold.py", "file_watch.py", "file_stream.py", "host_
 "file_watch.py" = ["host_workspace.py"]
 "host_workspace.py" = ["file_hold.py", "host_links.py"]
 "markdown_images.py" = ["host_links.py", "host_workspace.py"]
-"tests" = ["file_hold.py", "file_stream.py", "host_links.py", "host_workspace.py", "markdown_images.py"]
+"tests" = ["file_hold.py", "file_stream.py", "file_watch.py", "host_links.py", "host_workspace.py", "markdown_images.py"]
 
 [purity]
 "host_links.py" = "strict"

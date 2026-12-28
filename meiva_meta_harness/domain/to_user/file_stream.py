@@ -11,6 +11,8 @@ from .host_workspace import FileMediaQuery, OpenedFile, file_version, passive_co
 # How much of a file is held in memory at a time, per viewer.
 CHUNK_BYTES = 256 << 10
 _ENTITY_TAG = re.compile(r'(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")')
+# No file is so large that a position needs more digits, and `int` refuses several thousand.
+_RANGE = re.compile(r"bytes=\s*([0-9]{0,19})-([0-9]{0,19})\s*")
 SITE_ENTRY_HEADER = "X-Meiva-Site-Entry"
 SITE_ROOT_HEADER = "X-Meiva-Site-Root"
 
@@ -41,19 +43,18 @@ class RangeNotSatisfiableError(ValueError):
 
 def _bounds(header: str) -> tuple[int | None, int | None] | None:
     """The first and last byte a `bytes=first-last` header names; None if it is not one range."""
-    if not header.startswith("bytes="):
+    match = _RANGE.fullmatch(header)
+    if match is None:
         return None
-    first, dash, last = header.removeprefix("bytes=").strip().partition("-")
-    if not dash or not all(part == "" or part.isdecimal() for part in (first, last)):
-        return None
+    first, last = match[1], match[2]
     return (int(first) if first else None), (int(last) if last else None)
 
 
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
     """The `[start, stop)` a single-range `Range` header asks for, or None for the whole file.
 
-    A header that is not served here (another unit, several ranges, bad syntax) is ignored, as
-    HTTP allows.
+    A header that is not served here (another unit, several ranges, bad syntax, a number beyond any
+    file) is ignored, as HTTP allows.
     """
     match None if header is None else _bounds(header):
         case (None, None) | None:

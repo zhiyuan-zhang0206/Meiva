@@ -15,7 +15,7 @@ __all__ = ["MAX_NAME_BYTES", "clean_filename"]
 # inside the 255-byte filesystem limit.
 MAX_NAME_BYTES = 217
 _MAX_SUFFIX_BYTES = 32
-_UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
+_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
 _UNTITLED = "untitled"
 
 
@@ -40,9 +40,10 @@ def _bounded(stem: str, suffix: str) -> str:
 
 # meiva:note
 # The file name a browser-supplied name becomes: its last path component (a `/` or `\` is a
-# directory separator, never part of the name), with each control character replaced by `_`,
-# unicode and spaces kept. A name that is empty or only dots is `untitled`; one beyond the
-# filesystem byte budget loses the end of its stem and keeps its suffix.
+# directory separator, never part of the name), with each control character, line separator and
+# direction mark replaced by `_`, and other unicode and spaces kept. A name that is empty or only
+# dots is `untitled`; one beyond the filesystem byte budget loses the end of its stem and keeps its
+# suffix.
 def clean_filename(raw: str) -> str:
     name = _UNSAFE.sub("_", raw.replace("\\", "/").rsplit("/", 1)[-1])
     if name.strip(" .") == "":

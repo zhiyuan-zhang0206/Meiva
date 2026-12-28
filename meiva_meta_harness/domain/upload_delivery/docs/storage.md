@@ -20,8 +20,9 @@ What a crash or a failed step leaves:
 - A message without its files cannot happen: it is committed only after the files
   and their directories are on disk.
 
-`naming` owns the file name. The person's name is kept, except that control
-characters are replaced, path components are dropped and a name beyond the
-filesystem byte budget is shortened at its stem.
+`naming` owns the file name. No name is refused. The person's name is kept, except
+that control characters, line separators and direction marks are replaced, path
+components are dropped and a name beyond the filesystem byte budget is shortened
+at its stem.
 
 `browser_submission` binds the browser inbox body to these attachment contracts.
