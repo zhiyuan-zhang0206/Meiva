@@ -88,7 +88,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.to_user.host_workspace import HostWorkspaceRead
 from meiva_meta_harness.host.host_bootstrap import meiva_token_file
-from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
+from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig, SidecarsConfig
 
 _BIRTH_AGENT = UUID("0190a000-0000-7000-8000-000000000003")
 _RETRY_AGENT = UUID("0190a000-0000-7000-8000-000000000004")
@@ -138,8 +138,17 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
 
 
 @pytest.mark.parametrize("node_opt_in", [False, True])
+@pytest.mark.parametrize(
+    ("sidecars", "browser", "computer"),
+    [
+        (SidecarsConfig(), True, True),
+        (SidecarsConfig(browser=None), False, True),
+        (SidecarsConfig.model_validate({"computer-mcp": None}), True, False),
+        (SidecarsConfig.model_validate({"browser": None, "computer-mcp": None}), False, False),
+    ],
+)
 def test_external_provider_permissions_follow_the_node_setting(
-    tmp_path: Path, node_opt_in: bool
+    tmp_path: Path, node_opt_in: bool, sidecars: SidecarsConfig, browser: bool, computer: bool
 ) -> None:
     request, agent = birth_fixture(tmp_path)
     node = read_config(request.config, home=request.home)
@@ -153,6 +162,7 @@ def test_external_provider_permissions_follow_the_node_setting(
                 uv_bin=tmp_path / "uv",
                 host_label="host",
                 host=HostUnitConfig(browser_session_db=tmp_path / "sessions.db"),
+                sidecars=sidecars,
             ),
             "agents": [agent.model_dump()],
         }
@@ -168,7 +178,11 @@ def test_external_provider_permissions_follow_the_node_setting(
     )
     assert options.harness_skip_permissions is node_opt_in
     # Tools a CLI would be refused are neither mounted nor promised.
-    assert (options.shared_browser, options.computer_service) == (node_opt_in, node_opt_in)
+    assert (configured.has_shared_browser, configured.has_computer_service) == (browser, computer)
+    assert (options.shared_browser, options.computer_service) == (
+        node_opt_in and browser,
+        node_opt_in and computer,
+    )
 
 
 def test_subscription_account_aliases_are_a_closed_provider_map(tmp_path: Path) -> None:
@@ -180,15 +194,17 @@ def test_subscription_account_aliases_are_a_closed_provider_map(tmp_path: Path) 
     )
     assert valid.subscription_account_aliases == {"claude": "fixture"}
     with pytest.raises(ValidationError, match="Subscription account aliases cannot start"):
-        HostConfig.model_validate(
+        _ = HostConfig.model_validate(
             {**bootstrap, "subscription_account_aliases": {"claude": "host-conflict"}}
         )
     with pytest.raises(ValidationError, match="literal_error"):
-        HostConfig.model_validate(
+        _ = HostConfig.model_validate(
             {**bootstrap, "subscription_account_aliases": {"unknown": "fixture"}}
         )
     with pytest.raises(ValidationError, match="extra_forbidden"):
-        HostConfig.model_validate({**bootstrap, "claude_balance_source": {"account": "fixture"}})
+        _ = HostConfig.model_validate(
+            {**bootstrap, "claude_balance_source": {"account": "fixture"}}
+        )
 
 
 def test_birth_refuses_a_workspace_root_that_overlaps_an_agent_workspace(tmp_path: Path) -> None:

@@ -83,8 +83,6 @@ def harness_config(
     if prepare_home is not None:
         prepare_home(entry.harness, provider_home)
     # Without skip permissions no harness CLI gets a tool call approved, so nothing is mounted.
-    deploy = config.deploy if config.harness_skip_permissions else None
-    sidecars = None if deploy is None else deploy.sidecars
     return HostHarnessConfig(
         harness=entry.harness,
         workspace=require_external_directory(entry.workspace, home=home),
@@ -102,7 +100,7 @@ def harness_config(
         label=entry.label,
         display_to_user=entry.display_to_user,
         shared_browser=config.harness_skip_permissions and config.has_shared_browser,
-        computer_service=sidecars is not None and sidecars.computer_mcp is not None,
+        computer_service=config.harness_skip_permissions and config.has_computer_service,
         fork_from_session_id=(
             None if entry.fork_origin is None else entry.fork_origin.source_session_id
         ),

@@ -1,8 +1,8 @@
-"""A stand-in for the browser daemon's socket: one tool, which answers with an image."""
+"""A socket stand-in for either desktop daemon."""
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,17 +10,22 @@ from pydantic import TypeAdapter
 
 _REQUEST = TypeAdapter(dict[str, object])
 IMAGE = {"type": "image", "data": "aGk=", "mimeType": "image/png"}
-_TOOL = {
+_TOOL: dict[str, object] = {
     "name": "take_screenshot",
     "inputSchema": {"type": "object", "properties": {"format": {"type": "string"}}},
 }
 
 
 @asynccontextmanager
-async def fake_chrome_daemon(
-    path: Path, *, starting: int = 0
+async def fake_desktop_daemon(
+    path: Path,
+    *,
+    tools: Sequence[dict[str, object]] = (_TOOL,),
+    starting: int = 0,
+    barrier: asyncio.Barrier | None = None,
+    result: dict[str, object] | None = None,
 ) -> AsyncGenerator[list[dict[str, object]]]:
-    """Listen on `path`; yields the requests received.
+    """Listen on `path` and yield the requests received.
 
     The first `starting` requests find the upstream session not yet up.
     """
@@ -31,8 +36,10 @@ async def fake_chrome_daemon(
             request = _REQUEST.validate_json(line)
             seen.append(request)
             listing = request["method"] == "list_tools"
-            result = [_TOOL] if listing else {"content": [IMAGE], "isError": False}
-            reply: dict[str, object] = {"id": request["id"], "ok": True, "result": result}
+            if listing and barrier is not None:
+                _ = await barrier.wait()
+            response = tools if listing else result or {"content": [IMAGE], "isError": False}
+            reply: dict[str, object] = {"id": request["id"], "ok": True, "result": response}
             if len(seen) <= starting:
                 reply = {
                     "id": request["id"],

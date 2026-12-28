@@ -309,7 +309,6 @@
     "meiva_meta_harness/agent_host/invocation/host_runtime/host_db/bridge_identity.py": 3,
     "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/fork.py": 10,
     "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/host_shells.py": 1,
-    "meiva_meta_harness/agent_host/invocation/host_runtime/interactions/mcp_ops/chrome_tools.py": 1,
     "meiva_meta_harness/agent_host/invocation/host_runtime/provider_settings.py": 9,
     "meiva_meta_harness/agent_host/invocation/host_runtime/registry/host_registry.py": 1,
     "meiva_meta_harness/agent_host/invocation/host_runtime/serve/create_agent.py": 17,
