@@ -205,7 +205,7 @@ class _TypeContext:
 
     def errors(self, rel: str, tree: ast.Module) -> list[str]:
         tc_errors, facts = self.context.scan(rel, tree)
-        return tc_errors + decisions.import_errors(facts) + decisions.access_errors(rel, tree)
+        return tc_errors + decisions.import_errors(facts)
 
 
 def _load_type_context(

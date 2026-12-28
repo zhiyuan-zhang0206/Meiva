@@ -13,16 +13,12 @@ They read their exemptions from tables in `meizel.policy.toml`, and the
 
 ## Runtime boundaries
 
-`owners/runtime_boundaries.py` judges meizel's resolved imports and, for the claim node, its AST. What
-it can report in this tree:
+`owners/runtime_boundaries.py` judges meizel's resolved imports. Tests are exempt.
 
-- `meiva_harness/agent/runtime/control/` and `meiva_harness/agent/preparation/` import the Meiva
-  Harness graph, its runtime, its state or its checkpoint.
-- `meiva_harness/agent/graph/claim/` imports the transcript projection under `base/agents/history/`, or
-  `meiva_harness/agent/llm/usage.py` instead of `meiva_harness/lm/usage`.
-
-Its other checks name modules that no longer exist (`meiva_harness/agent/runtime/external/`,
-`ReadTimelineSink`, `gateway/`), so they report nothing.
+- `meiva_harness/agent/runtime/control/` and `meiva_harness/agent/preparation/` stay independent of the
+  Meiva Harness graph: its package, its runtime, its state and its checkpoint.
+- `meiva_harness/agent/graph/claim/` writes usage through `meiva_harness/lm/usage`, not through
+  `meiva_harness/agent/llm/usage.py`.
 
 ## Contents
 

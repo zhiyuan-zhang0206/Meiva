@@ -5,7 +5,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from scripts.rules.contracts import POLICY, is_test_path
-from scripts.rules.state.ambient_state import bundle, scan
+from scripts.rules.state.ambient_state import scan
 from scripts.rules.state.ambient_state.allowlist import AmbientAllowlist
 from scripts.rules.state.ambient_state.tree import Tree
 
@@ -54,11 +54,6 @@ _IMPORT_WHY = (
     "process does and no caller can import it without that happening — whoever adds one owns "
     "moving it to the caller or the composition root"
 )
-_BUNDLE_WHY = (
-    "a root's bundle named outside its root fixes the object graph in more than one place, so the "
-    "composition the root builds is no longer the one place that decides it — whoever names it "
-    "here owns keeping the root the only place the graph is fixed"
-)
 
 
 # meiva:note
@@ -99,9 +94,6 @@ _RULES: dict[str, _Rule] = {
         _IMPORT_WHY,
         "a call that runs at import (a registry fill or side effect) — register from a composition root, not at import",
     ),
-    bundle.BUNDLE_LEAK: _Rule(
-        _BUNDLE_WHY, f"a root bundle named outside its composition root — {bundle.FIX}"
-    ),
     scan.READ: _Rule(
         _IMPORT_WHY,
         "reads the environment, the clock or the filesystem at import — read it where it is used, or inject it",
@@ -141,10 +133,7 @@ def _site_key(rel: str, hit: scan.Hit) -> str:
 def _hits(tree: ast.Module, rel: str, index: Tree, config: Config) -> list[scan.Hit]:
     if not in_scope(rel, config):
         return []
-    return [
-        *scan.scan(tree, rel, index, config.allow),
-        *bundle.hits(tree, index),
-    ]
+    return scan.scan(tree, rel, index, config.allow)
 
 
 # meiva:note

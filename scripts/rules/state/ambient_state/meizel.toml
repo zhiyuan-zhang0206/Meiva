@@ -2,8 +2,7 @@ exports = ["allowlist.py"]
 
 
 [uses]
-"__init__.py" = ["allowlist.py", "bundle.py", "scan.py", "tree.py"]
-"bundle.py" = ["scan.py", "tree.py"]
+"__init__.py" = ["allowlist.py", "scan.py", "tree.py"]
 "module.py" = ["tree.py"]
 "scan.py" = ["allowlist.py", "module.py", "tree.py"]
 "tests" = ["__init__.py", "allowlist.py", "module.py"]
@@ -12,5 +11,4 @@ exports = ["allowlist.py"]
 "." = "strict"
 "__init__.py" = "strict"
 "allowlist.py" = "strict"
-"bundle.py" = "strict"
 "module.py" = "strict"

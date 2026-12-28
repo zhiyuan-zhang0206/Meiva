@@ -19,5 +19,6 @@ repository.
   `agent_host/lifecycle/fatal.py` writes to stderr, `scripts/ci/collection_tracebacks.py` starts a thread that writes a
   file, and `host/env/registry.py` returns the live `os.environ`.
   The count of recorded debt is `.venv/bin/python -m meizel debt`; each entry names its owner and exit condition.
-- **The frontend.** Nothing checks `ui/web/src` for the same boundaries: import doors, module mocks, and pure state
-  reducers that stay pure. It needs a TypeScript scanner in `meizel` first.
+- **The frontend.** `meizel` judges the TypeScript listed under `[typescript] scopes` in `meizel.policy.toml`.
+  `ui/web/src/components/new-agent/` is not listed yet: its manifest leaves two edges undeclared, and `selection.ts`
+  exports 14 behavioral symbols where the limit is 6. Fix both, then add the scope.

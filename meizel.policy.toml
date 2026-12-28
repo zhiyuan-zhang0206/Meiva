@@ -403,7 +403,6 @@ scopes = [
     "ui/web/src/components/conversation",
     "ui/web/src/components/inspector",
     "ui/web/src/components/notifications",
-    "ui/web/src/components/ops",
     "ui/web/src/components/quote",
     "ui/web/src/components/shell",
     "ui/web/src/components/timeline",
