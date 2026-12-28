@@ -94,7 +94,7 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         assert injected[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
 
         scopes = _scopes(host_sock, base_env)
-        assert [scope.server.name for scope in scopes] == ["chrome", "computer-use"]
+        assert [scope.server.name for scope in scopes] == ["chrome", "computer_use"]
         assert dict(scopes[0].server.env)[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert dict(scopes[1].server.env)[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
         for scope in scopes:
@@ -155,7 +155,8 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> N
             }
             scopes = desktop_mcps.desktop_mcp_scopes(servers, environ=environ)
             names = [scope.server.name for scope in scopes]
-            assert names == ["chrome", "computer-use"]
+            assert names == ["chrome", "computer_use"]
+            assert [scope.name for scope in scopes] == ["mcp_chrome", "mcp_computer_use"]
             assert "meiva_host" not in names
 
             chrome_env = dict(scopes[0].server.env)
@@ -177,8 +178,8 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> N
     [
         (False, False, {}),
         (True, False, {"chrome": "meiva_chrome"}),
-        (False, True, {"computer-use": "meiva_computer"}),
-        (True, True, {"chrome": "meiva_chrome", "computer-use": "meiva_computer"}),
+        (False, True, {"computer_use": "meiva_computer"}),
+        (True, True, {"chrome": "meiva_chrome", "computer_use": "meiva_computer"}),
     ],
 )
 def test_managed_desktop_servers_and_instructions(
@@ -238,8 +239,8 @@ def _assert_desktop_instructions(
     assert "fine for desktop apps" not in codex_text
     for text, name in (
         (codex_text, "meiva_computer"),
-        (claude_text, "computer-use"),
-        (agy_text, "computer-use"),
+        (claude_text, "computer_use"),
+        (agy_text, "computer_use"),
     ):
         assert ("Shared Chrome" in text) == browser
         assert (shared_computer_rule(name) in text) == computer
