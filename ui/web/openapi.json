@@ -1486,7 +1486,7 @@
       },
       "HarnessNoteDescriptor": {
         "additionalProperties": false,
-        "description": "Declarative display metadata for one Meta Harness or Harness `system_note` type.",
+        "description": "Display metadata for one `system_note` type of the Meiva Multi-Harness Runtime (MMHR) or a Harness.",
         "properties": {
           "layer": {
             "enum": [

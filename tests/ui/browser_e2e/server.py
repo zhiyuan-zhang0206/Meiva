@@ -37,11 +37,12 @@ from starlette.routing import Route
 from base.api_contracts.conversation.live_chat import ChatViewWrite
 from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
 from base.api_contracts.host.create_agent import CreateAgentSubmission
-from base.api_contracts.web.submissions import QuestionSubmission
+from base.api_contracts.web.submissions import LabelSubmission, QuestionSubmission
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.net.auth import new_session_id
 from meiva_meta_harness.browser_http.contracts import routes
+from meiva_meta_harness.browser_http.contracts.receipts import CancelTurnReceipt
 from meiva_meta_harness.browser_http.doors import Doors
 from meiva_meta_harness.browser_http.file_preview import preview_router
 from meiva_meta_harness.browser_http.session import NodeSessions
@@ -55,6 +56,10 @@ from meiva_meta_harness.domain.to_user.host_workspace import (
     open_host_file,
     read_host_workspace,
 )
+from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+    AttachmentChunk,
+    AttachmentDiscarded,
+)
 from meiva_meta_harness.host.net.browser_origins import (
     Admission,
     Door,
@@ -62,15 +67,14 @@ from meiva_meta_harness.host.net.browser_origins import (
     local_browser_origins,
 )
 
-from .mock_state import (
+from .fixture_files import (
     SAMPLE_ATTACHMENT_ID,
     SAMPLE_ATTACHMENT_NAME,
-    FrameQueue,
-    MockClusterState,
     sample_attachment_png_bytes,
     write_fixture_home,
     write_fixture_workspace,
 )
+from .mock_state import FrameQueue, MockClusterState
 from .new_agent_options import NEW_AGENT_OPTIONS
 
 _NOT_BUILT = shutil.ignore_patterns("node_modules", ".next", "coverage", "*.test.*")
@@ -275,6 +279,10 @@ def _new_agent_routes(state: MockClusterState) -> list[Route]:
     ]
 
 
+def _unreachable() -> Response:
+    return JSONResponse({"error": "user peer unavailable"}, status_code=503)
+
+
 def _question_routes(state: MockClusterState) -> list[Route]:
     async def agent_questions(request: Request) -> Response:
         if state.fail_questions:
@@ -319,7 +327,11 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
             _sse_stream(
                 request,
                 queue,
-                [state.run_state_frame(agent_id), *missed],
+                [
+                    state.run_state_frame(agent_id),
+                    state.questions_steps_frame(agent_id),
+                    *missed,
+                ],
                 lambda: subscribers.discard(queue),
                 authorized,
                 b": keepalive\n\n",
@@ -328,8 +340,9 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
-    async def agent_steps(_request: Request) -> Response:
-        return JSONResponse({"goal": None, "steps": [], "updated_at": None, "max_visible_items": 6})
+    async def agent_steps(request: Request) -> Response:
+        steps = state.steps_of(_path_param(request, "agent"))
+        return Response(steps.model_dump_json(), media_type="application/json")
 
     async def agent_commands(_request: Request) -> Response:
         return JSONResponse({"commands": []})
@@ -344,8 +357,25 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
         status, payload = state.record_fork(_path_param(request, "agent"), body)
         return JSONResponse(payload, status_code=status)
 
+    async def agent_cancel(request: Request) -> Response:
+        agent_id, turn_id = _path_param(request, "agent"), _path_param(request, "turn_id")
+        state.cancel_requests.append((agent_id, turn_id))
+        if state.fail_changes:
+            return _unreachable()
+        state.finish_turn(agent_id)
+        receipt = CancelTurnReceipt(agent=UUID(agent_id), turn_id=turn_id, cancel_requested=True)
+        return JSONResponse(receipt.model_dump(mode="json"))
+
+    async def agent_label(request: Request) -> Response:
+        submission = LabelSubmission.model_validate_json(await request.body())
+        if state.fail_changes:
+            return _unreachable()
+        return JSONResponse(state.change_label(_path_param(request, "agent"), submission.label))
+
     async def agent_view(request: Request) -> Response:
         command = _CHAT_VIEW_WRITE.validate_json(await request.body())
+        if state.fail_changes:
+            return _unreachable()
         return JSONResponse(state.write_chat_view(_path_param(request, "agent"), command))
 
     return [
@@ -355,18 +385,25 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
         Route(routes.AGENT_COMMANDS, agent_commands, methods=["GET"]),
         Route(routes.AGENT_INBOX, agent_inbox, methods=["POST"]),
         Route(routes.AGENT_FORK, agent_fork, methods=["POST"]),
+        Route(routes.AGENT_CANCEL, agent_cancel, methods=["POST"]),
+        Route(routes.AGENT_LABEL, agent_label, methods=["POST"]),
         Route(routes.AGENT_VIEW, agent_view, methods=["POST"]),
     ]
 
 
 async def _attachment_response(state: MockClusterState, request: Request) -> Response:
     attachment_id = _path_param(request, "attachment")
-    if attachment_id != SAMPLE_ATTACHMENT_ID:
-        return JSONResponse({"error": "attachment not found"}, status_code=404)
     raw_offset = request.query_params.get("offset", "0")
     if not raw_offset.isdigit():
         return JSONResponse({"error": "invalid offset"}, status_code=400)
     offset = int(raw_offset)
+    if attachment_id != SAMPLE_ATTACHMENT_ID:
+        agent_id = _path_param(request, "agent")
+        try:
+            window = state.attachments.read(agent_id, UUID(attachment_id), offset)
+        except LookupError:
+            return JSONResponse({"error": "attachment not found"}, status_code=404)
+        return JSONResponse(window.model_dump(mode="json"))
     payload = sample_attachment_png_bytes()
     if offset > len(payload):
         return JSONResponse({"error": "offset out of range"}, status_code=400)
@@ -381,6 +418,29 @@ async def _attachment_response(state: MockClusterState, request: Request) -> Res
             "next_offset": None,
         }
     )
+
+
+def _upload_routes(state: MockClusterState) -> list[Route]:
+    store = state.attachments
+
+    async def attachment_part(request: Request) -> Response:
+        chunk = AttachmentChunk.model_validate_json(await request.body())
+        while store.uploads_held:
+            await asyncio.sleep(_MEDIA_POLL_SECONDS)
+        if store.fail_uploads:
+            return _unreachable()
+        key = UUID(_path_param(request, "attachment"))
+        staged = store.stage(_path_param(request, "agent"), key, chunk)
+        return JSONResponse(staged.model_dump(mode="json"))
+
+    async def attachment_discard(request: Request) -> Response:
+        store.discard(_path_param(request, "agent"), UUID(_path_param(request, "attachment")))
+        return JSONResponse(AttachmentDiscarded().model_dump(mode="json"))
+
+    return [
+        Route(routes.AGENT_ATTACHMENT_PARTS, attachment_part, methods=["POST"]),
+        Route(routes.AGENT_ATTACHMENT_DISCARD, attachment_discard, methods=["POST"]),
+    ]
 
 
 def _media_route(state: MockClusterState) -> Route:
@@ -594,6 +654,7 @@ def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> St
         *_question_routes(state),
         *_new_agent_routes(state),
         *_file_routes(state),
+        *_upload_routes(state),
         *_status_routes(state),
     ]
     doors = Doors(app, door)

@@ -18,12 +18,8 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.untyped import object_of
 
-from .mock_state import (
-    BUSY_AGENT_ID,
-    DASHBOARD_HTML_PATH,
-    IDLE_AGENT_ID,
-    MEDIA_ANCHOR_TEXT,
-)
+from .fixture_files import DASHBOARD_HTML_PATH, MEDIA_ANCHOR_TEXT
+from .mock_state import BUSY_AGENT_ID, IDLE_AGENT_ID
 from .server import BrowserE2EHarness, start_harness
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]

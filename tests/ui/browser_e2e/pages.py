@@ -6,6 +6,7 @@ import re
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from playwright.sync_api import Browser, ConsoleMessage, Locator, Page, ViewportSize, expect
 
@@ -100,6 +101,18 @@ def alerts(page: Page) -> Locator:
     return page.locator('[role="alert"]:not(#__next-route-announcer__)')
 
 
+class _DevTools(Protocol):
+    """A Chrome session: Playwright itself has no touch that lasts."""
+
+    def send(self, method: str, params: dict[str, object], /) -> object: ...
+    def detach(self) -> None: ...
+
+
+def _devtools(session: _DevTools) -> _DevTools:
+    """Playwright's session with the types it leaves out."""
+    return session
+
+
 @dataclass(frozen=True, slots=True)
 class Journey:
     """One user at one screen."""
@@ -139,6 +152,26 @@ class Journey:
             self.press(self.page.get_by_role("button", name="Open sidebar"))
             expect(self.page.get_by_role("button", name="Close sidebar")).to_be_visible()
 
+    def open_menu(self, row_name: str) -> Locator:
+        """Open the menu of a row in the list: a right click, or a long press on a phone."""
+        row = self.page.get_by_role("button", name=row_name)
+        expect_on_top(row)
+        menu = self.page.get_by_role("menu")
+        if not self.phone:
+            row.click(button="right")
+            expect(menu).to_be_visible()
+            return menu
+        box = row.bounding_box()
+        assert box is not None
+        finger = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+        touch = _devtools(self.page.context.new_cdp_session(self.page))
+        _ = touch.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [finger]})
+        expect(menu).to_be_visible()
+        _ = touch.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        touch.detach()
+        expect(menu).to_be_visible()
+        return menu
+
     def expect_drawer_closed(self) -> None:
         if self.phone:
             expect(self.page.get_by_role("button", name="Close sidebar")).to_have_count(0)
@@ -148,6 +181,11 @@ class Journey:
         if self.phone:
             expect(row).to_have_count(0)
         self.open_drawer()
+        self.choose_shown(row_name)
+
+    def choose_shown(self, row_name: str) -> None:
+        """Choose from the list that is on screen already."""
+        row = self.page.get_by_role("button", name=row_name)
         expect_on_top(row)
         self.press(row)
         self.expect_drawer_closed()
