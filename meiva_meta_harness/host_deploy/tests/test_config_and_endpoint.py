@@ -113,3 +113,14 @@ def test_deploy_config_proxy_is_typed_closed_and_host_origins_validate() -> None
                 }
             )
         )
+
+
+def test_the_web_server_and_the_browser_listener_need_their_own_ports() -> None:
+    with pytest.raises(ValueError, match="web_port must be distinct from browser_port"):
+        _ = LocalDeployConfig(
+            python_bin=Path("/opt/python"),
+            uv_bin=Path("/opt/uv"),
+            host_label="meiva.host.mini",
+            browser_port=8290,
+            host=HostUnitConfig(browser_session_db=Path("/opt/host/state/sessions.sqlite3")),
+        )

@@ -37,7 +37,7 @@ def parse_definition(raw: bytes) -> Definition:
     """The content of a plist. Two files that say the same are equal, however they are written."""
     try:
         return _DEFINITION.validate_python(plistlib.loads(raw))
-    except (ExpatError, ValueError, TypeError, AttributeError):
+    except (ExpatError, LookupError, ValueError, TypeError, AttributeError):
         raise ValueError("it is not a property list of a service") from None
 
 

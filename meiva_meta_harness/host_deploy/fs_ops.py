@@ -299,6 +299,7 @@ def default_run_subprocess(
             cwd=cwd,
             capture_output=True,
             text=True,
+            errors="replace",
         )
     except subprocess.TimeoutExpired as exc:
         output = "".join(

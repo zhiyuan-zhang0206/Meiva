@@ -366,9 +366,14 @@ class _Activation:
     def stop_hosts(self) -> None:
         """End the turns unless forced, then stop every installed Host and know that it is gone."""
         hosts = [one.service for one in self.spec.installed.hosts()]
-        running = [
-            one for one in hosts if self.supervisor.status(one).state is ServiceState.RUNNING
-        ]
+        states = {one: self.supervisor.status(one).state for one in hosts}
+        running = [one for one, state in states.items() if state is ServiceState.RUNNING]
+        unknown = [one.label for one, state in states.items() if state is ServiceState.UNKNOWN]
+        if unknown and not self.spec.force:
+            raise RuntimeError(
+                f"whether {', '.join(unknown)} runs is unknown, so its turns could be cut off; "
+                "a forced update stops it all the same"
+            )
         self.was_stopped_before_activate = not running
         if self.spec.force:
             self.quiesce_info = {"forced": True, "drained": None, "remaining_turns": None}
@@ -423,12 +428,14 @@ class _Activation:
         return extra
 
     def switch_release(self, release: Path) -> None:
-        prior = read_symlink_target(self.layout.current_link)
-        if prior is not None and prior != release:
-            atomic_symlink(self.layout.previous_link, prior)
+        # The harness first: when its link cannot be replaced, `previous` still names the release to
+        # go back to.
         harness = self.spec.harness_release
         if harness is not None:
             atomic_symlink(harness.parent.parent / "current", harness)
+        prior = read_symlink_target(self.layout.current_link)
+        if prior is not None and prior != release:
+            atomic_symlink(self.layout.previous_link, prior)
         atomic_symlink(self.layout.current_link, release)
 
     def where_it_stopped(self) -> str:

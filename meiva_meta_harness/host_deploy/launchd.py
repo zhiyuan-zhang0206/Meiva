@@ -33,6 +33,7 @@ _NO_SUCH_SERVICE: Final = 113
 _IN_PROGRESS: Final = 36
 _PID_RE: Final[re.Pattern[str]] = re.compile(r"^\s*pid\s*=\s*(\d+)\b", re.MULTILINE)
 _LISTENS_RE: Final[re.Pattern[str]] = re.compile(r"^n(?:127\.0\.0\.1|\*):(\d+)$", re.MULTILINE)
+_STATE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*state\s*=\s*(\S.*?)\s*$", re.MULTILINE)
 _NOT_RUNNING_RE: Final[re.Pattern[str]] = re.compile(
     r"^\s*state\s*=\s*not running(?:\s|$)", re.MULTILINE
 )
@@ -149,7 +150,10 @@ class LaunchdSupervisor:
             return ProcessStatus(ServiceState.STOPPED)
         pid = parse_launchctl_pid(output)
         if pid is None:
-            return ProcessStatus(ServiceState.UNKNOWN)
+            # A job that launchd holds back between two starts is "spawn scheduled".
+            state = _STATE_RE.search(output)
+            waits = state is not None and state.group(1) != "running"
+            return ProcessStatus(ServiceState.STOPPED if waits else ServiceState.UNKNOWN)
         if launcher_prefix_length(launchd_program_arguments(output)):
             # Only the wrapper is managed by launchd. Health probes must see the
             # direct child, which owns the service's listeners and release cwd.

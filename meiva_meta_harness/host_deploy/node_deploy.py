@@ -259,12 +259,15 @@ HttpPost = Callable[[str, Mapping[str, object], str | None, float], tuple[int, d
 def default_http_post(
     url: str, body: Mapping[str, object], token: str | None, timeout_s: float
 ) -> tuple[int, dict[str, object]]:
-    """POST JSON; HTTP error statuses are returned, connection failures raise OSError."""
+    """POST JSON to a Host on this computer; HTTP error statuses are returned, connection failures
+    raise OSError. A proxy of the environment is not used: it would be sent the Host's token."""
     headers: dict[str, str] = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
-        response = httpx.post(url, json=dict(body), headers=headers, timeout=timeout_s)
+        response = httpx.post(
+            url, json=dict(body), headers=headers, timeout=timeout_s, trust_env=False
+        )
     except httpx.HTTPError as exc:
         raise ConnectionError(str(exc)) from exc
     try:
