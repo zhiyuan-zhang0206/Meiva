@@ -53,6 +53,9 @@ token setup: `docs/conventions/extensions/mcp-client-access.md`).
    onboarding agent what must never happen without your OK. It writes the
    rules to the pool, and every later agent reads them.
 
+To carry over what past sessions and auto memory already taught, follow
+[importing history](import-history.md).
+
 ## Differences and pitfalls
 
 - **No permission prompts.** Claude Code asks before sensitive actions; Meiva

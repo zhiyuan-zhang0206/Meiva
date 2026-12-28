@@ -47,6 +47,9 @@ token setup: `docs/conventions/extensions/mcp-client-access.md`).
 5. **Replace session resuming with handoffs.** `codex resume` has no analog;
    Send a handoff file to the next agent.
 
+To carry over what past sessions already taught, follow
+[importing history](import-history.md).
+
 ## Differences and pitfalls
 
 - **No approval_policy / sandbox_mode dials.** Meiva's answer to dangerous work

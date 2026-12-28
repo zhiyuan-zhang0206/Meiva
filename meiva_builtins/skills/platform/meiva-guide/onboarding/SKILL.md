@@ -137,6 +137,10 @@ become `meiva schedules`, and every tool's permission system
 becomes recorded gates plus `meiva.ui.ask` questions. Read the page for the
 tool they name, then walk it with them.
 
+From Claude Code or Codex the user also brings a history of rules, corrections and
+project facts. [Import it](migrate-from/import-history.md) before the interview, and ask
+only what it does not answer.
+
 After the map, run the standard flow — intent discovery, record to memory,
 first piece of work. The migration pages replace only the "where does my old
 stuff go" part of the conversation.
