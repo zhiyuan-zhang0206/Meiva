@@ -263,6 +263,11 @@ class ReconnectingLink:
                     if not link.in_step or self._close_on_error(exc):
                         self._drop_link()
                     raise
+                except BaseException:
+                    # A cancelled call: its answer may still come.
+                    if not link.in_step:
+                        self._drop_link()
+                    raise
             raise RuntimeError("ReconnectingLink exhausted attempts without raising")
 
 

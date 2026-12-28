@@ -10,6 +10,7 @@ import io
 import json
 import tempfile
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import pytest
@@ -153,6 +154,43 @@ async def test_a_frame_that_is_not_the_answer_fails_one_call_and_not_the_next(
         # The daemon may have carried the first call out, so it is not sent again.
         assert daemon.tools == ["first", "second", "third"]
         link.close()
+
+
+@_BOTH_SIDES
+async def test_a_cancelled_call_does_not_leave_its_answer_to_the_next(
+    side: str, sock: Path
+) -> None:
+    tools: list[object] = []
+    received, answer_late, hung_up = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with suppress(ConnectionError):
+            while line := await reader.readline():
+                request = _object(line)
+                tools.append(request["tool"])
+                if request["tool"] == "first":
+                    received.set()
+                    _ = await answer_late.wait()
+                writer.write(_echo(request))
+        hung_up.set()
+        writer.close()
+
+    server = await asyncio.start_unix_server(serve, path=str(sock))
+    link = _link(side, sock)
+    try:
+        first = asyncio.create_task(link.request(_call("first")))
+        _ = await received.wait()
+        _ = first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            _ = await first
+        answer_late.set()
+        async with asyncio.timeout(5.0):
+            _ = await hung_up.wait()
+        assert await link.request(_call("second")) == "second"
+        assert tools == ["first", "second"]
+    finally:
+        link.close()
+        server.close()
 
 
 async def _serve_lines(link: ReconnectingLink, *lines: bytes) -> list[dict[str, object]]:
