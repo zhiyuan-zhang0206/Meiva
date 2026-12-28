@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import sqlite3
 import sys
-from collections.abc import Generator, Iterable
+import time
+from collections.abc import Callable, Generator, Iterable
 from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from base.clock import SYSTEM_TIMERS, Timers
+from base.clock import SYSTEM_TIMERS, Deadline, Timers
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
@@ -19,12 +20,17 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
     HostScheduleEngine,
     ScriptLaunch,
 )
+from meiva_meta_harness.agent_host.invocation.host_schedules.plan import RunState
+from meiva_meta_harness.agent_host.invocation.host_schedules.store import RunRow
 from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 from meiva_meta_harness.storage.schemas.host import HOST_DB
 
 OWNER = UUID("01936f7e-0000-7000-8000-000000000001")
 T0 = datetime(2026, 12, 18, 10, 0, tzinfo=UTC)
+# How long a test waits for a real script before it counts as stuck. A script starts a new Python at
+# `WORKLOAD_NICE`, below the test itself, so on a busy machine its start alone can take seconds.
+WAIT_S = 60.0
 
 
 @dataclass
@@ -126,3 +132,36 @@ def make_rig(
     engine = HostScheduleEngine(databases, sink, launch, clock, timers, control)
     engine.recover()
     return Rig(engine, databases, sink, clock)
+
+
+def wait_until[T](look: Callable[[], T | None], stuck: Callable[[], str]) -> T:
+    """What `look` finds, once it is not None; fails with `stuck()` after `WAIT_S`."""
+    deadline = Deadline.after(SYSTEM_TIMERS, WAIT_S)
+    while True:
+        over = deadline.left() is None
+        found = look()
+        if found is not None:
+            return found
+        if over:
+            raise AssertionError(f"after {WAIT_S:g}s: {stuck()}")
+        time.sleep(0.02)
+
+
+def settled(engine: HostScheduleEngine, scope: UUID | None, schedule_id: int) -> RunRow:
+    """Tick until the latest run of the schedule is over."""
+
+    def latest() -> RunRow | None:
+        runs = engine.runs(scope, schedule_id, limit=1)
+        return runs[0] if runs else None
+
+    def look() -> RunRow | None:
+        _ = engine.tick()
+        run = latest()
+        return None if run is None or run.state is RunState.RUNNING else run
+
+    def stuck() -> str:
+        log = engine.log_file(scope, schedule_id)
+        output = log.read_text(encoding="utf-8", errors="replace") if log.is_file() else None
+        return f"the run did not settle: {latest()}, output {output!r}"
+
+    return wait_until(look, stuck)

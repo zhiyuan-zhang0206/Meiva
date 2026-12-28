@@ -69,6 +69,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_inputs,
 )
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    WAIT_S,
     GapDriver,
     GapSession,
     OrderDriver,
@@ -149,7 +150,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: Path) -> None:
@@ -199,7 +200,7 @@ async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: P
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         rows = [
             (item.source, item.payload)
@@ -251,7 +252,7 @@ async def _running(root: Path) -> AsyncGenerator[HostLocalWrites]:
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 10)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 _ERROR = "EXHAUSTED (code 429): Quota reached. Resets in 3h."
@@ -418,7 +419,7 @@ async def test_a_harness_that_always_dies_before_it_reads_is_not_started_forever
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
     with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
         notes = [
             item.payload
@@ -493,7 +494,7 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 def _inbox_item(db_path: Path, store: TimelineStoreV4, inbox_id: int) -> TimelineItemV4:
@@ -590,7 +591,7 @@ async def test_inbound_marks_completed_on_delivery_despite_projection_gap(tmp_pa
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 class _OrderSession(GapSession):
@@ -691,7 +692,7 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
         fx.append_step("w1", TimelineItemKind.REASONING, "worked 1")
         u2 = accept(fx.writes, "steer 2", InboxDelivery.STEER)
         fx.wake.set()
-        _ = await asyncio.wait_for(fx.session.steer_received.wait(), 5)
+        _ = await asyncio.wait_for(fx.session.steer_received.wait(), WAIT_S)
         # Steer was handed to session.steer(), NOT yet in LLM context: remains pending.
         fx.append_step("w1b", TimelineItemKind.REASONING, "worked 1b")
         assert fx.item_for(u2).status is TimelineItemStatus.PENDING
@@ -728,7 +729,7 @@ async def test_managed_steer_and_queued_inputs_promote_to_tail_on_llm_entry(
         stop.set()
         fx.wake.set()
         fx.delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_an_input_the_session_did_not_take_is_withdrawn_and_sent_again(
@@ -754,4 +755,4 @@ async def test_an_input_the_session_did_not_take_is_withdrawn_and_sent_again(
         stop.set()
         fx.wake.set()
         fx.delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)

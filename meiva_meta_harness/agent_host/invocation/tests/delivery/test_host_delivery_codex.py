@@ -44,6 +44,7 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_inputs,
 )
 from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import (
+    WAIT_S,
     accept,
     delivery_writes,
     wait_for,
@@ -236,11 +237,10 @@ class _RolloutAppServer(FakeAppServer):
         self.complete(turn_id=turn_id)
 
     async def wait_turn(self, count: int) -> tuple[str, str, str]:
-        for _ in range(500):
-            if len(self.started_turns) >= count:
-                return self.started_turns[count - 1]
-            await asyncio.sleep(0.02)
-        raise AssertionError(f"Codex did not start turn {count}")
+        await wait_for(
+            lambda: len(self.started_turns) >= count, f"Codex did not start turn {count}"
+        )
+        return self.started_turns[count - 1]
 
 
 def _codex_delivery(
@@ -332,7 +332,7 @@ async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 def _likes_review(question: str) -> float:
@@ -370,7 +370,7 @@ async def test_codex_offers_a_skill_once_per_context_window(tmp_path: Path) -> N
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 class _OpensAfterRecall(_RolloutAppServer):
@@ -407,7 +407,7 @@ async def test_recall_runs_while_the_session_opens(tmp_path: Path) -> None:
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_codex_gets_its_context_inside_the_turn_that_compacted(tmp_path: Path) -> None:
@@ -442,7 +442,7 @@ async def test_codex_gets_its_context_inside_the_turn_that_compacted(tmp_path: P
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_codex_offers_a_skill_again_when_its_input_was_rejected(tmp_path: Path) -> None:
@@ -474,7 +474,7 @@ async def test_codex_offers_a_skill_again_when_its_input_was_rejected(tmp_path: 
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_codex_terminal_waits_for_durable_record(tmp_path: Path) -> None:
@@ -499,7 +499,7 @@ async def test_codex_terminal_waits_for_durable_record(tmp_path: Path) -> None:
     finally:
         stop.set()
         wake.set()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
 
 
 async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
@@ -550,4 +550,4 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
         stop.set()
         wake.set()
         delivery.wake_all()
-        await asyncio.wait_for(worker, 5)
+        await asyncio.wait_for(worker, WAIT_S)
