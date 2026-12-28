@@ -14,7 +14,6 @@ from meiva_meta_harness.browser_http.bridge.protocol import BridgeRequestError, 
 from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
 from meiva_meta_harness.browser_http.contracts.routes import BRIDGE_ADMIN_REVOKE
 from meiva_meta_harness.browser_http.external_mcp import (
-    BRIDGED_CHROME_RULE,
     EventHub,
     McpService,
     create_local_mcp_router,
@@ -23,6 +22,7 @@ from meiva_meta_harness.browser_http.external_mcp.protocol import (
     ClusterMcpBackend,
     McpTool,
     McpToolContext,
+    McpToolSource,
 )
 
 from ...birth import ManagedBirthService
@@ -31,7 +31,6 @@ from ...capabilities.service import HostCapabilityService
 from ...host_db.bridge_contracts import BridgeClaim, BridgeClaimResult, RevokeBridgeBinding
 from ...host_db.bridge_identity import BridgeIdentityError, BridgeIdentityStore
 from ..bridge_daemon.service import HostBridgeProtocol
-from .chrome_tools import SharedChromeTools
 
 type ClaimIdentity = Callable[[BridgeClaim], Awaitable[BridgeClaimResult]]
 
@@ -72,6 +71,7 @@ def session_claims(
     workspaces: Mapping[UUID, Path],
     loaded: Callable[[UUID], bool],
     notify: Callable[[UUID], None],
+    instructions: str = "",
 ) -> ClaimIdentity:
     """The whole of joining the fleet: a session's first claim creates its Agent and binds it."""
 
@@ -101,7 +101,7 @@ def session_claims(
                 **binding.model_dump(),
                 "agent_alias": alias_for(agent),
                 "workspace": str(workspace),
-                "instructions": BRIDGED_CHROME_RULE,
+                "instructions": instructions,
             }
         )
 
@@ -135,9 +135,9 @@ def bridge_routes(
     service: HostBridgeProtocol,
     hub: EventHub,
     notify: Callable[[UUID], None],
-    chrome_socket: Path | None = None,
+    local_tools: McpToolSource | None = None,
 ) -> APIRouter:
-    """The routes of this computer only; `chrome_socket` adds the shared Chrome to its MCP."""
+    """Routes available only to sessions on this host."""
 
     def changed(agent: UUID) -> None:
         hub.nudge(bridge_hint_key(agent))
@@ -153,7 +153,7 @@ def bridge_routes(
         backend,
         tools=local_mcp_tools(capabilities, _claim_tool(claim)),
         require_claimed=require_claimed,
-        local_tools=None if chrome_socket is None else SharedChromeTools(chrome_socket),
+        local_tools=local_tools,
     )
     router = APIRouter()
     router.include_router(_admin_router(store, gateway_digest, changed))

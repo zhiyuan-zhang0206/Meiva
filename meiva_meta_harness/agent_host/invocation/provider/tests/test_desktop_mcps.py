@@ -8,7 +8,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from uuid import UUID
 
+import pytest
+
 from base.api_contracts.agent_contract import Harness
+from base.api_contracts.host.shared_computer import shared_computer_rule
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -31,6 +34,7 @@ from meiva_meta_harness.agent_host.invocation.provider import desktop_mcps
 from meiva_meta_harness.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from meiva_meta_harness.agent_host.invocation.provider.session_config import HostHarnessConfig
 from meiva_meta_harness.agent_host.invocation.provider.session_open import (
+    agy_sdk_note,
     open_host_claude_session,
     open_host_codex_session,
 )
@@ -72,8 +76,8 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
     assert len(str(chrome_sock).encode("utf-8")) <= MCP_SUN_PATH_MAX
     assert len(str(comp_sock).encode("utf-8")) <= MCP_SUN_PATH_MAX
 
-    ensure_mcp_socket_parent(chrome_sock)
-    ensure_mcp_socket_parent(comp_sock)
+    _ = ensure_mcp_socket_parent(chrome_sock)
+    _ = ensure_mcp_socket_parent(comp_sock)
     s_chrome = _bind_unix_socket(chrome_sock)
     s_comp = _bind_unix_socket(comp_sock)
     try:
@@ -168,43 +172,75 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> N
             s_comp.close()
 
 
-def test_claude_mounts_both_desktop_tools_and_codex_only_chrome() -> None:
-    """The node's configured services decide, also before any of them has opened its socket."""
-    with tempfile.TemporaryDirectory(prefix="mh-dm-", dir="/tmp") as td:
-        root = Path(td).resolve()
-        executable = Path(sys.executable)
+@pytest.mark.parametrize(
+    ("browser", "computer", "expected"),
+    [
+        (False, False, {}),
+        (True, False, {"chrome": "meiva_chrome"}),
+        (False, True, {"computer-use": "meiva_computer"}),
+        (True, True, {"chrome": "meiva_chrome", "computer-use": "meiva_computer"}),
+    ],
+)
+def test_managed_desktop_servers_and_instructions(
+    tmp_path: Path, browser: bool, computer: bool, expected: dict[str, str]
+) -> None:
+    """Configured services are mounted even before the daemons open their sockets."""
+    root = tmp_path.resolve()
+    executable = Path(sys.executable)
 
-        def config(harness: Harness, *, services: bool) -> HostHarnessConfig:
-            return HostHarnessConfig(
-                harness,
-                root,
-                {"HOME": td},
-                executable,
-                root,
-                tools=HostToolLaunch(
-                    root / "host-sdk.sock", executable, _AGENT, lambda _: nullcontext()
-                ),
-                meiva_home=root / "meiva-home",
-                settings=prompt_settings(),
-                shared_browser=services,
-                computer_service=services,
-            )
-
-        claude, bare = (
-            open_host_claude_session(
-                config(Harness.CLAUDE_CODE, services=services), system_clock(), fresh=str(_AGENT)
-            )
-            for services in (True, False)
+    def config(harness: Harness) -> HostHarnessConfig:
+        return HostHarnessConfig(
+            harness,
+            root,
+            {"HOME": str(root)},
+            executable,
+            root,
+            tools=HostToolLaunch(
+                root / "host-sdk.sock", executable, _AGENT, lambda _: nullcontext()
+            ),
+            meiva_home=root / "meiva-home",
+            settings=prompt_settings(),
+            shared_browser=browser,
+            computer_service=computer,
         )
-        codex = open_host_codex_session(config(Harness.CODEX, services=True), system_clock())
 
+    claude = open_host_claude_session(
+        config(Harness.CLAUDE_CODE), system_clock(), fresh=str(_AGENT)
+    )
+    codex = open_host_codex_session(config(Harness.CODEX), system_clock())
     argv = build_cli_args(claude.config, cli_path="claude")
-    mcp_config = object_of(json.loads, argv[argv.index("--mcp-config") + 1])
-    assert is_object_dict(mcp_config)
-    claude_servers = mcp_config["mcpServers"]
-    assert is_object_dict(claude_servers)
-    assert sorted(claude_servers) == ["chrome", "computer-use"]
-    assert [server.name for server in codex.config.mcp_servers] == ["meiva_chrome"]
-    assert "Shared Chrome" in (claude.config.system_prompt_append or "")
-    assert bare.config.mcp_servers == ()
-    assert "Shared Chrome" not in (bare.config.system_prompt_append or "")
+    assert [server.name for server in claude.config.mcp_servers] == list(expected)
+    if expected:
+        mcp_config = object_of(json.loads, argv[argv.index("--mcp-config") + 1])
+        assert is_object_dict(mcp_config)
+        claude_servers = mcp_config["mcpServers"]
+        assert is_object_dict(claude_servers) and sorted(claude_servers) == sorted(expected)
+    assert [server.name for server in codex.config.mcp_servers] == list(expected.values())
+    for server in codex.config.mcp_servers:
+        env = dict(server.env)
+        assert env["MEIVA_AGENT_ID"] == str(_AGENT)
+        key = COMPUTER_MCP_SOCKET_ENV if server.name == "meiva_computer" else CHROME_MCP_SOCKET_ENV
+        assert key in env
+
+    _assert_desktop_instructions(
+        browser,
+        computer,
+        codex.config.developer_instructions or "",
+        claude.config.system_prompt_append or "",
+        agy_sdk_note(config(Harness.ANTIGRAVITY)) or "",
+    )
+
+
+def _assert_desktop_instructions(
+    browser: bool, computer: bool, codex_text: str, claude_text: str, agy_text: str
+) -> None:
+    assert ("Do not use your built-in browser" in codex_text) == browser
+    assert "fine for desktop apps" not in codex_text
+    for text, name in (
+        (codex_text, "meiva_computer"),
+        (claude_text, "computer-use"),
+        (agy_text, "computer-use"),
+    ):
+        assert ("Shared Chrome" in text) == browser
+        assert (shared_computer_rule(name) in text) == computer
+        assert ("release_control" in text) == computer

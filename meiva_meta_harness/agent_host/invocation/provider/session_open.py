@@ -7,6 +7,7 @@ from uuid import UUID
 
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.host.shared_chrome import shared_chrome_rule
+from base.api_contracts.host.shared_computer import shared_computer_rule
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import closed_cli_environment, with_launch_facts
@@ -81,13 +82,10 @@ def _desktop_servers(
 
 
 # Codex merges a server with the same name in the user's config.toml into ours, and an HTTP one
-# there then stops the session from starting. So ours has a name of its own.
+# there then stops the session from starting. Give both servers distinct Meiva names.
 _CODEX_CHROME = "meiva_chrome"
-# Codex keeps its own computer use for desktop apps, so it gets this instead of Meiva's.
-_CODEX_BROWSER_RULE = (
-    " Do not use your built-in browser; your built-in computer use is fine for desktop apps, "
-    "but not for web pages."
-)
+_CODEX_COMPUTER = "meiva_computer"
+_CODEX_SERVERS = {"chrome": _CODEX_CHROME, "computer-use": _CODEX_COMPUTER}
 
 
 def provider_instructions(
@@ -95,7 +93,7 @@ def provider_instructions(
     *,
     display_to_user: bool = True,
     browser: str | None = None,
-    browser_rule_suffix: str = "",
+    computer: str | None = None,
 ) -> str | None:
     parts: list[str] = []
     if tools is not None and tools.enabled:
@@ -135,15 +133,23 @@ def provider_instructions(
         if show_steps:
             parts.append(USER_MESSAGE_STEPS_REMINDER)
     if tools is not None and browser is not None:
-        parts.append(f"Shared Chrome\n{shared_chrome_rule(browser)}{browser_rule_suffix}")
+        rule = shared_chrome_rule(browser)
+        if browser == _CODEX_CHROME:
+            rule += " Do not use your built-in browser."
+        parts.append(f"Shared Chrome\n{rule}")
+    if tools is not None and computer is not None:
+        parts.append(f"Computer Use\n{shared_computer_rule(computer)}")
     return "\n\n".join(parts) or None
 
 
-def agy_sdk_note(
-    tools: HostToolLaunch | None, *, display_to_user: bool = True, browser: str | None = None
-) -> str | None:
+def agy_sdk_note(config: HostHarnessConfig) -> str | None:
     """How an Antigravity Agent reaches the SDK: the CLI has no system prompt to put it in."""
-    instructions = provider_instructions(tools, display_to_user=display_to_user, browser=browser)
+    instructions = provider_instructions(
+        config.tools,
+        display_to_user=config.display_to_user,
+        browser="chrome" if config.shared_browser else None,
+        computer="computer-use" if config.computer_service else None,
+    )
     if instructions is None:
         return None
     return wrap_system_note(f"SDK guidance from MMH:\n\n{instructions}")
@@ -158,6 +164,8 @@ def open_host_claude_session(
 ) -> ClaudeSession:
     environ = _provider_environment(config)
     bypass = config.harness_skip_permissions
+    servers = _desktop_servers(config, environ)
+    names = {server.name for server in servers}
     settings = BridgeConfig(
         cwd=config.workspace,
         cli_path=resolve_harness_binary(
@@ -169,11 +177,12 @@ def open_host_claude_session(
         allowed_tools=(),
         new_session_id=fresh,
         fork_session=fork_session,
-        mcp_servers=_desktop_servers(config, environ),
+        mcp_servers=servers,
         system_prompt_append=provider_instructions(
             config.tools,
             display_to_user=config.display_to_user,
-            browser="chrome" if config.shared_browser else None,
+            browser="chrome" if "chrome" in names else None,
+            computer="computer-use" if "computer-use" in names else None,
         ),
     )
     if config.model is not None:
@@ -189,18 +198,18 @@ def open_host_claude_session(
 def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> CodexSession:
     full_access = config.harness_skip_permissions
     environ = _provider_environment(config)
+    servers = tuple(
+        replace(server, name=_CODEX_SERVERS[server.name])
+        for server in _desktop_servers(config, environ)
+    )
+    names = {server.name for server in servers}
     settings = CodexConfig(
-        # Chrome only: Codex keeps its built-in computer use (see `_CODEX_BROWSER_RULE`).
-        mcp_servers=tuple(
-            replace(s, name=_CODEX_CHROME)
-            for s in _desktop_servers(config, environ)
-            if s.name == "chrome"
-        ),
+        mcp_servers=servers,
         developer_instructions=provider_instructions(
             config.tools,
             display_to_user=config.display_to_user,
-            browser=_CODEX_CHROME if config.shared_browser else None,
-            browser_rule_suffix=_CODEX_BROWSER_RULE,
+            browser=_CODEX_CHROME if _CODEX_CHROME in names else None,
+            computer=_CODEX_COMPUTER if _CODEX_COMPUTER in names else None,
         ),
         cwd=config.workspace,
         binary=str(config.executable),

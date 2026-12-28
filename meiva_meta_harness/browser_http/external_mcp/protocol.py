@@ -71,9 +71,11 @@ def _rpc_ok(rpc_id: object, result: object) -> dict[str, object]:
 
 
 def _describe_server(
-    method: str, params: Mapping[str, object], *, local: bool
+    method: str, params: Mapping[str, object], *, local: bool, local_tools: McpToolSource | None
 ) -> dict[str, object]:
     instructions = LOCAL_BRIDGE_INSTRUCTIONS if local else IDENTITY_INSTRUCTIONS
+    if local and local_tools is not None and local_tools.instructions:
+        instructions += "\n\n" + local_tools.instructions
     capabilities: dict[str, object] = {"tools": {"listChanged": False}}
     if not local:
         capabilities["events"] = {}
@@ -164,6 +166,9 @@ class McpTool:
 class McpToolSource(Protocol):
     """Tools another process publishes, so the surface asks for them when a client does."""
 
+    @property
+    def instructions(self) -> str: ...
+
     async def descriptors(self) -> Sequence[dict[str, object]]: ...
 
     def find(self, name: str) -> McpTool | None:
@@ -233,7 +238,9 @@ class McpService:
 
         local = isinstance(surface_principal, LocalMcpPrincipal)
         if method in {"initialize", "server/discover"}:
-            return _rpc_ok(rpc_id, _describe_server(method, params, local=local))
+            return _rpc_ok(
+                rpc_id, _describe_server(method, params, local=local, local_tools=self.local_tools)
+            )
         if method == "ping":
             return _rpc_ok(rpc_id, {})
         if method == "tools/list":

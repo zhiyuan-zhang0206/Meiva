@@ -243,6 +243,10 @@ class NodeConfig(StrictJSON):
         """Whether this node's deployment runs the shared Chrome's service."""
         return self.deploy is not None and self.deploy.sidecars.browser is not None
 
+    @property
+    def has_computer_service(self) -> bool:
+        return self.deploy is not None and self.deploy.sidecars.computer_mcp is not None
+
     def executable_for(self, harness: Harness) -> Path | None:
         return {
             Harness.MEIVA: self.meiva_harness_executable,

@@ -53,9 +53,6 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.external
 from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.attached_status import (
     AttachedRunStatusReader,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.tests.chrome_daemon import (
-    fake_chrome_daemon,
-)
 from meiva_meta_harness.agent_host.invocation.host_runtime.provision import (
     ensure_placement_directory,
     provision,
@@ -92,9 +89,9 @@ from meiva_meta_harness.deploy_tools.composition.host_runtime import (
 from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
 )
-from meiva_meta_harness.deploy_tools.composition.tests.managed.chrome_boundary import (
-    assert_chrome_is_this_computer_only,
-    short_chrome_home,
+from meiva_meta_harness.deploy_tools.composition.tests.managed.desktop_boundary import (
+    assert_desktop_access,
+    short_desktop_sockets,
 )
 from meiva_meta_harness.domain.inbox.host_write import OriginPrincipal, host_admits
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
@@ -331,8 +328,10 @@ def mcp_client(app: FastAPI) -> httpx.AsyncClient:
     )
 
 
+@pytest.mark.parametrize("browser_enabled", [False, True])
+@pytest.mark.parametrize("computer_enabled", [False, True])
 async def test_issuer_url_config_and_router_wiring(
-    tmp_path: Path, request: pytest.FixtureRequest
+    tmp_path: Path, request: pytest.FixtureRequest, browser_enabled: bool, computer_enabled: bool
 ) -> None:
     _, _, cfg = _build_config(tmp_path / "cfg")
     cfg = cfg.model_copy(update={"memory_search_uri": "http://127.0.0.1:8290"})
@@ -351,7 +350,7 @@ async def test_issuer_url_config_and_router_wiring(
         "http://127.0.0.1:8290",
     )
     sub_tmp = tmp_path / "b"
-    chrome_home, chrome_socket = short_chrome_home(request)
+    chrome_socket, computer_socket = short_desktop_sockets(request)
     workspaces: dict[UUID, Path] = {}
     _app, bridge, registered = setup_bridge_app(sub_tmp, workspaces=workspaces)
     sequence = count()
@@ -384,7 +383,8 @@ async def test_issuer_url_config_and_router_wiring(
         workspaces=workspaces,
         birth_service=bridge.birth_service,
         message_delivery=bridge.message_delivery,
-        chrome_home=chrome_home,
+        chrome_socket=chrome_socket if browser_enabled else None,
+        computer_socket=computer_socket if computer_enabled else None,
     )
     assert b2.hub.allow_fake_ip_webhooks is True
     browser = build_browser_listener(
@@ -400,6 +400,35 @@ async def test_issuer_url_config_and_router_wiring(
     app = build_browser_listener_app(
         browser, {}, mcp_router=router, local_mcp_router=local_router, clock=system_clock()
     )
+    _assert_route_boundaries(app)
+    async with app.router.lifespan_context(app), mcp_client(app) as client:
+        resp = await client.get("/.well-known/oauth-authorization-server")
+        assert _OBJ.validate_python(resp.json())["issuer"] == over.external_mcp_issuer_url
+        assert (await tool_call(client, "list_agents", {"query": "305"}))["agents"] == [
+            {"uuid": str(AGENT), "alias": 305, "label": None}
+        ]
+
+    async with app.router.lifespan_context(app), mcp_client(app) as client:
+        instructions = await _exercise_local_sessions(client, bridge, registered)
+        assert ("chrome_*" in instructions) == browser_enabled
+        assert ("computer_*" in instructions) == computer_enabled
+        await assert_desktop_access(
+            app,
+            client,
+            public_origin=_PUBLIC,
+            bearer={"Authorization": f"Bearer {_TOKEN}"},
+            local_bearer=_LOCAL_AUTH,
+            caller=registered[1].agent,
+            revoked=registered[0].agent,
+            chrome_socket=chrome_socket,
+            computer_socket=computer_socket,
+            browser=browser_enabled,
+            computer=computer_enabled,
+        )
+    assert all(stat.S_IMODE(entry.workspace.stat().st_mode) == 0o700 for entry in registered)
+
+
+def _assert_route_boundaries(app: FastAPI) -> None:
     contexts = list(iter_route_contexts(app.routes))
     assert all(route.path is not None and route.methods for route in contexts)
     mounted = [(method, route.path) for route in contexts for method in route.methods or ()]
@@ -421,25 +450,6 @@ async def test_issuer_url_config_and_router_wiring(
     assert opened(Door.CLOUD_MCP) == {
         r for r in BROWSER_ROUTES if r[1] == MCP or r[1].startswith(("/oauth/", "/.well-known/"))
     }
-    async with app.router.lifespan_context(app), mcp_client(app) as client:
-        resp = await client.get("/.well-known/oauth-authorization-server")
-        assert _OBJ.validate_python(resp.json())["issuer"] == "https://mini.example.ts.net"
-        assert (await tool_call(client, "list_agents", {"query": "305"}))["agents"] == [
-            {"uuid": str(AGENT), "alias": 305, "label": None}
-        ]
-        async with fake_chrome_daemon(chrome_socket):
-            await assert_chrome_is_this_computer_only(
-                app,
-                client,
-                public_origin=_PUBLIC,
-                bearer={"Authorization": f"Bearer {_TOKEN}"},
-                local_bearer=_LOCAL_AUTH,
-                caller=AGENT,
-            )
-
-    async with app.router.lifespan_context(app), mcp_client(app) as client:
-        await _exercise_local_sessions(client, bridge, registered)
-    assert all(stat.S_IMODE(entry.workspace.stat().st_mode) == 0o700 for entry in registered)
 
 
 async def _local_tool(
@@ -538,7 +548,7 @@ async def _exchange_one_message(
 
 async def _exercise_local_sessions(
     client: httpx.AsyncClient, bridge: HostExternalMcpBridge, registered: list[AgentConfig]
-) -> None:
+) -> str:
     """Two sessions join with one machine token, talk to each other, and one is revoked."""
     listing = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
     # The gateway bearer the client carries by default is not a local session's token.
@@ -548,7 +558,15 @@ async def _exercise_local_sessions(
     told = str(_OBJ.validate_python(hello.json()["result"])["instructions"])
     # Claude Code cuts longer instructions.
     assert workspace_files_text(soft_limit_words=1500) in told and len(told) <= 2048
+    discovery = await client.post(
+        "/mcp/local", headers=_LOCAL_AUTH, json={**listing, "method": "server/discover"}
+    )
+    assert _OBJ.validate_python(discovery.json()["result"])["instructions"] == told
     first, second = await _claim_two_sessions(client, registered)
+    rules = str(first["instructions"])
+    assert rules == second["instructions"] and rules in told
+    for prefix in ("chrome_*", "computer_*"):
+        assert (prefix in rules) == (prefix in told)
     writes = bridge.writes
     scope = await _exchange_one_message(client, bridge, first, second)
     show = {"caller": first["agent_uuid"], "content": "Visible reply"}
@@ -563,3 +581,4 @@ async def _exercise_local_sessions(
     )
     with writes.local_turn_transaction(registered[0].agent, write=False) as (_, hosted):
         assert hosted.runner is Runner.BRIDGE
+    return rules

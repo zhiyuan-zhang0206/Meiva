@@ -79,28 +79,37 @@ token.
 
 ### Shared Chrome
 
-On a computer whose deployment runs the browser service, `/mcp/local` also serves
-the shared Chrome's tools, each named `chrome_` plus the tool's own name and each
-with a required `caller`: the claimed UUID owns its page and tab group. The Host forwards a call to the browser daemon's socket and
-returns the daemon's result unchanged, images included.
-[Chrome MCP](../../../meiva_builtins/mcps/docs/chrome/chrome.md) describes the
-browser itself. A bridged session is told to use these tools for web work, a
-headless browser only for isolated, signed-out or test pages, and no other
-window, debugging port, client browser or extension. Its client's own browser
-tools stay installed.
+The `browser` sidecar adds `chrome_*` tools to `/mcp/local`. The claimed UUID
+owns the Chrome page and tab group. Use the [shared Chrome](../../../meiva_builtins/mcps/docs/chrome/chrome.md)
+for web pages. Reserve headless browsers for isolated, signed-out or test
+pages. Never open another window, connect to a debugging port or use the
+client's own browser or extension.
 
-The list comes from the daemon each time a client asks. While the daemon cannot
-answer (stopped, or busy with a call for more than five seconds), the Host lists
-what it last got and a call fails at once with the reason. The surface has no
-channel to announce tools later, so until a Host has got the list once, it asks
-again for up to those five seconds: a daemon that is still starting answers
-before its browser session is up. If the time runs out, the Host lists no Chrome
-tools and the client gets them the next time it lists, which is when it
-reconnects. A computer without the browser service has no Chrome tools, and its
-listing does not wait.
+### Desktop apps
 
-`/mcp` has none of these tools: the service gives them to the local principal
-only, and only this computer's router is built with them.
+The `computer-mcp` sidecar independently adds `computer_*` tools. Use them for
+desktop apps when a CLI or API cannot do the job. Avoid built-in computer use.
+Prefer `computer_ax_tree` and `computer_ax_act` to pixel clicks, then call
+`computer_release_control` when finished. Omit `host` to work locally or pass
+the same fleet host on each call, including release. MeivaPermissionsHelper
+owns macOS permissions and shows the control overlay. The daemon coordinates
+[control leases](../../docs/services/agent_runner_side/computer-mcp/observation-frames.md)
+between Agents.
+
+### Desktop tool discovery and calls
+
+`initialize`, `server/discover` and `claim_identity` describe only the configured
+services. The Host requests both lists concurrently, with a five-second limit
+per service. During startup it retries discovery within that limit. If a
+daemon is unavailable or returns an invalid catalog, the Host uses its last
+successful list, or omits that service until the next successful listing.
+Reconnect a client that only lists tools at startup.
+
+Each tool requires the active session's `caller`. The Host sends that UUID as
+`agent_id` to the selected daemon over its Unix socket and returns the MCP
+result unchanged, including images. It waits up to 60 seconds for a reply and
+never replays an action after a lost reply. Check the outcome before repeating
+an action. Public `/mcp` exposes neither desktop service.
 
 ## Collaboration
 

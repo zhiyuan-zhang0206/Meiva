@@ -13,8 +13,9 @@ from base.api_contracts.host.health import HOST_NAME
 from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.side_services import SideServices
+from base.host.env.port_table import FIXED_PORTS
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from base.paths import memory_dir
+from base.paths import chrome_mcp_socket, computer_mcp_socket, memory_dir
 from meiva_meta_harness.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
@@ -457,7 +458,12 @@ async def _run_live_services(
             send_schedule_message=HostScheduleSink(delivery, asyncio.get_running_loop()).from_node,
             lifecycle=lifecycle,
             workspaces=registry.workspaces,
-            chrome_home=process.homes.meiva_home if config.has_shared_browser else None,
+            chrome_socket=chrome_mcp_socket(process.homes.meiva_home, FIXED_PORTS["browser"])
+            if config.has_shared_browser
+            else None,
+            computer_socket=computer_mcp_socket(process.homes.meiva_home)
+            if config.has_computer_service
+            else None,
         )
         inherited, ancestor_peer = compose_inherited_memory(
             process,

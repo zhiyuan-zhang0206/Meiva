@@ -1,4 +1,4 @@
-exports = ["chrome_daemon.py"]
+exports = ["desktop_daemon.py"]
 
 [uses]
-"test_chrome_tools.py" = ["chrome_daemon.py"]
+"test_desktop_tools.py" = ["desktop_daemon.py"]

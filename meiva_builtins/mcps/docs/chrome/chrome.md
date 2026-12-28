@@ -18,11 +18,16 @@ user clicked in the desktop app, and comes to the front.
 
 The external CLI harnesses mount the tools directly, from one list
 (`agent_host/invocation/provider/desktop_mcps.py`): Claude Code and Antigravity get `chrome` and
-`computer-use`. Codex gets `chrome` only (as `meiva_chrome`, so that a server named `chrome` in
-the user's Codex config cannot collide with it), because it keeps its own computer use for desktop apps and
-is told not to use its built-in browser. Claude Code starts with `--no-chrome`, which turns off
-Claude in Chrome on the user's daily browser. Each mounted bridge carries its Agent id, so those
-pages are tab-grouped and expire like any other.
+`computer-use`. Codex mounts them as `meiva_chrome` and `meiva_computer` to avoid collisions
+with servers named `chrome` or `computer-use` in the user's Codex config. It is instructed to
+avoid its built-in browser and computer use. Claude Code starts with `--no-chrome`, which turns
+off Claude in Chrome on the user's daily browser. Each mounted bridge carries its Agent ID.
+
+Use Chrome for web pages. When desktop apps require GUI automation, use Meiva's computer tools
+so that MeivaPermissionsHelper handles macOS permissions, Agents share control leases and the
+user sees the control overlay. Prefer `ax_tree` and `ax_act` to pixel clicks and call
+`release_control` when done. A [local bridged session](../../../../meiva_meta_harness/browser_http/external_mcp/README.md#desktop-apps)
+receives `chrome_*` and `computer_*` through `/mcp/local`.
 
 The node's `host.json` `deploy.sidecars` decides what is mounted (`browser` for `chrome`,
 `computer-mcp` for `computer-use`), and the opening text follows the same decision. Whether the

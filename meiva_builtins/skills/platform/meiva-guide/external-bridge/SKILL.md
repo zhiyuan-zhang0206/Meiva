@@ -158,10 +158,19 @@ Pass your `agent_uuid` as `caller`; your page and tab group are yours. Use a
 headless browser only for isolated, signed-out or test pages. Do not open another
 browser window, connect to a debugging port, or use your client's built-in
 browser or browser extension. See
-[Chrome MCP](../../../../mcps/docs/chrome/chrome.md). If no
-`chrome_*` tool is listed, the shared Chrome was not running when your client
-listed the tools: reconnect the MCP server. Cloud Personal Agents do not have
-these tools.
+[Chrome MCP](../../../../mcps/docs/chrome/chrome.md).
+
+### Desktop apps
+
+When a CLI or API cannot handle a desktop task, use Meiva's `computer_*` tools.
+Avoid built-in computer use. Use Chrome tools for web pages. Pass your claimed
+`agent_uuid` as `caller`. Prefer `computer_ax_tree` and `computer_ax_act` to
+pixel clicks. Call `computer_release_control` when finished. For a remote
+desktop, include the same `host` on each call, including release.
+
+The local Host advertises each service independently. If a configured service
+was starting during discovery, reconnect the MCP server to refresh the list.
+Cloud Personal Agents have neither set of tools.
 
 ### Personal memory vs. shared cluster memory
 
@@ -211,6 +220,7 @@ Cloud clients have no local skill directory and rely on the MCP server
 | Inbox | `get_inbox`, `ack_inbox` | required | Pull pending messages and acknowledge processed IDs |
 | Identity | `claim_identity` (`/mcp/local` only) | none | Creates and binds this session's Agent |
 | Shared Chrome | `chrome_*` (`/mcp/local` only) | required | See [browser](#browser) |
+| Desktop apps | `computer_*` (`/mcp/local` only) | required | See [desktop apps](#desktop-apps) |
 
 ### Channel alignment
 
