@@ -42,7 +42,9 @@ def main(argv: Sequence[str]) -> int:
     args = _CliArgs()
     _ = parser.parse_args(list(argv), namespace=args)
     try:
-        units = run_host_preflight(args.home, user_home=user_home, uid=os.geteuid())
+        units = run_host_preflight(
+            args.home, user_home=user_home, uid=os.geteuid(), platform=sys.platform
+        )
         write_bytes_atomic(args.out, units.model_dump_json().encode(), mode=0o600)
     except (ValueError, RuntimeError) as exc:
         # The caller reports the last line as its failure.

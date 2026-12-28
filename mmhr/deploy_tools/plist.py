@@ -12,6 +12,7 @@ import argparse
 import os
 import plistlib
 from collections.abc import Callable
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from base.host.system.launchd import launcher_prefix_length
 from meiva.support.credentials import read_host_credentials
 from mmhr.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from mmhr.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
+from mmhr.desktop.permissions_helper.lifecycle import permissions_launcher_for_deploy
 from mmhr.entrypoints import web_entry
 from mmhr.host_deploy import web_plist_label as web_plist_label
 from mmhr.host_deploy.contracts import resolve_host_config_path
@@ -152,7 +154,7 @@ def _render(kind: str, context: UnitSpecContext, *, uid: int) -> RenderedUnit:
     return RenderedUnit(kind=kind, label=unit_label(kind, context), plist=content.decode())
 
 
-def run_host_preflight(home: Path, *, user_home: Path, uid: int) -> HostUnits:
+def run_host_preflight(home: Path, *, user_home: Path, uid: int, platform: str) -> HostUnits:
     """Make and check the unit of every service. A Host that could not run raises; what is wrong
     with another service is in the result."""
     resolved = home.resolve()
@@ -177,6 +179,12 @@ def run_host_preflight(home: Path, *, user_home: Path, uid: int) -> HostUnits:
         credentials_file=credentials_file,
         credentials=credentials,
         memory_search_uri=config.memory_search_uri,
+    )
+    context = replace(
+        context,
+        permissions_launcher=permissions_launcher_for_deploy(
+            context.meiva_home, user_home=user, platform=platform
+        ),
     )
     units: list[RenderedUnit] = []
     problems: dict[str, str] = {}

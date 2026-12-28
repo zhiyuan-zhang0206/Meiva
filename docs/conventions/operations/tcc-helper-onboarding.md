@@ -67,9 +67,10 @@ Rules the implementation keeps:
 ## Helper-attributed requests
 
 Complete onboarding for each macOS host before relying on its helper for
-permission-sensitive requests. The installed helper's signing identity owns
-those grants. Use the spawn-chain probe to verify that child requests
-attribute to the helper.
+permission-sensitive requests. On a provisioned home the signed permissions
+helper is the launchd parent of the Host, web, sidecars, and local Bridge.
+That shared signing identity owns the grants. Use the spawn-chain probe to
+verify that child requests attribute to the helper.
 
 ## The full matrix
 

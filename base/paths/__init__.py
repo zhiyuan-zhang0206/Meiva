@@ -21,6 +21,8 @@ from base.paths.home import resolve_meiva_home
 from base.paths.private_dir import ensure_private_dir
 
 MCP_SUN_PATH_MAX = 100
+PERMISSIONS_HELPER_APP_NAME = "MeivaPermissionsHelper.app"
+PERMISSIONS_HELPER_BUNDLE_EXECUTABLE = Path("Contents/MacOS/MeivaPermissionsHelper")
 
 
 def mcp_socket_fallback_dir() -> Path:
@@ -133,6 +135,15 @@ def permissions_helper_app_path(home: Path) -> Path:
     Pure: the path only; does not ensure `home` or create the directory.
     """
     return home / "helper"
+
+
+def permissions_helper_executable(home: Path) -> Path:
+    """The stable executable shared by this home's helper and wrapped LaunchAgents."""
+    return (
+        permissions_helper_app_path(home)
+        / PERMISSIONS_HELPER_APP_NAME
+        / PERMISSIONS_HELPER_BUNDLE_EXECUTABLE
+    )
 
 
 def permissions_helper_app_dir(*, home: Path) -> Path:

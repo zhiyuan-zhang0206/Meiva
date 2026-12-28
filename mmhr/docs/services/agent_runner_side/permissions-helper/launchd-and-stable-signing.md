@@ -3,11 +3,11 @@
 ## When the helper is checked
 
 On macOS, a start or release activation with the normal launchd supervisor and
-account LaunchAgents directory runs the **target release's** Python after the
-Host serves. This selects that release's Swift source, signing policy and
-entitlements even when the supervisor runs an older release. A failed helper
-step adds a `permissions-helper` warning to `degraded`. The Host stays active
-and sidecars continue starting.
+account LaunchAgents directory runs the **target release's** Python. This selects
+that release's Swift source, signing policy and entitlements even when the
+supervisor runs an older release. Convergence is required before a wrapped Host
+starts. For a directly launched Host, convergence runs after the Host starts
+and a failed helper step adds a `permissions-helper` warning to `degraded`.
 
 The helper requires a GUI login session. Automatic setup can create the
 identity for the default home. A non-default home with neither an app nor a
@@ -89,5 +89,22 @@ A LaunchAgent can use the signed helper as an attributed parent by supplying
 and working directory. The helper forwards termination signals to the direct
 child and returns its exit status. The launchd job owns the wrapper PID, while
 service probes use the direct child's PID to find its release and listeners.
-Both supervisors read direct and wrapped definitions. Bridge retargeting keeps
-the prefix and changes the interpreter inside it.
+The Host, web, configured sidecars, and local Bridge use the launcher on macOS
+when the home is the default or already has a helper bundle or signing
+keychain. Linux and unprovisioned custom homes use direct commands. This lets
+staging render a first install before activation creates its helper. The root
+supervisor can still converge a replacement because it starts directly.
+
+Activation with bridges enabled brings installed Bridge jobs onto the same
+launcher as the target Host while retargeting the interpreter to the staged
+Bridge release. An activation targeting a directly launched Host keeps any
+existing Bridge launcher, including during rollback. An older supervisor that
+already reads wrapped definitions can activate the new Host and preserve
+wrapped Bridge jobs. To migrate an existing direct Bridge, run activation
+with the supervisor version that performs the migration. If the older
+supervisor handled the initial cutover, activate the staged release again
+after the supervisor restarts from that release.
+
+On a home that uses the launcher, `meiva bridge install` requires its executable
+to be ready before replacing the Bridge definition. `meiva permissions update-helper`
+provisions or repairs the bundle when needed.

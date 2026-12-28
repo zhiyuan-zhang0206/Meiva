@@ -15,7 +15,7 @@ from base.host.env.agent_env import GATEWAY_URL_ENV, HOST_NAME_ENV
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
-from base.host.system.launchd import render_unit_plist
+from base.host.system.launchd import permissions_launch_arguments, render_unit_plist
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from mmhr.host.host_bootstrap import meiva_token_file
 from mmhr.host.net.browser_origins import local_browser_origins
@@ -84,6 +84,7 @@ class UnitSpecContext:
     credentials_file: Path | None = None
     credentials: HostCredentials = NO_CREDENTIALS
     memory_search_uri: str | None = None
+    permissions_launcher: Path | None = None
 
 
 def make_unit_context(
@@ -468,7 +469,9 @@ def render_unit_content(kind: str, context: UnitSpecContext) -> bytes:
     process_kind, sidecar = _lifecycle_kind(kind)
     return render_unit_plist(
         label=launch.label,
-        program_arguments=launch.program_arguments,
+        program_arguments=permissions_launch_arguments(
+            launch.program_arguments, launcher=context.permissions_launcher
+        ),
         working_directory=launch.working_directory,
         stdout_path=launch.stdout_path,
         stderr_path=launch.stderr_path,

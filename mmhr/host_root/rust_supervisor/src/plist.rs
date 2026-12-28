@@ -102,11 +102,9 @@ pub fn launcher_prefix_length(args: &[impl AsRef<str>]) -> usize {
     0
 }
 
-pub fn uses_permissions_launcher(raw: &[u8]) -> bool {
-    parse_plist_dict(raw)
-        .ok()
-        .and_then(|dict| program_arguments(&dict))
-        .is_some_and(|args| launcher_prefix_length(&args) != 0)
+pub fn permissions_launcher(raw: &[u8]) -> Option<PathBuf> {
+    let args = program_arguments(&parse_plist_dict(raw).ok()?)?;
+    (launcher_prefix_length(&args) != 0).then(|| PathBuf::from(&args[0]))
 }
 
 fn extract_web_port(args: &[String]) -> Option<u16> {
@@ -295,8 +293,12 @@ fn bridge_arguments(dict: &Dictionary, path: &Path) -> Result<Vec<String>, Strin
     Ok(args)
 }
 
-/// Return the plist with its interpreter, and the module it runs, those of `python_bin`.
-pub fn retarget_bridge_plist(unit: &BridgeUnit, python_bin: &Path) -> Result<Vec<u8>, String> {
+/// Retarget the interpreter and module, using the target Host's launcher when present.
+pub fn retarget_bridge_plist(
+    unit: &BridgeUnit,
+    python_bin: &Path,
+    launcher: Option<&Path>,
+) -> Result<Vec<u8>, String> {
     let raw = fs::read(&unit.plist_path).map_err(|err| err.to_string())?;
     let mut dict = parse_plist_dict(&raw)?;
     let mut args = bridge_arguments(&dict, &unit.plist_path)?;
@@ -308,6 +310,13 @@ pub fn retarget_bridge_plist(unit: &BridgeUnit, python_bin: &Path) -> Result<Vec
         if let Some(module) = flag.and_then(|at| args.get_mut(interpreter + at + 1)) {
             *module = module_in_release(module, release);
         }
+    }
+    // A direct target (including rollback) keeps the installed attribution.
+    if let Some(launcher) = launcher {
+        args.splice(
+            ..interpreter,
+            [launcher.display().to_string(), "--run".into(), "--".into()],
+        );
     }
     dict.insert(
         "ProgramArguments".to_owned(),
@@ -338,6 +347,93 @@ mod tests {
     }
 
     #[test]
+    fn bridge_attribution_survives_retry_and_rollback_to_a_direct_host() {
+        let root =
+            std::env::temp_dir().join(format!("meiva-bridge-launcher-{}", std::process::id()));
+        fs::create_dir_all(&root).expect("mkdir");
+        let path = root.join("meiva.bridge.sample.plist");
+        let original = Dictionary::from_iter([
+            ("Label".to_owned(), Value::from("meiva.bridge.sample")),
+            ("KeepAlive".to_owned(), Value::from(true)),
+            (
+                "ProgramArguments".to_owned(),
+                Value::Array(
+                    [
+                        "/old/python",
+                        "-m",
+                        "mmhr.external_bridge",
+                        "--state-dir",
+                        "/bridge state",
+                    ]
+                    .into_iter()
+                    .map(Value::from)
+                    .collect(),
+                ),
+            ),
+        ]);
+        Value::Dictionary(original.clone())
+            .to_file_xml(&path)
+            .expect("plist");
+        let unit = &discover_bridges(&root).units[0];
+        let launcher = root.join("helper").join(HELPER_EXECUTABLE);
+        let launcher_text = launcher.to_str().expect("launcher path");
+        let python = root.join("rel-new/.venv/bin/python");
+        fs::create_dir_all(root.join("rel-new/.venv/lib/python3.12/site-packages/mmhr"))
+            .expect("install target package");
+        let migrated = retarget_bridge_plist(unit, &python, Some(&launcher)).expect("migrate");
+        let mut migrated_dict = parse_plist_dict(&migrated).expect("plist");
+        assert_eq!(
+            program_arguments(&migrated_dict).expect("args"),
+            [
+                launcher_text,
+                "--run",
+                "--",
+                python.to_str().expect("python path"),
+                "-m",
+                "mmhr.external_bridge",
+                "--state-dir",
+                "/bridge state",
+            ]
+        );
+        let mut original = original;
+        original.remove("ProgramArguments");
+        migrated_dict.remove("ProgramArguments");
+        assert_eq!(migrated_dict, original);
+
+        fs::write(&path, &migrated).expect("install");
+        assert_eq!(
+            retarget_bridge_plist(unit, &python, Some(&launcher)).expect("retry"),
+            migrated
+        );
+
+        let moved_launcher = root.join("new-helper").join(HELPER_EXECUTABLE);
+        let updated =
+            retarget_bridge_plist(unit, &python, Some(&moved_launcher)).expect("new launcher");
+        let mut expected =
+            program_arguments(&parse_plist_dict(&migrated).expect("plist")).expect("args");
+        expected[0] = moved_launcher.display().to_string();
+        assert_eq!(
+            program_arguments(&parse_plist_dict(&updated).expect("plist")).expect("args"),
+            expected
+        );
+
+        fs::write(&path, &updated).expect("install");
+        let previous_python = root.join("rel-old/.venv/bin/python");
+        fs::create_dir_all(
+            root.join("rel-old/.venv/lib/python3.12/site-packages/meiva_meta_harness"),
+        )
+        .expect("install previous package");
+        let rollback = retarget_bridge_plist(unit, &previous_python, None).expect("roll back");
+        expected[3] = previous_python.display().to_string();
+        expected[5] = "meiva_meta_harness.external_bridge".to_owned();
+        assert_eq!(
+            program_arguments(&parse_plist_dict(&rollback).expect("plist")).expect("args"),
+            expected
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn a_retargeted_bridge_runs_its_module_under_the_package_of_the_release() {
         let root = std::env::temp_dir().join(format!("meiva-retarget-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
@@ -365,7 +461,7 @@ mod tests {
         };
         let retarget = |unit: &BridgeUnit, package: &str| {
             let python = root.join(package).join(".venv/bin/python");
-            let raw = retarget_bridge_plist(unit, &python).expect("retarget");
+            let raw = retarget_bridge_plist(unit, &python, None).expect("retarget");
             let mut args = program_arguments(&parse_plist_dict(&raw).expect("dict")).expect("args");
             assert_eq!(args.remove(0), python.display().to_string());
             args

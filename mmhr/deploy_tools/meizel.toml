@@ -7,7 +7,7 @@ exports = ["__init__.py", "__main__.py", "cli.py", "composition", "plist.py", "t
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
-"cli.py" = { kinds = ["argv", "environ", "home", "pid"], why = "the staged preflight reads its arguments and environment and resolves account and Host homes" }
+"cli.py" = { kinds = ["argv", "environ", "home", "pid", "platform"], why = "the staged preflight reads argv, environment, platform and account and Host homes" }
 
 [purity]
 "__init__.py" = "strict"

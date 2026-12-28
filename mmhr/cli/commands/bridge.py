@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import Literal
 
 from base.host.atomic_io import write_text_atomic
 from mmhr.cli.database.runtime import CommandRuntime
+from mmhr.desktop.permissions_helper.lifecycle import permissions_launcher_for_deploy
 from mmhr.external_bridge.chatgpt_launch import (
     CHATGPT_LABEL,
     CODEX_PATH_VARIABLE,
@@ -80,6 +82,14 @@ def _install(runtime: CommandRuntime) -> Path:
     token_file = local_mcp_token_file(config.host_home)
     if not token_file.is_file():
         raise FileNotFoundError(f"{token_file} is missing; the Host writes it when it starts")
+    launcher = permissions_launcher_for_deploy(
+        config.meiva_home, user_home=config.user_home, platform=runtime.host.platform.system
+    )
+    if launcher is not None and (not launcher.is_file() or not os.access(launcher, os.X_OK)):
+        raise RuntimeError(
+            f"permissions helper executable is unavailable at {launcher}; "
+            "run meiva permissions update-helper before installing the Bridge"
+        )
     state_dir = _state_dir(config)
     (state_dir / "logs").mkdir(mode=0o700, parents=True, exist_ok=True)
     plist = config.agents_dir / f"{BRIDGE_LABEL}.plist"
@@ -88,6 +98,7 @@ def _install(runtime: CommandRuntime) -> Path:
         python_bin=Path(runtime.host.platform.executable),
         user_home=config.user_home,
         environ=runtime.host.environ,
+        permissions_launcher=launcher,
     )
     unit = UnitSpec(ServiceRef(BRIDGE_LABEL, runtime.host.uid), plist, content, mode=0o600)
     _ = _supervisor(runtime, run).reload(unit)
