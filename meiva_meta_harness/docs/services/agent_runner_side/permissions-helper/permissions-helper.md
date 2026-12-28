@@ -94,17 +94,18 @@ focused window, that the app is running and that the user has not stopped it. A 
 can still arrive after the focus moved. When a check fails after the first key, the reply is an ordinary
 error, `bg_type stopped after N of M key presses: <why>`, or `user_abort` for the corner fail-safe.
 
-One request takes at most 8 seconds, of which one accessibility call may take 2. When the time is up the
-request ends with an ordinary error.
+One request takes at most 8 seconds. When they are up it ends with an ordinary error. A single
+accessibility call waits at most 2 of them; when it stays unanswered while there is time left, the request
+goes on without that answer and may be refused, for example as `window_ambiguous` or `not_focused_window`.
 
 A reply with `error_code: "background_refused"` (`BackgroundRefusedError` in Python) means nothing was
 pressed or sent, so another way is safe to try. Its message is `background_refused/<reason>: <hint>`:
 
 | Reason | When |
 |---|---|
-| `window_gone` | The window is closed, minimized or on another Space, or its app quit |
-| `window_changed` | Its size differs from the expected one by more than the tolerance, or it moved or was resized while the control was looked up; a window that only moved before the request is found where it is |
-| `window_ambiguous` | Not exactly one accessibility window has this window's frame (to 1 point), or another window of the app shares that frame; also when the app does not answer |
+| `window_gone` | The window is closed, minimized or on another Space, or its app quit, also when that happens during the request |
+| `window_changed` | Its size differs from the expected one by more than the tolerance, or it moved or was resized during the request; a window that only moved before the request is found where it is |
+| `window_ambiguous` | Not exactly one accessibility window has this window's frame (to 1 point), or another window of the app shares that frame |
 | `covered_by_same_app` | The element under the point, or one passed on the way up to a pressable one, belongs to another window, a sheet or a menu of the same app |
 | `ax_unavailable` | A Chromium-based app refused to turn on accessibility |
 | `no_press_action` | No element at the point, or nothing pressable there (a canvas, a text field) |

@@ -154,10 +154,13 @@ var callCost = 0.0
 var requestStart: UInt64 = 0
 var timeouts: [Float] = []
 var bounded: (element: AXUIElement, timeout: Double)?
+/// Called with the attribute after each read of one, before the caller has the answer.
+var onRead: (String) -> Void = { _ in }
 @discardableResult func inertTimeout(_ element: AXUIElement, _ timeout: Float) -> AXError {
     precondition(timeout > 0 && timeout <= timeouts.last ?? 2, "timeout \(timeout) after \(timeouts)")
     precondition(Double(clock - requestStart) / 1e9 + Double(timeout) <= 8.001, "timeout past the budget")
-    timeouts.append(timeout); bounded = (element, Double(timeout)); return .success
+    timeouts.append(timeout); bounded = (element, (Double(timeout) * 1000).rounded(.down) / 1000)
+    return .success
 }
 func answers(_ element: AXUIElement) -> Bool {
     guard let call = bounded, call.element === element
@@ -175,6 +178,7 @@ func answers(_ element: AXUIElement) -> Bool {
     case kAXChildrenAttribute: result = (treeAppears ? [ref(1)] : []) as CFArray
     default: preconditionFailure("unexpected attribute \(attribute)")
     }
+    onRead(attribute as String)
     return result == nil ? .noValue : .success
 }
 func inertBatch(_ element: AXUIElement, _ attributes: CFArray, _ options: AXCopyMultipleAttributeOptions,
@@ -198,6 +202,7 @@ func inertBatch(_ element: AXUIElement, _ attributes: CFArray, _ options: AXCopy
         }
         return value ?? AXValueCreate(.axError, &missing)!
     } as CFArray
+    (attributes as! [String]).forEach(onRead)
     return .success
 }
 func inertActions(_ element: AXUIElement, _ result: inout CFArray?) -> AXError {
@@ -252,9 +257,21 @@ func reset(bundle: String? = "native") {
              200: Node(role: "AXButton", title: "Save", enabled: true, actions: ["AXShowMenu", "AXPress"])]
     place(home); axWindows = [100]; focused = 100; hit = 200
     performStatus = .success; enableStatus = .success; treeAppears = true; callCost = 0
-    onAction = {}; onEnable = {}; onHit = {}; onWindowRead = {}; onRefresh = {}
+    onAction = {}; onEnable = {}; onHit = {}; onWindowRead = {}; onRefresh = {}; onRead = { _ in }
     front = 500; cachedFront = 500; userHolds = []; failAt = 0; mayPost = true; parked = false; trusted = true
     clear()
+}
+/// Window 42 closes, and window 43 of the app opens exactly in its place.
+func replaceWindow() {
+    windowRows = [row(43, home)]; axWindows = [101]; focused = 101
+    nodes[101] = nodes[100]
+    nodes[200]!.parent = 101; nodes[200]!.window = 101; nodes[200]!.topLevel = 101
+}
+let quit = { NSWorkspace.shared.runningApplications[0].isTerminated = true }
+/// `count` more accessibility windows, listed before the one that matches.
+func addWindows(_ count: pid_t) {
+    for id in 101..<101 + count { nodes[id] = Node(frame: .zero) }
+    axWindows = Array(101..<101 + count) + [100]
 }
 func clear() {
     performed = []; posted = []; holds = []; hitPoints = []; holdCalls = []
@@ -296,6 +313,9 @@ func rejected(_ part: String, _ method: String, _ extra: [String: Any], line: In
     precondition(message.contains(part) && !message.contains("s3cret"), "line \(line): \(message)")
     untouched(line)
 }
+func timedOut(_ method: String, _ extra: [String: Any], line: Int = #line) {
+    rejected("the app did not answer within 8.0 s", method, extra, line: line)
+}
 /// The user's stop, seen after `events` key events had gone out.
 func aborted(_ method: String, _ extra: [String: Any], after events: Int = 0, line: Int = #line) {
     let reply = send(method, extra)
@@ -309,7 +329,7 @@ _CLICK_CHECKS = r"""
 reset()
 var result = done("bg_click", point)
 precondition(performed.count == 1 && performed[0] == (200, "AXPress") && posted.isEmpty)
-precondition(hitPoints == [CGPoint(x: 310, y: 220)] && enabled == 0 && windowReads == 1)
+precondition(hitPoints == [CGPoint(x: 310, y: 220)] && enabled == 0 && windowReads == 2)
 precondition(Set(result.keys) == ["pressed", "role", "label", "frontmost_changed", "pid", "window_id"])
 precondition(result["pressed"] as? Bool == true && result["frontmost_changed"] as? Bool == false)
 precondition(result["role"] as? String == "AXButton" && result["label"] as? String == "Save")
@@ -335,7 +355,7 @@ reset(); windowRows = [row(43, home)]; refused("window_gone", "bg_click", point)
 reset(); windowRows = [row(42, home, pid: 9002)]; refused("window_gone", "bg_click", point)
 reset(); windowRows = [row(42, home, layer: 3)]; refused("window_gone", "bg_click", point)
 reset(); NSWorkspace.shared.runningApplications = []; refused("window_gone", "bg_click", point)
-reset(); NSWorkspace.shared.runningApplications[0].isTerminated = true; refused("window_gone", "bg_click", point)
+reset(); quit(); refused("window_gone", "bg_click", point)
 
 // Exactly one accessibility window must match, to 1 pt, and match no other window as well.
 reset(); axWindows = []; refused("window_ambiguous", "bg_click", point)
@@ -366,12 +386,24 @@ reset(); windowRows = [row(42, home), row(43, home)]; onWindowRead = { windowRow
 refused("window_ambiguous", "bg_click", point)
 reset(); onWindowRead = { place(home.offsetBy(dx: 40, dy: 0)) }; refused("window_ambiguous", "bg_click", point)
 
+// Another window that takes the place of this one right after the first look is matched in its stead, and
+// everything but the window list agrees with it.
+reset(); onWindowRead = replaceWindow; refused("window_gone", "bg_click", point); precondition(hitPoints.count == 1)
+reset(); onWindowRead = { replaceWindow(); windowRows.append(row(42, home)) }
+refused("window_ambiguous", "bg_click", point); precondition(hitPoints.count == 1)
+
 // What changed while the control was looked up is seen before the press.
 reset(); onHit = { place(home.offsetBy(dx: 40, dy: 0)) }; refused("window_changed", "bg_click", point)
 reset(); onHit = { nodes[100]!.frame!.size.width -= 100 }; refused("window_changed", "bg_click", point)
-reset(); onHit = { NSWorkspace.shared.runningApplications[0].isTerminated = true }
-refused("window_gone", "bg_click", point)
+reset(); onHit = { quit() }; refused("window_gone", "bg_click", point)
 reset(); onHit = { parked = true }; aborted("bg_click", point); untouched(#line)
+// So is what changed while the app answered the last question, where the window is now.
+func lastRead(_ change: @escaping () -> Void) {
+    reset(); onRead = { if $0 == kAXPositionAttribute && !hitPoints.isEmpty { change() } }
+}
+lastRead { parked = true }; aborted("bg_click", point); untouched(#line)
+lastRead { quit() }; refused("window_gone", "bg_click", point)
+lastRead { advance(8) }; timedOut("bg_click", point)
 
 // What is under the point belongs to another window of the app, (a menu) to none, or to a sheet, whose
 // window is the one it is attached to.
@@ -467,15 +499,34 @@ clear(); _ = done("bg_click", point); precondition(enabled == 0)
 // A new process that got the PID of one that quit is asked again.
 run(bundle: "electron"); clear(); _ = done("bg_click", point); precondition(enabled == 1)
 
-// All calls of a request share 8 s, and one that still has time waits at most 2 s.
-reset(); callCost = 1.5
-for id in 101...105 as ClosedRange<pid_t> { nodes[id] = Node(frame: .zero) }
-axWindows = [101, 102, 103, 104, 105, 100]
-rejected("did not answer within 8.0 s", "bg_click", point)
+// An app that refuses is not recorded in place of one whose elements are still known; one that agrees is.
+reset(bundle: "electron")
+for pid in 1...pid_t(axTableLimit) {
+    axElementTables[pid] = [:]; recordAXWalk(NSRunningApplication(pid, bundle: nil))
+}
+enableStatus = .attributeUnsupported; refused("ax_unavailable", "bg_click", point)
+precondition(axElementTables.count == axTableLimit && axElementTables[1] != nil)
+enableStatus = .success; clear(); _ = done("bg_click", point)
+precondition(axElementTables[1] == nil && axElementTables[2] != nil)
+
+// All calls of a request share 8 s, and one that still has time waits at most 2 s. Whichever question the
+// time runs out on, its missing answer is not taken for one: the windows, the element at the point, what
+// it is, its actions, or where the window is now. Timeouts are cut to whole milliseconds here.
+for cost in [1.5, 1.5001] {
+    for others in 0...5 as ClosedRange<pid_t> {
+        reset(); addWindows(others); callCost = cost; timedOut("bg_click", point)
+        precondition(timeouts.count == 6 && timeouts[5] <= 0.5 && clock - requestStart <= 8_000_000_000)
+    }
+}
+reset(); addWindows(5); axWindows.removeLast(); callCost = 1.5; timedOut("bg_click", point)
 precondition(timeouts == [2, 2, 2, 2, 2, 0.5] && clock - requestStart == 8_000_000_000)
-// So does the wait for a Chromium tree, which otherwise ends after a second.
+// After turning accessibility on, it can be the list of windows.
+reset(bundle: "electron"); callCost = 1.9; timedOut("bg_click", point)
+precondition(enabled == 1 && timeouts.count == 5)
+// The wait for a Chromium tree, otherwise over after a second, ends then as well.
 reset(bundle: "electron"); treeAppears = false; callCost = 0.6
-rejected("did not answer within 8.0 s", "bg_click", point); precondition(enabled == 1 && timeouts.last! < 0.6)
+timedOut("bg_click", point); precondition(enabled == 1 && timeouts.last! < 0.6)
+// It is on by then, for this process only: the next one with its PID is asked again, and waited for.
 reset(bundle: "electron"); treeAppears = false; _ = done("bg_click", point)
 precondition(clock - requestStart == 1_000_000_000)
 reset(); callCost = 3; refused("window_ambiguous", "bg_click", point); precondition(timeouts == [2])
@@ -548,7 +599,6 @@ func stopped(after count: Int, _ why: String, line: Int = #line) {
     precondition(message.contains(why) && !message.contains("s3cret"), "line \(line): \(message)")
     precondition(presses(line).count == count, "line \(line): \(posted.count) events")
 }
-let quit = { NSWorkspace.shared.runningApplications[0].isTerminated = true }
 for event in [1, 2] {
     reset(); onAction = { if posted.count == event { focused = 101 } }; stopped(after: 1, "focused window")
     reset(); onAction = { if posted.count == event { focused = nil } }; stopped(after: 1, "focused window")
@@ -558,8 +608,20 @@ for event in [1, 2] {
     aborted("bg_type", ["text": "s3cret"], after: 2)
 }
 reset(); onAction = { if posted.count == 8 { focused = 101 } }; stopped(after: 4, "focused window")
-// Two calls find the window and one precedes each key; at 2 s each, four of them fill the 8 s.
-reset(); callCost = 2; stopped(after: 2, "did not answer within 8.0 s")
+// What happens while the app says where its focus is counts for the key that would follow.
+func whileAsked(after count: Int, _ change: @escaping () -> Void) {
+    reset(); onRead = { if $0 == kAXFocusedWindowAttribute && posted.count == 2 * count { change() } }
+}
+for count in [0, 1, 3] {
+    whileAsked(after: count) { parked = true }; aborted("bg_type", ["text": "s3cret"], after: 2 * count)
+}
+whileAsked(after: 0) { quit() }; refused("window_gone", "bg_type", ["text": "s3cret"])
+whileAsked(after: 0) { advance(8) }; timedOut("bg_type", ["text": "s3cret"])
+whileAsked(after: 3) { quit() }; stopped(after: 3, "app quit")
+whileAsked(after: 3) { advance(8) }; stopped(after: 3, "did not answer within 8.0 s")
+// Two calls find the window and one precedes each key. At 2 s each, the answer for the second key comes
+// at 8 s, and the key is not sent.
+reset(); callCost = 2; stopped(after: 1, "did not answer within 8.0 s")
 precondition(timeouts == [2, 2, 2, 2] && clock - requestStart == 8_000_000_000)
 
 // The longest text goes out whole; a longer one costs nothing.
@@ -600,6 +662,14 @@ for (method, input) in [("bg_type", ["text": "s3cret"]), ("bg_key", ["key": 0])]
     reset(); axWindows = []; refused("window_ambiguous", method, input)
     reset(); focused = nil; refused("not_focused_window", method, input)
     reset(); focused = 101; refused("not_focused_window", method, input)
+    reset(); addWindows(3); callCost = 1.5; timedOut(method, input)
+    precondition(timeouts == [2, 2, 2, 2, 2, 0.5])
+    // Another window that takes the place of this one right after the first look has the focus as well.
+    reset(); onWindowRead = replaceWindow; refused("window_gone", method, input)
+    reset(); onWindowRead = { replaceWindow(); windowRows.append(row(42, home)) }
+    refused("window_ambiguous", method, input)
+    reset(); onRefresh = { if windowReads == 1 { place(home.offsetBy(dx: 0, dy: 1)) } }
+    refused("window_changed", method, input)
     // The last look comes after the app list was brought up to date, right before the first key.
     reset(); onRefresh = { if windowReads == 1 { focused = 101 } }; refused("not_focused_window", method, input)
     reset(); onRefresh = { if windowReads == 1 { quit() } }; refused("window_gone", method, input)

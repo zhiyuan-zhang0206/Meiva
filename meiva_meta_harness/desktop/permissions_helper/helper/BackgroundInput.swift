@@ -31,13 +31,28 @@ private let backgroundTextLimit = 2048
 private struct BackgroundDeadline {
     private let end = DispatchTime.now().uptimeNanoseconds + UInt64(backgroundBudgetSeconds * 1_000_000_000)
 
+    /// The seconds that are left. The last 5 ms do not count: Mach messages time out in whole
+    /// milliseconds, so a call that the deadline cut short may return just before it.
+    @discardableResult func check() throws -> Double {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard now + 5_000_000 < end
+        else { throw OpError.bad("the app did not answer within \(backgroundBudgetSeconds) s") }
+        return Double(end - now) / 1_000_000_000
+    }
+
     /// Limit the next accessibility call on `element` to the time that is left. Needed before each
     /// call: the limit belongs to one element, and the time left shrinks.
     func bound(_ element: AXUIElement) throws {
-        let now = DispatchTime.now().uptimeNanoseconds
-        guard now < end else { throw OpError.bad("the app did not answer within \(backgroundBudgetSeconds) s") }
-        let left = Double(end - now) / 1_000_000_000
-        AXUIElementSetMessagingTimeout(element, Float(min(backgroundMessagingSeconds, left)))
+        AXUIElementSetMessagingTimeout(element, Float(min(backgroundMessagingSeconds, try check())))
+    }
+
+    /// Make one accessibility query on `element`. When it used up the time, its result says nothing about
+    /// the app and is not looked at.
+    func ask<Answer>(_ element: AXUIElement, _ query: () -> Answer) throws -> Answer {
+        try bound(element)
+        let answer = query()
+        try check()
+        return answer
     }
 }
 
@@ -53,6 +68,15 @@ private func windowGone() -> BackgroundRefused {
         + "app quit; call list_windows again")
 }
 
+private func windowMoved() -> BackgroundRefused {
+    BackgroundRefused(reason: "window_changed", hint: "the window moved or was resized during the request; try again")
+}
+
+private func windowAmbiguous() -> BackgroundRefused {
+    BackgroundRefused(reason: "window_ambiguous", hint: "the window cannot be matched to exactly one "
+        + "accessibility window; use ax_tree and ax_act instead")
+}
+
 private func owningApp(_ id: IndicatorWindow) throws -> NSRunningApplication {
     guard let app = try? selectedRunningApp(["pid": id.pid]) else { throw windowGone() }
     return app
@@ -60,14 +84,22 @@ private func owningApp(_ id: IndicatorWindow) throws -> NSRunningApplication {
 
 /// One look at the window list: the requested window's bounds, and every window they were seen with.
 private struct WindowSighting {
-    let all: [OnScreenWindow]
+    let id: IndicatorWindow
     let bounds: CGRect
+    private let all: [OnScreenWindow]
 
     init(of id: IndicatorWindow) throws {
+        self.id = id
         all = onScreenWindows()
         guard let live = all.first(where: { $0.pid == id.pid && $0.id == id.windowID && $0.layer == 0 })
         else { throw windowGone() }
         bounds = live.bounds
+    }
+
+    /// Whether this window, and no other normal window of its app, has the accessibility frame `frame`.
+    func isOnlyWindow(at frame: CGRect) -> Bool {
+        all.filter { $0.pid == id.pid && $0.layer == 0 && sameWindowFrame($0.bounds, frame) }
+            .map { $0.id } == [id.windowID]
     }
 }
 
@@ -86,43 +118,48 @@ private struct BackgroundWindow {
 /// Find the accessibility element of a sighted window. Public API has no direct mapping between the
 /// two, so they are matched by frame, both ways within one sighting: one accessibility window has the
 /// window's frame, and no other window of the app has that element's frame.
-private func backgroundWindow(_ id: IndicatorWindow, _ app: NSRunningApplication, _ sighting: WindowSighting,
+private func backgroundWindow(_ app: NSRunningApplication, _ sighting: WindowSighting,
                               _ deadline: BackgroundDeadline) throws -> BackgroundWindow {
     let axApp = AXUIElementCreateApplication(app.processIdentifier)
     var windows: CFTypeRef?
-    try deadline.bound(axApp)
-    AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windows)
+    _ = try deadline.ask(axApp) {
+        AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windows)
+    }
     var matches: [(window: AXUIElement, frame: CGRect)] = []
     for window in axElements(windows) {
-        try deadline.bound(window)
-        if let frame = axWindowFrame(window), sameWindowFrame(sighting.bounds, frame) {
+        if let frame = try deadline.ask(window, { axWindowFrame(window) }), sameWindowFrame(sighting.bounds, frame) {
             matches.append((window, frame))
         }
     }
-    guard matches.count == 1, let match = matches.first,
-          sighting.all.filter({ $0.pid == id.pid && $0.layer == 0 && sameWindowFrame($0.bounds, match.frame) })
-              .map({ $0.id }) == [id.windowID]
-    else {
-        throw BackgroundRefused(reason: "window_ambiguous", hint: "the window cannot be matched to exactly one "
-            + "accessibility window; use ax_tree and ax_act instead")
-    }
-    return BackgroundWindow(id: id, app: app, axApp: axApp, window: match.window, bounds: sighting.bounds,
+    guard matches.count == 1, let match = matches.first, sighting.isOnlyWindow(at: match.frame)
+    else { throw windowAmbiguous() }
+    return BackgroundWindow(id: sighting.id, app: app, axApp: axApp, window: match.window, bounds: sighting.bounds,
                             frame: match.frame, deadline: deadline)
 }
 
-/// Finding the window can take seconds, in which the user may stop Meiva or the app may quit.
+/// The requested window may have closed right after it was sighted, and another one of the app opened in
+/// its place and been matched instead. Seeing it once more, where it was and alone there, rules that out.
+private func requireStillThere(_ target: BackgroundWindow) throws {
+    let now = try WindowSighting(of: target.id)
+    guard now.bounds == target.bounds else { throw windowMoved() }
+    guard now.isOnlyWindow(at: target.frame) else { throw windowAmbiguous() }
+}
+
+/// An app can take seconds to answer, in which the user may stop Meiva or the app may quit. So this comes
+/// after the last query before an action.
 private func requireNotStopped(_ target: BackgroundWindow) throws {
     try cornerFailsafe()
     guard !target.app.isTerminated else { throw windowGone() }
 }
 
-/// Run `action` with the capture badge on the target window, once `check` has passed as the last step
-/// before it. The result says whether a different app is in front right after the action: an app may
-/// bring itself forward when it handles one, and nothing here can prevent that. AppKit is refreshed
-/// first both times, or it would answer from its cache.
+/// Run `action` with the capture badge on the target window, once the window was seen again and `check`
+/// has passed as the last step before it. The result says whether a different app is in front right after
+/// the action: an app may bring itself forward when it handles one, and nothing here can prevent that.
+/// AppKit is refreshed first both times, or it would answer from its cache.
 private func actInBackground(_ target: BackgroundWindow, check: () throws -> Void,
                              action: () throws -> Void) throws -> [String: Any] {
     refreshAppKit()
+    try requireStillThere(target)
     try check()
     let before = NSWorkspace.shared.frontmostApplication?.processIdentifier
     captureIndicator.hold(target.id, seconds: indicatorHoldSeconds)
@@ -166,9 +203,9 @@ private func requireAsSeen(_ size: CGSize, _ expected: ExpectedSize?, holding po
 
 /// The actions an element offers. An element without any is ordinary; an unreadable one is an error,
 /// because the search would otherwise go on to press what is around it.
-private func offeredActions(_ element: AXUIElement) throws -> [String] {
+private func offeredActions(_ element: AXUIElement, _ deadline: BackgroundDeadline) throws -> [String] {
     var names: CFArray?
-    let status = AXUIElementCopyActionNames(element, &names)
+    let status = try deadline.ask(element) { AXUIElementCopyActionNames(element, &names) }
     switch status {
     case .success: return names as? [String] ?? []
     case .attributeUnsupported, .noValue: return []
@@ -186,8 +223,7 @@ private func pressable(from hit: AXUIElement, in target: BackgroundWindow) throw
     var next: AXUIElement? = hit
     for _ in 0...backgroundAncestorLimit {
         guard let element = next, !CFEqual(element, target.window) else { break }
-        try target.deadline.bound(element)
-        guard let values = axBatch(element, attributes)
+        guard let values = try target.deadline.ask(element, { axBatch(element, attributes) })
         else { throw OpError.bad("bg_click could not read the element at this point") }
         guard let owner = values[5], CFEqual(owner, target.window),
               values[6].map({ CFEqual($0, target.window) }) ?? true
@@ -198,8 +234,7 @@ private func pressable(from hit: AXUIElement, in target: BackgroundWindow) throw
         guard axFlag(values[3]) != false else {
             throw BackgroundRefused(reason: "element_disabled", hint: "the control at this point is disabled")
         }
-        try target.deadline.bound(element)
-        if try offeredActions(element).contains(kAXPressAction) {
+        if try offeredActions(element, target.deadline).contains(kAXPressAction) {
             return (element, axString(values[0]), axString(values[1]) ?? axString(values[2]))
         }
         next = values[4].flatMap { CFGetTypeID($0) == AXUIElementGetTypeID() ? ($0 as! AXUIElement) : nil }
@@ -224,11 +259,10 @@ func bgClick(_ req: [String: Any]) throws -> [String: Any] {
     var sighting = try WindowSighting(of: id)
     try requireAsSeen(sighting.bounds.size, expected, holding: point)
     if !axFrameworkHint(app).isEmpty {
-        // The switch is remembered by PID until the app recorded for that PID quits.
+        // Forgets the switch of an app that quit, whose PID this one may have.
         pruneAXTables()
-        recordAXWalk(app)
         switch try axEnableChromiumAccessibility(AXUIElementCreateApplication(app.processIdentifier),
-                                                 pid: app.processIdentifier, bound: deadline.bound) {
+                                                 app: app, bound: deadline.bound) {
         case "failed":
             throw BackgroundRefused(reason: "ax_unavailable", hint: "the app refused to turn on accessibility; "
                 + "call focus_app, then click normally")
@@ -239,11 +273,12 @@ func bgClick(_ req: [String: Any]) throws -> [String: Any] {
         default: break
         }
     }
-    let target = try backgroundWindow(id, app, sighting, deadline)
+    let target = try backgroundWindow(app, sighting, deadline)
     var found: AXUIElement?
-    try deadline.bound(target.axApp)
-    let hitStatus = AXUIElementCopyElementAtPosition(target.axApp, Float(target.bounds.minX + point.x),
-                                                     Float(target.bounds.minY + point.y), &found)
+    let hitStatus = try deadline.ask(target.axApp) {
+        AXUIElementCopyElementAtPosition(target.axApp, Float(target.bounds.minX + point.x),
+                                         Float(target.bounds.minY + point.y), &found)
+    }
     guard hitStatus == .success, let hit = found else {
         throw BackgroundRefused(reason: "no_press_action", hint: "the app gave no element at this point "
             + "(AXError \(hitStatus.rawValue))")
@@ -251,13 +286,10 @@ func bgClick(_ req: [String: Any]) throws -> [String: Any] {
     let control = try pressable(from: hit, in: target)
     var status = AXError.success
     var result = try actInBackground(target, check: {
+        let frame = try deadline.ask(target.window) { axWindowFrame(target.window) }
         try requireNotStopped(target)
-        // The point was turned into a screen position with these bounds.
-        try deadline.bound(target.window)
-        guard axWindowFrame(target.window) == target.frame else {
-            throw BackgroundRefused(reason: "window_changed", hint: "the window moved or was resized while its "
-                + "control was looked up; try again")
-        }
+        // The control was looked up at a screen position, which is the point only while the window is here.
+        guard frame == target.frame else { throw windowMoved() }
         try deadline.bound(control.element)
     }, action: {
         status = AXUIElementPerformAction(control.element, kAXPressAction as CFString)
@@ -297,18 +329,18 @@ private func backgroundKeyWindow(_ id: IndicatorWindow) throws -> BackgroundWind
         throw BackgroundRefused(reason: "unsupported_app", hint: "background keystrokes reach native AppKit apps "
             + "only, not Chromium, Electron, Mac Catalyst or unidentified apps; use ax_act set_value")
     }
-    return try backgroundWindow(id, app, sighting, deadline)
+    return try backgroundWindow(app, sighting, deadline)
 }
 
 /// Throws unless a key sent now goes to the target: a process routes keystrokes to its own focused
 /// window. Between AppKit refreshes, an app that quit shows up as one whose focus cannot be read.
 private func requireKeyWindow(_ target: BackgroundWindow) throws {
-    try requireNotStopped(target)
     var focused: CFTypeRef?
-    try target.deadline.bound(target.axApp)
-    guard AXUIElementCopyAttributeValue(target.axApp, kAXFocusedWindowAttribute as CFString, &focused) == .success,
-          let focused = focused, CFEqual(focused, target.window)
-    else {
+    let status = try target.deadline.ask(target.axApp) {
+        AXUIElementCopyAttributeValue(target.axApp, kAXFocusedWindowAttribute as CFString, &focused)
+    }
+    try requireNotStopped(target)
+    guard status == .success, let focused = focused, CFEqual(focused, target.window) else {
         throw BackgroundRefused(reason: "not_focused_window", hint: "the window is not confirmed as its app's "
             + "focused window; use ax_act set_value, or call focus_app first")
     }

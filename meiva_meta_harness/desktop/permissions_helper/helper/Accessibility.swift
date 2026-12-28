@@ -102,7 +102,7 @@ func pruneAXTables() {
     }
 }
 
-func recordAXWalk(_ app: NSRunningApplication) {
+private func recordAXWalk(_ app: NSRunningApplication) {
     let pid = app.processIdentifier
     axTableOwners.removeAll { $0.processIdentifier == pid }
     axTableOwners.append(app)
@@ -230,13 +230,15 @@ func axFrameworkHint(_ app: NSRunningApplication) -> String {
 /// so the first time per process we wait, bounded, for its window to list
 /// children. Returns "set", "already" or "failed". `bound` sets the messaging timeout of an
 /// element before each call to it.
-func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t,
+func axEnableChromiumAccessibility(_ axApp: AXUIElement, app: NSRunningApplication,
                                    bound: (AXUIElement) throws -> Void) rethrows -> String {
-    if axEnabledPids.contains(pid) { return "already" }
+    if axEnabledPids.contains(app.processIdentifier) { return "already" }
     try bound(axApp)
     let status = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     guard status == .success else { return "failed" }
-    axEnabledPids.insert(pid)
+    // The switch belongs to this process: once it quit, its PID can go to one that has it off.
+    axEnabledPids.insert(app.processIdentifier)
+    recordAXWalk(app)
     for _ in 0..<10 {
         if let window = try axPickWindow(axApp, bound: bound).window {
             var children: CFTypeRef?
@@ -306,7 +308,7 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     var enable = "n/a"
     if !framework.isEmpty && req["scope"] == nil {
         enable = (req["enable_ax"] as? Bool ?? true)
-            ? axEnableChromiumAccessibility(axApp, pid: app.processIdentifier, bound: bound) : "off"
+            ? axEnableChromiumAccessibility(axApp, app: app, bound: bound) : "off"
     }
     let picked = axPickWindow(axApp, bound: bound)
     var meta: [String: Any] = [
