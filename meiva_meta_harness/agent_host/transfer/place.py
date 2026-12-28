@@ -60,7 +60,9 @@ def _state(staged: Path, target: Path, entries: tuple[Entry, ...]) -> _State:
     if here:
         if not there:
             return _State.UNPLACED
-        return _State.LINKED if staged.samefile(target) else _State.FOREIGN
+        # Of the entries themselves: a symlink at the destination may lead anywhere, or nowhere.
+        linked = os.path.samestat(staged.lstat(), target.lstat())
+        return _State.LINKED if linked else _State.FOREIGN
     if not there:
         return _State.MISSING
     return _State.PLACED if _holds(target, entries) else _State.CHANGED

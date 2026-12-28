@@ -5,11 +5,16 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
+from base.lm.harness.claude.transcript.window import project_record_path
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 
 # Free space asked of the target beyond the files themselves.
 _HEADROOM = 1.1
+
+
+def _claude_records(workspace: Path) -> Path:
+    return project_record_path(Path(), workspace, "_").parent
 
 
 def source_refusal(
@@ -36,6 +41,9 @@ def source_refusal(
     for other, path in workspaces.items():
         if path.is_relative_to(workspace) or workspace.is_relative_to(path):
             return f"its workspace {workspace} is shared with Agent {other}"
+        # Its name keeps only the letters and digits of the path.
+        if _claude_records(path) == _claude_records(workspace):
+            return f"Claude Code keeps its session records together with those of Agent {other}"
     return None
 
 

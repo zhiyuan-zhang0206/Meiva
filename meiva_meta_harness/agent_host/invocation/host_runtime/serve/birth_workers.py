@@ -115,6 +115,8 @@ class BirthWorkers:
             self.bridge_agents.add(entry.agent)
         else:
             self.start_managed(entry.agent)
+        # One that moved here brought its schedules.
+        await asyncio.to_thread(self.reload_schedules)
 
 
 async def start_birth_service(

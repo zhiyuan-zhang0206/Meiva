@@ -28,7 +28,12 @@ The command refuses, and nothing changes, when:
 - the target is unreachable, runs another commit, lacks the Agent's CLI or model, or has too
   little free space;
 - the Agent is an attached or cloud client's, or has used Antigravity;
-- its workspace is outside the Meiva home, or shared with another Agent.
+- its workspace is outside the Meiva home, or shared with another Agent;
+- Claude Code would keep the session records of another Agent's workspace in the same directory:
+  it names that directory after the path with every character but letters and digits replaced;
+- its workspace, or another directory or file that would be sent, is a symlink.
+
+Sockets, pipes and devices are left out of what is sent.
 
 A turn in progress is stopped. If the move then fails, the Agent is told and continues where it
 was.
@@ -41,8 +46,15 @@ was.
 4. The target places the files and then registers the Agent.
 5. The source archives its copy and removes its registry row.
 
-Before the commit, any failure leaves the Agent running on the source. After it, the source does
-not run the Agent, also across restarts, until the move is finished or cancelled.
+Until the target has registered the Agent, it does not open the files it placed: asked again after
+a failure, it recognises them by their content. A registered Agent's schedules are read at once.
+
+Before the commit, any failure leaves the Agent running on the source, and the source has the
+target remove what it received. If the target cannot be asked then, a completely received copy
+stays there. A Host start removes what a killed Host was still sending or receiving.
+
+After the commit, the source does not run the Agent, also across restarts, until the move is
+finished or cancelled.
 
 ## A move that is committed but not finished
 

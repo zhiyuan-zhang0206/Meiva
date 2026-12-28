@@ -44,6 +44,11 @@ _FIRST_ROW = TypeAdapter(_Row)
 type Roots = Mapping[Root, Path]
 
 
+def transfers_dir(roots: Roots) -> Path:
+    """What this Host is sending, and the records of what it received."""
+    return roots[Root.HOST_HOME] / "state" / "transfer"
+
+
 def _agent_dir(roots: Roots, agent: UUID) -> Path:
     return roots[Root.HOST_HOME] / "state" / "agents" / str(agent)
 
