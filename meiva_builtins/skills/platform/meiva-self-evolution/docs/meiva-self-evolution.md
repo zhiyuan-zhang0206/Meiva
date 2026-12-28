@@ -33,7 +33,9 @@ private, never committed to the repo):
   and `question_answer` rows for the round.
 - `batches/<batch_id>/activity-summary.json` (mode `0600`) — `triggered_by`,
   `thresholds`, `totals`, `metrics_by_host`, `top_agents`,
-  `failed_turn_samples`, `question_answers`, and `unavailable_hosts`.
+  `failed_turn_samples`, `question_answers`, and `unavailable_hosts`. A failed
+  turn is one that `failed` or was `interrupted`, except a turn the harness
+  started by itself and a new input cut short.
 - `batches/<batch_id>/manifest.json` (mode `0600`) — trigger reasons, file
   paths, per-host counts, `host_watermarks`, and post-round cursors.
 

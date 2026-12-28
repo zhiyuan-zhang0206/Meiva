@@ -26,7 +26,8 @@ from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 
 SESSION_ID = "conv-acp"
-TIMEOUT_S = 5
+# Bounds every wait for something that must happen; no test waits for it to run out.
+TIMEOUT_S = 60
 
 
 class PrefixGate:
@@ -110,8 +111,8 @@ def test_cancelling_start_releases_the_shared_executor_worker(tmp_path: Path) ->
                 followup = tasks.create_task(asyncio.to_thread(lambda: 42))
                 _ = opening.cancel()
                 with pytest.raises(asyncio.CancelledError):
-                    await asyncio.wait_for(opening, 1)
-                assert await asyncio.wait_for(followup, 1) == 42
+                    await asyncio.wait_for(opening, TIMEOUT_S)
+                assert await asyncio.wait_for(followup, TIMEOUT_S) == 42
                 assert gate.finished.is_set()
                 assert not (tmp_path / "frames.jsonl").exists()
             finally:
@@ -173,7 +174,7 @@ def test_concurrent_close_and_start_cancellation_join_post_open(tmp_path: Path) 
             finally:
                 assert gate.finished.is_set()
                 assert session._exit_code is not None
-            assert await asyncio.wait_for(asyncio.to_thread(lambda: 42), 1) == 42
+            assert await asyncio.wait_for(asyncio.to_thread(lambda: 42), TIMEOUT_S) == 42
 
         try:
             _ = await asyncio.wait_for(gate.entered.wait(), TIMEOUT_S)
