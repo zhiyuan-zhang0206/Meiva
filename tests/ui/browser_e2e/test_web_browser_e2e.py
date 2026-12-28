@@ -24,17 +24,15 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.html_bridge import HTML_BRIDGE
 
-from .mock_state import (
-    BUSY_AGENT_ID,
+from .fixture_files import (
     DASHBOARD_HTML,
     DASHBOARD_HTML_PATH,
     HOME_NOTES_DIR,
-    IDLE_AGENT_ID,
     MALICIOUS_HTML_PATH,
-    NODE_ID,
     SOURCE_FILE_PATH,
     TO_USER_PATH,
 )
+from .mock_state import BUSY_AGENT_ID, IDLE_AGENT_ID, NODE_ID
 from .pages import DESKTOP, ErrorRecorder, answered, recorded_page
 from .server import BrowserE2EHarness
 

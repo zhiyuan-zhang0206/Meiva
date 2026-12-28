@@ -13,18 +13,17 @@ from starlette.testclient import TestClient
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 from .driver import SCENARIO_NAMES, build_parser, main, parse_viewport, resolve_scenarios
-from .mock_state import (
+from .fixture_files import (
     CHART_PNG_PATH,
     DIAGRAM_SVG_PATH,
-    IDLE_AGENT_ID,
     SAMPLE_ATTACHMENT_ID,
     SAMPLE_ATTACHMENT_NAME,
     SAMPLE_ATTACHMENT_SIZE,
-    MockClusterState,
     sample_attachment_png_bytes,
     write_fixture_home,
     write_fixture_workspace,
 )
+from .mock_state import IDLE_AGENT_ID, MockClusterState
 from .server import create_proxy_app
 
 

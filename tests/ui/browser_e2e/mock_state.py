@@ -6,13 +6,13 @@ import asyncio
 import hashlib
 import json
 import shutil
-import struct
-import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
+
+from pydantic import JsonValue
 
 from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
@@ -25,9 +25,25 @@ from base.api_contracts.conversation.live_chat import (
     SetChatVisibility,
 )
 from base.api_contracts.conversation.open_question import PendingQuestion
+from base.api_contracts.conversation.timeline_v4 import QuestionsStepsFrame
+from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItem
 from base.api_contracts.harness.values import QuestionSpec, answer_reply
 from base.api_contracts.host.create_agent import CreateAgentResult, CreateAgentSubmission
 from base.api_contracts.idempotency import BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX
+from base.host.boundary.json_values import is_object_list
+
+from .attachment_store import AttachmentStore
+from .fixture_files import (
+    CHART_PNG_PATH,
+    CHART_PNG_SIZE,
+    DIAGRAM_SVG_PATH,
+    DIAGRAM_SVG_SIZE,
+    MEDIA_ANCHOR_TEXT,
+    SAMPLE_ATTACHMENT_ID,
+    SAMPLE_ATTACHMENT_NAME,
+    SAMPLE_ATTACHMENT_SIZE,
+    sample_attachment_png_bytes,
+)
 
 IDLE_AGENT_ID = "0190a000-0000-7000-8000-000000000101"
 BUSY_AGENT_ID = "0190a000-0000-7000-8000-000000000102"
@@ -41,195 +57,9 @@ BUSY_TEXT = "Currently running a turn."
 
 NODE_ID = "local"
 
+type StepStatus = Literal["pending", "in_progress", "done", "skipped", "paused"]
 type FrameQueue = asyncio.Queue[str | None]
 """The frames one open stream has yet to send; None ends it."""
-
-TO_USER_PATH = "to_user.md"
-SOURCE_FILE_PATH = "src/app.py"
-DASHBOARD_HTML_PATH = "reports/dashboard.html"
-MALICIOUS_HTML_PATH = "reports/malicious.html"
-SUBDIR_README_PATH = "subdir/readme.md"
-CHART_PNG_PATH = "assets/chart.png"
-DIAGRAM_SVG_PATH = "assets/diagram.svg"
-CHART_PNG_SIZE = (640, 400)
-DIAGRAM_SVG_SIZE = (400, 300)
-SAMPLE_ATTACHMENT_ID = "00000000-0000-4000-8000-00000000f0a1"
-SAMPLE_ATTACHMENT_NAME = "sample-upload.png"
-SAMPLE_ATTACHMENT_SIZE = (800, 400)
-MEDIA_ANCHOR_TEXT = "Media anchor below images."
-HOME_NOTES_DIR = "external_notes"
-HOME_GUIDE_PATH = "external_notes/nested/guide.md"
-
-DIAGRAM_SVG = """\
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
-  <rect width="400" height="300" rx="12" fill="#f1f5f9" stroke="#334155" stroke-width="4" />
-  <rect x="44" y="130" width="56" height="120" rx="6" fill="#2563eb" />
-  <rect x="128" y="80" width="56" height="170" rx="6" fill="#0d9488" />
-  <rect x="212" y="150" width="56" height="100" rx="6" fill="#ea580c" />
-  <rect x="296" y="100" width="56" height="150" rx="6" fill="#475569" />
-  <text x="200" y="48" text-anchor="middle" font-family="sans-serif" font-size="22" font-weight="700" fill="#0f172a">SVG 400x300</text>
-</svg>
-"""
-
-
-def _png_chunk(tag: bytes, payload: bytes) -> bytes:
-    body = tag + payload
-    return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
-
-
-def make_solid_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
-    """Build a valid deterministic RGB PNG image using stdlib zlib/struct."""
-    r, g, b = rgb
-    border = (234, 88, 12)
-    rows = bytearray()
-    for y in range(height):
-        rows.append(0)  # filter type 0 (None)
-        if y < 6 or y >= height - 6:
-            rows.extend(bytes(border) * width)
-        else:
-            inner_rgb = bytes(
-                (
-                    min(255, r + (y * 20) // max(1, height)),
-                    min(255, g + (y * 15) // max(1, height)),
-                    b,
-                )
-            )
-            rows.extend(bytes(border) * 6)
-            rows.extend(inner_rgb * max(0, width - 12))
-            rows.extend(bytes(border) * min(6, width))
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", ihdr)
-        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), level=6))
-        + _png_chunk(b"IEND", b"")
-    )
-
-
-def sample_attachment_png_bytes() -> bytes:
-    """Return deterministic bytes for the mocked inline image attachment."""
-    return make_solid_png(SAMPLE_ATTACHMENT_SIZE[0], SAMPLE_ATTACHMENT_SIZE[1], (88, 28, 135))
-
-
-TO_USER_MARKDOWN = """\
-# Release Summary
-
-Deployment checks completed cleanly for the browser regression harness.
-
-- **Status**: Ready for verification
-- **Coverage**: Markdown quoting, source line ranges, and sandboxed HTML previews
-- [Source file](src/app.py)
-- [Subdir with slash](./subdir/)
-- [Subdir without slash](./subdir)
-- [Home dir](~/external_notes/)
-- [Home guide](~/external_notes/nested/guide.md)
-"""
-
-SUBDIR_README_MARKDOWN = """\
-# Subdir Notes
-
-Directory listing fixture for Workbench regression coverage.
-"""
-
-HOME_GUIDE_MARKDOWN = """\
-# External Guide
-
-Fixture file stored under the simulated host home directory.
-"""
-
-SOURCE_CODE_PYTHON = """\
-\"\"\"Sample module for line-ranged code quoting tests.\"\"\"
-
-from __future__ import annotations
-
-
-def compute_score(values: list[int]) -> int:
-    total = sum(values)
-    weight = len(values) or 1
-    return total // weight
-
-
-def format_report(name: str, values: list[int]) -> str:
-    score = compute_score(values)
-    return f"{name}: score={score}"
-"""
-
-DASHBOARD_HTML = """\
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Interactive Report</title>
-  <style>
-    body { font-family: system-ui, sans-serif; padding: 20px; color: #1f2937; }
-    button { padding: 6px 12px; cursor: pointer; }
-  </style>
-</head>
-<body>
-  <h1 id="report-title">Quarterly Metrics</h1>
-  <p id="summary-text">Throughput improved steadily across all benchmark runs.</p>
-  <div>
-    <button id="counter-btn" type="button">Increment</button>
-    <span id="counter-val">0</span>
-  </div>
-  <script>
-    const btn = document.getElementById("counter-btn");
-    const val = document.getElementById("counter-val");
-    let count = 0;
-    btn.addEventListener("click", () => {
-      count += 1;
-      val.textContent = String(count);
-    });
-  </script>
-</body>
-</html>
-"""
-
-MALICIOUS_HTML = """\
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <title>Isolation Probe</title>
-</head>
-<body>
-  <pre id="probe-result">pending</pre>
-  <iframe
-    id="nested-spoof"
-    srcdoc="<script>window.top.postMessage({type:'meiva:html-selection',text:'NESTED_SPOOF',rect:{left:10,top:10,right:120,bottom:30,width:110,height:20}},'*');</script>"
-  ></iframe>
-  <script>
-    (async () => {
-      const result = {
-        origin: window.origin,
-        parentBlocked: false,
-        cookieBlocked: false,
-        fetchBlocked: false,
-        nestedSpoofSent: false,
-      };
-      try {
-        void window.parent.document.title;
-      } catch (err) {
-        result.parentBlocked = err && err.name === "SecurityError";
-      }
-      try {
-        void document.cookie;
-      } catch (err) {
-        result.cookieBlocked = err && err.name === "SecurityError";
-      }
-      try {
-        await fetch("/api/agents");
-      } catch (_err) {
-        result.fetchBlocked = true;
-      }
-      const nested = document.getElementById("nested-spoof");
-      result.nestedSpoofSent = Boolean(nested);
-      document.getElementById("probe-result").textContent = JSON.stringify(result);
-    })();
-  </script>
-</body>
-</html>
-"""
 
 
 def _utc_now() -> datetime:
@@ -239,40 +69,6 @@ def _utc_now() -> datetime:
 def _iso_utc(value: datetime | None = None) -> str:
     target = _utc_now() if value is None else value.astimezone(UTC)
     return target.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-def write_fixture_workspace(root: Path) -> Path:
-    """Populate a deterministic workspace directory for E2E scenarios."""
-    root.mkdir(parents=True, exist_ok=True)
-    files = {
-        TO_USER_PATH: TO_USER_MARKDOWN,
-        SOURCE_FILE_PATH: SOURCE_CODE_PYTHON,
-        DASHBOARD_HTML_PATH: DASHBOARD_HTML,
-        MALICIOUS_HTML_PATH: MALICIOUS_HTML,
-        SUBDIR_README_PATH: SUBDIR_README_MARKDOWN,
-    }
-    for rel_path, body in files.items():
-        target = root / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(body.encode("utf-8"))
-    binary_files = {
-        CHART_PNG_PATH: make_solid_png(CHART_PNG_SIZE[0], CHART_PNG_SIZE[1], (30, 64, 175)),
-        DIAGRAM_SVG_PATH: DIAGRAM_SVG.encode("utf-8"),
-    }
-    for rel_path, raw in binary_files.items():
-        target = root / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
-    return root
-
-
-def write_fixture_home(home: Path) -> Path:
-    """Populate a deterministic simulated host home directory outside the workspace."""
-    home.mkdir(parents=True, exist_ok=True)
-    target = home / HOME_GUIDE_PATH
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(HOME_GUIDE_MARKDOWN.encode("utf-8"))
-    return home
 
 
 def _roster_agent(
@@ -350,6 +146,10 @@ def _seed_greeting(agent: str, text: str) -> dict[str, object]:
     }
 
 
+def _active_turn(agent: str) -> str:
+    return f"turn-{agent[-3:]}-active"
+
+
 def _upsert_frame(item: dict[str, object]) -> str:
     payload = {"type": "item_upsert", "rev": item["rev"], "item": item}
     return f"event: item_upsert\ndata: {json.dumps(payload)}\n\n"
@@ -393,6 +193,8 @@ class MockClusterState:
     balance_refresh_status: Literal[200, 429] = 200
     fail_questions: bool = False
     fail_answers: bool = False
+    fail_changes: bool = False
+    """Whether the host is out of reach when an Agent is stopped, renamed, hidden or forked."""
     fail_sends: Literal["unreachable", "unconfirmed"] | None = None
     """How a send fails: before the host has the message, or only its answer after that."""
     quotes_lost: bool = False
@@ -413,6 +215,8 @@ class MockClusterState:
     open_questions: dict[str, list[PendingQuestion]] = field(default_factory=dict)
     answer_requests: list[tuple[str, str, AnswerQuestions]] = field(default_factory=list)
     create_requests: list[CreateAgentSubmission] = field(default_factory=list)
+    cancel_requests: list[tuple[str, str]] = field(default_factory=list)
+    steps: dict[str, AgentStepsSnapshot] = field(default_factory=dict)
     receipts: dict[str, dict[str, object]] = field(default_factory=dict)
     """The answer to each message the host holds, by operation key."""
     workspaces: dict[str, Path] = field(default_factory=dict)
@@ -421,10 +225,14 @@ class MockClusterState:
     """Each conversation stream opened, with the revision it goes on from."""
     roster_subscribers: set[FrameQueue] = field(default_factory=set)
     agent_subscribers: dict[str, set[FrameQueue]] = field(default_factory=dict)
+    attachments: AttachmentStore = field(init=False)
+    turn_started_at: str = ""
+    """When the turn of every working Agent began: before anything a test sends."""
     loop: asyncio.AbstractEventLoop | None = None
     """The server's loop, which alone may touch the subscribers' queues."""
 
     def __post_init__(self) -> None:
+        self.attachments = AttachmentStore(self.workspace.parent / "attachments")
         self.reset()
 
     def reset(self) -> None:
@@ -452,6 +260,7 @@ class MockClusterState:
         self.balance_refresh_status = 200
         self.fail_questions = False
         self.fail_answers = False
+        self.fail_changes = False
         self.fail_sends = None
         self.quotes_lost = False
         self.create_failure = None
@@ -466,6 +275,10 @@ class MockClusterState:
         self.open_questions.clear()
         self.answer_requests.clear()
         self.create_requests.clear()
+        self.cancel_requests.clear()
+        self.steps.clear()
+        self.attachments.reset()
+        self.turn_started_at = _iso_utc(_utc_now() - timedelta(minutes=5))
         self.receipts.clear()
         self.workspaces.clear()
         self.stream_requests.clear()
@@ -608,6 +421,70 @@ class MockClusterState:
         for queue in list(self.roster_subscribers):
             self._push(queue, frame)
 
+    def _push_to_agent(self, agent_id: str, frame: str) -> None:
+        for queue in list(self.agent_subscribers.get(agent_id, ())):
+            self._push(queue, frame)
+
+    def change_row(self, agent_id: str, **fields: object) -> None:
+        """Change what the list says of one Agent and publish the row."""
+        self.agents[agent_id].update(fields)
+        self._publish_agent(agent_id)
+
+    def change_label(self, agent_id: str, label: str) -> dict[str, object]:
+        self.change_row(agent_id, label=label or None)
+        return {
+            "agent": agent_id,
+            "label": label or None,
+            "applied": {"node": NODE_ID, "seq": self.roster_seq},
+        }
+
+    def finish_turn(self, agent_id: str) -> None:
+        """End the running turn, for a list and a conversation that learn of it apart."""
+        capabilities = {"stop": False, "attachments": True, "workspace_files": True}
+        self.change_row(
+            agent_id,
+            working=False,
+            active=False,
+            status="idling",
+            liveness="idle",
+            capabilities=capabilities,
+        )
+        self._push_to_agent(agent_id, self.run_state_frame(agent_id))
+
+    def read_inbox(self, agent_id: str) -> None:
+        """The running turn reads the messages that waited for it."""
+        for item in self.timelines[agent_id]:
+            if item["status"] != "pending":
+                continue
+            self.revs[agent_id] += 1
+            item.update(
+                status="completed", rev=str(self.revs[agent_id]), turn_id=_active_turn(agent_id)
+            )
+            self._push_to_agent(agent_id, _upsert_frame(item))
+
+    def set_steps(self, agent_id: str, goal: str, steps: dict[str, StepStatus]) -> None:
+        now = _utc_now()
+        self.steps[agent_id] = AgentStepsSnapshot(
+            goal=goal,
+            steps=[
+                StepItem(title=title, status=status, status_changed_at=now)
+                for title, status in steps.items()
+            ],
+            updated_at=now,
+        )
+        self._push_to_agent(agent_id, self.questions_steps_frame(agent_id))
+
+    def steps_of(self, agent_id: str) -> AgentStepsSnapshot:
+        none = AgentStepsSnapshot(goal=None, steps=[], updated_at=None)
+        return self.steps.get(agent_id, none)
+
+    def questions_steps_frame(self, agent_id: str) -> str:
+        frame = QuestionsStepsFrame(
+            open_question_ids=[question.id for question in self.open_questions.get(agent_id, [])],
+            steps_updated_at=self.steps_of(agent_id).updated_at,
+        )
+        return f"event: questions_steps\ndata: {frame.model_dump_json()}\n\n"
+
     def say(self, agent_id: str, text: str) -> None:
         """The Agent writes one more message."""
         fields: dict[str, object] = {
@@ -648,8 +525,7 @@ class MockClusterState:
         items.append(item)
         if not publish:
             return
-        for queue in list(self.agent_subscribers.get(agent_id, ())):
-            self._push(queue, _upsert_frame(item))
+        self._push_to_agent(agent_id, _upsert_frame(item))
 
     def seed_media_timeline(self, agent_id: str = IDLE_AGENT_ID) -> str:
         """Append a deterministic message with workspace raster/SVG images and an inline PNG attachment."""
@@ -728,8 +604,8 @@ class MockClusterState:
         payload = {
             "type": "run_state",
             "run_status": "running" if working else "idle",
-            "active_turn_id": f"turn-{agent_id[-3:]}-active" if working else None,
-            "turn_started_at": _iso_utc() if working else None,
+            "active_turn_id": _active_turn(agent_id) if working else None,
+            "turn_started_at": self.turn_started_at if working else None,
         }
         return f"event: run_state\ndata: {json.dumps(payload)}\n\n"
 
@@ -745,9 +621,9 @@ class MockClusterState:
             "items": items,
             "next_before_seq": None,
             "next_after_seq": None,
-            "active_turn_id": f"turn-{agent_id[-3:]}-active" if working else None,
+            "active_turn_id": _active_turn(agent_id) if working else None,
             "run_status": "running" if working else "idle",
-            "turn_started_at": _iso_utc() if working else None,
+            "turn_started_at": self.turn_started_at if working else None,
             "server_now": _iso_utc(),
         }
 
@@ -779,9 +655,15 @@ class MockClusterState:
         meta: dict[str, object] = {}
         if isinstance(raw_quote, dict):
             meta["quote"] = raw_quote
+        attachment_ids = body.get("attachment_ids")
+        infos: list[JsonValue] = []
+        if is_object_list(attachment_ids):
+            infos = self.attachments.claim(agent_id, [UUID(str(key)) for key in attachment_ids])
+            meta["attachments"] = infos
         send_id = _browser_send_id(operation_key)
         if send_id is not None:
             meta["browser_send_id"] = send_id
+        working = self.agents[agent_id]["working"] is True
         # A host that is cut off holds the message, and its row waits for the next stream.
         self._append_item(
             agent_id,
@@ -790,6 +672,9 @@ class MockClusterState:
                 "kind": "user_message",
                 "payload": content,
                 "meta": meta,
+                # A running turn reads the message at its next tool call.
+                "status": "pending" if working else "completed",
+                "turn_id": None if working else f"turn-user-{self.inbox_seq}",
             },
             publish=self.fail_sends is None,
         )
@@ -801,10 +686,13 @@ class MockClusterState:
             "inbox_id": self.inbox_seq,
             "inbox_operation_id": f"inbox-op-{self.inbox_seq}",
             "inserted": True,
+            **({"attachment_payload": json.dumps({"attachments": infos})} if infos else {}),
         }
 
     def record_fork(self, source_id: str, body: dict[str, object]) -> tuple[int, dict[str, object]]:
         self.fork_requests.append((source_id, body))
+        if self.fail_changes:
+            return 503, {"error": "user peer unavailable"}
         source = self.agents.get(source_id)
         working = bool(source and source.get("working"))
         raw_label = body.get("label")

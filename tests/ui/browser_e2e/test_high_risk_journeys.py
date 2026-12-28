@@ -21,18 +21,14 @@ from base.api_contracts.harness.values import (
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.browser_http.session import SESSION_IDLE_TTL_S
 
-from .mock_state import (
-    BUSY_AGENT_ID,
-    BUSY_TEXT,
+from .fixture_files import (
     CHART_PNG_SIZE,
     DIAGRAM_SVG_SIZE,
-    IDLE_AGENT_ID,
-    IDLE_TEXT,
     MEDIA_ANCHOR_TEXT,
     SAMPLE_ATTACHMENT_NAME,
     SAMPLE_ATTACHMENT_SIZE,
-    UNREAD_AGENT_ID,
 )
+from .mock_state import BUSY_AGENT_ID, BUSY_TEXT, IDLE_AGENT_ID, IDLE_TEXT, UNREAD_AGENT_ID
 from .pages import Journey, alerts, answered, expect_on_top
 from .server import LOGIN_PASSWORD
 
@@ -189,7 +185,8 @@ def test_choosing_an_agent_shows_its_conversation(journey: Journey) -> None:
         waiting = page.get_by_role("button", name="Open sidebar, 1 agent waiting for you")
         expect(waiting).to_be_visible()
 
-    journey.choose("#105 · Unread Worker")
+    with answered(page, "/view"):
+        journey.choose("#105 · Unread Worker")
     journey.expect_agent("105", "Unread Worker", _UNREAD_TEXT)
     # Reading it takes the mark away, on the row and on the phone's button.
     expect(page.get_by_test_id("sidebar-waiting-count")).to_have_count(0)

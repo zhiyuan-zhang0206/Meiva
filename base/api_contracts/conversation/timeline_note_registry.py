@@ -38,7 +38,7 @@ StrictHarness = Annotated[Harness, BeforeValidator(parse_harness)]
 
 
 class HarnessNoteDescriptor(BaseModel):
-    """Declarative display metadata for one Meta Harness or Harness `system_note` type."""
+    """Display metadata for one `system_note` type of the Meiva Multi-Harness Runtime (MMHR) or a Harness."""
 
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
 
