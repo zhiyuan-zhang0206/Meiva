@@ -259,7 +259,6 @@ family-modules = [
 
 [clock-lattice.independent-clocks]
 "meiva_harness/lm/providers/anthropic/provider.py::_CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET" = "LLM thinking-token budget, not a wall-clock constant"
-"base/api_contracts/ended_with.py::BUDGET" = "the turn-end value 'budget', not a clock: the string a turn_end record carries when a budget rail (a truncated stream or an exhausted retry budget) ended the turn"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
 "meiva_meta_harness/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"

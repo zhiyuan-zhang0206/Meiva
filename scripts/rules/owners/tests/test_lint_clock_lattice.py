@@ -176,6 +176,65 @@ def test_full_scan_fails_on_a_stale_family_module(
 
 
 # meiva:note
+# An exemption is judged by what the rule would say without it: a name that is still defined but no
+# longer read as a clock needs no entry.
+@pytest.mark.parametrize(
+    ("body", "stale"),
+    [
+        ("BUDGET = 8192\n", False),
+        ('BUDGET = "budget"\n', True),
+        ("BUDGET = ROLLOUT_NO_PROGRESS_S\n", True),
+        ("OTHER = 8192\n", True),
+    ],
+)
+def test_an_exemption_that_silences_nothing_is_stale(
+    scan_tmp: Path, body: str, stale: bool
+) -> None:
+    _write(scan_tmp, "ops/turn_end.py", body)
+    lattice = _lattice(family=(), independent={("ops/turn_end.py", "BUDGET"): "not a clock"})
+    errors = _lint.stale_entries(scan_tmp, lattice)
+    assert [("stale INDEPENDENT_CLOCKS entry BUDGET" in error) for error in errors] == [
+        True
+    ] * stale
+
+
+# meiva:note
+# ── which constants are clocks ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "_FOO_STALL_S = 5\n",
+        "STALL_TIMEOUT = 10\n",
+        "_POLL_GRACE_S: float = 2 * MINUTE\n",
+        "_POLL_GRACE = timedelta(seconds=5)\n",
+        "_POLL_GRACE_S = SOME_OTHER_S\n",
+        "DOCUMENT_BUDGET_BYTES = 65536\n",
+    ],
+)
+def test_a_constant_that_may_hold_a_clock_is_rejected(scan_tmp: Path, body: str) -> None:
+    assert len(_errors(scan_tmp, "ops/constant.py", body)) == 1, body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '_INSTALLED_SCRIPT = ".meiva/run.sh"\n',
+        "_INSTALL_TIMEOUT_S = 5\n",
+        'BUDGET = "budget"\n',
+        'GRACE_LABEL = f"{NAME} grace"\n',
+        "_STALL_HANDLER = None\n",
+        "REAP_ORPHANS = True\n",
+    ],
+)
+def test_another_word_or_a_literal_that_is_no_number_is_not_a_clock(
+    scan_tmp: Path, body: str
+) -> None:
+    assert _errors(scan_tmp, "ops/constant.py", body) == [], body
+
+
+# meiva:note
 # ── values bound to a clock name ──────────────────────────────────────────────
 
 
