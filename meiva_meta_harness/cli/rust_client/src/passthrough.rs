@@ -1,14 +1,16 @@
 //! Zero-overhead `exec` passthrough to the release's Python `meiva` CLI.
 //!
 //! Resolves the target in order:
-//! 1. `MEIVA_PYTHON_CLI` environment variable (must be an existing executable file path).
+//! 1. `MEIVA_PYTHON_CLI` environment variable (must be an existing executable file path; a bare
+//!    name is a file of the working directory, not a command looked up on `PATH`).
 //! 2. Sibling `<release>/.venv/bin/python -P -m meiva_meta_harness.cli`, found by walking
 //!    `argv[0]` (resolved via `PATH` or `cwd`) and `current_exe()` **hop-by-hop** across symlinks
 //!    rather than jumping directly via `canonicalize()`. That ensures a double symlink such as
 //!    `<release>/bin/meiva -> ../rust-bin/meiva -> ../../shared/rust-builds/<hash>/bin/meiva`
 //!    resolves `<release>/.venv/bin/python` instead of the shared build pool directory.
 
-use std::collections::{BTreeMap, HashSet};
+use crate::config::{env_value, Env};
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -29,7 +31,7 @@ fn is_executable_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
 }
 
-fn resolve_argv0(argv0: &Path, env: &BTreeMap<String, String>) -> Option<PathBuf> {
+fn resolve_argv0(argv0: &Path, env: &Env) -> Option<PathBuf> {
     if argv0.as_os_str().is_empty() {
         return None;
     }
@@ -99,11 +101,12 @@ fn python_prefix_args() -> Vec<OsString> {
 pub fn resolve_passthrough_target(
     exe_path: &Path,
     argv0: Option<&Path>,
-    env: &BTreeMap<String, String>,
+    env: &Env,
 ) -> Result<PassthroughTarget, String> {
     let self_canonical = fs::canonicalize(exe_path).ok();
-    if let Some(raw) = env.get(PYTHON_CLI_ENV).filter(|s| !s.trim().is_empty()) {
-        let candidate = PathBuf::from(raw);
+    if let Some(raw) = env_value(env, PYTHON_CLI_ENV) {
+        let candidate = std::path::absolute(raw)
+            .map_err(|e| format!("{PYTHON_CLI_ENV} cannot be resolved: {e}"))?;
         if !is_executable_file(&candidate) {
             return Err(format!(
                 "{PYTHON_CLI_ENV} does not exist or is not executable: {}",
@@ -152,7 +155,7 @@ pub fn exec_passthrough(
     exe_path: &Path,
     argv0: Option<&Path>,
     orig_args: &[OsString],
-    env: &BTreeMap<String, String>,
+    env: &Env,
 ) -> String {
     let target = match resolve_passthrough_target(exe_path, argv0, env) {
         Ok(t) => t,
@@ -190,11 +193,8 @@ mod tests {
         touch_exec(&self_bin);
         touch_exec(&mock);
 
-        let mut env = BTreeMap::new();
-        env.insert(
-            PYTHON_CLI_ENV.to_string(),
-            mock.to_string_lossy().to_string(),
-        );
+        let mut env = Env::new();
+        env.insert(PYTHON_CLI_ENV.to_string(), mock.clone().into_os_string());
         let resolved = resolve_passthrough_target(&self_bin, None, &env).unwrap();
         assert_eq!(
             resolved,
@@ -206,7 +206,7 @@ mod tests {
 
         env.insert(
             PYTHON_CLI_ENV.to_string(),
-            self_bin.to_string_lossy().to_string(),
+            self_bin.clone().into_os_string(),
         );
         assert!(resolve_passthrough_target(&self_bin, None, &env)
             .unwrap_err()
@@ -214,7 +214,7 @@ mod tests {
 
         env.insert(
             PYTHON_CLI_ENV.to_string(),
-            dir.join("missing").to_string_lossy().to_string(),
+            dir.join("missing").into_os_string(),
         );
         assert!(resolve_passthrough_target(&self_bin, None, &env)
             .unwrap_err()
@@ -251,11 +251,8 @@ mod tests {
         fs::create_dir_all(&user_bin_dir).unwrap();
         std::os::unix::fs::symlink(host.join("current/bin/meiva"), &user_link).unwrap();
 
-        let mut env = BTreeMap::new();
-        env.insert(
-            "PATH".to_string(),
-            user_bin_dir.to_string_lossy().to_string(),
-        );
+        let mut env = Env::new();
+        env.insert("PATH".to_string(), user_bin_dir.clone().into_os_string());
         // Simulate Linux /proc/self/exe returning the fully resolved shared-pool target while
         // argv[0] is bare `meiva` on PATH.
         let resolved =
@@ -268,8 +265,7 @@ mod tests {
 
         // Also works when invoked directly through `<release>/bin/meiva`.
         let direct =
-            resolve_passthrough_target(&pool_bin, Some(&release_bin_link), &BTreeMap::new())
-                .unwrap();
+            resolve_passthrough_target(&pool_bin, Some(&release_bin_link), &Env::new()).unwrap();
         assert_eq!(
             fs::canonicalize(&direct.program).unwrap(),
             fs::canonicalize(&release_venv).unwrap()

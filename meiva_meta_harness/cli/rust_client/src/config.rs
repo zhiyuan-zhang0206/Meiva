@@ -3,11 +3,12 @@
 //! `meiva_meta_harness/host/host_bootstrap.py`, and
 //! `meiva_meta_harness/cli/commands/agents/node_client.py`.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::ffi::CString;
+use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{ErrorKind, Read};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::{AsRawFd, FromRawFd};
 use std::path::{Path, PathBuf};
@@ -15,40 +16,51 @@ use std::path::{Path, PathBuf};
 pub const HOST_HOME_ENV: &str = "MEIVA_NODE_HOME";
 pub const HOST_CONFIG_FILE_NAME: &str = "host.json";
 pub const MEIVA_TOKEN_FILE_NAME: &str = "meiva.token";
-pub const DEFAULT_ROOT_PORT: u16 = 18283;
+const DEFAULT_BROWSER_PORT: u16 = 8280;
+const DEFAULT_ROOT_PORT: u16 = 18283;
 const MAX_TOKEN_BYTES: usize = 1024;
+
+/// The variables this binary reads, as the bytes the environment holds.
+pub type Env = BTreeMap<String, OsString>;
+
+/// The value of `key`, unless it is unset or blank.
+pub fn env_value<'a>(env: &'a Env, key: &str) -> Option<&'a OsStr> {
+    env.get(key)
+        .map(OsString::as_os_str)
+        .filter(|raw| !raw.to_string_lossy().trim().is_empty())
+}
 
 #[derive(Debug, Clone)]
 pub struct HostConfig {
     pub node: String,
+    /// `None` when `host.json` has no `deploy` section.
     pub browser_port: Option<u16>,
-    pub root_port: u16,
+    /// Where `meiva-root` listens: `peer.host` when this machine has peers, else loopback.
+    pub root_addr: SocketAddr,
     pub peer_endpoints: BTreeMap<String, String>,
     pub config_path: PathBuf,
 }
 
-fn expand_home(raw: &str, user_home: &Path) -> Result<PathBuf, String> {
-    if raw == "~" {
-        return Ok(user_home.to_path_buf());
-    }
-    if let Some(rest) = raw.strip_prefix("~/") {
-        return Ok(user_home.join(rest));
-    }
-    if raw.starts_with('~') {
-        return Err(format!(
+fn expand_home(raw: &OsStr, user_home: &Path) -> Result<PathBuf, String> {
+    match raw.as_bytes() {
+        b"~" => Ok(user_home.to_path_buf()),
+        [b'~', b'/', rest @ ..] => {
+            // A doubled slash after the tilde does not make the rest absolute.
+            let slashes = rest.iter().take_while(|&&b| b == b'/').count();
+            Ok(user_home.join(OsStr::from_bytes(&rest[slashes..])))
+        }
+        [b'~', ..] => Err(format!(
             "{HOST_HOME_ENV} must not use ~user syntax: {raw:?}"
-        ));
+        )),
+        _ => Ok(PathBuf::from(raw)),
     }
-    Ok(PathBuf::from(raw))
 }
 
-pub fn resolve_host_home(env: &BTreeMap<String, String>) -> Result<PathBuf, String> {
-    let user_home = env
-        .get("HOME")
-        .filter(|s| !s.is_empty())
+pub fn resolve_host_home(env: &Env) -> Result<PathBuf, String> {
+    let user_home = env_value(env, "HOME")
         .map(PathBuf::from)
         .ok_or_else(|| "HOME is unset".to_string())?;
-    let Some(raw) = env.get(HOST_HOME_ENV).filter(|s| !s.trim().is_empty()) else {
+    let Some(raw) = env_value(env, HOST_HOME_ENV) else {
         return Ok(user_home.join(".meiva").join("host"));
     };
     let expanded = expand_home(raw, &user_home)?;
@@ -123,26 +135,27 @@ pub fn read_token_file(path: &Path) -> Result<String, String> {
     Ok(token.to_string())
 }
 
-fn parse_port(value: &Value, field: &str) -> Result<u16, String> {
-    let Some(num) = value.as_u64() else {
-        return Err(format!("{field} must be an integer port (1..=65535)"));
+/// `deploy.<field>`; `host.json` names a port only to differ from its default.
+fn deploy_port(deploy: &Map<String, Value>, field: &str, default: u16) -> Result<u16, String> {
+    let Some(value) = deploy.get(field) else {
+        return Ok(default);
     };
-    if num == 0 || num > u16::MAX as u64 {
-        return Err(format!("{field} out of range: {num}"));
-    }
-    Ok(num as u16)
+    value
+        .as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|&port| port != 0)
+        .ok_or_else(|| format!("deploy.{field} must be an integer port (1..=65535)"))
 }
 
 pub fn load_host_config(host_home: &Path) -> Result<HostConfig, String> {
     let config_path = host_home.join(HOST_CONFIG_FILE_NAME);
-    if !config_path.exists() {
-        return Err(format!(
+    let raw = fs::read(&config_path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!(
             "host home {} has no host.json, which names its Host's port",
             host_home.display()
-        ));
-    }
-    let raw = fs::read(&config_path)
-        .map_err(|e| format!("failed to read {}: {e}", config_path.display()))?;
+        ),
+        _ => format!("failed to read {}: {e}", config_path.display()),
+    })?;
     let parsed: Value = serde_json::from_slice(&raw)
         .map_err(|e| format!("{} is not valid JSON: {e}", config_path.display()))?;
     let Some(obj) = parsed.as_object() else {
@@ -153,20 +166,29 @@ pub fn load_host_config(host_home: &Path) -> Result<HostConfig, String> {
         .and_then(Value::as_str)
         .unwrap_or("unknown")
         .to_string();
-    let mut browser_port = None;
-    let mut root_port = DEFAULT_ROOT_PORT;
-    if let Some(deploy) = obj.get("deploy").and_then(Value::as_object) {
-        if let Some(bp) = deploy.get("browser_port") {
-            browser_port = Some(parse_port(bp, "deploy.browser_port")?);
+    let (browser_port, root_port) = match obj.get("deploy") {
+        None | Some(Value::Null) => (None, DEFAULT_ROOT_PORT),
+        Some(Value::Object(deploy)) => (
+            Some(deploy_port(deploy, "browser_port", DEFAULT_BROWSER_PORT)?),
+            deploy_port(deploy, "root_port", DEFAULT_ROOT_PORT)?,
+        ),
+        Some(_) => {
+            return Err(format!(
+                "{}: deploy must be an object",
+                config_path.display()
+            ))
         }
-        if let Some(rp) = deploy.get("root_port") {
-            root_port = parse_port(rp, "deploy.root_port")?;
-        }
-    }
+    };
+    let peer = obj.get("peer").and_then(Value::as_object);
+    let root_ip = match peer.and_then(|p| p.get("host")) {
+        None => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        Some(host) => host
+            .as_str()
+            .and_then(|raw| raw.parse().ok())
+            .ok_or_else(|| format!("peer.host must be an IP address, got {host}"))?,
+    };
     let mut peer_endpoints = BTreeMap::new();
-    if let Some(endpoints) = obj
-        .get("peer")
-        .and_then(Value::as_object)
+    if let Some(endpoints) = peer
         .and_then(|p| p.get("endpoints"))
         .and_then(Value::as_object)
     {
@@ -179,7 +201,7 @@ pub fn load_host_config(host_home: &Path) -> Result<HostConfig, String> {
     Ok(HostConfig {
         node,
         browser_port,
-        root_port,
+        root_addr: SocketAddr::new(root_ip, root_port),
         peer_endpoints,
         config_path,
     })
@@ -188,7 +210,7 @@ pub fn load_host_config(host_home: &Path) -> Result<HostConfig, String> {
 pub fn require_browser_port(cfg: &HostConfig) -> Result<u16, String> {
     cfg.browser_port.ok_or_else(|| {
         format!(
-            "{} has no `deploy.browser_port`, which names its Host's port",
+            "{} has no `deploy` section, whose `browser_port` is its Host's port",
             cfg.config_path.display()
         )
     })
@@ -209,17 +231,17 @@ mod tests {
     #[test]
     fn enforces_host_home_resolution() {
         let mut env = BTreeMap::new();
-        env.insert("HOME".to_string(), "/Users/alice".to_string());
+        env.insert("HOME".to_string(), "/home/alice".into());
         assert_eq!(
             resolve_host_home(&env).unwrap(),
-            PathBuf::from("/Users/alice/.meiva/host")
+            PathBuf::from("/home/alice/.meiva/host")
         );
-        env.insert(HOST_HOME_ENV.to_string(), "~/custom-host".to_string());
+        env.insert(HOST_HOME_ENV.to_string(), "~/custom-host".into());
         assert_eq!(
             resolve_host_home(&env).unwrap(),
-            PathBuf::from("/Users/alice/custom-host")
+            PathBuf::from("/home/alice/custom-host")
         );
-        env.insert(HOST_HOME_ENV.to_string(), "relative/host".to_string());
+        env.insert(HOST_HOME_ENV.to_string(), "relative/host".into());
         assert!(resolve_host_home(&env).is_err());
     }
 
@@ -237,6 +259,40 @@ mod tests {
         let sym = dir.join("sym.token");
         std::os::unix::fs::symlink(&tok, &sym).unwrap();
         assert!(read_token_file(&sym).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_json_ports_default_like_the_host_and_are_checked() {
+        let dir = temp_dir("ports");
+        let load = |text: &str| {
+            fs::write(dir.join(HOST_CONFIG_FILE_NAME), text).unwrap();
+            load_host_config(&dir)
+        };
+        let defaults = load(r#"{"node":"demo","deploy":{}}"#).unwrap();
+        assert_eq!(defaults.browser_port, Some(8280));
+        assert_eq!(defaults.root_addr.to_string(), "127.0.0.1:18283");
+
+        let bare = load(r#"{"node":"demo"}"#).unwrap();
+        assert!(require_browser_port(&bare)
+            .unwrap_err()
+            .contains("no `deploy` section"));
+
+        for bad in [
+            r#"{"deploy":{"browser_port":0}}"#,
+            r#"{"deploy":{"browser_port":65536}}"#,
+            r#"{"deploy":{"browser_port":-1}}"#,
+            r#"{"deploy":{"browser_port":"8280"}}"#,
+            r#"{"deploy":{"browser_port":null}}"#,
+            r#"{"deploy":{"root_port":0}}"#,
+            r#"{"deploy":[]}"#,
+            r#"{"peer":{"host":"not an address"}}"#,
+            r#"{"peer":{"host":7}}"#,
+            r#"[]"#,
+            r#"{"deploy":"#,
+        ] {
+            assert!(load(bad).is_err(), "{bad}");
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 }

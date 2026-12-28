@@ -1,21 +1,23 @@
 //! `meiva`: single-entrypoint CLI binary.
 //!
 //! High-frequency local commands (`agents ls|status|timeline|send`, `machines`, `status`)
-//! execute natively in milliseconds over loopback HTTP/1.1. Empty invocations, `--help`/`-h`,
-//! unimplemented commands/subcommands, and any unrecognized flag `exec` transparently into the
-//! same release's Python CLI (`MEIVA_PYTHON_CLI` or sibling `.venv/bin/python -m meiva_meta_harness.cli`).
+//! execute natively in milliseconds over local HTTP/1.1. Empty invocations, `--help`/`-h`,
+//! unimplemented commands/subcommands, any unrecognized flag, and any value the native parser does
+//! not take `exec` transparently into the same release's Python CLI (`MEIVA_PYTHON_CLI` or sibling
+//! `.venv/bin/python -m meiva_meta_harness.cli`), so argparse is the one judge of usage errors.
 
 mod commands;
 mod config;
 mod http;
+mod interrupt;
 mod passthrough;
 
 use crate::commands::{
     cmd_agents_ls, cmd_agents_send, cmd_agents_status, cmd_agents_timeline, cmd_machines,
     cmd_status, parse_agent_target, AgentTarget,
 };
+use crate::config::Env;
 use crate::passthrough::exec_passthrough;
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -47,23 +49,16 @@ enum Route {
     AgentsSend {
         target: AgentTarget,
         content: String,
-        source: String,
         queue: bool,
         client_message_id: Option<String>,
         new_operation: bool,
     },
 }
 
-fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, String> {
+/// The value after a flag. `None` when nothing follows, or something argparse may take for a flag.
+fn flag_value(args: &[String], idx: &mut usize) -> Option<String> {
     *idx += 1;
-    args.get(*idx)
-        .cloned()
-        .ok_or_else(|| format!("{flag} requires a value"))
-}
-
-fn parse_usize_flag(raw: &str, flag: &str) -> Result<usize, String> {
-    raw.parse::<usize>()
-        .map_err(|_| format!("invalid integer for {flag}: {raw:?}"))
+    args.get(*idx).filter(|v| !v.starts_with('-')).cloned()
 }
 
 fn parse_json_only(args: &[String]) -> Option<bool> {
@@ -110,18 +105,20 @@ fn parse_agents_route(args: &[String]) -> Result<Route, String> {
     let Some(sub) = args.first() else {
         return Ok(Route::Passthrough);
     };
-    match sub.as_str() {
+    let native = match sub.as_str() {
         "ls" => parse_agents_ls(&args[1..]),
-        "status" => parse_agents_status(&args[1..]),
+        // Python has no such verb, so its usage errors are ours.
+        "status" => return parse_agents_status(&args[1..]),
         "timeline" => parse_agents_timeline(&args[1..]),
         "send" => parse_agents_send(&args[1..]),
-        _ => Ok(Route::Passthrough),
-    }
+        _ => None,
+    };
+    Ok(native.unwrap_or(Route::Passthrough))
 }
 
-fn parse_agents_ls(args: &[String]) -> Result<Route, String> {
+fn parse_agents_ls(args: &[String]) -> Option<Route> {
     let mut query = String::new();
-    let mut limit_raw: Option<String> = None;
+    let mut limit: Option<usize> = None;
     let mut as_json = false;
     let mut idx = 0;
     while idx < args.len() {
@@ -129,22 +126,18 @@ fn parse_agents_ls(args: &[String]) -> Result<Route, String> {
         if let Some(val) = arg.strip_prefix("--query=") {
             query = val.to_string();
         } else if let Some(val) = arg.strip_prefix("--limit=") {
-            limit_raw = Some(val.to_string());
+            limit = Some(val.parse().ok()?);
         } else {
             match arg {
-                "--query" => query = take_value(args, &mut idx, "--query")?,
-                "--limit" => limit_raw = Some(take_value(args, &mut idx, "--limit")?),
+                "--query" => query = flag_value(args, &mut idx)?,
+                "--limit" => limit = Some(flag_value(args, &mut idx)?.parse().ok()?),
                 "--json" => as_json = true,
-                _ => return Ok(Route::Passthrough),
+                _ => return None,
             }
         }
         idx += 1;
     }
-    let limit = match limit_raw {
-        Some(raw) => Some(parse_usize_flag(&raw, "--limit")?),
-        None => None,
-    };
-    Ok(Route::AgentsLs {
+    Some(Route::AgentsLs {
         query,
         limit,
         as_json,
@@ -167,16 +160,16 @@ fn parse_agents_status(args: &[String]) -> Result<Route, String> {
         return Ok(Route::Passthrough);
     };
     Ok(Route::AgentsStatus {
-        target: parse_agent_target(&raw)?,
+        target: parse_agent_target(&raw).map_err(|e| format!("meiva agents status: {e}"))?,
         as_json,
     })
 }
 
-fn parse_agents_timeline(args: &[String]) -> Result<Route, String> {
-    let mut target_raw: Option<String> = None;
+fn parse_agents_timeline(args: &[String]) -> Option<Route> {
+    let mut target: Option<AgentTarget> = None;
     let mut after: Option<String> = None;
     let mut before: Option<String> = None;
-    let mut limit_raw: Option<String> = None;
+    let mut limit: Option<usize> = None;
     let mut idx = 0;
     while idx < args.len() {
         let arg = args[idx].as_str();
@@ -185,38 +178,28 @@ fn parse_agents_timeline(args: &[String]) -> Result<Route, String> {
         } else if let Some(val) = arg.strip_prefix("--before=") {
             before = Some(val.to_string());
         } else if let Some(val) = arg.strip_prefix("--limit=") {
-            limit_raw = Some(val.to_string());
+            limit = Some(val.parse().ok()?);
         } else {
             match arg {
-                "--after" => after = Some(take_value(args, &mut idx, "--after")?),
-                "--before" => before = Some(take_value(args, &mut idx, "--before")?),
-                "--limit" => limit_raw = Some(take_value(args, &mut idx, "--limit")?),
-                other if !other.starts_with('-') && target_raw.is_none() => {
-                    target_raw = Some(other.to_string())
-                }
-                _ => return Ok(Route::Passthrough),
+                "--after" => after = Some(flag_value(args, &mut idx)?),
+                "--before" => before = Some(flag_value(args, &mut idx)?),
+                "--limit" => limit = Some(flag_value(args, &mut idx)?.parse().ok()?),
+                other if target.is_none() => target = Some(parse_agent_target(other).ok()?),
+                _ => return None,
             }
         }
         idx += 1;
     }
-    let Some(raw) = target_raw else {
-        return Ok(Route::Passthrough);
-    };
-    let limit = match limit_raw {
-        Some(l) => Some(parse_usize_flag(&l, "--limit")?),
-        None => None,
-    };
-    Ok(Route::AgentsTimeline {
-        target: parse_agent_target(&raw)?,
+    Some(Route::AgentsTimeline {
+        target: target?,
         after,
         before,
         limit,
     })
 }
 
-fn parse_agents_send(args: &[String]) -> Result<Route, String> {
-    let mut target_raw: Option<String> = None;
-    let mut content: Option<String> = None;
+fn parse_agents_send(args: &[String]) -> Option<Route> {
+    let mut positionals: Vec<String> = Vec::new();
     let mut source = "user".to_string();
     let mut queue = false;
     let mut client_message_id: Option<String> = None;
@@ -230,115 +213,114 @@ fn parse_agents_send(args: &[String]) -> Result<Route, String> {
             client_message_id = Some(val.to_string());
         } else {
             match arg {
-                "--source" => source = take_value(args, &mut idx, "--source")?,
+                "--source" => source = flag_value(args, &mut idx)?,
                 "--queue" => queue = true,
-                "--client-message-id" => {
-                    client_message_id = Some(take_value(args, &mut idx, "--client-message-id")?)
-                }
+                "--client-message-id" => client_message_id = Some(flag_value(args, &mut idx)?),
                 "--new-operation" => new_operation = true,
                 "--" => {
-                    for rest in &args[idx + 1..] {
-                        if target_raw.is_none() {
-                            target_raw = Some(rest.clone());
-                        } else if content.is_none() {
-                            content = Some(rest.clone());
-                        } else {
-                            return Ok(Route::Passthrough);
-                        }
-                    }
+                    positionals.extend_from_slice(&args[idx + 1..]);
                     break;
                 }
-                other if target_raw.is_none() && !other.starts_with('-') => {
-                    target_raw = Some(other.to_string())
-                }
-                other if target_raw.is_some() && content.is_none() && !other.starts_with('-') => {
-                    content = Some(other.to_string())
-                }
-                _ => return Ok(Route::Passthrough),
+                other if other.starts_with('-') => return None,
+                other => positionals.push(other.to_string()),
             }
         }
         idx += 1;
     }
-    let (Some(raw), Some(text)) = (target_raw, content) else {
-        return Ok(Route::Passthrough);
-    };
-    Ok(Route::AgentsSend {
-        target: parse_agent_target(&raw)?,
-        content: text,
-        source,
+    let [target, content] = <[String; 2]>::try_from(positionals).ok()?;
+    let key_length = client_message_id.as_ref().map(|id| id.chars().count());
+    if source != "user"
+        || key_length.is_some_and(|length| new_operation || !(1..=128).contains(&length))
+    {
+        return None;
+    }
+    Some(Route::AgentsSend {
+        target: parse_agent_target(&target).ok()?,
+        content,
         queue,
         client_message_id,
         new_operation,
     })
 }
 
-fn read_env_map() -> BTreeMap<String, String> {
-    let mut env = BTreeMap::new();
-    for key in [
-        "HOME",
-        "PATH",
-        config::HOST_HOME_ENV,
-        passthrough::PYTHON_CLI_ENV,
-    ] {
-        if let Some(val) = std::env::var_os(key) {
-            if let Ok(text) = val.into_string() {
-                env.insert(key.to_string(), text);
-            }
+fn read_env() -> Env {
+    let mut env = Env::new();
+    for key in ["PATH", config::HOST_HOME_ENV, passthrough::PYTHON_CLI_ENV] {
+        if let Some(value) = std::env::var_os(key) {
+            env.insert(key.to_string(), value);
         }
+    }
+    // Like Python's `Path.home()`: `HOME`, else the account's home directory.
+    if let Some(home) = std::env::home_dir() {
+        env.insert("HOME".to_string(), home.into_os_string());
     }
     env
 }
 
-fn dispatch(args: &[OsString], env: &BTreeMap<String, String>) -> Result<i32, String> {
-    match parse_route(args)? {
+fn run(route: Route, args: &[OsString], env: &Env) -> Result<i32, String> {
+    let (command, result) = match route {
         Route::Passthrough => {
             let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("meiva"));
             let argv0 = std::env::args_os().next().map(PathBuf::from);
-            Err(exec_passthrough(&exe, argv0.as_deref(), args, env))
+            return Err(exec_passthrough(&exe, argv0.as_deref(), args, env));
         }
-        Route::Status { as_json } => cmd_status(env, as_json),
-        Route::Machines { as_json } => cmd_machines(env, as_json),
+        Route::Status { as_json } => ("status", cmd_status(env, as_json)),
+        Route::Machines { as_json } => ("machines", cmd_machines(env, as_json)),
         Route::AgentsLs {
             query,
             limit,
             as_json,
-        } => cmd_agents_ls(env, &query, limit, as_json),
-        Route::AgentsStatus { target, as_json } => cmd_agents_status(env, &target, as_json),
+        } => ("agents", cmd_agents_ls(env, &query, limit, as_json)),
+        Route::AgentsStatus { target, as_json } => {
+            ("agents", cmd_agents_status(env, &target, as_json))
+        }
         Route::AgentsTimeline {
             target,
             after,
             before,
             limit,
-        } => cmd_agents_timeline(env, &target, after.as_deref(), before.as_deref(), limit),
+        } => (
+            "agents",
+            cmd_agents_timeline(env, &target, after.as_deref(), before.as_deref(), limit),
+        ),
         Route::AgentsSend {
             target,
             content,
-            source,
             queue,
             client_message_id,
             new_operation,
-        } => cmd_agents_send(
-            env,
-            &target,
-            &content,
-            &source,
-            queue,
-            client_message_id.as_deref(),
-            new_operation,
+        } => (
+            "agents",
+            cmd_agents_send(
+                env,
+                &target,
+                &content,
+                queue,
+                client_message_id.as_deref(),
+                new_operation,
+            ),
         ),
-    }
+    };
+    result.map_err(|reason| format!("meiva {command}: {reason}"))
 }
 
 fn main() {
-    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let env = read_env_map();
-    match dispatch(&args, &env) {
-        Ok(code) => std::process::exit(code),
-        Err(err) => {
-            let _ = writeln!(io::stderr(), "{err}");
-            std::process::exit(1);
-        }
+    // Rust ignores SIGPIPE, and a write to a reader that has left then fails. Like any Unix tool,
+    // `meiva ... | head` ends quietly instead. Sockets do not raise it.
+    // Safety: no other thread runs yet, and the default action is always a valid one.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let (code, error) = match parse_route(&args) {
+        Err(usage) => (2, usage),
+        Ok(route) => match run(route, &args, &read_env()) {
+            Ok(code) => std::process::exit(code),
+            Err(error) => (1, error),
+        },
+    };
+    let _ = writeln!(io::stderr(), "{error}");
+    std::process::exit(code);
 }
 
 #[cfg(test)]
