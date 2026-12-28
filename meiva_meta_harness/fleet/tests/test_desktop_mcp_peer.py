@@ -31,7 +31,7 @@ from base.api_contracts.host.desktop_mcp import (
     validate_host_arg,
     validate_transfer_filename,
 )
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import digest_local_token
@@ -649,6 +649,78 @@ async def test_lookup_caller_soft_degrades_on_missing_error_and_timeout() -> Non
             assert timed_out == DesktopCallerLookupReply(caller_alias=None, caller_label=None)
         finally:
             release.set()
+
+
+async def _batch_through_a_peer(
+    root: Path, capture: Path, png: bytes, *, fails: bool
+) -> tuple[list[dict[str, object]], DesktopPeerReply]:
+    """The blocks a batch on host-b answers with, and the reply host-a gets for them."""
+    capture.parent.mkdir(parents=True)
+    _ = capture.write_bytes(png)
+    report = {"ok": not fails, "completed_steps": 1, "results": [{"typed": 1}]}
+    snapshot = {"path": str(capture), "source": "screen"}
+    blocks: list[dict[str, object]] = [
+        *({"type": "text", "text": json.dumps(body)} for body in (report, snapshot)),
+        {"type": "image", "data": "aGk=", "mimeType": "image/jpeg"},
+    ]
+
+    def answer_b(req: dict[str, object]) -> dict[str, object]:
+        return {"id": req["id"], "ok": True, "result": {"content": blocks, "isError": fails}}
+
+    comp_b = root / "b-comp.sock"
+    async with _fake_sidecar(comp_b, answer_b):
+        peer_b = DesktopMcpPeer(
+            local_host="host-b",
+            known_hosts=frozenset({"host-a"}),
+            peer_hosts=frozenset({"host-a"}),
+            exchange=AgentMessagePeerExchange(_unexpected_endpoint),
+            home=root / "b",
+            computer_socket=comp_b,
+        )
+        request = DesktopPeerRequest(
+            source_host="host-a",
+            target_host="host-b",
+            service="computer",
+            tool="batch",
+            args={"steps": [{"tool": "type_text", "args": {"text": "a"}}], "snapshot": {}},
+            agent_id=_AGENT,
+        )
+        _, body, _ = await peer_b.route().handler(request.model_dump_json().encode())
+    return blocks, DesktopPeerReply.model_validate_json(body)
+
+
+def _capture_under(root: Path) -> Path:
+    name = f"agent-{_AGENT}-20261228T043000123456.png"
+    return root / "b" / "logs" / "computer" / "snapshots" / name
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_capture_of_a_batch_crosses_hosts_also_when_a_step_failed(fails: bool) -> None:
+    with tempfile.TemporaryDirectory(prefix="dmcp-batch-", dir="/tmp") as tmp:
+        root, png = Path(tmp), secrets.token_bytes(2048)
+        capture = _capture_under(root)
+        blocks, reply = await _batch_through_a_peer(root, capture, png, fails=fails)
+        assert reply.ok is True and reply.result == {"content": blocks, "isError": fails}
+        assert reply.artifact_file is not None and decode_file_payload(reply.artifact_file) == png
+        assert reply.artifact_remote_path == str(capture.resolve())
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_batch_whose_capture_is_too_large_still_reports_its_steps(fails: bool) -> None:
+    """Its steps already ran, so a caller that lost the report would run them again."""
+    with tempfile.TemporaryDirectory(prefix="dmcp-batch-", dir="/tmp") as tmp:
+        root, png = Path(tmp), b"x" * (DESKTOP_MCP_MAX_TRANSFER_BYTES + 1)
+        capture = _capture_under(root)
+        blocks, reply = await _batch_through_a_peer(root, capture, png, fails=fails)
+        assert reply.ok is True and reply.artifact_file is None and reply.result is not None
+        assert reply.result["isError"] is fails
+        content = reply.result["content"]
+        assert is_object_list(content) and [content[0], content[2]] == [blocks[0], blocks[2]]
+        assert is_object_dict(content[1])
+        left_there = object_of(json.loads, str(content[1]["text"]))
+        assert is_object_dict(left_there)
+        assert "transfer limit" in str(left_there.pop("snapshot_error"))
+        assert left_there == {"remote_path": str(capture), "source": "screen"}
 
 
 async def test_an_inline_snapshot_image_crosses_hosts_unchanged_within_the_body_limit() -> None:

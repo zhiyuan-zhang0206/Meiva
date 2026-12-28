@@ -896,7 +896,7 @@ async def test_two_host_chrome_and_computer_round_trip(
 ) -> None:
     ports = [unused_tcp_port_factory() for _ in range(4)]
     async with _two_host_cluster(*ports) as cluster:
-        assert len(COMPUTER_TOOLS) == 23
+        assert len(COMPUTER_TOOLS) == 24
         for decl in COMPUTER_TOOLS:
             schema = decl["input_schema"]
             assert is_object_dict(schema) and is_object_dict(schema["properties"])

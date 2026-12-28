@@ -24,7 +24,11 @@ from meiva_meta_harness.entrypoints.tests.mcp_server.daemon_support import (
 # meiva:note
 # Wait for the daemon task to listen on `socket_path` and return a connected (reader, writer). Each round also checks the task itself: a startup failure surfaces at once instead of as a vague "never listened".
 async def connect_when_listening(
-    daemon_task: asyncio.Task[None], socket_path: str, *, timeout: float = 10.0
+    daemon_task: asyncio.Task[None],
+    socket_path: str,
+    *,
+    timeout: float = 10.0,
+    limit: int = 64 * 1024,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     deadline = asyncio.get_running_loop().time() + timeout
     while asyncio.get_running_loop().time() < deadline:
@@ -32,7 +36,7 @@ async def connect_when_listening(
             raise RuntimeError(f"daemon exited during startup: {daemon_task.exception()!r}")
         if Path(socket_path).is_socket():
             with contextlib.suppress(FileNotFoundError, ConnectionRefusedError):
-                return await asyncio.open_unix_connection(socket_path)
+                return await asyncio.open_unix_connection(socket_path, limit=limit)
         await asyncio.sleep(0.02)
     raise RuntimeError(f"daemon never listened on {socket_path}")
 
@@ -70,6 +74,34 @@ async def test_run_daemon_replaces_a_leftover_file_and_serves_over_the_socket(
     assert is_object_list(response["result"]) and is_object_dict(response["result"][0])
     assert response["result"][0]["name"] == "echo"
     assert not Path(socket_path).exists()
+
+
+# meiva:note
+# One line carries a whole request, and asyncio's own limit for a line is 64 KiB.
+async def test_run_daemon_accepts_a_request_line_of_128_kib(
+    unit_home: Path, short_dir: Path
+) -> None:
+    write_servers(unit_home, {"fs": fixture_entry()})
+    socket_path = str(short_dir / "d.sock")
+    text = "x" * (128 * 1024)
+    params = {"server": "fs", "tool": "echo", "args": {"text": text}}
+
+    daemon_task = asyncio.create_task(daemon_mod.run_daemon(socket_path, daemon_config(unit_home)))
+    reader, writer = await connect_when_listening(daemon_task, socket_path, limit=1024 * 1024)
+    try:
+        writer.write(
+            (json.dumps({"id": 7, "method": "call_tool", "params": params}) + "\n").encode()
+        )
+        await writer.drain()
+        line = await asyncio.wait_for(reader.readline(), 30)
+    finally:
+        writer.close()
+        await stop(daemon_task)
+
+    response = object_of(json.loads, line)
+    assert is_object_dict(response)
+    assert response["id"] == 7 and response["ok"] is True, line[:500]
+    assert text in json.dumps(response["result"])
 
 
 # meiva:note

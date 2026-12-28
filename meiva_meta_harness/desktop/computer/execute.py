@@ -15,6 +15,7 @@ from base.host.boundary.json_values import is_object_dict
 from . import ax_act, ax_tools
 from . import ocr as ocr_mod
 from .ax_ids import AgentAxSession
+from .batch import BATCH_TOOL_DECLARATION
 from .errors import ComputerUseError
 from .inline_image import DEFAULT_EDGE, MAX_EDGE, MIN_EDGE, inline_frame
 from .input import (
@@ -32,7 +33,7 @@ from .input import (
     validate_input,
 )
 from .ocr import OcrCache
-from .ocr_text import click_text_tool, find_text_tool
+from .ocr.text import click_text_tool, find_text_tool
 from .screen import (
     ButtonOptions,
     ClickOptions,
@@ -79,6 +80,19 @@ def _require(tool: str, args: dict[str, object]) -> None:
             raise ComputerUseError(f"{tool} requires argument {key!r}")
 
 
+def content_blocks(
+    result: dict[str, object], *, image: bytes | None = None, mime_type: str = "image/jpeg"
+) -> list[dict[str, object]]:
+    """A plain-dict result as one JSON text block, and `image` as an image block after it."""
+    content: list[dict[str, object]] = [
+        {"type": "text", "text": json.dumps(result, ensure_ascii=False)}
+    ]
+    if image is not None:
+        data = b64encode(image).decode("ascii")
+        content.append({"type": "image", "data": data, "mimeType": mime_type})
+    return content
+
+
 def mcp_result(
     result: dict[str, object], *, image: bytes | None = None, mime_type: str = "image/jpeg"
 ) -> dict[str, object]:
@@ -86,15 +100,8 @@ def mcp_result(
 
     The per-agent wrapper and the direct dial both validate the daemon's
     call_tool result as `mcp.types.CallToolResult`, which requires a `content`
-    block list; the semantic dict rides as one JSON text block, always first,
-    and `image` as an image block after it."""
-    content: list[dict[str, object]] = [
-        {"type": "text", "text": json.dumps(result, ensure_ascii=False)}
-    ]
-    if image is not None:
-        data = b64encode(image).decode("ascii")
-        content.append({"type": "image", "data": data, "mimeType": mime_type})
-    return {"content": content, "isError": False}
+    block list."""
+    return {"content": content_blocks(result, image=image, mime_type=mime_type), "isError": False}
 
 
 # What a `snapshot` call adds to its capture.
@@ -277,11 +284,16 @@ def _click_tool(
     return dict(helper.click(lx, ly, **options))
 
 
-def _key_tool(helper: DesktopHelper, args: dict[str, object]) -> dict[str, object]:
-    request = validate_input(KeyInput, args)
+def _keycode(request: KeyInput) -> int:
     code = request.keycode if request.keycode is not None else keycode_for(request.key or "")
     if code is None:
         raise ComputerUseError("unknown key name; use a supported name or integer keycode")
+    return code
+
+
+def _key_tool(helper: DesktopHelper, args: dict[str, object]) -> dict[str, object]:
+    request = validate_input(KeyInput, args)
+    code = _keycode(request)
     given = request.model_fields_set
     options: KeyOptions = {"cmd": request.cmd}
     if "modifiers" in given:
@@ -475,6 +487,49 @@ def _execute(
     }:
         return _application_tool(helper, tool, args)
     raise ComputerUseError(f"unknown tool {tool!r}")
+
+
+def _check_point(frame: ObservationFrame | None, x: float | None, y: float | None) -> None:
+    if frame is not None:
+        _ = CaptureFrame.parse(frame).global_point(x, y)
+
+
+def _check_snapshot(args: dict[str, object]) -> None:
+    _ = snapshot_options(args)
+    _ = _flag(args, "include_ax"), _flag(args, "include_ocr")
+    if "region" in args:
+        _ = CaptureRegion.parse(args["region"])
+    if "target" in args:
+        _ = WindowTarget.parse(args["target"])
+
+
+def check_action(tool: str, args: dict[str, object]) -> None:
+    """Refuse what the tool would refuse before its first helper call, without calling the helper.
+
+    Covers what a `batch` runs: its step tools and its closing `snapshot`."""
+    _require(tool, args)
+    match tool:
+        case "click" | "move" | "scroll":
+            model = {"click": ClickInput, "move": MoveInput, "scroll": ScrollInput}[tool]
+            at = validate_input(model, args)
+            _check_point(at.frame, at.x, at.y)
+        case "drag":
+            drag = validate_input(DragInput, args)
+            _check_point(drag.frame, drag.start_x, drag.start_y)
+            _check_point(drag.frame, drag.end_x, drag.end_y)
+        case "key":
+            _ = _keycode(validate_input(KeyInput, args))
+        case "type_text":
+            if not isinstance(args["text"], str):
+                raise ComputerUseError("text must be a string")
+        case "focus_app":
+            _ = AppTarget.parse(args.get("target"))
+        case "ax_act":
+            ax_act.check_args(args)
+        case "snapshot":
+            _check_snapshot(args)
+        case _:
+            raise ComputerUseError(f"{tool!r} cannot run in a batch")
 
 
 def execute_tool(
@@ -856,6 +911,7 @@ _BASE_TOOLS: list[dict[str, object]] = [
     },
     *ax_tools.TOOL_DECLARATIONS,
     *ax_act.TOOL_DECLARATIONS,
+    BATCH_TOOL_DECLARATION,
 ]
 
 TOOLS: list[dict[str, object]] = [_with_host_schema(declaration) for declaration in _BASE_TOOLS]

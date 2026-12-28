@@ -12,6 +12,29 @@ from ..errors import ComputerUseError
 from ..execute import TOOLS
 from ..session import Access, Caller, ControlLeases, access_for
 
+_PRESS: dict[str, object] = {"tool": "ax_act", "args": {"id": "e2", "action": "press"}}
+_RAISE: dict[str, object] = {
+    "tool": "ax_act",
+    "args": {"id": "e2", "action": "perform_action", "native_action": "AXRaise"},
+}
+_CLICK: dict[str, object] = {"tool": "click", "args": {"x": 1, "y": 2}}
+_WAIT: dict[str, object] = {"wait_ms": 5}
+
+
+@pytest.mark.parametrize(
+    ("steps", "access"),
+    [
+        ([_WAIT, _WAIT], Access.READ),
+        ([_PRESS, _WAIT, _PRESS], Access.APP),
+        ([_PRESS, _WAIT, _CLICK], Access.SCREEN),
+        ([_PRESS, _RAISE], Access.SCREEN),
+    ],
+)
+def test_a_batch_needs_the_widest_scope_of_its_steps(
+    steps: list[dict[str, object]], access: Access
+) -> None:
+    assert access_for("batch", {"steps": steps}) is access
+
 
 def test_all_tools_have_the_intended_scope() -> None:
     reads = {
@@ -39,7 +62,8 @@ def test_all_tools_have_the_intended_scope() -> None:
         "focus_app",
         "clipboard_write",
     }
-    assert {tool["name"] for tool in TOOLS} == reads | screen | {"ax_act", "release_control"}
+    by_arguments = {"ax_act", "batch"}
+    assert {tool["name"] for tool in TOOLS} == reads | screen | by_arguments | {"release_control"}
     assert all(access_for(tool, {}) is Access.READ for tool in reads)
     assert all(access_for(tool, {}) is Access.SCREEN for tool in screen)
     assert access_for("release_control", {}) is Access.RELEASE

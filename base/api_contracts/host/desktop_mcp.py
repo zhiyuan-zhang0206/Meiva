@@ -36,6 +36,8 @@ HOST_PARAM_SCHEMA: Final[dict[str, object]] = {
 }
 
 DesktopMcpService = Literal["chrome", "computer"]
+# The computer tools whose reply can name one saved capture, which then travels with a peer's reply.
+SNAPSHOT_TOOLS: Final[frozenset[str]] = frozenset({"snapshot", "batch"})
 
 _SAFE_EXT_RE = re.compile(r"^\.[A-Za-z0-9]{1,10}$")
 _ARTIFACT_STAMP_RE = re.compile(r"^\d{8}T\d{12}$")

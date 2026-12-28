@@ -1,2 +1,5 @@
+exports = ["__init__.py", "text.py"]
+
 [uses]
 "tests" = ["__init__.py"]
+"text.py" = ["__init__.py"]
