@@ -31,6 +31,7 @@ from meiva_meta_harness.deploy_tools.composition.tests.watched_host import SLOW_
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
+    WAIT_S,
     configure_node,
     get_when,
     lease_fixture_ports,
@@ -440,7 +441,7 @@ async def test_every_model_call_around_a_compaction_is_booked_once(
         )
         assert sent.status_code == 200, sent.text
         _ = await get_when(client, timeline, partial(_projected, replies=4))
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(WAIT_S):
             while len(_ledger(home)) < len(calls) + 1:
                 await asyncio.sleep(0.05)
     assert _ledger(home) == [*calls, (1, 1)]

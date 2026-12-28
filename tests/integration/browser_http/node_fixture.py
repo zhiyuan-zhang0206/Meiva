@@ -51,6 +51,9 @@ from meiva_meta_harness.host.host_bootstrap import host_config_path, meiva_token
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
+# How long a test waits for a real Host before it counts as stuck. On a busy machine one start of the
+# Meiva Harness can take 20 seconds.
+WAIT_S = 90.0
 _LIST_FRAME: TypeAdapter[dict[str, object]] = TypeAdapter(dict[str, object])
 _LIST_ROWS: TypeAdapter[list[dict[str, object]]] = TypeAdapter(list[dict[str, object]])
 _NAMES: TypeAdapter[list[str]] = TypeAdapter(list[str])
@@ -272,7 +275,7 @@ async def get_when(
     path: str,
     ready: Callable[[httpx.Response], bool],
     *,
-    timeout_s: float = 30.0,
+    timeout_s: float = WAIT_S,
 ) -> httpx.Response:
     async with asyncio.timeout(timeout_s):
         while True:
@@ -366,7 +369,7 @@ async def agent_list_when(
     path: str = LIVE_LIST,
     *,
     hosts: int = 1,
-    timeout_s: float = 30.0,
+    timeout_s: float = WAIT_S,
 ) -> httpx.Response:
     async with asyncio.timeout(timeout_s):
         while True:
