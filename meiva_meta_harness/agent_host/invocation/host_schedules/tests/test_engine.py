@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
+import psutil
 import pytest
 
 from base.clock import SYSTEM_TIMERS
@@ -91,6 +92,24 @@ def test_a_node_schedule_delivers_as_the_node(rig: Rig) -> None:
     assert rig.sink.sent == [("node", _TARGET, operation_key(None, row.id, T0), "wake up")]
 
 
+def test_a_schedule_fires_within_the_second_it_is_due(rig: Rig) -> None:
+    _ = rig.engine.create(OWNER, _message())
+    rig.clock.at = T0 + timedelta(milliseconds=2)
+    _ = rig.engine.tick()
+    assert len(rig.sink.sent) == 1
+
+
+def test_a_cron_schedule_ends_with_its_last_slot_and_holds_up_no_other(rig: Rig) -> None:
+    last = ScheduleTrigger(kind="cron", timezone="UTC", cron_expr="0 10 18 12 * 0 2026")
+    ending = rig.engine.create(OWNER, _message(trigger=last))
+    _ = rig.engine.create(OWNER, _message())
+    _ = rig.engine.tick()
+    assert len(rig.sink.sent) == 2
+    after = rig.engine.read(OWNER, ending.id)
+    assert not after.enabled and after.last_fired_at == T0 and after.last_error is None
+    assert rig.engine.runtime_state(OWNER).paused is None
+
+
 def test_a_refused_fire_skips_its_slot_and_is_recorded(rig: Rig) -> None:
     rig.sink.failing[_TARGET] = ValueError("target is not active")
     row = rig.engine.create(OWNER, _message())
@@ -118,12 +137,24 @@ def test_a_frozen_agent_is_held_until_the_next_rescan(rig: Rig) -> None:
     rig.clock.at = T0 + timedelta(minutes=1)
     _ = rig.engine.tick()
     assert rig.sink.sent == []
-    assert rig.engine.paused(OWNER) == f"RuntimeError: agent {OWNER} is frozen for transfer"
+    assert (
+        rig.engine.runtime_state(OWNER).paused
+        == f"RuntimeError: agent {OWNER} is frozen for transfer"
+    )
     rig.databases.frozen.clear()
     rig.clock.at = T0 + timedelta(minutes=7)
     _ = rig.engine.tick()
     assert len(rig.sink.sent) == 1
-    assert rig.engine.paused(OWNER) is None
+    assert rig.engine.runtime_state(OWNER).paused is None
+
+
+def test_the_engine_sleeps_while_all_that_is_due_is_held(rig: Rig) -> None:
+    _ = rig.engine.create(OWNER, _message(next_fire_at=T0 + timedelta(seconds=30)))
+    assert rig.engine.tick() == 30
+    rig.databases.frozen.add(OWNER)
+    rig.clock.at = T0 + timedelta(seconds=30)
+    assert rig.engine.tick() == 30
+    assert rig.engine.runtime_state(OWNER).paused is not None
 
 
 def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: Rig) -> None:
@@ -301,6 +332,28 @@ def test_a_run_past_its_deadline_is_killed(rig: Rig) -> None:
     _ = rig.engine.tick()
     rig.clock.at = T0 + timedelta(seconds=2)
     assert settled(rig.engine, None, row.id).state is RunState.FAILED
+
+
+def test_a_time_limit_that_cannot_be_computed_starts_no_script(rig: Rig) -> None:
+    before = {child.pid for child in psutil.Process().children()}
+    row = rig.engine.create(None, _script("import time; time.sleep(60)", timeout=10**12))
+    _ = rig.engine.tick()
+    started = [child for child in psutil.Process().children() if child.pid not in before]
+    for child in started:
+        child.kill()
+    assert started == []
+    assert "OverflowError" in (rig.engine.read(None, row.id).last_error or "")
+    assert rig.engine.runs(None, row.id, limit=9) == ()
+
+
+def test_the_latest_run_is_first_also_within_one_second(rig: Rig) -> None:
+    row = rig.engine.create(None, _script("pass"))
+    later = T0 + timedelta(milliseconds=500)
+    with rig.databases.host_transaction(write=True) as conn:
+        for nominal in (T0, later):
+            start_run(conn, row.id, nominal, pgid=2, now=nominal)
+    runs = rig.engine.runs(None, row.id, limit=9)
+    assert [run.nominal_fire_at for run in runs] == [later, T0]
 
 
 def test_a_slot_due_while_the_run_is_running_is_skipped(rig: Rig) -> None:

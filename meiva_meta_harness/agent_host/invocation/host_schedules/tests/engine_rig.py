@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
+import psutil
+
 from base.clock import SYSTEM_TIMERS, Deadline, Timers
 from base.db.sqlite.schema import ensure_database
 from base.host.env.processes import ProcessHomes
@@ -145,6 +147,16 @@ def wait_until[T](look: Callable[[], T | None], stuck: Callable[[], str]) -> T:
         if over:
             raise AssertionError(f"after {WAIT_S:g}s: {stuck()}")
         time.sleep(0.02)
+
+
+def exited(engine: HostScheduleEngine, scope: UUID | None, schedule_id: int) -> None:
+    """Wait, without a tick, until the running script has ended."""
+    [run, *_] = engine.runs(scope, schedule_id, limit=1)
+    process = psutil.Process(run.pgid)
+    _ = wait_until(
+        lambda: process.status() == psutil.STATUS_ZOMBIE or None,
+        lambda: f"the script did not end: {process}",
+    )
 
 
 def settled(engine: HostScheduleEngine, scope: UUID | None, schedule_id: int) -> RunRow:

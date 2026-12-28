@@ -190,8 +190,9 @@ def read_tail_lines(path: Path, *, lines: int) -> list[str]:
         if size > _LOG_TAIL_MAX_BYTES:
             _ = stream.seek(size - _LOG_TAIL_MAX_BYTES)
             raw = stream.read()
-            _, _, trimmed = raw.partition(b"\n")
-            text = trimmed.decode("utf-8", errors="replace")
+            # The first line is cut, unless it is all there is, like a progress bar without line ends.
+            cut, _, whole = raw.partition(b"\n")
+            text = (whole or cut).decode("utf-8", errors="replace")
         else:
             text = stream.read().decode("utf-8", errors="replace")
     return text.splitlines()[-lines:]

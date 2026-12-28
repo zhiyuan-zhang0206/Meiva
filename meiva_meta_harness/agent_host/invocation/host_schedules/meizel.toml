@@ -13,7 +13,7 @@ exports = ["__init__.py", "contracts.py", "engine.py", "plan.py", "script_runner
 "script_runs.py" = ["builtins.py", "failure_notices.py", "plan.py", "run_files.py", "run_records.py", "script_process.py", "script_result.py", "store.py"]
 "service.py" = ["contracts.py", "engine.py", "store.py"]
 "store.py" = ["plan.py"]
-"tests" = ["builtins.py", "contracts.py", "engine.py", "plan.py", "run_files.py", "run_records.py", "script_result.py", "store.py", "triggers.py"]
+"tests" = ["builtins.py", "contracts.py", "engine.py", "plan.py", "run_files.py", "run_records.py", "script_result.py", "service.py", "store.py", "triggers.py"]
 "triggers.py" = ["plan.py"]
 
 [external]

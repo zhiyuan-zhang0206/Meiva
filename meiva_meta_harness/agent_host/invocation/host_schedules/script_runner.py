@@ -53,7 +53,9 @@ def _execute(script_arg: str) -> None:
     module.__package__ = None
     sys.modules[module_name] = module
 
-    exec(compile(tree, str(resolved), "exec"), module.__dict__)
+    # Without this the script would inherit the `annotations` import of this module.
+    code = compile(tree, str(resolved), "exec", dont_inherit=True)
+    exec(code, module.__dict__)
     if not has_run_def:
         return
 
