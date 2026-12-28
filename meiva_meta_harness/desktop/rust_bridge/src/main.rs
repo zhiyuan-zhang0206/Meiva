@@ -216,7 +216,7 @@ fn read_env_map() -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Write one reply line. A client that stopped reading leaves a full pipe, so termination must be
-/// able to end the write as well. A reply that fits is written whole.
+/// able to end the write as well, and no reply is begun after it.
 fn write_json_line(
     writer: &mut impl Write,
     reply: &serde_json::Value,
@@ -226,20 +226,19 @@ fn write_json_line(
         serde_json::to_vec(reply).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     encoded.push(b'\n');
     let mut rest = encoded.as_slice();
-    loop {
+    while !rest.is_empty() {
+        // Before the write: a signal that came during the call does not come again to interrupt it.
+        if stop.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         match writer.write(rest) {
             Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
             Ok(n) => rest = &rest[n..],
             Err(ref e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
-        if rest.is_empty() {
-            return writer.flush();
-        }
-        if stop.load(Ordering::Acquire) {
-            return Err(io::ErrorKind::Interrupted.into());
-        }
     }
+    writer.flush()
 }
 
 fn serve_stdio_loop(
@@ -426,5 +425,46 @@ mod tests {
             &stop,
         );
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn a_reply_is_not_begun_after_termination() {
+        /// The signal arrives during the call, as when `ReconnectingLink` gives up on it.
+        struct TerminatedCaller<'a>(&'a AtomicBool);
+        impl DaemonCaller for TerminatedCaller<'_> {
+            fn call(
+                &mut self,
+                _payload: serde_json::Map<String, serde_json::Value>,
+            ) -> Result<serde_json::Value, String> {
+                self.0.store(true, Ordering::Release);
+                Err("interrupted".to_string())
+            }
+        }
+        /// Stands for a full pipe: a write would block, and no second signal comes to end it.
+        struct FullPipe;
+        impl Write for FullPipe {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                panic!("write after termination");
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let stop = AtomicBool::new(false);
+        let mut reader =
+            BufReader::new(&b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n"[..]);
+        let mut caller = TerminatedCaller(&stop);
+        serve_stdio_loop(
+            &mut reader,
+            &mut FullPipe,
+            "chrome",
+            &mut caller,
+            1024,
+            &stop,
+        )
+        .unwrap();
+        assert!(stop.load(Ordering::Acquire), "the daemon was not called");
+        let err = write_json_line(&mut FullPipe, &json!({}), &stop).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
     }
 }
