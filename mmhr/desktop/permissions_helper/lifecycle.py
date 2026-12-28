@@ -23,7 +23,16 @@ from base.host.env.processes import ProcessHomes
 from base.host.system.launchd import LAUNCHD_PLIST_MODE, write_launchd_plist
 from base.log import logger
 from base.native_process.os_platform import file_lock
-from base.paths import logs_dir, logs_path, permissions_helper_socket
+from base.paths import (
+    PERMISSIONS_HELPER_APP_NAME,
+    PERMISSIONS_HELPER_BUNDLE_EXECUTABLE,
+    logs_dir,
+    logs_path,
+    permissions_helper_app_path,
+    permissions_helper_executable,
+    permissions_helper_socket,
+)
+from base.paths.home import is_default_home_of
 from base.paths.scratch import ScratchSpace
 from mmhr.desktop.permissions_helper import (
     activation_plan,
@@ -210,7 +219,7 @@ def read_dr(app: Path, *, run: BoundedRunner) -> str:
 
 
 def app_executable(app: Path) -> Path:
-    return app / "Contents" / "MacOS" / "MeivaPermissionsHelper"
+    return app / PERMISSIONS_HELPER_BUNDLE_EXECUTABLE
 
 
 def is_valid_app(app: Path, *, run: BoundedRunner) -> bool:
@@ -293,7 +302,7 @@ def _replaces_installed(exe: Path, destination: Path | None, *, env: BuildEnv) -
 def build_and_sign(*, destination: Path | None, env: BuildEnv) -> tuple[Path, bool]:
     build_dir = build_directory(destination, app_dir=env.app_dir, user_home=env.facts.user_home)
     state_path = build_dir / BUILD_STATE_NAME
-    app = build_dir / "MeivaPermissionsHelper.app"
+    app = build_dir / PERMISSIONS_HELPER_APP_NAME
     exe = app_executable(app)
     source_hash = source_content_hash(env.sources)
     state = read_build_state(state_path)
@@ -508,6 +517,21 @@ class ReconcileResult:
     dr_preserved: bool | None = None
 
 
+def permissions_launcher_for_deploy(home: Path, *, user_home: Path, platform: str) -> Path | None:
+    """Select the launcher exactly where automatic convergence manages its bundle."""
+    if platform != "darwin":
+        return None
+    app_dir = permissions_helper_app_path(home)
+    if activation_plan.should_converge_helper_on_deploy(
+        platform=platform,
+        default_home=is_default_home_of(home, user_home=user_home),
+        installed=(app_dir / PERMISSIONS_HELPER_APP_NAME).exists(),
+        has_keychain=signing_identity.keychain_path(app_dir).exists(),
+    ):
+        return permissions_helper_executable(home)
+    return None
+
+
 def reconcile_helper(
     *, helper: HelperFactory, env: InstallEnv, scratch: ScratchSpace, allow_provision: bool = False
 ) -> ReconcileResult:
@@ -521,14 +545,15 @@ def reconcile_helper(
         raise PermissionsHelperBuildError(
             f"Aqua session {facts.domain} unavailable: {domain.stderr.decode(errors='replace').strip()}"
         )
-    app = build.app_dir / "MeivaPermissionsHelper.app"
-    if not allow_provision and not activation_plan.should_converge_helper_on_deploy(
-        platform=facts.platform,
-        default_home=build.home.resolve() == (facts.user_home / ".meiva").resolve(),
-        installed=app.exists(),
-        has_keychain=signing_identity.keychain_path(build.app_dir).exists(),
+    if (
+        not allow_provision
+        and permissions_launcher_for_deploy(
+            build.home, user_home=facts.user_home, platform=facts.platform
+        )
+        is None
     ):
         return ReconcileResult("skipped_unprovisioned")
+    app = build.app_dir / PERMISSIONS_HELPER_APP_NAME
     if env.artifact_dir is not None:
         raise PermissionsHelperBuildError("reconciliation only manages the installed helper")
     # A manual update and release activation may race. Never retire a job observed

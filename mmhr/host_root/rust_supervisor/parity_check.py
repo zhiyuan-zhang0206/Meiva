@@ -211,7 +211,6 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
         agents_dir,
         _BRIDGE_LABEL,
         [
-            *_HELPER_PREFIX,
             "/old/bridge/bin/interpreter",
             "-m",
             f"{LEGACY_PACKAGE}.external_bridge",

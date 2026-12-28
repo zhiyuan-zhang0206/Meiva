@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::config::{reload_root_config, RootConfig};
 use crate::fs_ops::{atomic_symlink, resolve_path, write_bytes_atomic, HostLayout};
 use crate::plist::{
-    find_installed, parse_plist_dict, service_kind, uses_permissions_launcher, InstalledServices,
+    find_installed, parse_plist_dict, permissions_launcher, service_kind, InstalledServices,
 };
 use crate::release_package::release_package;
 use crate::stage_builder::DEFAULT_STAGE_TIMEOUT;
@@ -106,11 +106,11 @@ impl HostUnits {
         Ok(())
     }
 
-    pub fn host_uses_permissions_launcher(&self) -> bool {
+    pub fn host_permissions_launcher(&self) -> Option<PathBuf> {
         self.units
             .iter()
             .find(|unit| unit.kind == "host")
-            .is_some_and(|unit| uses_permissions_launcher(unit.plist.as_bytes()))
+            .and_then(|unit| permissions_launcher(unit.plist.as_bytes()))
     }
 
     pub fn problem_lines(&self) -> Vec<String> {

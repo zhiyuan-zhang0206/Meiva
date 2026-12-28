@@ -4,6 +4,7 @@ import plistlib
 import shutil
 import subprocess
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -280,6 +281,23 @@ def test_the_unit_spec_table_covers_every_sidecar(tmp_path: Path) -> None:
         assert env["MEIVA_HOME"] == str((tmp_path / "user" / ".meiva").resolve())
         assert env["HTTPS_PROXY"] == "http://proxy.invalid:8080"
         assert "fixture-secret" not in env.values()
+
+
+def test_macos_launcher_wraps_each_controlled_service_without_changing_its_spec(
+    tmp_path: Path,
+) -> None:
+    direct = _unit_context(tmp_path)
+    launcher = (
+        tmp_path / "MeivaPermissionsHelper.app" / "Contents" / "MacOS" / "MeivaPermissionsHelper"
+    )
+    attributed = replace(direct, permissions_launcher=launcher)
+    for kind in ("host", "web", *SIDECAR_MODULES):
+        definition = TypeAdapter(dict[str, object])
+        bare = definition.validate_python(plistlib.loads(render_unit_content(kind, direct)))
+        wrapped = definition.validate_python(plistlib.loads(render_unit_content(kind, attributed)))
+        argv = TypeAdapter(list[str]).validate_python(bare.pop("ProgramArguments"))
+        assert wrapped.pop("ProgramArguments") == [str(launcher), "--run", "--", *argv]
+        assert wrapped == bare
 
 
 def _proxy_environment() -> dict[str, str]:

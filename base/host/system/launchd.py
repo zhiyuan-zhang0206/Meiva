@@ -8,19 +8,26 @@ from itertools import takewhile
 from pathlib import Path
 
 from base.host.atomic_io import write_bytes_atomic, write_text_atomic
+from base.paths import PERMISSIONS_HELPER_APP_NAME, PERMISSIONS_HELPER_BUNDLE_EXECUTABLE
 
 # User-owned LaunchAgents default to a mode the permissions helper can safely retire.
 LAUNCHD_PLIST_MODE = 0o644
-_HELPER_EXECUTABLE = "MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper"
+_HELPER_EXECUTABLE = f"{PERMISSIONS_HELPER_APP_NAME}/{PERMISSIONS_HELPER_BUNDLE_EXECUTABLE}"
+_RUN_ARGUMENTS = ("--run", "--")
 
 
 def launcher_prefix_length(argv: Sequence[str]) -> int:
     """The length of the optional permissions helper launcher prefix."""
-    if len(argv) >= 3 and tuple(argv[1:3]) == ("--run", "--"):
+    if len(argv) >= 3 and tuple(argv[1:3]) == _RUN_ARGUMENTS:
         executable = argv[0]
         if executable == _HELPER_EXECUTABLE or executable.endswith("/" + _HELPER_EXECUTABLE):
             return 3
     return 0
+
+
+def permissions_launch_arguments(argv: Sequence[str], *, launcher: Path | None) -> Sequence[str]:
+    """Attribute a LaunchAgent command to the signed helper when one is selected."""
+    return argv if launcher is None else (str(launcher), *_RUN_ARGUMENTS, *argv)
 
 
 def launchd_program_arguments(print_output: str) -> tuple[str, ...]:

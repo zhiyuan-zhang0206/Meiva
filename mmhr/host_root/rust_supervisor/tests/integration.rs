@@ -21,6 +21,7 @@ use meiva_host_root::host_units::{
     ReleaseUnitRenderer, RenderedUnit, SubprocessUnitRenderer,
 };
 use meiva_host_root::lifecycle::{Clock, FakeHostProber, RootRuntime};
+use meiva_host_root::plist::{bridge_release_python, discover_bridges};
 use meiva_host_root::server::RootServer;
 use meiva_host_root::stage_builder::{FakeStageBuilder, StageBuilder, SubprocessStageBuilder};
 use meiva_host_root::supervisor::FakeSupervisor;
@@ -1966,6 +1967,24 @@ fn wrapped_activation_and_start_converge_before_host_startup() {
         "--",
     ];
     let (_tmp, runtime, converger) = helper_order_runtime(&prefix, None);
+    let bridge_label = "meiva.bridge.sample";
+    let bridge = runtime
+        .config
+        .agents_dir
+        .join(format!("{bridge_label}.plist"));
+    write_plist(
+        &bridge,
+        bridge_label,
+        &["/old/python", "-m", "mmhr.external_bridge"],
+    );
+    let bridge_python = bridge_release_python(&runtime.config.meiva_home, REL_B).expect("path");
+    write_file(&bridge_python, b"#!/bin/sh\n", 0o700);
+    let bridge_site = bridge_python
+        .ancestors()
+        .nth(2)
+        .expect("venv")
+        .join("lib/python3.12/site-packages/mmhr");
+    fs::create_dir_all(bridge_site).expect("install target package");
     let server = RootServer::bind("127.0.0.1:0", runtime, 256 * 1024).expect("bind");
     let port = server.port();
     let auth = format!("Bearer {TEST_TOKEN}");
@@ -1976,11 +1995,23 @@ fn wrapped_activation_and_start_converge_before_host_startup() {
         "POST",
         ROOT_ACTIVATE_PATH,
         &headers,
-        format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#).as_bytes(),
+        format!(r#"{{"release_id":"{REL_B}","include_bridges":true,"force":true}}"#).as_bytes(),
     );
     assert_eq!(code, 200, "{body}");
     let reply: Value = serde_json::from_str(&body).expect("json");
     assert_eq!(reply["ok"], true);
+    assert_eq!(reply["restarted_bridges"], json!([bridge_label]));
+    let bridges = discover_bridges(bridge.parent().expect("agents dir"));
+    let expected = [
+        prefix.as_slice(),
+        &[
+            bridge_python.to_str().expect("python path"),
+            "-m",
+            "mmhr.external_bridge",
+        ],
+    ]
+    .concat();
+    assert_eq!(bridges.units[0].program_arguments, expected);
     let events = converger.events.lock().expect("events").clone();
     assert!(events.iter().any(|event| event == "stop:meiva.host.demo"));
     assert!(!events.iter().any(|event| event.starts_with("reload:")));

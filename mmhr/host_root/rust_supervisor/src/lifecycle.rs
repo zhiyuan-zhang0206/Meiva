@@ -671,7 +671,7 @@ fn start_beside_and_bridges<'a>(
     timings: &mut Map<String, Value>,
 ) -> Vec<String> {
     let t_beside = rt.clock.monotonic_s();
-    if !prepared.units.host_uses_permissions_launcher() {
+    if prepared.units.host_permissions_launcher().is_none() {
         let _ = beside.step(
             "permissions-helper",
             rt.helper_converger.converge(release, &prepared.config),
@@ -775,7 +775,7 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
             .spec_for("host", &rt.config.agents_dir, rt.uid, default_unit_mode())
             .ok_or_else(|| "no host service unit rendered".to_owned())?;
 
-        if prepared.units.host_uses_permissions_launcher() {
+        if prepared.units.host_permissions_launcher().is_some() {
             rt.helper_converger
                 .converge(&release, &prepared.config)
                 .map_err(|err| format!("permissions-helper: {err}"))?;

@@ -324,7 +324,7 @@ fn reload_beside_services(
     let t_beside = rt.clock.monotonic_s();
     let mut beside = BesideCore::new(rt);
     beside.expect_host_services(host_svc);
-    if !prepared.units.host_uses_permissions_launcher() {
+    if prepared.units.host_permissions_launcher().is_none() {
         let _ = beside.step(
             "permissions-helper",
             rt.helper_converger.converge(release_dir, &prepared.config),
@@ -363,7 +363,7 @@ fn reload_beside_services(
 fn reload_bridges(
     rt: &RootRuntime,
     req: &RootActivateRequest,
-    config: &RootConfig,
+    prepared: &PreparedRelease,
     host_svc: &ServiceRef,
     commit_sha: &str,
     last_stop: Option<&LastStopRecord>,
@@ -379,7 +379,8 @@ fn reload_bridges(
         return Ok(());
     }
     let t_bridges = rt.clock.monotonic_s();
-    let py_bin = bridge_release_python(&config.meiva_home, &state.release_id)?;
+    let py_bin = bridge_release_python(&prepared.config.meiva_home, &state.release_id)?;
+    let launcher = prepared.units.host_permissions_launcher();
     let mut beside = BesideCore::new(rt);
     for bridge in found_bridges.units {
         let service = ServiceRef {
@@ -387,7 +388,7 @@ fn reload_bridges(
             uid: rt.uid,
         };
         let reload = if py_bin.is_file() {
-            retarget_bridge_plist(&bridge, &py_bin).and_then(|content| {
+            retarget_bridge_plist(&bridge, &py_bin, launcher.as_deref()).and_then(|content| {
                 rt.supervisor.reload(&UnitSpec {
                     service: service.clone(),
                     path: bridge.plist_path.clone(),
@@ -638,7 +639,7 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
             rt.supervisor.as_ref(),
             &mut state.degraded,
         )?;
-        if prepared.units.host_uses_permissions_launcher() {
+        if prepared.units.host_permissions_launcher().is_some() {
             rt.helper_converger
                 .converge(&release_dir, &prepared.config)
                 .map_err(|err| format!("permissions-helper: {err}"))?;
@@ -657,7 +658,7 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
         reload_bridges(
             rt,
             req,
-            &prepared.config,
+            &prepared,
             &host_svc,
             &commit_sha,
             last_stop.as_ref(),

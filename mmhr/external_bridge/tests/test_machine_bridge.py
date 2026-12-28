@@ -41,15 +41,22 @@ def _binding(index: int) -> BridgeBinding:
     )
 
 
-def test_unit_runs_the_installed_release_and_keeps_the_harness_homes(tmp_path: Path) -> None:
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_unit_runs_the_installed_release_and_keeps_the_harness_homes(
+    tmp_path: Path, wrapped: bool
+) -> None:
     release = tmp_path / "releases" / "rel-1" / "bin"
     release.mkdir(parents=True)
     (tmp_path / "current").symlink_to(release.parent)
     launch = BridgeLaunch(_URL, tmp_path / "local-mcp.token", tmp_path / "state")
+    launcher = (
+        tmp_path / "MeivaPermissionsHelper.app" / "Contents" / "MacOS" / "MeivaPermissionsHelper"
+    )
     raw = render_bridge_plist(
         launch,
         python_bin=tmp_path / "current" / "bin" / "python",
         user_home=tmp_path,
+        permissions_launcher=launcher if wrapped else None,
         environ={
             "LANG": "C",
             "PATH": "/usr/local/bin:/usr/bin",
@@ -68,7 +75,19 @@ def test_unit_runs_the_installed_release_and_keeps_the_harness_homes(tmp_path: P
         "CLAUDE_CONFIG_DIR": "/custom/claude",
     }
     program = TypeAdapter(list[str]).validate_python(payload["ProgramArguments"])
-    assert program[0] == str(release.resolve() / "python")
+    prefix = [str(launcher), "--run", "--"] if wrapped else []
+    assert program == [
+        *prefix,
+        str(release.resolve() / "python"),
+        "-I",
+        "-B",
+        "-u",
+        "-X",
+        "utf8",
+        "-m",
+        "mmhr.external_bridge",
+        *launch.arguments(),
+    ]
     assert program[-6:] == list(launch.arguments())
     parsed = build_parser().parse_args(program[-6:])
     assert object_of(getattr, parsed, "token_file") == launch.token_file
