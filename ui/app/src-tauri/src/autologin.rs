@@ -138,19 +138,24 @@ fn login_cookie(
 ) -> Result<Cookie<'static>, LoginError> {
     let deadline = Instant::now() + LOGIN_TIMEOUT;
     let time_left = || deadline.saturating_duration_since(Instant::now());
-    let mut retry_delays = retry_delays.iter();
-    loop {
-        match (
-            request_cookie(gateway, browser_origin, token, time_left()),
-            retry_delays.next(),
-        ) {
-            (Err(LoginError::Unavailable(message)), Some(delay)) if time_left() > *delay => {
-                log::warn!("native login will be retried in {delay:?}: {message}");
-                std::thread::sleep(*delay);
-            }
-            (result, _) => return result,
+    let mut result = request_cookie(gateway, browser_origin, token, LOGIN_TIMEOUT);
+    for delay in retry_delays {
+        let Err(LoginError::Unavailable(message)) = &result else {
+            break;
+        };
+        if time_left() <= *delay {
+            break;
         }
+        log::warn!("native login will be retried in {delay:?}: {message}");
+        std::thread::sleep(*delay);
+        // A sleep may overrun, and a request needs time to be answered in.
+        let timeout = time_left();
+        if timeout.is_zero() {
+            break;
+        }
+        result = request_cookie(gateway, browser_origin, token, timeout);
     }
+    result
 }
 
 /// Send one `POST /api/auth/login`.

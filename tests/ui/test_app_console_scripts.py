@@ -165,12 +165,11 @@ const window = {
 };
 window.top = window;
 
-vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), {
-  window,
-  location,
-  history,
-  console: { error() { errors += 1; } },
-});
+const page = vm.createContext({ window, location, history, console: { error() { errors += 1; } } });
+// A second injection into the same document must add nothing.
+for (let injection = 0; injection < 2; injection += 1) {
+  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
+}
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 

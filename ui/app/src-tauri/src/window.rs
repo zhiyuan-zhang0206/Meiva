@@ -112,7 +112,7 @@ fn connect_entry(
         if login {
             // The console opens either way. It waits for a host that is still starting, and its login
             // page is what a rejected token falls back to.
-            if let Err(err) = login_at_entry(&app, &window, &settings, &entry).await {
+            if let Err(err) = login_at_entry(&app, &window, attempt, &settings, &entry).await {
                 log::warn!("auto-login: {}", err.message());
             }
         }
@@ -129,19 +129,25 @@ fn connect_entry(
 }
 
 /// Sign the console back in after its session ended, as `scripts/sign-in.js` asks for. `false` means
-/// no login was due, and the console's own login page stands.
+/// no login was due, or a retry or a save has since replaced the page that asked.
 pub async fn sign_in_again(app: &AppHandle, window: &WebviewWindow) -> Result<bool, LoginError> {
     let state = app.state::<AppState>();
+    let attempt = state.current_attempt();
     let Some(entry) = state.entry_to_sign_in() else {
         return Ok(false);
     };
-    login_at_entry(app, window, &state.settings(), &entry).await
+    let result = login_at_entry(app, window, attempt, &state.settings(), &entry).await;
+    if !state.is_current_attempt(attempt) {
+        return Ok(false);
+    }
+    result
 }
 
-/// Present this device's access token at `entry`. `false` means there is no token to present.
+/// Present this device's access token at `entry` during `attempt`. `false` means there is no token to present.
 async fn login_at_entry(
     app: &AppHandle,
     window: &WebviewWindow,
+    attempt: u64,
     settings: &Settings,
     entry: &Endpoints,
 ) -> Result<bool, LoginError> {
@@ -173,7 +179,7 @@ async fn login_at_entry(
         }
     };
     if matches!(result, Ok(()) | Err(LoginError::Rejected)) {
-        app.state::<AppState>().note_token_answer();
+        app.state::<AppState>().note_token_answer(attempt);
     }
     result.map(|()| true)
 }

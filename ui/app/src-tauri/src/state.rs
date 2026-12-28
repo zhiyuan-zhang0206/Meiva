@@ -55,7 +55,9 @@ impl AppState {
         next.save(&self.config_dir)?;
         *self.settings.lock().expect("settings lock") = next;
         *self.failover.lock().expect("failover lock") = None;
+        // In this order: `note_token_answer` then either sees a superseded attempt or is cleared.
         self.begin_attempt();
+        *self.token_answered.lock().expect("token answer lock") = None;
         Ok(())
     }
 
@@ -64,9 +66,14 @@ impl AppState {
         self.attempt.fetch_add(1, Ordering::SeqCst) + 1
     }
 
+    /// The newest connection attempt.
+    pub fn current_attempt(&self) -> u64 {
+        self.attempt.load(Ordering::SeqCst)
+    }
+
     /// Whether nothing has superseded `attempt`.
     pub fn is_current_attempt(&self, attempt: u64) -> bool {
-        self.attempt.load(Ordering::SeqCst) == attempt
+        self.current_attempt() == attempt
     }
 
     /// Serve `adopted` instead of the configured endpoints until the settings change.
@@ -74,16 +81,20 @@ impl AppState {
         *self.failover.lock().expect("failover lock") = Some(adopted);
     }
 
-    /// Record that the gateway accepted or rejected the access token.
-    pub fn note_token_answer(&self) {
-        *self.token_answered.lock().expect("token answer lock") = Some(Instant::now());
+    /// Record that the gateway accepted or rejected the access token during `attempt`. The answer
+    /// to a superseded attempt says nothing about the console open now, so it is dropped.
+    pub fn note_token_answer(&self, attempt: u64) {
+        let mut answered = self.token_answered.lock().expect("token answer lock");
+        if self.is_current_attempt(attempt) {
+            *answered = Some(Instant::now());
+        }
     }
 
     /// The entry a signed-out console may be signed in to again: the address it was opened at, if
     /// the user configured it and the gateway has not just answered this token.
     pub fn entry_to_sign_in(&self) -> Option<Endpoints> {
         let opened = self.failover.lock().expect("failover lock").clone()?;
-        let configured = origins::resolve(&self.settings())?;
+        let configured = origins::resolve_checked(&self.settings(), cfg!(target_os = "android"))?;
         let answered = *self.token_answered.lock().expect("token answer lock");
         let answer_stands = answered.is_some_and(|at| at.elapsed() < TOKEN_ANSWER_STANDS);
         (opened == configured && !answer_stands).then_some(opened)
@@ -131,12 +142,36 @@ mod tests {
         state.adopt_failover(opened_at(configured));
         assert_eq!(state.entry_to_sign_in(), Some(opened_at(configured)));
 
-        state.note_token_answer();
+        state.note_token_answer(state.current_attempt());
         assert_eq!(state.entry_to_sign_in(), None);
 
         let earlier = Instant::now().checked_sub(TOKEN_ANSWER_STANDS);
         *state.token_answered.lock().expect("token answer lock") = earlier;
         assert_eq!(state.entry_to_sign_in(), Some(opened_at(configured)));
+    }
+
+    #[test]
+    fn a_token_answer_ends_with_the_settings_it_was_given_under() {
+        let dir = std::env::temp_dir().join("meiva-app-state-token-answer");
+        let state = AppState::new(dir.clone(), Settings::default());
+        let earlier = state.begin_attempt();
+        state.note_token_answer(earlier);
+
+        let next = Settings {
+            entry_url: Some("https://next.example.com".to_string()),
+            ..Settings::default()
+        };
+        state.update(next).expect("save");
+        let opened = state.endpoints().expect("next endpoints");
+        state.adopt_failover(opened.clone());
+        assert_eq!(state.entry_to_sign_in(), Some(opened.clone()));
+
+        state.note_token_answer(earlier);
+        assert_eq!(state.entry_to_sign_in(), Some(opened));
+
+        state.note_token_answer(state.current_attempt());
+        assert_eq!(state.entry_to_sign_in(), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

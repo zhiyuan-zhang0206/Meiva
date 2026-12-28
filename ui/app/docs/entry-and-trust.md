@@ -106,7 +106,7 @@ it came from. The same arrival recovers a launch whose retries ran out before th
 ready. The login page stays for the user when the login fails, when the device has no token,
 when desktop auto-login is off, or when a backup address is open. It also stays when the
 gateway accepted or rejected the token less than a minute ago, which keeps a rejected token
-or a cookie that does not stick from looping.
+or a cookie that does not stick from looping. Saving the settings forgets that answer.
 
 Parent node: [Meiva App](app.md).
 

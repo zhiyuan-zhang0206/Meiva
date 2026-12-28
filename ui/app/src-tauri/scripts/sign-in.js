@@ -4,6 +4,9 @@
 // not see. Each arrival there asks the app once for a native login, never while one is running.
 // When the app has none to offer or it fails, the login page stays for the user.
 (function () {
+  if (window.__MEIVA_APP_SIGN_IN__) return;
+  window.__MEIVA_APP_SIGN_IN__ = true;
+
   const app = window.__MEIVA_APP__;
   if (!app || window.top !== window) return;
   if (location.protocol === "tauri:" || location.hostname === "tauri.localhost") return;
