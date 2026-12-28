@@ -8,7 +8,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ..support import between, helper_source, request_fields
+from ..support import between, helper_source, request_fields, run_swift
 
 
 @pytest.mark.skipif(
@@ -36,7 +36,9 @@ class Process {
     var terminationStatus: Int32 = 0
     init() { processCreated += 1 }
     func run() throws { fatalError("inert test must not spawn a process") }
+    var terminationHandler: ((Process) -> Void)?
     func waitUntilExit() { }
+    func terminate() { }
 }
 var screenGranted = true
 func CGPreflightScreenCaptureAccess() -> Bool { screenGranted }
@@ -190,3 +192,49 @@ print("native observations contract passed")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "native observations contract passed"
+
+
+# meiva:note
+# A real child stands in for the system capture tool. The helper serves one request at a time, so a
+# tool that never ends would block every later request until the helper restarts.
+@pytest.mark.requires_host("darwin")
+def test_region_capture_gives_up_on_a_stuck_system_tool(tmp_path: Path) -> None:
+    tool = tmp_path / "capture-tool"
+    _ = tool.write_text(
+        '#!/bin/sh\ncase "$3" in */quick) printf png > "$3"; exit 0 ;; esac\n'
+        "echo $$ > tool.pid\nexec /bin/sleep 5\n"
+    )
+    tool.chmod(0o755)
+    region = between(
+        helper_source("Capture.swift"), "func screencaptureRegion(", "// MARK: - Window capture"
+    )
+    program = (
+        r"""
+import AppKit
+enum OpError: Error { case bad(String) }
+func activeOverlayID() -> Int? { nil }
+func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage { fatalError("no overlay") }
+func CGPreflightScreenCaptureAccess() -> Bool { true }
+"""
+        + region.replace("/usr/sbin/screencapture", str(tool)).replace(
+            ".now() + 15", ".now() + 1.5"
+        )
+        + r"""
+let here = FileManager.default.currentDirectoryPath
+func capture(_ name: String) throws -> [String: Any] {
+    try screencaptureRegion(["x": 0, "y": 0, "w": 5, "h": 5, "path": here + "/" + name])
+}
+let quick = try capture("quick")
+precondition(quick["bytes"] as? Int == 3)
+do { _ = try capture("stuck"); fatalError("waited until the stuck tool ended") }
+catch OpError.bad(let message) { precondition(message.contains("did not finish"), message) }
+let text = try String(contentsOfFile: "tool.pid", encoding: .utf8)
+let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))!
+// Well before it would have ended by itself.
+let deadline = Date(timeIntervalSinceNow: 2)
+while kill(pid, 0) == 0 && Date() < deadline { usleep(10_000) }
+precondition(kill(pid, 0) == -1 && errno == ESRCH, "the stuck tool was left running")
+print("passed")
+"""
+    )
+    assert run_swift(tmp_path, program) == "passed"

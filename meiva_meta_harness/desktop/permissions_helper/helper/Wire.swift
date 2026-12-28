@@ -1,5 +1,5 @@
 // The line-delimited JSON wire: reading and writing one message, the error an operation answers
-// with, and the strict readers every operation takes its request fields through.
+// with, the strict readers every operation takes its request fields through, and the helper's log.
 
 import Foundation
 
@@ -7,7 +7,11 @@ enum OpError: Error { case bad(String) }
 
 // MARK: - JSON line IO
 
-/// Read one '\n'-delimited line from a connected socket fd. Returns nil on EOF.
+/// Longest request line the helper keeps in memory: the bound its client puts on a reply.
+let requestLineLimit = 64 * 1024 * 1024
+
+/// Read one '\n'-delimited line from a connected socket fd. Returns nil on EOF, and when the line
+/// is over `requestLineLimit`: where the next request starts is then unknown.
 func readLine(_ fd: Int32) -> Data? {
     var buf = Data()
     var byte = [UInt8](repeating: 0, count: 1)
@@ -16,6 +20,10 @@ func readLine(_ fd: Int32) -> Data? {
         if n == 0 { return buf.isEmpty ? nil : buf }  // EOF
         if n < 0 { return nil }
         if byte[0] == 0x0A { return buf }  // '\n'
+        if buf.count == requestLineLimit {
+            logLine("request line is over \(requestLineLimit) bytes; closing its connection")
+            return nil
+        }
         buf.append(byte[0])
     }
 }
@@ -23,10 +31,12 @@ func readLine(_ fd: Int32) -> Data? {
 /// Write a JSON object followed by '\n' to a connected socket fd. If `obj` is not
 /// serializable (e.g. a non-finite float slipped in), write a guaranteed-safe
 /// error line instead of nothing -- a silent no-write would leave the client
-/// blocked in recv() forever.
+/// blocked in recv() forever. `data(withJSONObject:)` answers such an object with an
+/// Objective-C exception, which `try` does not catch, so the object is checked first.
 func writeJSONLine(_ fd: Int32, _ obj: [String: Any]) {
     var data: Data
-    if let d = try? JSONSerialization.data(withJSONObject: obj) {
+    if JSONSerialization.isValidJSONObject(obj),
+       let d = try? JSONSerialization.data(withJSONObject: obj) {
         data = d
     } else {
         data = Data(#"{"id":null,"ok":false,"error":"response not serializable"}"#.utf8)
@@ -84,4 +94,12 @@ func inputBool(_ req: [String: Any], _ key: String) throws -> Bool {
           CFGetTypeID(number) == CFBooleanGetTypeID()
     else { throw OpError.bad("\(key) must be a boolean") }
     return number.boolValue
+}
+
+// MARK: - Log
+
+/// One line in the helper's log, its stderr. A log that cannot be written (a full disk) loses the
+/// line; `FileHandle.write` would raise an Objective-C exception there and end the helper.
+func logLine(_ message: String) {
+    fputs("MeivaPermissionsHelper: \(message)\n", stderr)
 }

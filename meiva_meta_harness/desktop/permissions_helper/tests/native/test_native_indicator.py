@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -8,7 +9,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ..support import between, helper_source, request_fields
+from ..support import between, helper_source, request_fields, run_swift
 
 _HARNESS = r"""
 import Foundation
@@ -379,16 +380,49 @@ print("capture indicator contract passed")
 """
 
 
+def _indicator() -> str:
+    return (
+        request_fields()
+        + between(
+            helper_source("Desktop.swift"), "func ownedWindow(", "// MARK: - Session, display"
+        )
+        + between(helper_source("Indicator.swift"), "// MARK: - Capture indicator")
+    )
+
+
 @pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
 )
 def test_capture_indicator_window_decisions_and_lease(tmp_path: Path) -> None:
-    window = between(
-        helper_source("Desktop.swift"), "func ownedWindow(", "// MARK: - Session, display"
-    )
-    indicator = between(helper_source("Indicator.swift"), "// MARK: - Capture indicator")
     program = tmp_path / "indicator.swift"
-    program.write_text(_HARNESS + request_fields() + window + indicator + _CHECKS)
+    program.write_text(_HARNESS + _indicator() + _CHECKS)
     result = run_bounded(["swift", str(program)], timeout=120, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "capture indicator contract passed"
+
+
+# meiva:note
+# Time correction moves the wall clock while the machine runs. Here it goes back a minute under a
+# running lease; every wall-clock reading the indicator makes comes from the clock that moved.
+@pytest.mark.requires_host("darwin")
+def test_capture_indicator_ends_when_the_wall_clock_goes_back(tmp_path: Path) -> None:
+    clock = r"""
+struct WallClock: Comparable {
+    static var correction = 0.0
+    let seconds: Double
+    init() { self.init(timeIntervalSinceNow: 0) }
+    init(timeIntervalSinceNow offset: Double) {
+        seconds = Date().timeIntervalSince1970 + WallClock.correction + offset
+    }
+    static func < (left: WallClock, right: WallClock) -> Bool { left.seconds < right.seconds }
+}
+"""
+    checks = r"""
+captureIndicator.hold(window(77, 42), seconds: 0.5)
+waitUntil("stream") { liveStreams().count == 1 }
+WallClock.correction = -60
+waitUntil("the lease to end") { liveStreams().isEmpty }
+print("passed")
+"""
+    indicator = re.sub(r"\bDate\b", "WallClock", _indicator())
+    assert run_swift(tmp_path, _HARNESS + clock + indicator + checks) == "passed"

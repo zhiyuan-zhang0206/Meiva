@@ -88,7 +88,8 @@ private func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage 
     return image
 }
 
-/// The system tool inherits this helper's grant but cannot exclude the panel.
+/// The system tool inherits this helper's grant but cannot exclude the panel. It gets 15 s, half of
+/// what a client waits for a reply: every other request waits behind this one.
 func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
     guard let x = req["x"] as? Int, let y = req["y"] as? Int,
           let w = req["w"] as? Int, let h = req["h"] as? Int,
@@ -113,8 +114,13 @@ func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
     p.arguments = ["-x", "-R\(x),\(y),\(w),\(h)", path]
+    let exited = DispatchSemaphore(value: 0)
+    p.terminationHandler = { _ in exited.signal() }
     try p.run()
-    p.waitUntilExit()
+    guard exited.wait(timeout: .now() + 15) == .success else {
+        p.terminate()
+        throw OpError.bad("screencapture did not finish in time")
+    }
     if p.terminationStatus != 0 {
         throw OpError.bad("screencapture exited \(p.terminationStatus)")
     }

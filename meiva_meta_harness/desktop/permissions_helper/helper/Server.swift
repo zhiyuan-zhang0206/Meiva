@@ -115,9 +115,7 @@ func claimInstanceLock(socketPath: String) -> Bool {
     let lockPath = socketPath + ".lock"
     let fd = open(lockPath, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard fd >= 0 else {
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: cannot open instance lock \(lockPath)\n".utf8)
-        )
+        logLine("cannot open instance lock \(lockPath)")
         return false
     }
     guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
@@ -170,7 +168,7 @@ func reportResponsiblePID() {
 
     let symbols = UnsafeMutableRawPointer(bitPattern: -2)  // RTLD_DEFAULT on Darwin.
     guard let procPIDInfoSymbol = dlsym(symbols, "proc_pidinfo") else {
-        FileHandle.standardError.write(Data("MeivaPermissionsHelper: responsible-probe unsupported\n".utf8))
+        logLine("responsible-probe unsupported")
         return
     }
 
@@ -196,12 +194,10 @@ func reportResponsiblePID() {
         responsiblePID = responsiblePIDForProcess(ownPID)
     }
     guard responsiblePID > 0 else {
-        FileHandle.standardError.write(Data("MeivaPermissionsHelper: responsible-probe unsupported\n".utf8))
+        logLine("responsible-probe unsupported")
         return
     }
-    FileHandle.standardError.write(
-        Data("MeivaPermissionsHelper: responsible_pid=\(responsiblePID) self=\(ownPID)\n".utf8)
-    )
+    logLine("responsible_pid=\(responsiblePID) self=\(ownPID)")
 }
 
 func socketPath() -> String {
@@ -210,7 +206,7 @@ func socketPath() -> String {
         return CommandLine.arguments[1]
     }
     // Only the launchd job serves; a Finder double-click carries no socket path.
-    FileHandle.standardError.write(Data("MeivaPermissionsHelper: no socket path\n".utf8))
+    logLine("no socket path")
     exit(2)
 }
 
@@ -232,15 +228,11 @@ func serve() {
     // A second instance must never reach the `unlink` below: rebinding the path
     // orphans the live daemon's listening fd and silently breaks the desktop surface.
     guard claimInstanceLock(socketPath: path) else {
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: another instance owns \(path); refusing to start\n".utf8)
-        )
+        logLine("another instance owns \(path); refusing to start")
         exit(0)  // exit 0: KeepAlive{SuccessfulExit:false} must not thrash on this
     }
     if listenerExists(at: path) {
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: \(path) is already served; refusing to rebind\n".utf8)
-        )
+        logLine("\(path) is already served; refusing to rebind")
         exit(0)
     }
     adoptChildren(forSocket: path)
@@ -253,7 +245,7 @@ func serve() {
     addr.sun_family = sa_family_t(AF_UNIX)
     let pathBytes = Array(path.utf8)
     guard pathBytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
-        FileHandle.standardError.write(Data("socket path too long: \(path)\n".utf8)); exit(1)
+        logLine("socket path too long: \(path)"); exit(1)
     }
     withUnsafeMutablePointer(to: &addr.sun_path) { p in
         p.withMemoryRebound(to: UInt8.self, capacity: pathBytes.count) { dst in
@@ -274,7 +266,7 @@ func serve() {
         perror("fcntl"); exit(1)
     }
     startChildReaper()
-    FileHandle.standardError.write(Data("MeivaPermissionsHelper: listening on \(path)\n".utf8))
+    logLine("listening on \(path)")
 
     // Accepting and connection IO run off the main thread so one slow command can never
     // starve another connection; the main thread only executes automation work, one item at a time.
@@ -323,7 +315,12 @@ func acceptLoop(listenFD fd: Int32) {
             usleep(100_000)  // a persistent error (e.g. fd exhaustion) must not become a tight CPU spin
             continue
         }
-        guard setCloseOnExec(conn, true) else {
+        // A reply to a client that has left must fail, not raise SIGPIPE and end the helper. The option
+        // is refused where the client has left already, and then nobody waits for an answer.
+        var noSigpipe: Int32 = 1
+        guard setCloseOnExec(conn, true),
+              setsockopt(conn, SOL_SOCKET, SO_NOSIGPIPE, &noSigpipe, socklen_t(MemoryLayout<Int32>.size)) == 0
+        else {
             close(conn)
             continue
         }
