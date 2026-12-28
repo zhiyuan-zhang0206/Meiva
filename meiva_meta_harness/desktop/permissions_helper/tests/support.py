@@ -168,6 +168,16 @@ var abortStops = 0
 
 
 # meiva:note
+# For a slice that could start a child, in a test that must not.
+NO_CHILDREN = r"""
+func spawnDetachedChild(argv: [String], environment: [String: String], cwd: String,
+                        stdoutPath: String, stderrPath: String) throws -> pid_t {
+    fatalError("inert test must not spawn a process")
+}
+"""
+
+
+# meiva:note
 # One file of the helper's Swift module, by name: a test slices the file that owns what it runs.
 def helper_source(name: str) -> str:
     from meiva_meta_harness.desktop.permissions_helper import lifecycle

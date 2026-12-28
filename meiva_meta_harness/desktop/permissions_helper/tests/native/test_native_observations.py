@@ -8,7 +8,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ..support import between, helper_source, request_fields, run_swift
+from ..support import NO_CHILDREN, between, helper_source, request_fields, run_swift
 
 
 @pytest.mark.skipif(
@@ -29,18 +29,6 @@ import CoreFoundation
 enum OpError: Error { case bad(String) }
 func activeOverlayID() -> Int? { nil }
 func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage { fatalError("unexpected capture") }
-var processCreated = 0
-class Process {
-    var executableURL: URL?
-    var arguments: [String]?
-    var terminationStatus: Int32 = 0
-    init() { processCreated += 1 }
-    func run() throws { fatalError("inert test must not spawn a process") }
-    var terminationHandler: ((Process) -> Void)?
-    func waitUntilExit() { }
-    func terminate() { }
-    let processIdentifier: pid_t = 0
-}
 var screenGranted = true
 func CGPreflightScreenCaptureAccess() -> Bool { screenGranted }
 class NSRunningApplication {
@@ -172,19 +160,20 @@ for fresh in [SCWindow(42, 78, rect), SCWindow(42, 77, CGRect(x: 31, y: 40, widt
 }
 contents = [[SCWindow(42, 78, rect)]]
 do { _ = try capturedWindow(request); fatalError("wrong owner accepted") } catch OpError.bad { }
-screenGranted = false; processCreated = 0
+screenGranted = false
 do {
     _ = try screencaptureRegion(["x": 0, "y": 0, "w": 100, "h": 50, "path": path])
     fatalError("region capture permission ignored")
 } catch OpError.bad { }
-precondition(processCreated == 0)
 screenGranted = false; captureCalls = 0
 do { _ = try capturedWindow(request); fatalError("capture permission ignored") } catch OpError.bad { }
 precondition(captureCalls == 0)
 print("native observations contract passed")
 """
     program = tmp_path / "observations.swift"
-    program.write_text(harness + request_fields() + region + inventory + window + capture + checks)
+    program.write_text(
+        harness + NO_CHILDREN + request_fields() + region + inventory + window + capture + checks
+    )
     result = run_bounded(
         ["swift", str(program), str(tmp_path / "inert.png")],
         timeout=60,
@@ -193,6 +182,32 @@ print("native observations contract passed")
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "native observations contract passed"
+
+
+# meiva:note
+# `screencaptureRegion` with another program in place of the system capture tool, which gets `patience`
+# seconds to finish and as many to end after each signal.
+def _region_capture(tool: Path, patience: float) -> str:
+    region = between(
+        helper_source("Capture.swift"), "func screencaptureRegion(", "// MARK: - Window capture"
+    )
+    assert region.count("seconds: 15)") == region.count("within: 1)") == 1
+    return r"""
+import AppKit
+func activeOverlayID() -> Int? { nil }
+func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage { fatalError("no overlay") }
+func CGPreflightScreenCaptureAccess() -> Bool { true }
+let here = FileManager.default.currentDirectoryPath
+func capture(_ name: String) throws -> [String: Any] {
+    try screencaptureRegion(["x": 0, "y": 0, "w": 5, "h": 5, "path": here + "/" + name])
+}
+func failure(_ name: String) -> String {
+    do { _ = try capture(name); fatalError("\(name) succeeded") } catch OpError.bad(let message) { return message }
+    catch { fatalError("\(error)") }
+}
+""" + region.replace("/usr/sbin/screencapture", str(tool)).replace(
+        "seconds: 15)", f"seconds: {patience})"
+    ).replace("within: 1)", f"within: {patience})")
 
 
 # meiva:note
@@ -206,41 +221,85 @@ def test_region_capture_gives_up_on_a_stuck_system_tool(tmp_path: Path, obeys: b
     on_sigterm = "touch asked; exit" if obeys else ""
     tool = tmp_path / "capture-tool"
     _ = tool.write_text(
-        '#!/bin/sh\ncase "$3" in */quick) printf png > "$3"; exit 0 ;; esac\n'
+        '#!/bin/sh\ncase "$3" in\n*/quick) printf png > "$3"; exit 0 ;;\n'
+        "*/refused) exit 3 ;;\n*/ended) kill -TERM $$ ;;\nesac\n"
         f"trap '{on_sigterm}' TERM\necho $$ > tool.pid\n"
         "for _ in $(seq 100); do /bin/sleep 0.1; done\n"
     )
     tool.chmod(0o755)
-    region = between(
-        helper_source("Capture.swift"), "func screencaptureRegion(", "// MARK: - Window capture"
-    )
-    program = (
-        r"""
-import AppKit
-enum OpError: Error { case bad(String) }
-func activeOverlayID() -> Int? { nil }
-func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage { fatalError("no overlay") }
-func CGPreflightScreenCaptureAccess() -> Bool { true }
-"""
-        + region.replace("/usr/sbin/screencapture", str(tool)).replace(
-            ".now() + 15", ".now() + 1.5"
-        )
-        + r"""
-let here = FileManager.default.currentDirectoryPath
-func capture(_ name: String) throws -> [String: Any] {
-    try screencaptureRegion(["x": 0, "y": 0, "w": 5, "h": 5, "path": here + "/" + name])
-}
+    checks = r"""
 let quick = try capture("quick")
 precondition(quick["bytes"] as? Int == 3)
+precondition(failure("refused") == "screencapture exited 3")
+precondition(failure("ended") == "screencapture was ended by signal 15")
 let began = Date()
-do { _ = try capture("stuck"); fatalError("waited until the stuck tool ended") }
-catch OpError.bad(let message) { precondition(message.contains("did not finish"), message) }
+precondition(failure("stuck").contains("did not finish"))
 let text = try String(contentsOfFile: "tool.pid", encoding: .utf8)
 let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))!
 precondition(kill(pid, 0) == -1 && errno == ESRCH, "the stuck tool was left running")
+precondition(waitpid(-1, nil, WNOHANG) == -1 && errno == ECHILD, "a tool was left unreaped")
 precondition(Date().timeIntervalSince(began) < 8, "waited until the stuck tool ended by itself")
 print("passed")
 """
-    )
+    helper = helper_source("Wire.swift") + helper_source("Sessions.swift")
+    program = helper + _region_capture(tool, patience=1.0) + checks
     assert run_swift(tmp_path, program) == "passed"
     assert (tmp_path / "asked").exists() == obeys
+
+
+# meiva:note
+# Reaping a child frees its pid for any other process, so a signal sent after that could end a
+# stranger. The child here is scripted, to end exactly at the moments a real one cannot be made to.
+@pytest.mark.requires_host("darwin")
+def test_region_capture_never_signals_a_tool_it_has_reaped(tmp_path: Path) -> None:
+    scripted = r"""
+let tool: pid_t = 4242
+var reaped = false
+var signals: [Int32] = []
+/// The wait status of a tool that has ended by this look, or nil while it runs.
+var look: () -> Int32? = { nil }
+let lastWait = DispatchSemaphore(value: 0)
+func spawnDetachedChild(argv: [String], environment: [String: String], cwd: String,
+                        stdoutPath: String, stderrPath: String) throws -> pid_t { tool }
+func waitpid(_ pid: pid_t, _ status: UnsafeMutablePointer<Int32>?, _ options: Int32) -> pid_t {
+    precondition(pid == tool && !reaped, "waited for a pid that is free")
+    if options == 0 { lastWait.signal(); return pid }
+    guard let end = look() else { return 0 }
+    if end < 0 { errno = ECHILD; return -1 }
+    reaped = true
+    status!.pointee = end
+    return pid
+}
+@discardableResult func kill(_ pid: pid_t, _ signal: Int32) -> Int32 {
+    precondition(pid == tool && !reaped, "sent signal \(signal) to a pid that is free")
+    signals.append(signal)
+    return 0
+}
+func expect(_ sent: [Int32], reapedLater: Bool = false, _ what: String, whenLookedAt: @escaping () -> Int32?) {
+    reaped = false; signals = []; look = whenLookedAt
+    var outcome = "captured"
+    do { _ = try capture("none") } catch OpError.bad(let message) { outcome = message } catch { fatalError() }
+    precondition(outcome.contains(what) && signals == sent, "\(what): \(outcome), sent \(signals)")
+    let later = lastWait.wait(timeout: .now() + (reapedLater ? 5 : 0.2)) == .success
+    precondition(later == reapedLater, "\(what): waited for in the background: \(later)")
+}
+"""
+    checks = r"""
+expect([], "captured") { 0 }
+// It ends while the look that finds it outlasts the time it had.
+expect([], "captured") { usleep(100_000); return 0 }
+expect([SIGTERM], "did not finish") { signals.isEmpty ? nil : 0 }
+expect([SIGTERM, SIGKILL], "did not finish") { signals.count < 2 ? nil : SIGKILL }
+// Stuck in the kernel: the request fails, and the tool is still reaped whenever it ends.
+expect([SIGTERM, SIGKILL], reapedLater: true, "did not finish") { nil }
+// Somebody else reaped it: its pid is free, and nothing is known about how it ended.
+expect([], "could not wait") { -1 }
+print("passed")
+"""
+    program = (
+        helper_source("Wire.swift")
+        + scripted
+        + _region_capture(tmp_path / "none", patience=0.05)
+        + checks
+    )
+    assert run_swift(tmp_path, program) == "passed"

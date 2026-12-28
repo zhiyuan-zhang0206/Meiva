@@ -20,6 +20,8 @@ event, reads another app or captures the screen. Three files also use real, priv
 `test_native_wire.py` a Unix socket in the test's directory (clients that leave early, signals during
 reads and writes, a reply that is not JSON, an endless request line) and a log nobody reads,
 `test_native_sessions.py` children of its own and a log that cannot be written, and
-`test_native_observations.py` a script in place of the system capture tool, one that ignores SIGTERM too. How
+`test_native_observations.py` a script in place of the system capture tool, one that ignores SIGTERM too.
+That a tool is never signalled once it was reaped is shown with a scripted child, because no real one can
+be made to end between two system calls. How
 many UTF-16 units one posted key event delivers cannot be observed without posting it, so the typing
 test checks the size of each payload and not what macOS would drop.

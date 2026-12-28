@@ -321,7 +321,7 @@ func spawnProcess(_ req: [String: Any]) throws -> [String: Any] {
     }
 }
 
-/// The low-level spawn of the session table:
+/// The low-level spawn of the session table and of the system capture tool:
 /// one detached child (SETSID | CLOEXEC_DEFAULT, stdio redirected to
 /// append-only files, cwd set) with no bookkeeping. `environment` must be the
 /// child's full environment; `MEIVA_PERMISSIONS_HELPER_PID` is stamped here.

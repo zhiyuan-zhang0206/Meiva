@@ -112,28 +112,51 @@ func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
         try png.write(to: URL(fileURLWithPath: path), options: .atomic)
         return ["path": path, "bytes": png.count]
     }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    p.arguments = ["-x", "-R\(x),\(y),\(w),\(h)", path]
-    let exited = DispatchSemaphore(value: 0)
-    p.terminationHandler = { _ in exited.signal() }
-    try p.run()
-    guard exited.wait(timeout: .now() + 15) == .success else {
-        p.terminate()
-        if exited.wait(timeout: .now() + 1) == .timedOut {
-            // Nobody has reaped it, so the pid is still its own. This wait is bounded too: a process
-            // stuck in the kernel outlives even SIGKILL.
-            kill(p.processIdentifier, SIGKILL)
-            _ = exited.wait(timeout: .now() + 1)
-        }
+    let tool = try spawnDetachedChild(
+        argv: ["/usr/sbin/screencapture", "-x", "-R\(x),\(y),\(w),\(h)", path],
+        environment: ProcessInfo.processInfo.environment, cwd: FileManager.default.currentDirectoryPath,
+        stdoutPath: "/dev/null", stderrPath: "/dev/stderr"
+    )
+    guard let status = try waitOrStop(tool, seconds: 15) else {
         throw OpError.bad("screencapture did not finish in time")
     }
-    p.waitUntilExit()
-    if p.terminationStatus != 0 {
-        throw OpError.bad("screencapture exited \(p.terminationStatus)")
-    }
+    // Darwin's wait status macros are unavailable to Swift.
+    let signal = status & 0x7f, code = (status >> 8) & 0xff
+    if signal != 0 { throw OpError.bad("screencapture was ended by signal \(signal)") }
+    if code != 0 { throw OpError.bad("screencapture exited \(code)") }
     let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? nil
     return ["path": path, "bytes": size ?? -1]
+}
+
+/// Wait for `child`, which nobody else waits for, and return its wait status. One that has not ended
+/// after `seconds` is asked to end and, a second later, killed; the answer is then nil.
+///
+/// Only `waitpid` says that it has ended, and only that frees its pid. Each signal follows a look that
+/// found the child not reaped, so it cannot reach another process.
+private func waitOrStop(_ child: pid_t, seconds: Double) throws -> Int32? {
+    func ended(within seconds: Double) throws -> Int32? {
+        let deadline = DispatchTime.now() + seconds
+        var status: Int32 = 0
+        while true {
+            let reaped = waitpid(child, &status, WNOHANG)
+            if reaped == child { return status }
+            if reaped < 0 && errno != EINTR {
+                throw OpError.bad("could not wait for child \(child): \(String(cString: strerror(errno)))")
+            }
+            if DispatchTime.now() >= deadline { return nil }
+            usleep(5_000)
+        }
+    }
+    if let status = try ended(within: seconds) { return status }
+    for signal in [SIGTERM, SIGKILL] {
+        kill(child, signal)
+        if try ended(within: 1) != nil { return nil }
+    }
+    // It is stuck in the kernel, where even SIGKILL has to wait. Reap it whenever it ends.
+    Thread.detachNewThread {
+        while waitpid(child, nil, 0) < 0 && errno == EINTR { }
+    }
+    return nil
 }
 
 // MARK: - Window capture
