@@ -27,7 +27,7 @@ when cwd is outside `ParentFacts.source_root` or inside a nested `.worktrees` or
 ## Entry Points
 
 - `meiva_harness/agent/graph/exec/_subprocess.py` — `run_in_subprocess`, the spawn / poll / cleanup driver
-- [`ParentFacts`](../../../execution/parent_facts.py) carries the parent process inputs. `meiva_harness/agent/graph/exec/_child_boundary.py` builds `plan_child_launch` and the pure mapping of the child's outcome onto `ExecResult` (including surfacing `exec_subprocess_aborted` with the child's `returncode` and negative POSIX signal name when a child exits without writing a result envelope); `meiva_harness/agent/graph/exec/_subprocess.py` — `read_result_envelope`, the shell that reads the envelope file
+- [`ParentFacts`](../../../execution/parent_facts.py) carries the parent process inputs. `meiva_harness/agent/graph/exec/_child_boundary.py` builds `plan_child_launch` and the pure mapping of the child's outcome onto `ExecResult` (including surfacing `exec_subprocess_aborted` with the child's `returncode` and negative POSIX signal name when a child exits without writing a result envelope, and marking a crash whose output does not name the failure); `meiva_harness/agent/graph/exec/_subprocess.py` — `read_result_envelope`, the shell that reads the envelope file
 - `meiva_harness/agent/graph/exec/_guard.py`, `meiva_harness/agent/graph/exec/_poll.py` — the editable-install refusal text and the poll-beat plan
 
 Parent: [Tool Execution](exec.md).

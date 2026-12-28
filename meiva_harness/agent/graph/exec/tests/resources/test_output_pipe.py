@@ -48,6 +48,27 @@ async def test_partial_output_streams_before_writer_eof() -> None:
             os.close(destination)
 
 
+async def test_a_character_split_across_reads_is_not_replaced() -> None:
+    reader, destination = pipe()
+    encoded = "\u6d4b\u8bd5".encode()
+    try:
+        os.write(destination, encoded[:4])
+        reader.pump()
+        assert text_of(reader).getvalue() == "\u6d4b"
+        os.write(destination, encoded[4:])
+        reader.pump()
+        assert text_of(reader).getvalue() == "\u6d4b\u8bd5"
+        os.write(destination, encoded[:2])
+        os.close(destination)
+        destination = -1
+        await reader.finish(1)
+        assert text_of(reader).getvalue() == "\u6d4b\u8bd5\ufffd"
+    finally:
+        reader.close()
+        if destination != -1:
+            os.close(destination)
+
+
 async def test_readiness_drains_output_between_invocation_poll_beats() -> None:
     reader, destination = pipe()
     reader.watch()

@@ -232,6 +232,9 @@ def truncate_both_ends(
     a help() listing, tail carries the result / traceback), drop the middle,
     and write the archived text to a file the agent can read or grep.
 
+    The code has already run, so an archive the disk refuses (full, unwritable)
+    costs the middle, never the result: the banner says it is lost.
+
     With `stream_cap` set, `output` is itself the accumulation-capped text: the
     archive holds only what survived that first cap, so the banner says exactly
     that instead of promising the full output.
@@ -242,20 +245,25 @@ def truncate_both_ends(
     half = max_chars // 2
     head, tail = output[:half], output[-half:]
     omitted = len(output) - 2 * half
-    path = _write_overflow_file(output, archive_dir=archive_dir, now=now, stream_cap=stream_cap)
     if stream_cap is None:
         total = f"{len(output):,} chars total"
-        source = f"full output at {path}"
+        archived = "full output"
     else:
         total = (
             f"{stream_cap.produced_chars:,} chars produced, capped to "
             f"{stream_cap.budget_chars:,} during execution — the dropped middle "
             f"is unrecoverable"
         )
-        source = f"surviving output at {path}"
+        archived = "surviving output"
+    try:
+        path = _write_overflow_file(output, archive_dir=archive_dir, now=now, stream_cap=stream_cap)
+        source, access = f"{archived} at {path}", " (read or grep it)"
+    except OSError as exc:
+        logger.warning("Output overflow archive could not be written ({error})", error=exc)
+        source, access = "the omitted chars could not be archived and are lost", ""
     banner = (
-        f"[output truncated: {total}; {source} "
-        f"(read or grep it); showing first {half:,} + last {half:,} chars]"
+        f"[output truncated: {total}; {source}{access}; "
+        f"showing first {half:,} + last {half:,} chars]"
     )
     mid = f"\n\n[... {omitted:,} chars omitted — {source} ...]\n\n"
     return banner + "\n\n" + head + mid + tail

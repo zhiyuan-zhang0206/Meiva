@@ -7,6 +7,10 @@ descendant. After SIGKILL, a descendant can remain a zombie until its new parent
 reaps it; `pid_exists()` alone cannot distinguish that state from a live process.
 Cleanup assertions check live members.
 
+`test_exec_child_faults.py` beside it runs agent code that breaks its own child (its
+streams, descriptors, exceptions, state slot or process identity) and reads the
+outcome as the model does, through `plan_dispatch(...).body`.
+
 `test_exec_protocol.py` checks that a failed envelope write leaves nothing at
 the destination (it makes the destination a directory, a fault the disk can
 produce). Commit, cleanup and durability faults of the atomic write itself, such

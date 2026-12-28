@@ -10,7 +10,7 @@ envelope and previews are [Exec Output — Soft Previews and Hard Limits](output
 
 ## Capture
 
-- The child writes stdout/stderr line-buffered onto the pipe (chronological merge); the parent drains the pipe into a `StreamingTextIO` (`_stream.py`) and finally returns the unchanged accumulator envelope to the LLM
+- The child writes stdout/stderr line-buffered onto the pipe (chronological merge); the parent drains the pipe into a `StreamingTextIO` (`_stream.py`), decoding UTF-8 incrementally so a character split between two reads stays whole, and finally returns the unchanged accumulator envelope to the LLM
 
 ## Accumulation cap
 
