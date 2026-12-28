@@ -229,7 +229,8 @@ fn systemd_unit_status(output: &str) -> ProcessStatus {
     let active = property("ActiveState");
     let pid = property("MainPID").and_then(|raw| raw.parse::<u32>().ok());
     match (load, active, pid) {
-        ("not-found", _, _) => ProcessStatus::not_loaded(),
+        // A unit whose file was deleted while it runs is not found either, and still has a process.
+        ("not-found", Some("inactive"), Some(0)) => ProcessStatus::not_loaded(),
         (_, Some("active" | "reloading"), Some(pid)) if pid > 0 => ProcessStatus::running(pid),
         (_, Some("inactive" | "failed"), Some(0)) => ProcessStatus::stopped(),
         _ => ProcessStatus::unknown(),
@@ -846,6 +847,14 @@ mod tests {
                 "MainPID=0\nLoadState=not-found\nActiveState=inactive\n",
                 ProcessStatus::not_loaded(),
             ),
+            (
+                "MainPID=4242\nLoadState=not-found\nActiveState=active\n",
+                ProcessStatus::running(4242),
+            ),
+            (
+                "MainPID=4242\nLoadState=not-found\nActiveState=reloading\n",
+                ProcessStatus::running(4242),
+            ),
             ("", ProcessStatus::unknown()),
         ] {
             assert_eq!(systemd_unit_status(output), expected, "{output}");
@@ -866,6 +875,11 @@ mod tests {
             "MainPID=0\nMainPID=7\nLoadState=loaded\nActiveState=inactive\n",
             "MainPID=0\nLoadState=loaded\nActiveState=inactive\nActiveState=active\n",
             "MainPID=0\nLoadState=not-found\nLoadState=loaded\nActiveState=inactive\n",
+            "LoadState=not-found\nActiveState=active\n",
+            "LoadState=not-found\nActiveState=inactive\n",
+            "MainPID=0\nLoadState=not-found\nActiveState=active\n",
+            "MainPID=0\nMainPID=4242\nLoadState=not-found\nActiveState=active\n",
+            "MainPID=0\nMainPID=4242\nLoadState=not-found\nActiveState=inactive\n",
         ] {
             assert_eq!(
                 systemd_unit_status(unclear),
