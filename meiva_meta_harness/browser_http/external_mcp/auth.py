@@ -263,9 +263,13 @@ def _basic_client_id(authorization: str | None) -> str:
     return unquote_plus(raw_id)
 
 
+def _is_json(request: Request) -> bool:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0]
+    return content_type.strip().casefold() == "application/json"
+
+
 async def _read_token_params(request: Request) -> dict[str, str] | None:
-    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().casefold()
-    if content_type == "application/json":
+    if _is_json(request):
         try:
             raw = await request.body()
             parsed = object_of(json.loads, raw.decode("utf-8"))
@@ -494,6 +498,9 @@ class McpAuthService:
             raise HTTPException(409, "OAuth client already has a different provisioned Agent")
 
     async def _register_client(self, request: Request) -> JSONResponse:
+        # A page of another origin can send any other type without a preflight, which fails here.
+        if not _is_json(request):
+            raise HTTPException(422, "Client metadata must be application/json")
         try:
             body = _DynamicClientRequest.model_validate_json(await request.body())
         except ValidationError:

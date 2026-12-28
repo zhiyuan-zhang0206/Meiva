@@ -81,6 +81,23 @@ async def test_registration_answers_metadata_it_cannot_use(body: bytes) -> None:
     assert reply.json() == {"error": "invalid_client_metadata"}
 
 
+@pytest.mark.parametrize("content_type", [None, "text/plain", "application/x-www-form-urlencoded"])
+async def test_registration_takes_only_what_a_foreign_page_cannot_send(
+    content_type: str | None,
+) -> None:
+    app, _now, backend = make_unit_app()
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        reply = await client.post(
+            "/oauth/register",
+            content=b'{"client_name":"x","redirect_uris":["https://claude.ai/cb"]}',
+            headers={} if content_type is None else {"Content-Type": content_type},
+        )
+    assert reply.status_code == 422
+    assert backend.oauth.clients == {}
+
+
 async def test_the_token_endpoint_refuses_a_broken_multipart_form() -> None:
     async with _client() as client:
         reply = await client.post(

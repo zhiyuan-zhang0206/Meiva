@@ -21,7 +21,9 @@ approved yet; while that many wait, `/oauth/register` answers 503. Each
 registration first removes the ones that have waited for a day. Approved clients
 are neither counted nor removed. A `redirect_uri` is printable ASCII, at most 2048
 characters long, and has no user name, password or fragment. Metadata that cannot
-be used gets 400 with `invalid_client_metadata`.
+be used gets 400 with `invalid_client_metadata`. A body that is not
+`application/json` gets 422, and `OPTIONS` gets 405, so a page of another origin
+cannot register a client.
 
 `mcp:cluster` is the only scope. The consent page shows it and the token response
 names it, whatever scope the client asked for.
