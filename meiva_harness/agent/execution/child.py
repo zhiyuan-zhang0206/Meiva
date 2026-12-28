@@ -51,7 +51,7 @@ class _Sdk(Protocol):
     state: object
 
     # meiva:note
-    # The module declares `state_update: dict[str, Any]` but the slot holds whatever a plugin set
+    # The module declares `state_update: dict[str, object]` but the slot holds whatever a plugin set
     # (`process_context.set_state_update(value: object)`), so this pair reads the value as `object`
     # and the child narrows it before it reaches an envelope.
     @property

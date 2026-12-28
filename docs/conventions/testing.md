@@ -56,21 +56,16 @@ git diff --name-only --diff-filter=ACMR -z origin/main...HEAD -- '*.py' \
   | xargs -0 -r .venv/bin/basedpyright
 ```
 
-`pyproject.toml` owns the type-checking ladder. Production code in `base`,
-`meiva`, `meiva_harness`, `meiva_meta_harness` and `meiva_builtins` enforces the
-unknown/missing-type rules as errors.
-Package test directories retain their generated two-rule standard; the
-web integration skill environments preserve their sibling import paths and
-the production rules. Explicit `Any` remains allowed for existing dynamic
-payloads, so passing this ladder is not proof of complete runtime validation.
-For an incompletely typed dependency, describe the callable surface actually
+`pyproject.toml` owns the type-checking rules. Every level is global: production code and
+tests alike hold the unknown/missing-type rules, `reportAny` and `reportExplicitAny` as
+errors. Read a dynamic value as `object` and narrow it where it is used
+(`base/host/boundary/untyped.py`); passing the type check is not proof of complete runtime
+validation. For an incompletely typed dependency, describe the callable surface actually
 used rather than casting its entire module or receiver to `Any`.
 
 The `tool.pytest.ini_options.testpaths` configuration in `pyproject.toml` owns
-the test host directories. Generated pyright test environments
-and the fixture-scope lint read that configuration rather than separate directory lists.
-Use `tests` or `<host>/**/tests`; regenerate pyright environments after changing
-the configured hosts or their tracked test directories.
+the test host directories. The fixture-scope lint reads that configuration rather than
+a separate directory list. Use `tests` or `<host>/**/tests`.
 
 Pytest paths are grouped by directory by the collection guard: collecting the
 same directory twice can hide its conftest fixtures. Python children started

@@ -32,8 +32,7 @@
 # never the job's result.
 #
 # A directory is a bucket: `tests/<area>` or `tests/components/<area>` for the top-level
-# tests, and the outermost `<pkg>/tests` for a package's own tests (the same rule as `tests_roots` in
-# `scripts/codegen/gen_pyright_test_environments.py`).
+# tests, and the outermost `<pkg>/tests` for a package's own tests.
 #
 
 from __future__ import annotations
