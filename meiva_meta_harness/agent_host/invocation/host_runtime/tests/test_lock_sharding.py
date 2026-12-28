@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import fcntl
 import os
+import sqlite3
+import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from threading import Barrier, Event, Lock, Thread
+from threading import Barrier, Event, Thread
 from uuid import UUID
 
 import pytest
@@ -18,6 +20,7 @@ import pytest
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.live_chat import SetChatVisibility
+from base.clock import SYSTEM_TIMERS, Deadline
 from base.db.sqlite.commit_signal import on_commit
 from base.db.sqlite.schema import SqliteWritePool
 from base.host.boundary.untyped import object_of
@@ -488,6 +491,10 @@ def test_sqlite_write_pool_max_connections_validation_and_wiring(tmp_path: Path)
         assert default_writes._agent_write_pool._max_connections == 256
 
 
+# meiva:note
+# Listing the open files and reading their paths takes many system calls. Files that other threads
+# close and open in between are both counted. So the files are counted only while 8 threads, all the
+# pool lets in, wait inside their transactions: then nothing opens or closes.
 def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_on_close(
     tmp_path: Path,
 ) -> None:
@@ -496,35 +503,28 @@ def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_o
     for db in dbs:
         AGENT_DB.ensure(db, darwin=False, timeout_s=5.0)
 
-    peak_live = 0
-    peak_db_fds = 0
-    sample_lock = Lock()
-    start = Barrier(40, timeout=10.0)
+    db_fds: list[int] = []
+    next_round = Barrier(40, timeout=60.0)
+    all_writing = Barrier(
+        8, action=lambda: db_fds.append(_open_fd_count_under(tmp_path)), timeout=60.0
+    )
 
     def write_agent(idx: int) -> None:
-        nonlocal peak_live, peak_db_fds
-        db = dbs[idx]
-        _ = start.wait()
         for seq in range(3):
-            with pool.write(db, darwin=False, timeout_s=5.0) as conn:
+            _ = next_round.wait()
+            with pool.write(dbs[idx], darwin=False, timeout_s=5.0) as conn:
                 _ = conn.execute(
                     "INSERT OR REPLACE INTO user_agent_label (singleton, label) VALUES (1, ?)",
                     (f"{idx}-{seq}",),
                 )
-                with sample_lock:
-                    live = pool._checked_out + len(pool._idle)
-                    peak_live = max(peak_live, live)
-                    peak_db_fds = max(peak_db_fds, _open_fd_count_under(tmp_path))
+                _ = all_writing.wait()
 
     try:
         with ThreadPoolExecutor(40) as executor:
             for fut in [executor.submit(write_agent, i) for i in range(40)]:
                 fut.result()
-        assert peak_live <= 8, f"pool exceeded max_connections=8: peak_live={peak_live}"
-        # Each SQLite WAL handle opens up to 3 FDs (.db, -wal, -shm).
-        assert peak_db_fds <= 8 * 3, (
-            f"open DB FDs during 40-agent burst exceeded max_connections=8 bound: {peak_db_fds}"
-        )
+        # Each SQLite WAL handle holds 3 FDs (.db, -wal, -shm); 3 rounds of 40 writes, 8 at a time.
+        assert db_fds == [8 * 3] * 15
         assert len(pool._idle) == 8
     finally:
         pool.close()
@@ -532,6 +532,36 @@ def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_o
     assert pool._checked_out == 0
     assert pool._closing_slots == 0
     assert pool._closing_paths == {}
+    assert _open_fd_count_under(tmp_path) == 0
+
+
+def test_sqlite_write_pool_closes_the_evicted_database_before_it_opens_the_next(
+    tmp_path: Path,
+) -> None:
+    pool = SqliteWritePool(AGENT_DB, max_connections=1)
+    evicted, locked = tmp_path / "evicted" / "agent.db", tmp_path / "locked" / "agent.db"
+    for db in (evicted, locked):
+        db.parent.mkdir()
+        AGENT_DB.ensure(db, darwin=False, timeout_s=5.0)
+
+    def write(db: Path) -> None:
+        with pool.write(db, darwin=False, timeout_s=60.0):
+            pass
+
+    write(evicted)
+    assert _open_fd_count_under(evicted.parent) == 3
+    with ThreadPoolExecutor(1) as executor:
+        with closing(sqlite3.connect(locked, autocommit=True)) as holder:
+            _ = holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+            _ = holder.execute("BEGIN EXCLUSIVE")
+            opening = executor.submit(write, locked)
+            deadline = Deadline.after(SYSTEM_TIMERS, 30.0)
+            while _open_fd_count_under(evicted.parent) and deadline.left() is not None:
+                time.sleep(0.01)
+            assert _open_fd_count_under(evicted.parent) == 0
+            assert not opening.done()
+        opening.result()
+    pool.close()
     assert _open_fd_count_under(tmp_path) == 0
 
 
