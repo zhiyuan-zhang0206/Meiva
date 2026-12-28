@@ -126,7 +126,8 @@ def desktop_mcp_servers(
         ),
         (
             computer,
-            "computer-use",
+            # Claude Code reserves `computer-use` for its own server and drops ours without an error.
+            "computer_use",
             "computer",
             COMPUTER_MCP_SOCKET_ENV,
             _resolve_computer_socket(run_dir, environ),
@@ -166,7 +167,7 @@ def desktop_mcp_scopes(
                     ).items()
                 ),
             ),
-            name=f"mcp_{server.name.replace('-', '_')}",
+            name=f"mcp_{server.name}",
             permission_input=(),
             authorize=lambda _pid, _session: False,
         )
