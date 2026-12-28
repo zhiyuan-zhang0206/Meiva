@@ -118,7 +118,7 @@ gets the stored receipt from the target, so it is applied once.
 | Composer compact command | At-most-once | The Host coalesces the key while the command is pending in memory. A later repeat can compact again. |
 | Browser cancel and SDK/MCP interrupt without a reason | Idempotent for the same selected turn | Cancellation targets the specified or snapshotted turn. A new interrupt may select a different turn. |
 | SDK/MCP interrupt with a reason | Idempotent | The target uses the operation key to identify the reason submitted to its inbox. |
-| SDK or MCP remote agent spawn | At-most-once | The target commits a new agent and assigns its alias. A lost response can leave a created child. |
+| SDK or MCP remote agent spawn | At-most-once | The target commits a new agent and assigns its alias. A lost response can leave a created child. A step that fails after the commit is reported in `unfinished` of the reply, never as a refusal. |
 | Answer questions | Idempotent | The target commits the answer receipt and notification inbox input under the supplied key. |
 | Attachment staging and discard | Idempotent | Fixed attachment IDs and offsets identify the staged data. Discard removes staging for the specified ID. |
 | Set label and set chat visibility | Idempotent | Absolute assignments converge on the requested label or visibility. |
