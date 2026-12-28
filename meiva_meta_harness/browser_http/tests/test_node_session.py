@@ -13,7 +13,11 @@ from base.host.net.auth import new_session_id
 from meiva_meta_harness.browser_http.app import build_browser_fastapi_app, with_release_header
 from meiva_meta_harness.browser_http.contracts.user_capability import HostLocalAction
 from meiva_meta_harness.browser_http.doors import Doors
-from meiva_meta_harness.browser_http.session import NodeSessions
+from meiva_meta_harness.browser_http.session import (
+    SESSION_IDLE_TTL_S,
+    SESSION_TTL_S,
+    NodeSessions,
+)
 from meiva_meta_harness.browser_http.tests.door_fakes import signed_in_web
 from meiva_meta_harness.host.net.browser_origins import Door
 from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
@@ -70,6 +74,8 @@ async def test_node_browser_session_is_bound_to_port_and_revoked_on_logout(
             and "SameSite=strict" in first
             and "Path=/api" in first
             and "Path=/api/node" not in first
+            and f"Max-Age={SESSION_TTL_S}" in first
+            and SESSION_TTL_S == 2_592_000
         )
         assert "Secure" not in first and _BEARER not in first
         check = await browser.get(f"{_AUTH}/check", headers={"X-Meiva-Browser-Origin": _FIRST})
@@ -99,7 +105,11 @@ async def test_https_session_expires_and_bearer_cannot_be_substituted_by_a_cooki
         refused = await browser.get("/api/protected", headers=_headers(_HTTPS, bearer="wrong"))
         assert refused.status_code == 401
         assert (await browser.post("/api/protected", headers=_headers(_HTTPS))).status_code == 200
-        clock[0] = 2 * 60 * 60
+        clock[0] = 12 * 60 * 60
+        still_alive = await browser.get(f"{_AUTH}/check", headers=_headers(_HTTPS))
+        assert still_alive.json() == {"authenticated": True}
+        # Last touch was at 12h; expiring at 12h + SESSION_IDLE_TTL_S verifies the sliding idle window.
+        clock[0] += SESSION_IDLE_TTL_S
         result = await browser.get(f"{_AUTH}/check", headers=_headers(_HTTPS))
         assert result.json() == {"authenticated": False}
         assert (await browser.get("/api/protected", headers=_headers(_HTTPS))).status_code == 401
@@ -152,16 +162,19 @@ async def test_session_expirations_are_durable_at_the_exact_deadline(
     assert db_path.stat().st_mode & 0o777 == 0o600
 
     headers = {**_headers(_FIRST), "Cookie": cookie}
+    day_s = 24 * 60 * 60
     if not idle:
-        for _ in range(1, 12):
-            wall[0] += 3600
+        for elapsed_days in (10, 20, 29):
+            wall[0] = 1_800_000_000.0 + elapsed_days * day_s
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=_gateway([0.0], db_path, wall)), base_url=_FIRST
             ) as browser:
                 assert (await browser.get(f"{_AUTH}/check", headers=headers)).json() == {
                     "authenticated": True
                 }
-    wall[0] += 7200 if idle else 3600
+        wall[0] = 1_800_000_000.0 + SESSION_TTL_S
+    else:
+        wall[0] += SESSION_IDLE_TTL_S
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=_gateway([0.0], db_path, wall)), base_url=_FIRST
     ) as browser:
@@ -179,7 +192,7 @@ async def test_clock_rollback_does_not_extend_an_active_process_session(tmp_path
     async with httpx.AsyncClient(transport=transport, base_url=_FIRST) as browser:
         _ = await browser.post(f"{_AUTH}/login", headers=_headers(_FIRST, bearer=_BEARER))
         wall[0] -= 3600
-        clock[0] += 7200
+        clock[0] += SESSION_IDLE_TTL_S
         assert (await browser.get(f"{_AUTH}/check", headers=_headers(_FIRST))).json() == {
             "authenticated": False
         }
