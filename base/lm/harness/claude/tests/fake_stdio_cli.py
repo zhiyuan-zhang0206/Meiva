@@ -93,6 +93,18 @@ def _handle_user(frame: dict[str, object]) -> None:
     elif action == "emit_bad":
         _ = sys.stdout.write("{not-json\n")
         _ = sys.stdout.flush()
+    elif action == "stop_reading":
+        # Ask for an answer, go on talking, and never read another line.
+        _emit(
+            {
+                "type": "control_request",
+                "request_id": "cli-100",
+                "request": {"subtype": "can_use_tool"},
+            }
+        )
+        time.sleep(1)
+        _emit({"type": "still_talking"})
+        time.sleep(60)
     elif action == "spawn_child":
         child = subprocess.Popen(  # noqa: S603 — fixed self-invocation for teardown test
             [sys.executable, __file__, "--sleep"]

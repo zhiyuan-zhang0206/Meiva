@@ -9,6 +9,7 @@ import tempfile
 from collections.abc import Awaitable, Callable, Set
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
@@ -125,14 +126,26 @@ def _prepare_configured_birth(
     return PreparedBirth(agent, workspace, entry)
 
 
+class UnfinishedBirthError(RuntimeError):
+    """The Agent exists, but a later step of its birth failed. The message names the Agent and the
+    step, so that whoever asked for it does not create it again."""
+
+    def __init__(self, agent: UUID, message: str) -> None:
+        super().__init__(message)
+        self.agent = agent
+
+
 type BindSession = Callable[[Connection, UUID], None]
 
 
 def _register_birth(
-    registry: HostRegistry, prepared: PreparedBirth, bind: BindSession | None = None
+    registry: HostRegistry,
+    prepared: PreparedBirth,
+    bind: BindSession | None = None,
+    discard_state: Callable[[AgentConfig], None] | None = None,
 ) -> AgentConfig:
-    """Commit the new Agent, or discard its workspace if surely nothing was committed. A COMMIT that
-    raises may have reached the file, and then the Agent exists and works in that directory."""
+    """Commit the new Agent, or discard its workspace and state if surely nothing was committed. A
+    COMMIT that raises may have reached the file, and then the Agent exists and works with them."""
     committing = False
     try:
         with registry.write() as conn:
@@ -149,6 +162,8 @@ def _register_birth(
             )
         else:
             _discard_birth_workspace(prepared.workspace)
+            if discard_state is not None:
+                discard_state(prepared.entry)
         raise
     return prepared.entry
 
@@ -426,29 +441,24 @@ class ManagedBirthService:
         profile = select_birth_profile(choices, harness, node=self._state.config.node)
 
         async def commit() -> tuple[AgentConfig, int | None]:
-            prepared = await asyncio.to_thread(
-                self._prepare_entry,
-                profile=profile,
-                parent=parent,
-                model=model,
-                reasoning_effort=reasoning_effort,
-                label=label,
-                display_to_user=display_to_user,
-                fork_origin=fork_origin,
-                agent=agent,
-            )
-            state_created = False
-            try:
+            def prepare() -> PreparedBirth:
+                prepared = self._prepare_entry(
+                    profile=profile,
+                    parent=parent,
+                    model=model,
+                    reasoning_effort=reasoning_effort,
+                    label=label,
+                    display_to_user=display_to_user,
+                    fork_origin=fork_origin,
+                    agent=agent,
+                )
                 if prepare_state is not None:
-                    await asyncio.to_thread(prepare_state, prepared.entry)
-                    state_created = True
-                entry, alias = await self._commit_prepared_birth(lambda: prepared)
-            except BaseException:
-                if state_created and cleanup_state is not None:
-                    await asyncio.to_thread(cleanup_state, prepared.entry)
-                raise
+                    prepare_state(prepared.entry)
+                return prepared
+
+            entry, alias = await self._commit_prepared_birth(prepare, discard_state=cleanup_state)
             if after_register is not None:
-                await asyncio.to_thread(after_register, entry, alias)
+                await self._store_first_messages(entry.agent, partial(after_register, entry, alias))
             return entry, alias
 
         return await self._run_serialized_birth(commit)
@@ -525,15 +535,35 @@ class ManagedBirthService:
         self,
         prepare: Callable[[], PreparedBirth],
         bind: BindSession | None = None,
+        discard_state: Callable[[AgentConfig], None] | None = None,
     ) -> tuple[AgentConfig, int | None]:
         """Register the new Agent and name it when this host can; a birth never waits."""
         entry = await asyncio.to_thread(
-            lambda: _register_birth(self._state.registry, prepare(), bind)
+            lambda: _register_birth(self._state.registry, prepare(), bind, discard_state)
         )
-        await self._register(entry)
+        try:
+            await self._register(entry)
+        except Exception as error:
+            raise UnfinishedBirthError(entry.agent, str(error)) from error
         if not entry.display_to_user:
             return entry, self._fleet.alias(entry.agent)
-        return entry, await self._alias_at_birth(entry.agent)
+        try:
+            return entry, await self._alias_at_birth(entry.agent)
+        except Exception as error:
+            # It waits for an alias like any Agent without one, and still gets its first messages.
+            _log.warning("Agent %s got no alias at its birth: %s", entry.agent, error)
+            return entry, None
+
+    async def _store_first_messages(self, agent: UUID, store: Callable[[], object]) -> None:
+        try:
+            _ = await asyncio.to_thread(store)
+        except Exception as error:
+            raise UnfinishedBirthError(
+                agent,
+                f"agent {agent} was created on Host {self._state.config.node} and runs, but its "
+                f"first messages were not all stored: {error}. Send it a message instead of "
+                "creating it again.",
+            ) from error
 
     async def _commit_child(
         self,
@@ -557,16 +587,14 @@ class ManagedBirthService:
                 lambda: self._prepare_child(parent, checked, remote=remote)
             )
             if request.prompt is not None:
-                _ = await asyncio.to_thread(
-                    self._writes.accept,
-                    InboundRequest(
-                        entry.agent,
-                        OriginPrincipal(f"agent:{parent}"),
-                        OperationKey(f"birth-prompt:{entry.agent}"),
-                        InboxKind.PEER,
-                        request.prompt,
-                    ),
+                prompt = InboundRequest(
+                    entry.agent,
+                    OriginPrincipal(f"agent:{parent}"),
+                    OperationKey(f"birth-prompt:{entry.agent}"),
+                    InboxKind.PEER,
+                    request.prompt,
                 )
+                await self._store_first_messages(entry.agent, partial(self._writes.accept, prompt))
             return entry, alias
 
         return await self._run_serialized_birth(commit)

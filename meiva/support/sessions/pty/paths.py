@@ -13,7 +13,9 @@ from pathlib import Path
 
 from meiva.support.sessions.pty.socket_dir import check_fallback_socket, ensure_private_socket_dir
 
-# AF_UNIX sun_path bound: 104 bytes on macOS, 108 on Linux. A deeply nested
+# AF_UNIX sun_path bound: 104 bytes on macOS, 108 on Linux. The kernel counts bytes, so
+# a letter outside ASCII takes more than one. The service binds `.new` before it renames
+# to `.sock`, and that name is the shorter one. A deeply nested
 # $MEIVA_HOME (a long worktree path) pushes the natural socket path over it; the
 # service then lives at a short fixed path keyed by the home, which the service
 # and every client compute identically.
@@ -49,9 +51,9 @@ RESIZE_MAX = 10000
 # it and the socket before dialing (`check_service_socket`).
 def service_socket_path(run: Path) -> Path:
     natural = run / "pty-sessions.sock"
-    if len(str(natural)) <= SUN_PATH_MAX:
+    if len(os.fsencode(natural)) <= SUN_PATH_MAX:
         return natural
-    digest = hashlib.sha1(f"{run}\0pty-sessions".encode(), usedforsecurity=False).hexdigest()
+    digest = hashlib.sha1(os.fsencode(run) + b"\0pty-sessions", usedforsecurity=False).hexdigest()
     return fallback_dir() / f"{digest[:12]}.sock"
 
 

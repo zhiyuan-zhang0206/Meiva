@@ -13,12 +13,11 @@ import signal
 import sys
 import threading
 import time
-import traceback
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import Literal, NoReturn, Protocol, TextIO
 from uuid import UUID
 
 from base.api_contracts.identity import parse_agent_uuid
@@ -34,12 +33,21 @@ from base.paths.host_home import host_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.extensions import ExtensionRegistry
+from meiva_harness.agent.execution.agent_traceback import (
+    AGENT_CODE_FILENAME,
+    exception_message,
+    format_agent_traceback,
+    format_full_traceback,
+    register_agent_source,
+)
 from meiva_harness.agent.execution.protocol import RequestPayload, ResultPayload
 
 WATCHDOG_MARGIN_S = 5.0
 
 
 WATCHDOG_EXIT_CODE = 124
+
+HOST_POLL_S = 0.5
 
 _RESULT_KIND: dict[type[BaseException], Literal["cancelled", "timed_out"]] = {
     KeyboardInterrupt: "cancelled",
@@ -82,16 +90,29 @@ def line_buffered_output() -> None:
             stream.reconfigure(line_buffering=True)
 
 
+def _raise_keyboard_interrupt(_signum: int, _frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def _raise_timeout_error(_signum: int, _frame: object) -> None:
+    raise TimeoutError("exec subprocess timed out")
+
+
+# meiva:note
+# These handlers say what a signal from the host means to this process. A process the agent forks
+# is an ordinary one: SIGTERM ends it (`multiprocessing.Process.terminate` relies on that) instead
+# of raising a deadline that never passed. A handler the agent installed itself stays.
+def _restore_default_signals() -> None:
+    if signal.getsignal(signal.SIGINT) is _raise_keyboard_interrupt:
+        _ = signal.signal(signal.SIGINT, signal.default_int_handler)
+    if signal.getsignal(signal.SIGTERM) is _raise_timeout_error:
+        _ = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
 def _install_signal_handlers() -> None:
-
-    def _raise_keyboard_interrupt(_signum: int, _frame: object) -> None:
-        raise KeyboardInterrupt
-
-    def _raise_timeout_error(_signum: int, _frame: object) -> None:
-        raise TimeoutError("exec subprocess timed out")
-
     signal.signal(signal.SIGINT, _raise_keyboard_interrupt)
     signal.signal(signal.SIGTERM, _raise_timeout_error)
+    os.register_at_fork(after_in_child=_restore_default_signals)
 
 
 # meiva:note
@@ -256,6 +277,64 @@ def apply_oom_preference(env: Mapping[str, str], path: Path) -> int | None:
     return None
 
 
+# meiva:note
+# The stream is whatever object agent code left in `sys`; its failure must not replace the outcome
+# of the run that is being reported.
+def _flush(stream: TextIO) -> None:
+    try:
+        stream.flush()
+    except Exception:
+        logger.opt(exception=True).warning("exec child: an output stream could not be flushed")
+
+
+# meiva:note
+# Agent code may have replaced, closed or redirected its stdout. What it still buffers goes first,
+# to keep the order of the output; the traceback then goes to the stream the child started with. A
+# stream that no longer accepts it costs nothing: the result envelope carries the same text.
+def _print_traceback(text: str, stdout: TextIO) -> None:
+    _flush(sys.stdout)
+    with contextlib.suppress(OSError, ValueError):
+        _ = stdout.write(text)
+        stdout.flush()
+
+
+# meiva:note
+# `os.fork()` in agent code returns twice, and both processes run on to the end of that code. The
+# result envelope and the SDK connections belong to the process the host launched, so a copy ends
+# here with the status a Python program would have, and leaves both alone, also when a signal
+# interrupts these last steps.
+def _end_forked_copy(failure: BaseException | None, stdout: TextIO) -> NoReturn:
+    status = 0
+    try:
+        if isinstance(failure, SystemExit) and isinstance(failure.code, int | None):
+            status = failure.code or 0
+        elif failure is not None:
+            status = 1
+            _print_traceback(format_agent_traceback(failure), stdout)
+        for thread in threading.enumerate():
+            if thread is not threading.current_thread() and not thread.daemon:
+                thread.join()
+        _flush(sys.stdout)
+        _flush(sys.stderr)
+    finally:
+        os._exit(status & 0xFF)
+
+
+def _execute(code: str, agent_globals: dict[str, object], stdout: TextIO) -> None:
+    launched = os.getpid()
+    try:
+        # meiva:note
+        # Without `dont_inherit`, agent code would compile under this module's own `annotations`
+        # future import: annotations become strings, and `@dataclass` fails on them.
+        exec(compile(code, AGENT_CODE_FILENAME, "exec", dont_inherit=True), agent_globals)
+    except BaseException as exc:
+        if os.getpid() != launched:
+            _end_forked_copy(exc, stdout)
+        raise
+    if os.getpid() != launched:
+        _end_forked_copy(None, stdout)
+
+
 def run_code(
     code: str, payload: ResultPayload, *, execution_identity: ExecutionIdentity | None = None
 ) -> None:
@@ -263,11 +342,6 @@ def run_code(
     from meiva.sdk_surface import process_context
     from meiva.sdk_surface.help import HelpRouter
     from meiva.support.sdk.tally import SdkCallTally, tally_entries
-    from meiva_harness.agent.execution.agent_traceback import (
-        format_agent_traceback,
-        format_full_traceback,
-        register_agent_source,
-    )
 
     register_agent_source(code)
     import builtins
@@ -290,9 +364,10 @@ def run_code(
     process_context.bind_context(
         replace(execution_context, sdk_calls=tally, operation_ids=operation_ids)
     )
+    stdout = sys.stdout
     try:
         payload.code_reached = True
-        exec(compile(code, "<agent_code>", "exec"), fresh_globals)
+        _execute(code, fresh_globals, stdout)
     except BaseException as exc:
         from meiva.support.lifecycle import LifecycleExit, SystemHalt
 
@@ -305,10 +380,10 @@ def run_code(
 
         payload.kind = _RESULT_KIND.get(type(exc), "crashed")
         payload.exc_type = type(exc).__name__
-        payload.exc_msg = str(exc)[:2000]
+        payload.exc_msg = exception_message(exc)
         payload.full_traceback = format_full_traceback(exc)
-        sys.stdout.write(format_agent_traceback(exc))
-        sys.stdout.flush()
+        payload.agent_traceback = format_agent_traceback(exc)
+        _print_traceback(payload.agent_traceback, stdout)
     finally:
         payload.sdk_calls = tally_entries(tally.snapshot())
         process_context.bind_context(execution_context)
@@ -497,8 +572,8 @@ def write_crashed_result(
     payload = ResultPayload(
         kind="crashed",
         exc_type=type(exc).__name__,
-        exc_msg=str(exc)[:2000],
-        full_traceback=_format_current_traceback(exc),
+        exc_msg=exception_message(exc),
+        full_traceback=format_full_traceback(exc),
         code_reached=code_reached,
     )
     try:
@@ -517,10 +592,6 @@ def write_crashed_result(
             )
 
 
-def _format_current_traceback(exc: BaseException) -> str:
-    return "".join(traceback.format_exception(exc))
-
-
 # meiva:note
 # Blocks on the host's end of the control pipe for the life of the process. The host spawns
 # this process with a pipe on stdin and keeps the write end until it has reaped it, so
@@ -528,15 +599,30 @@ def _format_current_traceback(exc: BaseException) -> str:
 # dies; a process that is not a group leader kills only itself, never the host's group. The
 # thread never stops or joins: its only exit is the kill, and the interpreter does not wait
 # for a daemon thread.
+#
+# Agent code can close the descriptor too (`os.closerange`, a daemonizing library), and macOS then
+# reports end-of-file to the blocked read. A descriptor that is gone or names another file says
+# nothing about the host, so from there on the watch asks who this process's parent is.
 class _HostDeathWatch(threading.Thread):
     def __init__(self, control: int) -> None:
         super().__init__(name="parent-stdin-death-watch", daemon=True)
         self._control = control
+        self._pipe = os.fstat(control)
+        self._host = os.getppid()
+
+    def _holds_control_pipe(self) -> bool:
+        try:
+            return os.path.samestat(os.fstat(self._control), self._pipe)
+        except OSError:
+            return False
 
     def run(self) -> None:
         with contextlib.suppress(OSError):
             while os.read(self._control, 4096):
                 pass
+        if not self._holds_control_pipe():
+            while os.getppid() == self._host:
+                time.sleep(HOST_POLL_S)
         if os.getpgrp() == os.getpid():
             os.killpg(os.getpgrp(), signal.SIGKILL)
         os.kill(os.getpid(), signal.SIGKILL)

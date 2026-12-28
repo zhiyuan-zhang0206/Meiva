@@ -72,6 +72,27 @@ def test_wrap_code_output_truncates_keeps_both_ends_and_writes_file(
     assert files[0].read_text(encoding="utf-8") == big
 
 
+def test_an_overflow_that_cannot_be_archived_still_reaches_the_agent(
+    limits: OutputLimits,
+    output_now: datetime,
+):
+    """The code already ran, so a full or unwritable disk must not cost its result (or the
+    session: an error out of the exec node ends it). The text promises no recovery path."""
+    limits.archive_dir.write_text("a file where the archive directory should be")
+    out = wrap_code_output(
+        "HEAD" + "M" * 5000 + "TAIL",
+        limits=replace(limits, max_chars=1000),
+        now=output_now,
+        elapsed_seconds=1.0,
+    ).text
+
+    assert "HEAD" in out and out.endswith("TAIL\n")
+    assert "M" * 1000 not in out
+    assert "output truncated: 5,008 chars total" in out
+    assert "could not be archived" in out
+    assert str(limits.archive_dir / "exec_") not in out and "read or grep" not in out
+
+
 def test_wrap_code_output_overflow_files_pruned_to_keep_limit(
     limits: OutputLimits,
     output_now: datetime,
@@ -186,6 +207,21 @@ def test_dispatch_aborted_subprocess_surfaces_returncode_to_agent_and_telemetry(
 
     (failed,) = loguru_records.extras(event="exec_failed", message=expected_detail)
     assert expected_detail in str(failed["body"])
+
+
+def test_dispatch_aborted_subprocess_is_told_after_its_partial_output(
+    limits: OutputLimits, output_now: datetime
+) -> None:
+    from meiva_harness.agent.graph.exec._child_boundary import result_from_payload
+
+    result = result_from_payload(
+        "row 1\nrow 2", None, cancelled=False, timed_out=False, returncode=-9
+    )
+    _, text = _dispatch(result, limits, output_now)
+
+    assert "row 1\nrow 2\n[exec crashed: " in text
+    assert "returncode=-9 [SIGKILL]" in text
+    assert "no output was recovered" not in text
 
 
 @pytest.mark.parametrize(

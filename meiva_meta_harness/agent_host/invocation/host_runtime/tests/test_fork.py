@@ -19,6 +19,7 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.peer_capability import SpawnAgentQuery
 from base.api_contracts.identity import build_agent_uuid
 from base.api_contracts.web.submissions import ForkSubmission
+from base.db.sqlite.commit_signal import on_commit
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.lm.harness.session.failure import HarnessConfigurationError
@@ -34,6 +35,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 from meiva_meta_harness.agent_host.invocation.host_runtime.birth import (
     ManagedBirthService,
     ManagedBirthState,
+    UnfinishedBirthError,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -54,6 +56,7 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.fork imp
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
+    RegistryConflictError,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.tests.host_fixture import (
     record_hosted,
@@ -547,6 +550,64 @@ def test_host_fork_service_scheduled_final_refusal(tmp_path: Path) -> None:
         assert "NoSession" in failed[0].content
 
     asyncio.run(run())
+
+
+def _forked_state(fx: _ForkHostFixture, key: str, child: UUID) -> Path:
+    """What a fork of `key` copies for its child before the child is registered."""
+    if key == "meiva":
+        return harness_root(fx.meiva_home) / "state/agents" / str(child) / "meiva_harness.db"
+    return project_record_path(
+        fx.user_home / ".claude", (fx.ws_root / str(child)).resolve(), _CLAUDE_SID
+    )
+
+
+@pytest.mark.parametrize("key", ["claude", "meiva"])
+async def test_a_fork_that_is_registered_but_cannot_start_keeps_its_state(
+    tmp_path: Path, key: str
+) -> None:
+    fx = _build_fork_host(tmp_path)
+    child = _uuid(101)
+    _ = (tmp_path / "host" / str(child)).write_text("where its state directory belongs")
+
+    with pytest.raises(UnfinishedBirthError) as failed:
+        _ = await fx.service.fork(ForkRequest(source_agent=fx.agents[key]))
+
+    assert failed.value.agent == child and "File exists" in str(failed.value)
+    assert fork_error_status(failed.value) == 503  # with the message, for the user who forks
+    assert child in fx.registry.agents
+    assert _forked_state(fx, key, child).is_file()
+
+
+@pytest.mark.parametrize("key", ["claude", "meiva"])
+async def test_a_fork_that_may_be_registered_keeps_its_state(tmp_path: Path, key: str) -> None:
+    fx = _build_fork_host(tmp_path)
+    child = _uuid(101)
+
+    def fail(committed: Path) -> None:
+        if committed == fx.registry.database:
+            raise sqlite3.OperationalError("disk I/O error")
+
+    with on_commit(fail), pytest.raises(sqlite3.OperationalError):
+        _ = await fx.service.fork(ForkRequest(source_agent=fx.agents[key]))
+
+    assert child in fx.registry.agents
+    assert _forked_state(fx, key, child).is_file()
+
+
+@pytest.mark.parametrize("key", ["claude", "meiva"])
+async def test_a_fork_that_is_not_registered_leaves_no_state(tmp_path: Path, key: str) -> None:
+    fx = _build_fork_host(tmp_path)
+    child = _uuid(101)
+    taken = AgentConfig(agent=child, workspace=fx.ws_root / "taken", activate=False)
+    taken.workspace.mkdir()
+    fx.registry.register(taken)
+
+    with pytest.raises(RegistryConflictError):
+        _ = await fx.service.fork(ForkRequest(source_agent=fx.agents[key]))
+
+    assert fx.registry.entry(child) == taken
+    assert not _forked_state(fx, key, child).exists()
+    assert not (fx.ws_root / str(child)).exists()
 
 
 def test_spawn_query_and_fork_submission_contracts() -> None:

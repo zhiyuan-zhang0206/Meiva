@@ -14,7 +14,7 @@ protocol decides differently from another provider.
 | Module | Owns |
 |---|---|
 | `session.py` | the effect shell of `ClaudeSession`: start / resume / close, `deliver()`, the observed-turn model, one event stream, interrupt, totals — it drives the transport and holds the state, and every decision it makes comes from the modules below |
-| `client.py` | the transport boundary `ClaudeSession` drives: `ClaudeTransportProtocol`, `ClaudeTransportFactory`, and `initialized_subscription_account` |
+| `client.py` | the transport boundary `ClaudeSession` drives: `ClaudeTransportProtocol`, `ClaudeTransportFactory`, and what the CLI says of itself when it starts: `initialized_subscription_account` and `unmounted_servers` |
 | `mapping.py` | how one raw CLI stream-json frame maps to bridge events. `StreamedMessage` holds the one fact a delta lacks: `message_start` names the API message and a delta gives only a block index, so the delta's `block` is `<message.id>:<index>`, which is what the record's rows carry as `message.id` and `apiBlockIndex`; an `assistant` frame names the message and no index, so it also keeps the index of the block the next frame reports ([streaming reconciliation](../../docs/streaming-reconciliation.md)) |
 | `inbound.py` | what one inbound JSON frame is (dispatch by `(type, subtype)`), what an input is sent as and which echo opens a turn (`delivery.py`), what a step and a turn's text are, the background-task set, and the wait for the CLI's own answer to a task report |
 | `fields.py` | shared scalar coercions and raw JSON message field readers |
@@ -52,7 +52,7 @@ exports come from `base.lm.harness.claude.session`, so the door itself stays `st
 | `autocompact_tokens` | `None` | optional `--autocompact <tokens>` override; `None` omits the flag so the CLI uses its default `auto`. Rejects booleans and integers below `100_000`, matching CLI 2.1.358's validation error (`must be 'auto', or at least 100k`) |
 | `tools` | `None` | retain the complete native CLI tool set; an explicit tuple restricts it |
 | `allowed_tools` | empty tuple | preapprove named tools without changing the available tool set |
-| `mcp_servers` | empty tuple | stdio servers added through `--mcp-config`; their `env` is on the command line, so it holds no secret |
+| `mcp_servers` | empty tuple | stdio servers added through `--mcp-config`; their `env` is on the command line, so it holds no secret. One that the CLI did not mount is [warned about](#claude-specific-invariants) |
 | `permission_mode` | `bypassPermissions` | headless session with no approval layer: the CLI must not park on a prompt nobody can answer. The workspace is the boundary. |
 | `cancel_settle_seconds` | 5 | reaping is normally far faster; 5s tolerates load without hiding a leak |
 | `compact_boundary_seconds` | 5 | grace after the slash-command result confirms compaction for `compact_boundary` to reach the stream; the two facts can arrive in either order and a missing boundary after the grace raises `HarnessCompactError` |
@@ -136,6 +136,17 @@ the window unknown rather than guessing another model's window.
   Causes of a CLI-started turn: `BACKGROUND_TASK` (a task notification preceded it or its origin is
   `task-notification`), `SCHEDULED_WAKE` (an origin naming cron, schedule, timer, wake, loop or
   monitor; no real sample exists yet, the shape is a guess), otherwise `UNKNOWN`.
+- **A tool server that is not there is named in the log.** The CLI can drop a server of
+  `--mcp-config` without an error: 2.1.358 keeps the name `computer-use` for itself, and a server
+  with that name is only absent from `system/init`. Each init is compared with `mcp_servers`. A
+  configured server that is absent (`missing`), or listed with a status other than `connected`,
+  gives one warning (`event=claude_mcp_server_unmounted`) with its name and status, and the
+  session goes on. The CLI sends an init at the start of every turn, so the same status is not
+  repeated. The user's own servers are not checked.
+- **`total_cost_usd` is a running total.** A turn's `cost_usd` is what the total grew by since the
+  result before it, and `cumulative_cost_usd` is the total itself. A resumed session goes on from
+  its earlier total, so the cost of its first turn is unknown (`None`). `/clear` starts the total
+  again from zero. A compaction adds to the total and to no turn. Measured on CLI 2.1.358.
 - **Cancellation is asserted.** `interrupt()` reports whether the turn's foreground tool
   processes are gone ([what an interrupt stops](../../docs/harness.md#what-an-interrupt-stops): the MCP
   servers the CLI starts, even mid-turn, and background commands are not counted), and `settled=None` when the CLI pid is unobservable. A
@@ -182,5 +193,5 @@ the window unknown rather than guessing another model's window.
 `base/lm/harness/claude/tests/` covers pure frame handling (`test_frames.py`), CLI argv/env
 (`test_options.py`), raw JSON inbound/mapping/settlement (`test_inbound.py`, `test_settle.py`),
 real stdio subprocess behavior (`test_transport.py`), and `ClaudeSession` against
-`fake_transport.py` (`test_session.py`): turns, tool calls, interrupts and
-rate-limit events, with no CLI and no quota.
+`fake_transport.py` (`test_session.py`, `test_session_reliability.py`): turns, tool calls,
+interrupts, rate-limit events, unmounted tool servers and cost, with no CLI and no quota.

@@ -414,13 +414,14 @@ class DeliveryService(SessionEvents):
                 close = state.close = SessionClose(reason, failed)
             try:
                 await self._carry_out(agent, state, session, close, cause)
+                # While the session is still there: a turn left active without one is never ended.
+                await self._finished(agent, state)
             except Exception as error:
                 await self._count_failed_close(agent, state, close, error)
                 raise
             state.session_closed()
             state.unshown = True
             try:
-                await self._finished(agent, state)
                 await self.close_left_open(agent)
             finally:
                 state.wake.set()

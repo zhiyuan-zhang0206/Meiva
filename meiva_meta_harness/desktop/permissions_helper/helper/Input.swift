@@ -86,13 +86,15 @@ func postInputEvent(_ event: CGEvent) {
     event.post(tap: .cghidEventTap)
 }
 
-/// Allocate modifier presses and their reverse releases before any input is posted.
-func inputModifierPairs(_ flags: CGEventFlags) throws -> [(CGEvent, CGEvent)] {
+/// Allocate modifier presses and their reverse releases before any input is posted. `held` are the
+/// modifiers a held mouse button keeps down: they are not pressed again, and each event states them,
+/// because a modifier event without them would let go of them.
+func inputModifierPairs(_ flags: CGEventFlags, over held: CGEventFlags = []) throws -> [(CGEvent, CGEvent)] {
     let keys: [(CGEventFlags, CGKeyCode)] = [(.maskShift, 56), (.maskControl, 59),
                                            (.maskAlternate, 58), (.maskCommand, 55)]
-    var active: CGEventFlags = []
+    var active = held
     var pairs: [(CGEvent, CGEvent)] = []
-    for (flag, code) in keys where flags.contains(flag) {
+    for (flag, code) in keys where flags.contains(flag) && !held.contains(flag) {
         guard let down = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)
         else { throw OpError.bad("could not create modifier events") }
@@ -191,7 +193,7 @@ private var heldMouse: HeldMouse?
 private var heldNotices: [[String: Any]] = []
 
 func heldMouseLog(_ message: String) {
-    FileHandle.standardError.write(Data("MeivaPermissionsHelper: held mouse \(message)\n".utf8))
+    logLine("held mouse \(message)")
 }
 
 /// Refuse an action that cannot share the pointer with a button Meiva holds.
@@ -222,7 +224,7 @@ private func autoReleaseLocked(reason: String, why: String, at point: CGPoint?, 
     let at = point ?? held.position
     let seconds = (now.timeIntervalSince(held.pressedAt) * 10).rounded() / 10
     let message = "mouse button \(held.kinds.name) was released automatically after \(seconds) s (\(why)) at "
-        + "(\(Int(at.x)), \(Int(at.y))); the press you made with mouse_down is over"
+        + String(format: "(%.0f, %.0f)", at.x, at.y) + "; the press you made with mouse_down is over"
     heldNotices.append(["button": held.kinds.name, "reason": reason, "x": Double(at.x), "y": Double(at.y),
                         "held_seconds": seconds, "message": message])
     heldMouseLog("\(held.kinds.name) button released: \(why)")
@@ -441,6 +443,8 @@ func mouseReleaseAll(_ req: [String: Any]) throws -> [String: Any] {
 /// Flags are set explicitly (0 when no modifier) so a plain key after a Cmd+key
 /// event cannot inherit a stale Command flag. Dispatch refuses it without the
 /// Accessibility grant instead of posting events macOS would silently drop.
+/// The modifiers of a held mouse button stay down around it and apply to it, so the hold cannot end
+/// inside it. One of those modifiers is refused as the key: its release would let go of the held one.
 func key(_ req: [String: Any]) throws -> [String: Any] {
     let code = try inputInteger(req, "code", lower: 0, upper: 65535)
     let cmd = try inputBool(req, "cmd")
@@ -449,8 +453,6 @@ func key(_ req: [String: Any]) throws -> [String: Any] {
     guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
           let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)
     else { throw OpError.bad("could not create key event") }
-    down.flags = flags
-    up.flags = flags
     let modifier: CGEventFlags
     switch code {
     case 54, 55: modifier = .maskCommand
@@ -459,12 +461,15 @@ func key(_ req: [String: Any]) throws -> [String: Any] {
     case 59, 62: modifier = .maskControl
     default: modifier = []
     }
-    if !modifier.isEmpty {
-        down.type = .flagsChanged; up.type = .flagsChanged
-        down.flags.insert(modifier)
-        up.flags.subtract(modifier)
+    heldMouseLock.lock(); defer { heldMouseLock.unlock() }
+    let held = heldMouse?.flags ?? []
+    guard held.isDisjoint(with: modifier) else {
+        throw OpError.bad("key \(code) is a modifier the held mouse button keeps down; call mouse_up first")
     }
-    let modifiers = try inputModifierPairs(flags.subtracting(modifier))
+    if !modifier.isEmpty { down.type = .flagsChanged; up.type = .flagsChanged }
+    down.flags = flags.union(held).union(modifier)
+    up.flags = down.flags.subtracting(modifier)
+    let modifiers = try inputModifierPairs(flags.subtracting(modifier), over: held)
     pressModifiers(modifiers)
     defer { releaseModifiers(modifiers) }
     postInputEvent(down)
@@ -488,7 +493,7 @@ func scroll(_ req: [String: Any]) throws -> [String: Any] {
                              wheelCount: 2, wheel1: Int32(dy), wheel2: Int32(dx), wheel3: 0)
     else { throw OpError.bad("could not create scroll event") }
     event.flags = flags.union(heldMouse?.flags ?? [])
-    let modifiers = try inputModifierPairs(flags.subtracting(heldMouse?.flags ?? []))
+    let modifiers = try inputModifierPairs(flags, over: heldMouse?.flags ?? [])
     pressModifiers(modifiers)
     defer { releaseModifiers(modifiers) }
     postInputEvent(move)
@@ -505,7 +510,7 @@ func mouseMove(_ req: [String: Any]) throws -> [String: Any] {
     let point = CGPoint(x: x, y: y)
     heldMouseLock.lock(); defer { heldMouseLock.unlock() }
     let event = try pointerMovementLocked(point, flags)
-    let modifiers = try inputModifierPairs(flags.subtracting(heldMouse?.flags ?? []))
+    let modifiers = try inputModifierPairs(flags, over: heldMouse?.flags ?? [])
     pressModifiers(modifiers)
     defer { releaseModifiers(modifiers) }
     postInputEvent(event)
@@ -513,19 +518,45 @@ func mouseMove(_ req: [String: Any]) throws -> [String: Any] {
     return ["moved": ["x": x, "y": y]]
 }
 
+/// Longest text of one `type`, in Unicode code points. A key press takes at least one of them, so this
+/// also bounds the events allocated before the first is posted, and the time other requests wait.
+private let typeTextLimit = 16_384
+
 /// Type a UTF-8 string as synthetic keyboard input. Dispatch refuses it without
 /// the Accessibility grant instead of posting events macOS would silently drop.
-/// Sends the text as a Unicode payload on a single key down/up pair.
+/// The text goes as Unicode payloads cut between code points. As in `bg_type`, a line break (CRLF
+/// counts as one) and a tab are the real Return and Tab keys: AppKit runs a payload that starts with
+/// one as that key alone and drops the text after it. The corner fail-safe is checked before every
+/// key press. No error carries the text, which may be a secret.
 func typeText(_ req: [String: Any]) throws -> [String: Any] {
     guard let text = req["text"] as? String else { throw OpError.bad("type needs string text") }
-    let units = Array(text.utf16)
-    guard let down = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: true),
-          let up = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: false)
-    else { throw OpError.bad("could not create key event") }
-    down.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-    up.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
-    down.post(tap: .cghidEventTap)
-    up.post(tap: .cghidEventTap)
+    guard text.unicodeScalars.count <= typeTextLimit else {
+        throw OpError.bad("text must have at most \(typeTextLimit) code points; send a longer one in parts")
+    }
+    // One event delivers about 20 UTF-16 units and drops the rest without an error.
+    let payloadLimit = 20
+    var presses: [KeyPress] = []
+    var units: [UInt16] = []
+    func endPayload() throws {
+        if !units.isEmpty { presses.append(try keyPress(0, units: units)) }
+        units = []
+    }
+    for character in text.replacingOccurrences(of: "\r\n", with: "\n").unicodeScalars {
+        switch character {
+        case "\n", "\r": try endPayload(); presses.append(try keyPress(36))
+        case "\t": try endPayload(); presses.append(try keyPress(48))
+        default:
+            let next = Array(String(character).utf16)
+            if units.count + next.count > payloadLimit { try endPayload() }
+            units += next
+        }
+    }
+    try endPayload()
+    for press in presses {
+        try cornerFailsafe()
+        postInputEvent(press.down)
+        postInputEvent(press.up)
+    }
     return ["typed": text.count]
 }
 

@@ -123,3 +123,9 @@ def test_sdk_rejects_invalid_local_inputs_before_transport() -> None:
             name="naive",
             message="wake",
         )
+
+
+@pytest.mark.parametrize("seconds", [0, 86_401, 10**12])
+def test_a_time_limit_no_run_may_have_is_refused_before_it_is_sent(seconds: int) -> None:
+    with pytest.raises(ValueError, match="timeout_seconds"):
+        _ = schedules.every(300, name="poll", script="pass", timeout_seconds=seconds)

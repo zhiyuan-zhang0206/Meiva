@@ -169,6 +169,7 @@ def _schedules(machine: Machine, now: datetime) -> HostScheduleEngine:
     )
     engine.recover()
     workers.release_schedules = engine.release
+    workers.reload_schedules = engine.reload
     return engine
 
 
@@ -221,6 +222,35 @@ time.sleep(0 if rounds else 60)
         assert states == [RunState.SUCCEEDED, RunState.INTERRUPTED]
         moved = beta.registry.workspaces[AGENT] / "schedules" / str(row.id) / "state.txt"
         assert moved.read_text() == "2"
+
+
+async def test_a_schedule_fires_on_time_after_a_move_that_failed(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    async with two_hosts(tmp_path) as (alpha, beta):
+        engine = await asyncio.to_thread(_schedules, alpha, now)
+        _ = await asyncio.to_thread(engine.tick)
+        row = await asyncio.to_thread(
+            engine.create,
+            AGENT,
+            NewSchedule(
+                name="poll",
+                description=None,
+                trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300),
+                action="script",
+                timeout_seconds=600,
+                next_fire_at=now,
+                created_by=f"agent:{AGENT}",
+                script_text="pass",
+            ),
+        )
+        with pytest.raises(ConnectionError):
+            await alpha.source.move(
+                AGENT, "beta", "why", Direct(beta.target, fail="receive"), lambda _: None
+            )
+
+        _ = await asyncio.to_thread(engine.tick)
+        assert len(engine.runs(AGENT, row.id, limit=9)) == 1
+        await asyncio.to_thread(engine.stop)
 
 
 class _NestedWhileAsked(Direct):

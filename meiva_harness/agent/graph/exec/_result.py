@@ -121,7 +121,7 @@ class CompactSummary:
 class ExecCrashed:
     """Non-lifecycle exception (SyntaxError / NameError / missing import /
     SystemExit subclasses / user code raising KeyboardInterrupt|TimeoutError,
-    etc.). Traceback is already in output; exec_node logs at INFO +
+    etc.). `explained` says whether output names the failure; exec_node logs at INFO +
     event=exec_failed. When the crash happened in the exec child,
     `full_traceback` carries the child-formatted text (the `exc` is an
     `ExecChildError` placeholder); None means a parent-side construction
@@ -136,11 +136,22 @@ class ExecCrashed:
     # "the code was NOT executed" instead of the "(no output)" lie.
     code_reached: bool | None = None
     stream_cap: StreamCap | None = None
+    # Whether `output` already tells the agent what failed (a traceback, or a
+    # parent-side refusal). False = it holds only what the code printed before
+    # it died, so the dispatcher must say that the run failed.
+    explained: bool = True
 
 
 type ExecResult = (
     ExecDone | ExecCancelled | ExecTimedOut | ExecLifecycle | ExecCompacted | ExecCrashed
 )
+
+
+# meiva:note
+# Agent-facing text that starts on a line of its own after whatever the code printed.
+def append_block(output: str, block: str) -> str:
+    separator = "" if not output or output.endswith("\n") else "\n"
+    return output + separator + block
 
 
 # meiva:note

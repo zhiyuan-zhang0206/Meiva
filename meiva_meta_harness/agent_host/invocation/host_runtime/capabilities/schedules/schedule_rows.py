@@ -40,8 +40,6 @@ def new_schedule(
         raise ValueError("Schedule name must be non-empty")
     if spec.message is not None and not spec.message.strip():
         raise ValueError("Schedule message must be a non-empty string")
-    if spec.timeout_seconds < 1:
-        raise ValueError("timeout_seconds must be >= 1")
     zone = (spec.timezone or "").strip() or default_timezone
     if zone is None:
         raise ValueError(

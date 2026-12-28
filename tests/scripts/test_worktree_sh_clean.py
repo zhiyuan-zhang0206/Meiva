@@ -27,7 +27,12 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 def _clean(repo: Path, home: Path, *extra: str) -> subprocess.CompletedProcess[str]:
     """Run the real script under a deliberate environment, never the host's venv."""
-    env = {"PATH": os.environ["PATH"], "HOME": str(home.parent), "MEIVA_HOME": str(home)}
+    env = {
+        "PATH": os.environ["PATH"],
+        "HOME": str(home.parent),
+        "MEIVA_HOME": str(home),
+        "MEIVA_NODE_HOME": str(home / "host"),
+    }
     return subprocess.run(  # noqa: S603 — repository-owned script, deliberate environment
         ["bash", str(repo / "scripts" / "worktree.sh"), "clean", *extra],
         cwd=repo,
@@ -80,16 +85,17 @@ def _plant_usable_python(repo: Path) -> None:
 
 
 def _fake_home(tmp_path: Path) -> Path:
-    """An empty $MEIVA_HOME: no pty-sessions service listens in it."""
+    """An empty $MEIVA_HOME with its host home: no pty-sessions service listens in it."""
     home = tmp_path / "meiva-home"
-    (home / "run").mkdir(parents=True)
+    (home / "host" / "run").mkdir(parents=True)
     return home
 
 
 def _service_anchored_at(home: Path, cwd: Path) -> FakePtyService:
-    """A pty-sessions service in `home` that lists one session started in `cwd` (the anchor)."""
+    """A pty-sessions service in the host home of `home` that lists one session started in
+    `cwd` (the anchor)."""
     return FakePtyService(
-        service_socket_path(home / "run"),
+        service_socket_path(home / "host" / "run"),
         [
             {
                 "name": "1",

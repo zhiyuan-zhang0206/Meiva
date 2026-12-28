@@ -300,7 +300,7 @@ class SourceHost:
             # If it survives, the Agent gets no lane, so no second CLI writes its session.
             await asyncio.to_thread(HarnessProcessRecord(self.workers.writes).reap, agent)
         if run and not self.workers.stop.is_set():
-            self.workers.resume(agent)
+            await self.workers.resume(agent)
 
     def _require_settled(self, agent: UUID) -> None:
         store = self.workers.harness.store

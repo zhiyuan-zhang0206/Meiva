@@ -1,3 +1,5 @@
+import itertools
+import re
 from io import BytesIO
 from pathlib import Path
 
@@ -108,3 +110,37 @@ def test_svg_dimensions_scans_adversarial_comments_in_linear_time() -> None:
     assert verified_image_dimensions(payload, expected_mime="image/svg+xml") is None
     elapsed_ms = (time.perf_counter() - started) * 1000
     assert elapsed_ms < 50, f"SVG probe took {elapsed_ms:.1f}ms (expected < 50ms)"
+
+
+# What the probe reads as attributes, said without regard to cost.
+_ATTRIBUTES = re.compile(r"""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
+
+
+def test_svg_attributes_are_found_wherever_the_plain_pattern_finds_them() -> None:
+    parts = ("width", "=", "'5'", '"7"', " ", "1", "-", "x:")
+    for size in range(1, 6):
+        for chosen in itertools.product(parts, repeat=size):
+            written = "".join(chosen)
+            found = {m[1].lower(): m[2] or m[3] for m in _ATTRIBUTES.finditer(written)}
+            expected = (int(found["width"]), 3) if "width" in found else None
+            svg = f'<svg height="3" {written}>'.encode()
+            assert verified_image_dimensions(svg, expected_mime="image/svg+xml") == expected, svg
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        ("a" * 65_000 + ' width="4" height="3"', (4, 3)),
+        ("a" + " " * 65_000 + 'width="4" height="3"', (4, 3)),
+        ("1" * 65_000 + 'width="4" height="3"', (4, 3)),
+        ('width="4' + " " * 65_000 + '" height="3"', (4, 3)),
+        ('width="4' + " " * 65_000 + 'x" height="3"', None),
+    ],
+    ids=["long name", "spaces after a name", "digits", "spaces in a length", "bad unit"],
+)
+def test_svg_attributes_as_long_as_the_probe_reads(
+    attributes: str, expected: tuple[int, int] | None
+) -> None:
+    """Quadratic scans of these held the interpreter for 5 to 15 seconds each."""
+    svg = f"<svg {attributes}>".encode()
+    assert verified_image_dimensions(svg, expected_mime="image/svg+xml") == expected

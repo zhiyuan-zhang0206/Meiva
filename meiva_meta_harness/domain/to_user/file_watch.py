@@ -2,6 +2,7 @@
 """The files a page has on show, and hearing that one of them changed."""
 
 import asyncio
+import unicodedata
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -37,6 +38,13 @@ def parse_watch(values: Sequence[str]) -> tuple[WatchTarget, ...]:
     return tuple(_TARGET.validate_json(value) for value in values)
 
 
+def _spelling(path: Path) -> str:
+    """The same for every way to write a name. macOS opens a file by another case or Unicode form
+    than it was made with, and reports a change under the name on disk. Where the two are different
+    files, a change of one is heard for both."""
+    return unicodedata.normalize("NFC", str(path)).casefold()
+
+
 async def watch_files(
     paths: Sequence[Path | None], changed: Callable[[int], None], stop: asyncio.Event
 ) -> None:
@@ -63,8 +71,8 @@ async def watch_files(
     for index in watched:
         changed(index)
     while (batch := await pending) is not None:
-        touched = {Path(path) for _, path in batch}
+        touched = {_spelling(Path(path)) for _, path in batch}
         for index, path in watched.items():
-            if path in touched:
+            if _spelling(path) in touched:
                 changed(index)
         pending = asyncio.ensure_future(anext(batches, None))

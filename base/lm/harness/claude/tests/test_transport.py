@@ -152,3 +152,53 @@ async def test_close_stops_process_tree(tmp_path: Path) -> None:
     assert transport.returncode is not None
     assert child_pid is not None
     assert not psutil.pid_exists(child_pid)
+
+
+async def _with_a_full_stdin(
+    tmp_path: Path,
+) -> tuple[ClaudeSubprocessTransport, asyncio.Task[None]]:
+    """A CLI that no longer reads its stdin, and an input that waits for it to."""
+    transport = _transport(tmp_path)
+    await transport.start()
+    _ = await transport.request("initialize", {"hooks": None})
+    await transport.write({"type": "user", "action": "stop_reading"})
+    stuck = asyncio.create_task(transport.write({"type": "user", "text": "x" * 4_000_000}))
+    await asyncio.sleep(0)
+    return transport, stuck
+
+
+async def test_output_is_read_while_the_cli_does_not_read_its_input(tmp_path: Path) -> None:
+    transport, stuck = await _with_a_full_stdin(tmp_path)
+    try:
+        stream = transport.messages()
+        assert (await asyncio.wait_for(anext(stream), timeout=5))["subtype"] == "init"
+        assert await asyncio.wait_for(anext(stream), timeout=5) == {"type": "still_talking"}
+        assert not stuck.done()
+    finally:
+        await transport.close()
+        _ = await asyncio.gather(stuck, return_exceptions=True)
+
+
+async def test_a_control_request_that_cannot_be_written_times_out(tmp_path: Path) -> None:
+    transport, stuck = await _with_a_full_stdin(tmp_path)
+    try:
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError, match="did not answer interrupt in time"):
+                _ = await transport.request("interrupt", timeout=0.2)
+        assert not stuck.done()
+    finally:
+        await transport.close()
+        _ = await asyncio.gather(stuck, return_exceptions=True)
+
+
+async def test_what_ended_the_cli_is_named_to_a_caller_that_comes_later(tmp_path: Path) -> None:
+    transport = _transport(tmp_path, environ={"FAKE_MODE": "fail_fast"})
+    await transport.start()
+    try:
+        assert [message async for message in transport.messages()] == []
+        with pytest.raises(TransportClosedError, match=r"exit code: 2.*startup failed"):
+            _ = await transport.request("initialize", {"hooks": None})
+        with pytest.raises(TransportClosedError, match=r"exit code: 2.*startup failed"):
+            await transport.write({"type": "user"})
+    finally:
+        await transport.close()

@@ -1,6 +1,7 @@
 """Resolve local file preview paths without filesystem scope restrictions."""
 
 import posixpath
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -11,6 +12,10 @@ _MAC_TEMP = (
     ("/var/folders", "/private/var/folders"),
 )
 
+# The web client refuses the same ones. Any other character can stand in a name: macOS puts a narrow
+# no-break space into the name of a screenshot, and an emoji can hold a joiner.
+_NOT_IN_A_NAME = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+
 
 def written_path(href: str) -> str:
     uri = urlsplit(href)
@@ -19,7 +24,7 @@ def written_path(href: str) -> str:
     if href.startswith("//") or (uri.scheme == "file" and not href.lower().startswith("file://")):
         raise ValueError("Only local file links can be opened")
     name = unquote(uri.path, errors="strict")
-    if not name or not name.isprintable() or "\\" in name or name.startswith("//"):
+    if not name or _NOT_IN_A_NAME.search(name) or "\\" in name or name.startswith("//"):
         raise ValueError("The file link has an invalid path")
     return name
 

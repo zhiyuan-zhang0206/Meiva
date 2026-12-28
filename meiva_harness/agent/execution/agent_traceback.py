@@ -1,83 +1,102 @@
 # meiva:note
 # Render exec tracebacks for the agent (`<agent_code>` frames only) and for server logs (unfiltered).
 # `register_agent_source` registers the source in `linecache` inside the disposable exec child.
+# meiva:link meiva_harness/agent/execution/docs/child-boundaries.md
 
 from __future__ import annotations
 
+import io
 import linecache
-import re
 import traceback
-from traceback import StackSummary, TracebackException
+from traceback import FrameSummary, StackSummary, TracebackException
 
 AGENT_CODE_FILENAME = "<agent_code>"
 
-_CARET_LINE_RE = re.compile(r"^\s*[ ~^]+\s*$")
+# meiva:note
+# An exception message is agent data of any size, and the result envelope has a hard byte ceiling:
+# without a bound of its own, one 70 MB message pushes the envelope over it and the run loses its
+# state update. The start names the first error of a chain, the end the last.
+MAX_TRACEBACK_CHARS = 200_000
+_MAX_MESSAGE_CHARS = 2_000
 
-
-def _strip_caret_lines(text: str) -> str:
-    return "".join(
-        line for line in text.splitlines(keepends=True) if not _CARET_LINE_RE.match(line)
-    )
-
-
-_TB_HEADER = "Traceback (most recent call last):\n"
-_CAUSE_MESSAGE = "\nThe above exception was the direct cause of the following exception:\n\n"
-_CONTEXT_MESSAGE = "\nDuring handling of the above exception, another exception occurred:\n\n"
 _SYNTAX_EXC_NAMES = frozenset({"SyntaxError", "IndentationError", "TabError"})
 
 
+# meiva:note
+# The lines Python numbered: its tokenizer ends a line at `\n`, `\r\n` or `\r` only, while
+# `str.splitlines` also splits at form feeds and Unicode separators inside a string literal.
 def register_agent_source(code: str) -> None:
     linecache.cache[AGENT_CODE_FILENAME] = (
         len(code),
         None,
-        code.splitlines(keepends=True),
+        io.StringIO(code, newline=None).readlines(),
         AGENT_CODE_FILENAME,
     )
 
 
-def _filter_stack(stack: StackSummary) -> StackSummary:
-    return StackSummary.from_list([f for f in stack if f.filename == AGENT_CODE_FILENAME])
+# meiva:note
+# Exception text as the UTF-8 output pipe and result envelope can carry it: a lone surrogate, which
+# UTF-8 cannot encode, is written as its escape.
+def _encodable(text: str) -> str:
+    return text.encode("utf-8", "backslashreplace").decode("utf-8")
 
 
-def _format_level(te: TracebackException) -> str:
-    # meiva:note
-    # The 3.13-only `exc_type_str` this read used to prefer fed nothing but this check, and the three
-    # names in `_SYNTAX_EXC_NAMES` are builtins, so `exc_type.__name__` answers the same on every
-    # supported version.
-    if te.exc_type.__name__ in _SYNTAX_EXC_NAMES:
-        return _strip_caret_lines("".join(te.format_exception_only()))
-    kept = _filter_stack(te.stack)
-    parts: list[str] = []
-    if kept:
-        parts.append(_TB_HEADER)
-        parts.extend(kept.format())
-    parts.extend(te.format_exception_only())
-    return _strip_caret_lines("".join(parts))
+def _bounded(text: str) -> str:
+    text = _encodable(text)
+    if len(text) <= MAX_TRACEBACK_CHARS:
+        return text
+    half = MAX_TRACEBACK_CHARS // 2
+    omitted = len(text) - 2 * half
+    return f"{text[:half]}\n[... {omitted:,} traceback chars omitted ...]\n{text[-half:]}"
 
 
-def _format_chain(te: TracebackException) -> str:
-    parts: list[str] = []
-    if te.__cause__ is not None:
-        parts.append(_format_chain(te.__cause__))
-        parts.append(_CAUSE_MESSAGE)
-    elif te.__context__ is not None and not te.__suppress_context__:
-        parts.append(_format_chain(te.__context__))
-        parts.append(_CONTEXT_MESSAGE)
-    parts.append(_format_level(te))
-    return "".join(parts)
+# meiva:note
+# The agent's own frames, rebuilt without columns: a column is what makes `format` draw a caret line.
+def _agent_frames(stack: StackSummary) -> StackSummary:
+    return StackSummary.from_list(
+        [
+            FrameSummary(frame.filename, frame.lineno, frame.name, line=frame.line)
+            for frame in stack
+            if frame.filename == AGENT_CODE_FILENAME
+        ]
+    )
 
 
+# meiva:note
+# Every exception the report shows (causes, contexts and group members) keeps only agent frames; the
+# standard renderer then lays out the chain. A syntax error is located by its own file and line, so
+# it shows no frames, and offset 0 is the column for which `format` draws no caret line. The walk is
+# a loop because agent code can chain more exceptions than the interpreter can recurse.
 def format_agent_traceback(exc: BaseException) -> str:
-    te = TracebackException.from_exception(exc)
-    return _format_chain(te)
+    root = TracebackException.from_exception(exc)
+    pending = [root]
+    while pending:
+        level = pending.pop()
+        if issubclass(level.exc_type, SyntaxError):
+            level.offset = 0
+        if level.exc_type.__name__ in _SYNTAX_EXC_NAMES:
+            level.stack = StackSummary()
+        else:
+            level.stack = _agent_frames(level.stack)
+        related = (level.__cause__, level.__context__, *(level.exceptions or ()))
+        pending.extend(error for error in related if error is not None)
+    return _bounded("".join(root.format()))
 
 
 def format_full_traceback(exc: BaseException) -> str:
-    return "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    return _bounded("".join(traceback.format_exception(exc)))
+
+
+# meiva:note
+# `str(exc)` runs the exception's own `__str__`, which may raise or return something else than text.
+# `TracebackException` took the message with that in mind, and answers a placeholder for such a one.
+def exception_message(exc: BaseException) -> str:
+    return _encodable(str(TracebackException.from_exception(exc))[:_MAX_MESSAGE_CHARS])
 
 
 __all__ = [
     "AGENT_CODE_FILENAME",
+    "exception_message",
     "format_agent_traceback",
     "format_full_traceback",
     "register_agent_source",

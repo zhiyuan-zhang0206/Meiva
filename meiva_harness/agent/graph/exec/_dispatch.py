@@ -20,6 +20,7 @@ from ._result import (
     ExecLifecycle,
     ExecResult,
     ExecTimedOut,
+    append_block,
 )
 
 SYSTEM_HALT_NOTE = (
@@ -74,17 +75,22 @@ class DispatchPlan:
 
 
 # meiva:note
-# Agent-facing body for a crash whose stdout is empty: the honest replacement for the
-# "(no output)" fallback when the crash may have happened BEFORE the agent's code ran (a boot-crash
-# must never read as "ran, produced no output").
+# What the agent is told about a crash its output does not explain. Without it an empty output would
+# read as "ran, produced no output" though the crash may have happened BEFORE the agent's code ran,
+# and output printed before a kill would read as a finished run.
 #
 # `code_reached` is the child's own flag: False = boot-phase crash (the code was NOT executed),
 # True = the user-code phase was entered (completion is not implied), None = unknown (older
 # child / parent-side construction failure). The type and message name the failure so the agent
 # can stop retrying something a retry cannot fix (e.g. a bootstrap fetch failure).
-def crashed_no_output_body(crash: CrashFacts, *, code_reached: bool | None) -> str:
+def _crash_note(crash: CrashFacts, *, code_reached: bool | None, has_output: bool) -> str:
     if code_reached is False:
         verdict = "execution failed before running your code — the code was NOT executed"
+    elif has_output:
+        verdict = (
+            "the run did not finish; your code may have had effects beyond the output above; "
+            "inspect state before retrying"
+        )
     elif code_reached is True:
         verdict = "your code may have had effects, but no output was recovered; inspect state before retrying"
     else:
@@ -93,6 +99,14 @@ def crashed_no_output_body(crash: CrashFacts, *, code_reached: bool | None) -> s
             "inspect the current state before retrying"
         )
     return f"[exec crashed: {verdict}]\n{crash.exc_type}: {crash.exc_msg}".rstrip() + "\n"
+
+
+def _crash_body(result: ExecCrashed, crash: CrashFacts) -> str:
+    output = result.output
+    if output and result.explained:
+        return output
+    note = _crash_note(crash, code_reached=result.code_reached, has_output=bool(output))
+    return append_block(output, note)
 
 
 def _crash_facts(result: ExecCrashed) -> CrashFacts:
@@ -113,17 +127,16 @@ def _crash_facts(result: ExecCrashed) -> CrashFacts:
 #
 # A compaction appends its note after the agent's own output. A timeout is ordinary feedback,
 # not a stop-turn signal: the envelope hints at long-running primitives and the next LLM round
-# adapts. A crash's `output` carries the agent-facing traceback; an EMPTY one is never wrapped
-# as "(no output)", which would assert the code ran, so it says what happened.
+# adapts. A crash's `output` normally carries the agent-facing traceback; one that does not is
+# never passed on as it is, so it says what happened.
 def plan_dispatch(result: ExecResult) -> DispatchPlan:
     match result:
         case ExecCompacted(output=output, summary=summary):
-            separator = "" if not output or output.endswith("\n") else "\n"
             return DispatchPlan(
                 DispatchKind.COMPACT,
                 halted=False,
                 status=ExecStatus.HALTED,
-                body=output + separator + SYSTEM_HALT_NOTE,
+                body=append_block(output, SYSTEM_HALT_NOTE),
                 compact_summary=summary,
                 halt_log="system_halt (compact)",
             )
@@ -147,13 +160,13 @@ def plan_dispatch(result: ExecResult) -> DispatchPlan:
             return DispatchPlan(
                 DispatchKind.TIMED_OUT, halted=False, status=ExecStatus.TIMED_OUT, body=output
             )
-        case ExecCrashed(output=output, code_reached=code_reached):
+        case ExecCrashed(code_reached=code_reached):
             crash = _crash_facts(result)
             return DispatchPlan(
                 DispatchKind.CRASHED,
                 halted=False,
                 status=ExecStatus.FAILED,
-                body=output or crashed_no_output_body(crash, code_reached=code_reached),
+                body=_crash_body(result, crash),
                 crash=crash,
                 boot_failed=code_reached is False,
             )

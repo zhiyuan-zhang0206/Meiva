@@ -51,6 +51,15 @@ def _remove(swift: Path) -> None:
     (swift / "Input.swift").unlink()
 
 
+@pytest.mark.parametrize("damaged", [b"\xff\xfe{}", b'{"dr": ', b"[]", b"{}"])
+def test_damaged_build_record_reads_as_no_record(tmp_path: Path, damaged: bytes) -> None:
+    from meiva_meta_harness.desktop.permissions_helper import build_state
+
+    record = tmp_path / build_state.BUILD_STATE_NAME
+    _ = record.write_bytes(damaged)
+    assert build_state.read_build_state(record) is None
+
+
 @pytest.mark.parametrize("change", [_edit_entry, _edit_sibling, _rename, _add, _remove])
 def test_source_content_change_forces_rebuild(
     tmp_path: Path, change: Callable[[Path], None]

@@ -1,5 +1,6 @@
 # meiva:note
-# A stand-in host: ``_host_death_host.py OUT_FILE`` launches the exec child, prints its pid, and sleeps.
+# A stand-in host: ``_host_death_host.py ROLE OUT_FILE`` launches the exec child in
+# that role, prints its pid, and sleeps.
 
 import subprocess
 import sys
@@ -14,8 +15,7 @@ proc, _domain = ExecProcessDomain.launch_posix(
         sys.executable,
         "-I",
         str(Path(__file__).with_name("_host_death_child.py")),
-        "leader",
-        sys.argv[1],
+        *sys.argv[1:],
     ],
     process_control=SYSTEM_PROCESS_CONTROL,
     stdin=subprocess.PIPE,

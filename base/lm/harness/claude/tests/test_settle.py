@@ -23,7 +23,7 @@ REPORTED = ResultFields(
     num_turns=1,
     duration_ms=1200,
     usage=USAGE,
-    cost_usd=0.25,
+    total_cost_usd=0.75,
     result_text="the result's own text",
     permission_denials=("Bash",),
     api_error_status=None,
@@ -50,7 +50,7 @@ def running(
 
 def test_the_settled_text_is_what_the_turn_streamed() -> None:
     settlement = settle_result(
-        fields(), turn=running(), session_id="sess-init", totals=SessionTotals()
+        fields(), turn=running(), session_id="sess-init", totals=SessionTotals(), cost_before=0.0
     )
 
     assert settlement.completed.text == "one\ntwo"
@@ -60,7 +60,11 @@ def test_the_settled_text_is_what_the_turn_streamed() -> None:
 
 def test_a_turn_that_streamed_nothing_settles_on_the_results_text() -> None:
     settlement = settle_result(
-        fields(), turn=running(("  ", " ")), session_id="sess-init", totals=SessionTotals()
+        fields(),
+        turn=running(("  ", " ")),
+        session_id="sess-init",
+        totals=SessionTotals(),
+        cost_before=0.0,
     )
 
     assert settlement.completed.text == "the result's own text"
@@ -72,6 +76,7 @@ def test_the_totals_carry_the_turn_into_the_settlement() -> None:
         turn=running(),
         session_id="sess-init",
         totals=SessionTotals(input_tokens=10, output_tokens=1, cost_usd=0.5, turns=1),
+        cost_before=0.5,
     )
 
     assert settlement.totals.input_tokens == 14
@@ -84,9 +89,15 @@ def test_the_totals_carry_the_turn_into_the_settlement() -> None:
 
 
 def test_a_result_that_names_a_session_replaces_the_one_the_init_reported() -> None:
-    named = settle_result(fields(), turn=running(), session_id="sess-init", totals=SessionTotals())
+    named = settle_result(
+        fields(), turn=running(), session_id="sess-init", totals=SessionTotals(), cost_before=0.0
+    )
     anonymous = settle_result(
-        fields(session_id=None), turn=running(), session_id="sess-init", totals=SessionTotals()
+        fields(session_id=None),
+        turn=running(),
+        session_id="sess-init",
+        totals=SessionTotals(),
+        cost_before=0.0,
     )
 
     assert named.session_id == "sess-result"
@@ -122,6 +133,7 @@ def test_failed_result_with_empty_errors_inherits_synthetic_assistant_error_deta
         ),
         session_id="sess-init",
         totals=SessionTotals(),
+        cost_before=0.0,
     )
 
     assert settlement.completed.is_error is True
@@ -146,6 +158,7 @@ def test_assistant_error_promotes_non_error_result_unless_interrupted() -> None:
         ),
         session_id="sess-init",
         totals=SessionTotals(),
+        cost_before=0.0,
     )
     interrupted = settle_result(
         fields(is_error=False, interrupted=True, errors=()),
@@ -162,6 +175,7 @@ def test_assistant_error_promotes_non_error_result_unless_interrupted() -> None:
         ),
         session_id="sess-init",
         totals=SessionTotals(),
+        cost_before=0.0,
     )
 
     assert promoted.completed.is_error is True

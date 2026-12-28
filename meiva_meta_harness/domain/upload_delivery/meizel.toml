@@ -3,7 +3,7 @@ exports = ["browser_submission.py", "host_attachments.py"]
 [uses]
 "browser_submission.py" = ["host_attachments.py"]
 "host_attachments.py" = ["naming.py"]
-"tests" = ["naming.py"]
+"tests" = ["host_attachments.py", "naming.py"]
 
 [purity]
 "__init__.py" = "strict"

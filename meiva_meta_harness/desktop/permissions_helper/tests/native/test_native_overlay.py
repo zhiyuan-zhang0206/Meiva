@@ -6,7 +6,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ..support import between, helper_source, request_fields
+from ..support import NO_CHILDREN, between, helper_source, request_fields
 
 
 def _swift(tmp_path: Path, source: str) -> None:
@@ -220,6 +220,7 @@ print("passed")
     _swift(
         tmp_path,
         harness
+        + NO_CHILDREN
         + between(source, "private func captureCallback", "// MARK: - Window capture")
         + checks,
     )

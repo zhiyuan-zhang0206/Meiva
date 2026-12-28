@@ -36,7 +36,7 @@ from meiva_harness.agent.execution.result_kind import RESULT_KINDS, ResultKind
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 
 REQUEST_VERSION = 2
-RESULT_VERSION = 2
+RESULT_VERSION = 3
 
 MAX_ENVELOPE_BYTES = 64 * 1024 * 1024
 STALE_FILE_AGE_S = 3600.0
@@ -124,6 +124,7 @@ class ResultEnvelope(_Wire):
     compact_summary: str | None
     exc_type: str | None
     exc_msg: str | None
+    agent_traceback: str | None
     full_traceback: str | None
     code_reached: bool | None
     state_update_error: str | None
@@ -186,6 +187,7 @@ class ResultPayload:
     compact_summary: str | None = None
     exc_type: str | None = None
     exc_msg: str | None = None
+    agent_traceback: str | None = None
     full_traceback: str | None = None
     code_reached: bool | None = None
     state_update: dict[str, object] | None = None
@@ -305,6 +307,7 @@ def _result_fields(payload: ResultPayload) -> dict[str, object]:
         "compact_summary": payload.compact_summary,
         "exc_type": payload.exc_type,
         "exc_msg": payload.exc_msg,
+        "agent_traceback": payload.agent_traceback,
         "full_traceback": payload.full_traceback,
         "code_reached": payload.code_reached,
         "state_update_error": payload.state_update_error,
@@ -376,6 +379,7 @@ def read_result(path: Path) -> ResultPayload:
         compact_summary=envelope.compact_summary,
         exc_type=envelope.exc_type,
         exc_msg=envelope.exc_msg,
+        agent_traceback=envelope.agent_traceback,
         full_traceback=envelope.full_traceback,
         code_reached=envelope.code_reached,
         state_update=state_update,

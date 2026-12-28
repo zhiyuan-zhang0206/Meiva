@@ -35,7 +35,10 @@ again at the start of every turn. At each turn start the Host asks again in the
 background — the turn that is starting is never held up by a Host that does not
 answer — and, when memory arrives that the window did not get, adds one system
 notice with the layers that arrived since the window — never a second notice for
-the same layer. A change of parent or taking the nesting off drops the record of
+the same layer. A notice that could not be stored is owed at the next turn start. When
+the Agent's own Host gives no answer, no ancestor is known yet: the window names none, and
+the Host asks again in the same way. A new window ends the asking for the window before it,
+also of a read that is still under way. A change of parent or taking the nesting off drops the record of
 what was missing for the old parent, so the old parent's memory is never delivered
 later under a new one, and a walk that was already waiting when the nesting was
 written leaves that record alone. This record is kept in Host memory, keyed by

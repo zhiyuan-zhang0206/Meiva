@@ -6,6 +6,7 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from random import SystemRandom
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
@@ -208,6 +209,7 @@ async def test_site_bounds_survive_link_substitution(home: Path, *, outside: boo
             "%2Fprivate.txt",
             "bad%00",
             "a%0Ab",
+            "a%C2%85b",
             "a%5Cb",
             "alias.css",
             "link/private.txt",
@@ -265,6 +267,34 @@ async def test_replacing_the_bound_directory_cannot_redirect_reads(
         _ = site.rename(home / "original")
         site.symlink_to(home, target_is_directory=True)
         assert (await browser.get(css_url)).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Report 9.41\u202fPM", "\U0001f468\u200d\U0001f469\u200d\U0001f467", "a\u3000b", "100% #1?"],
+    ids=["narrow space", "joined emoji", "wide space", "url characters"],
+)
+@pytest.mark.parametrize("outside", [True, False])
+async def test_a_site_opens_whatever_its_files_are_called(
+    home: Path, name: str, *, outside: bool
+) -> None:
+    """The names a workspace file link may hold, for the page itself and what it loads."""
+    site = home / ("external" if outside else "workspace") / name
+    site.mkdir(parents=True)
+    _ = (site / f"{name}.html").write_bytes(_PAGE)
+    _ = (site / f"{name}.css").write_bytes(b"p {}")
+    async with _browser(home, [0]) as browser:
+        url = (await _issue(browser, quote(str(site / f"{name}.html"))))["url"]
+        assert (await browser.get(url)).content == _PAGE + HTML_BRIDGE
+        assert (await browser.get(url.removesuffix("html") + "css")).content == b"p {}"
+
+
+@pytest.mark.parametrize("href", ["bad%00.html", "a%0Ab.html", "a%C2%85b.html", "a%5Cb.html"])
+async def test_a_name_no_file_link_may_hold_is_refused(home: Path, href: str) -> None:
+    async with _browser(home, [0]) as browser:
+        refused = await browser.post(_ISSUE, json={"path": href}, headers=_AUTH)
+        assert refused.status_code == 404
+        assert refused.json() == {"error": "Invalid preview path"}
 
 
 async def test_ranges_and_validators_describe_the_augmented_document(home: Path) -> None:

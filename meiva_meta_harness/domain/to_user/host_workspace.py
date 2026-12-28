@@ -95,7 +95,10 @@ def passive_content_type(
     *,
     guess_type: Callable[[str], tuple[str | None, str | None]] = mimetypes.guess_type,
 ) -> str:
-    mime, _ = guess_type(name)
+    mime, compression = guess_type(name)
+    if compression is not None:
+        # `mime` is the type of what is inside, not of these bytes.
+        return "application/octet-stream"
     if mime is None:
         mime = _EXT_MIME_FALLBACK.get(Path(name).suffix.lower())
     canonical = _MIME_ALIASES.get(mime, mime) if mime is not None else None
@@ -106,14 +109,27 @@ def _modified(info: os.stat_result) -> datetime:
     return datetime.fromtimestamp(info.st_mtime, UTC)
 
 
+def _workspace_path(relative: str) -> str:
+    """A path in the workspace as a link has to write it: `~` alone would name the account home."""
+    return f"./{relative}" if relative.startswith("~") else relative
+
+
 def _entries(
     directory: Path, shown_path: str, *, inside_workspace: bool
 ) -> Iterator[WorkspaceDirEntry]:
     with os.scandir(directory) as entries:
         for entry in entries:
+            if inside_workspace:
+                entry_path = (
+                    f"{shown_path}/{entry.name}" if shown_path else _workspace_path(entry.name)
+                )
+            else:
+                entry_path = str(directory / entry.name)
             try:
                 info = entry.stat(follow_symlinks=True)
-            except OSError:
+                # Linux allows a name that is not text. No answer and no link can carry it.
+                _ = entry_path.encode()
+            except (OSError, UnicodeEncodeError):
                 continue
             if stat.S_ISDIR(info.st_mode):
                 kind, size = "dir", None
@@ -121,10 +137,6 @@ def _entries(
                 kind, size = "file", info.st_size
             else:
                 continue
-            if inside_workspace:
-                entry_path = f"{shown_path}/{entry.name}" if shown_path else entry.name
-            else:
-                entry_path = str(directory / entry.name)
             yield WorkspaceDirEntry(
                 name=entry.name,
                 path=entry_path,
@@ -217,7 +229,7 @@ def _file_root(
         relative = target.relative_to(effective_workspace).as_posix()
         return (
             FileRoot(kind="workspace", path="", agent_id=None),
-            "" if relative == "." else relative,
+            "" if relative == "." else _workspace_path(relative),
             True,
         )
     if policy is not None and target.is_relative_to(policy.user_home):
@@ -242,11 +254,8 @@ def read_host_workspace(
             key=lambda entry: (entry.kind != "dir", entry.name.casefold(), entry.name),
         )
         if inside_workspace:
-            parent = (
-                ("/".join(shown_path.split("/")[:-1]) if "/" in shown_path else "")
-                if shown_path
-                else None
-            )
+            above = shown_path.rpartition("/")[0]
+            parent = (above if above != "." else "") if shown_path else None
         else:
             parent = None if target.parent == target else str(target.parent)
         return WorkspaceDirListing(

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import signal
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
@@ -25,6 +25,7 @@ from ._result import (
     ExecLifecycleKind,
     ExecResult,
     StreamCap,
+    append_block,
     construct_exec_result,
     lifecycle_kind_from_name,
 )
@@ -180,6 +181,10 @@ def result_from_payload(
     parent reconstructs for the dispatcher's isinstance match. A missing
     envelope with a non-zero exit (agent called os._exit) becomes a crash with
     an explanatory error.
+
+    The child prints a crash's traceback in the order of its output, but the
+    agent's code may have closed or replaced the stream it prints to: a
+    traceback that did not arrive is taken from the envelope.
     """
     outcome = _child_outcome(payload, envelope_error, returncode=returncode)
     result = construct_exec_result(
@@ -190,18 +195,16 @@ def result_from_payload(
         stream_cap=stream_cap,
         code_reached=(payload.code_reached if payload is not None else None),
     )
-    if (
-        isinstance(result, ExecCrashed)
-        and payload is not None
-        and payload.full_traceback is not None
-    ):
-        # The child formatted the full (unfiltered) traceback — the dispatcher
-        # logs it instead of formatting the placeholder exception locally.
-        result = ExecCrashed(
-            output=result.output,
-            exc=result.exc,
-            full_traceback=payload.full_traceback,
-            code_reached=result.code_reached,
-            stream_cap=result.stream_cap,
-        )
-    return result
+    if not isinstance(result, ExecCrashed):
+        return result
+    agent_traceback = None if payload is None else payload.agent_traceback
+    if agent_traceback is not None and agent_traceback not in output:
+        output = append_block(output, agent_traceback)
+    # The child formatted the full (unfiltered) traceback — the dispatcher
+    # logs it instead of formatting the placeholder exception locally.
+    return replace(
+        result,
+        output=output,
+        full_traceback=None if payload is None else payload.full_traceback,
+        explained=agent_traceback is not None,
+    )
