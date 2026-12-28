@@ -48,13 +48,20 @@ from base.host.system.launchd import render_unit_plist
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from base.paths import harness_root
 from meiva_meta_harness.host_deploy import (
+    LEGACY_PACKAGE,
+    RENAMED_PACKAGE,
     HostLayout,
     atomic_symlink,
+    parse_definition,
     read_deploy_status,
     read_last_stop,
     read_stage_timings,
 )
-from meiva_meta_harness.host_root.bridges import bridge_releases_dir, discover_bridges
+from meiva_meta_harness.host_root.bridges import (
+    bridge_releases_dir,
+    discover_bridges,
+    retarget_bridge_plist,
+)
 from meiva_meta_harness.host_root.client import RootControlClient
 from meiva_meta_harness.host_root.targets import RootTarget
 
@@ -202,7 +209,16 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
         ],
     )
     _write_plist(
-        agents_dir, _BRIDGE_LABEL, [*_HELPER_PREFIX, "/old/bridge/bin/interpreter", "--unit", "1"]
+        agents_dir,
+        _BRIDGE_LABEL,
+        [
+            *_HELPER_PREFIX,
+            "/old/bridge/bin/interpreter",
+            "-m",
+            f"{LEGACY_PACKAGE}.external_bridge",
+            "--unit",
+            "1",
+        ],
     )
     return user_home, host_home, meiva_home, agents_dir, layout
 
@@ -433,6 +449,12 @@ def _check_activate_and_rollback(
     bridge_py.parent.mkdir(parents=True, exist_ok=True)
     _ = bridge_py.write_text("#!/bin/sh\n", encoding="utf-8")
     bridge_py.chmod(0o755)
+    # The staged release has the new package name, so both roots must rename the module as well.
+    renamed = bridge_py.parents[1] / "lib" / "python3.12" / "site-packages" / RENAMED_PACKAGE
+    renamed.mkdir(parents=True)
+    by_python = parse_definition(
+        retarget_bridge_plist(discover_bridges(agents_dir).units[0], python_bin=bridge_py)
+    )
 
     act_reply = client.activate(target, RootActivateRequest(release_id=_REL_B))
     _require("activate failed", ok=act_reply.ok and act_reply.current_release == _REL_B)
@@ -441,7 +463,18 @@ def _check_activate_and_rollback(
     _require(
         "bridge plist not retargeted",
         ok=discover_bridges(agents_dir).units[0].program_arguments
-        == (*_HELPER_PREFIX, str(bridge_py), "--unit", "1"),
+        == (
+            *_HELPER_PREFIX,
+            str(bridge_py),
+            "-m",
+            f"{RENAMED_PACKAGE}.external_bridge",
+            "--unit",
+            "1",
+        ),
+    )
+    _require(
+        "Rust and Python retarget the bridge plist differently",
+        ok=parse_definition((agents_dir / f"{_BRIDGE_LABEL}.plist").read_bytes()) == by_python,
     )
     run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
     _require("deploy run not active", ok=run_doc is not None and run_doc.get("status") == "active")
@@ -487,7 +520,8 @@ def _extract_python_stage_entrypoint() -> str:
     )
     if match is None:
         raise AssertionError("PYTHON_STAGE_ENTRYPOINT not found in stage_builder.rs")
-    return match.group(1).replace("\\\\n", "\\n")
+    script = match.group(1).replace("\\\\n", "\\n")
+    return script.replace("{package}", LEGACY_PACKAGE)
 
 
 def _write_online_prune_wrapper(tmp_path: Path) -> Path:

@@ -111,6 +111,13 @@ from .plist import (
     web_plist_label,
 )
 from .release_build import ImmutableOciRelease
+from .release_package import (
+    LEGACY_PACKAGE,
+    RENAMED_PACKAGE,
+    module_in_release,
+    release_distribution,
+    release_package,
+)
 from .staging import ensure_disk_headroom
 from .updater import (
     ActivateSpec,
@@ -122,6 +129,8 @@ __all__ = [
     "DEFAULT_BROWSER_PORT",
     "DEFAULT_EXTRA_PATH",
     "DEFAULT_WEB_PORT",
+    "LEGACY_PACKAGE",
+    "RENAMED_PACKAGE",
     "RUST_BIN_DIR",
     "RUST_BUILD_MARKER",
     "SIDECAR_MODULES",
@@ -178,6 +187,7 @@ __all__ = [
     "install_web_output",
     "make_unit_context",
     "merge_deploy_status_fields",
+    "module_in_release",
     "parse_definition",
     "parse_utc_iso",
     "process_release",
@@ -191,6 +201,8 @@ __all__ = [
     "read_stage_timings",
     "read_symlink_target",
     "record_stage_timings",
+    "release_distribution",
+    "release_package",
     "remove_replaced",
     "render_host_units",
     "render_unit_content",

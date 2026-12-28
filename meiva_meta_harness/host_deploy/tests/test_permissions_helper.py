@@ -83,7 +83,9 @@ def test_only_standard_mac_launch_agents_run_the_helper(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "status", ["current", "rebuilt", "reloaded", "not_applicable", "skipped_unprovisioned"]
 )
-def test_helper_uses_release_and_deploy_homes(tmp_path: Path, status: str) -> None:
+@pytest.mark.parametrize("package", ["meiva_meta_harness", "mmhr"])
+def test_helper_uses_release_and_deploy_homes(tmp_path: Path, status: str, package: str) -> None:
+    (tmp_path / "release/.venv/lib/python3.12/site-packages" / package).mkdir(parents=True)
     run = _Runner(0, '{"status":"' + status + '","details":{"changed":false}}')
     assert _converge(tmp_path, run) == {"status": status, "details": {"changed": False}}
     [(args, env, cwd, operation)] = run.calls
@@ -100,7 +102,7 @@ def test_helper_uses_release_and_deploy_homes(tmp_path: Path, status: str) -> No
         "-X",
         "utf8",
         "-m",
-        "meiva_meta_harness.desktop.permissions_helper",
+        f"{package}.desktop.permissions_helper",
         "converge",
         "--home",
         str(tmp_path / "data"),

@@ -16,6 +16,7 @@ use crate::fs_ops::{atomic_symlink, resolve_path, write_bytes_atomic, HostLayout
 use crate::plist::{
     find_installed, parse_plist_dict, service_kind, uses_permissions_launcher, InstalledServices,
 };
+use crate::release_package::release_package;
 use crate::stage_builder::DEFAULT_STAGE_TIMEOUT;
 use crate::subprocess::{format_failure_detail, run_bounded, Ended, Finished, MAX_OUTPUT_BYTES};
 use crate::supervisor::{ServiceRef, ServiceState, ServiceSupervisor, UnitSpec};
@@ -34,7 +35,7 @@ pub const fn default_unit_mode() -> u32 {
     }
 }
 
-/// One rendered service definition from `python -m meiva_meta_harness.deploy_tools host preflight`.
+/// One rendered service definition from `python -m <package>.deploy_tools host preflight`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct RenderedUnit {
     pub kind: String,
@@ -180,7 +181,7 @@ impl Drop for ScratchDirGuard {
     }
 }
 
-/// Production renderer invoking `<release>/.venv/bin/python -m meiva_meta_harness.deploy_tools host preflight`.
+/// Production renderer invoking `<release>/.venv/bin/python -m <package>.deploy_tools host preflight`.
 #[derive(Debug, Clone)]
 pub struct SubprocessUnitRenderer {
     timeout: Duration,
@@ -217,14 +218,8 @@ impl ReleaseUnitRenderer for SubprocessUnitRenderer {
 
         let mut cmd = Command::new(&python);
         let _ = cmd
-            .args([
-                "-I",
-                "-B",
-                "-X",
-                "utf8",
-                "-m",
-                "meiva_meta_harness.deploy_tools",
-            ])
+            .args(["-I", "-B", "-X", "utf8", "-m"])
+            .arg(format!("{}.deploy_tools", release_package(&release)))
             .args(["host", "preflight", "--home"])
             .arg(&config.host_home)
             .arg("--out")
@@ -564,16 +559,12 @@ impl LaunchdPermissionsHelperConverger {
 
         let mut cmd = Command::new(&python);
         let _ = cmd
-            .args([
-                "-I",
-                "-B",
-                "-X",
-                "utf8",
-                "-m",
-                "meiva_meta_harness.desktop.permissions_helper",
-                "converge",
-                "--home",
-            ])
+            .args(["-I", "-B", "-X", "utf8", "-m"])
+            .arg(format!(
+                "{}.desktop.permissions_helper",
+                release_package(&release)
+            ))
+            .args(["converge", "--home"])
             .arg(&config.meiva_home)
             .arg("--host-home")
             .arg(&config.host_home)
@@ -787,6 +778,41 @@ mod tests {
         .expect_err("timeout")
         .contains("timed out"));
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn release_children_run_the_package_installed_in_the_release() {
+        let id = SCRATCH_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("meiva-release-child-{}-{id}", std::process::id()));
+        let cfg = test_config(&root, root.join("user/Library/LaunchAgents"));
+        for package in ["meiva_meta_harness", "mmhr"] {
+            let rel = root.join(package);
+            fs::create_dir_all(rel.join(".venv/lib/python3.12/site-packages").join(package))
+                .expect("mkdir");
+            let log = root.join(format!("{package}.log"));
+            write_exec(
+                &rel.join(".venv/bin/python"),
+                &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", log.display()),
+            );
+            assert!(SubprocessUnitRenderer::default()
+                .render(&rel, &cfg)
+                .is_err());
+            assert!(LaunchdPermissionsHelperConverger::default()
+                .run_converge(&rel, &cfg)
+                .is_err());
+            let recorded = fs::read_to_string(&log).expect("read args");
+            let calls: Vec<&str> = recorded.lines().collect();
+            let flags = "-I -B -X utf8 -m";
+            assert_eq!(calls.len(), 2);
+            assert!(calls[0].starts_with(&format!(
+                "{flags} {package}.deploy_tools host preflight --home "
+            )));
+            assert!(calls[1].starts_with(&format!(
+                "{flags} {package}.desktop.permissions_helper converge --home "
+            )));
+        }
         let _ = fs::remove_dir_all(&root);
     }
 
