@@ -1,5 +1,6 @@
 //! Ctrl-C while a send waits for its answer: say how to try again, then die of the signal.
 
+use std::ptr;
 use std::sync::OnceLock;
 
 static NOTICE: OnceLock<String> = OnceLock::new();
@@ -16,20 +17,47 @@ extern "C" fn print_notice_and_die(signal: libc::c_int) {
     }
 }
 
-/// From now on Ctrl-C prints `notice`. A process started with SIGINT ignored goes on ignoring it.
-pub fn print_on_ctrl_c(notice: String) {
-    if NOTICE.set(notice).is_err() {
-        return;
+/// Ctrl-C prints the notice until this is dropped.
+#[must_use]
+pub struct NoticeOnCtrlC {
+    /// What Ctrl-C did before; `None` when nothing was changed.
+    before: Option<libc::sigaction>,
+}
+
+impl NoticeOnCtrlC {
+    /// A process started with SIGINT ignored goes on ignoring it.
+    pub fn new(notice: String) -> Self {
+        if NOTICE.set(notice).is_err() {
+            return Self { before: None };
+        }
+        let handler: extern "C" fn(libc::c_int) = print_notice_and_die;
+        // Safety: both structs are plain C structs that are valid when zeroed, and `handler` has the
+        // signature of a signal handler.
+        unsafe {
+            let mut before: libc::sigaction = std::mem::zeroed();
+            if libc::sigaction(libc::SIGINT, ptr::null(), &mut before) != 0
+                || before.sa_sigaction == libc::SIG_IGN
+            {
+                return Self { before: None };
+            }
+            let mut action: libc::sigaction = std::mem::zeroed();
+            action.sa_sigaction = handler as libc::sighandler_t;
+            libc::sigemptyset(&mut action.sa_mask);
+            let installed = libc::sigaction(libc::SIGINT, &action, ptr::null_mut()) == 0;
+            Self {
+                before: installed.then_some(before),
+            }
+        }
     }
-    let handler: extern "C" fn(libc::c_int) = print_notice_and_die;
-    // Safety: `current` is a plain C struct that `sigaction` fills, and `handler` has the signature
-    // of a signal handler.
-    unsafe {
-        let mut current: libc::sigaction = std::mem::zeroed();
-        if libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current) == 0
-            && current.sa_sigaction != libc::SIG_IGN
-        {
-            libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+}
+
+impl Drop for NoticeOnCtrlC {
+    fn drop(&mut self) {
+        if let Some(before) = &self.before {
+            // Safety: `before` is what `sigaction` itself reported.
+            unsafe {
+                libc::sigaction(libc::SIGINT, before, ptr::null_mut());
+            }
         }
     }
 }

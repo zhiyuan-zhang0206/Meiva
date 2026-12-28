@@ -41,29 +41,30 @@ pub struct HostConfig {
     pub config_path: PathBuf,
 }
 
-fn expand_home(raw: &OsStr, user_home: &Path) -> Result<PathBuf, String> {
-    match raw.as_bytes() {
-        b"~" => Ok(user_home.to_path_buf()),
+/// `MEIVA_NODE_HOME`, else `~/.meiva/host`. An absolute path needs no `HOME`.
+pub fn resolve_host_home(env: &Env) -> Result<PathBuf, String> {
+    let user_home = || {
+        env_value(env, "HOME")
+            .map(PathBuf::from)
+            .ok_or_else(|| "HOME is unset".to_string())
+    };
+    let Some(raw) = env_value(env, HOST_HOME_ENV) else {
+        return Ok(user_home()?.join(".meiva").join("host"));
+    };
+    let expanded = match raw.as_bytes() {
+        b"~" => user_home()?,
         [b'~', b'/', rest @ ..] => {
             // A doubled slash after the tilde does not make the rest absolute.
             let slashes = rest.iter().take_while(|&&b| b == b'/').count();
-            Ok(user_home.join(OsStr::from_bytes(&rest[slashes..])))
+            user_home()?.join(OsStr::from_bytes(&rest[slashes..]))
         }
-        [b'~', ..] => Err(format!(
-            "{HOST_HOME_ENV} must not use ~user syntax: {raw:?}"
-        )),
-        _ => Ok(PathBuf::from(raw)),
-    }
-}
-
-pub fn resolve_host_home(env: &Env) -> Result<PathBuf, String> {
-    let user_home = env_value(env, "HOME")
-        .map(PathBuf::from)
-        .ok_or_else(|| "HOME is unset".to_string())?;
-    let Some(raw) = env_value(env, HOST_HOME_ENV) else {
-        return Ok(user_home.join(".meiva").join("host"));
+        [b'~', ..] => {
+            return Err(format!(
+                "{HOST_HOME_ENV} must not use ~user syntax: {raw:?}"
+            ))
+        }
+        _ => PathBuf::from(raw),
     };
-    let expanded = expand_home(raw, &user_home)?;
     if !expanded.is_absolute() {
         return Err(format!(
             "{HOST_HOME_ENV} must be an absolute path, got {raw:?}"
@@ -147,6 +148,12 @@ fn deploy_port(deploy: &Map<String, Value>, field: &str, default: u16) -> Result
         .ok_or_else(|| format!("deploy.{field} must be an integer port (1..=65535)"))
 }
 
+/// Whether `ip` can be the address of one machine. The Host refuses to listen on any other.
+fn names_one_machine(ip: &IpAddr) -> bool {
+    let broadcast = matches!(ip, IpAddr::V4(v4) if v4.is_broadcast());
+    !(ip.is_unspecified() || ip.is_multicast() || broadcast)
+}
+
 pub fn load_host_config(host_home: &Path) -> Result<HostConfig, String> {
     let config_path = host_home.join(HOST_CONFIG_FILE_NAME);
     let raw = fs::read(&config_path).map_err(|e| match e.kind() {
@@ -185,7 +192,10 @@ pub fn load_host_config(host_home: &Path) -> Result<HostConfig, String> {
         Some(host) => host
             .as_str()
             .and_then(|raw| raw.parse().ok())
-            .ok_or_else(|| format!("peer.host must be an IP address, got {host}"))?,
+            .filter(names_one_machine)
+            .ok_or_else(|| {
+                format!("peer.host must be the IP address of one machine, got {host}")
+            })?,
     };
     let mut peer_endpoints = BTreeMap::new();
     if let Some(endpoints) = peer
@@ -243,6 +253,15 @@ mod tests {
         );
         env.insert(HOST_HOME_ENV.to_string(), "relative/host".into());
         assert!(resolve_host_home(&env).is_err());
+
+        env.remove("HOME");
+        assert!(resolve_host_home(&env).is_err());
+        env.insert(HOST_HOME_ENV.to_string(), "~/custom-host".into());
+        assert_eq!(resolve_host_home(&env).unwrap_err(), "HOME is unset");
+        env.insert(HOST_HOME_ENV.to_string(), "/srv/host".into());
+        assert_eq!(resolve_host_home(&env).unwrap(), PathBuf::from("/srv/host"));
+        env.remove(HOST_HOME_ENV);
+        assert_eq!(resolve_host_home(&env).unwrap_err(), "HOME is unset");
     }
 
     #[test]
@@ -288,6 +307,11 @@ mod tests {
             r#"{"deploy":[]}"#,
             r#"{"peer":{"host":"not an address"}}"#,
             r#"{"peer":{"host":7}}"#,
+            r#"{"peer":{"host":"0.0.0.0"}}"#,
+            r#"{"peer":{"host":"::"}}"#,
+            r#"{"peer":{"host":"224.0.0.1"}}"#,
+            r#"{"peer":{"host":"ff02::1"}}"#,
+            r#"{"peer":{"host":"255.255.255.255"}}"#,
             r#"[]"#,
             r#"{"deploy":"#,
         ] {

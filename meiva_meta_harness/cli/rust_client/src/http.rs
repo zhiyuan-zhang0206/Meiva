@@ -465,11 +465,6 @@ mod tests {
 
     #[test]
     fn the_answer_to_a_request_that_was_not_read_to_the_end_is_used() {
-        // As `main` does: a broken connection must not end the process.
-        // Safety: the default action is always a valid one.
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-        }
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -481,8 +476,13 @@ mod tests {
         });
         // More than the socket buffers hold, so the write is still going on when the server closes.
         let body = vec![b'x'; 32 << 20];
-        let response = send_request(addr, "POST", "/", None, Some(&body), DEFAULT_TIMEOUT).unwrap();
+        // As under `main`, where a broken connection must not end the process.
+        // Safety: the default action is always a valid one, and so is what was there before.
+        let before = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+        let response = send_request(addr, "POST", "/", None, Some(&body), DEFAULT_TIMEOUT);
+        unsafe { libc::signal(libc::SIGPIPE, before) };
         server.join().unwrap();
+        let response = response.unwrap();
         assert_eq!((response.status, &response.body[..]), (401, &b"{}"[..]));
         assert!(!response.is_success());
     }

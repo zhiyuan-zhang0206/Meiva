@@ -361,6 +361,8 @@ fn home_is_not_needed_for_an_absolute_host_home_and_a_doubled_slash_stays_below_
     let home = Home::with_ports("home", host.port(), closed_port());
     let no_home = home.meiva(&["agents", "ls"]).env_remove("HOME").run();
     assert_eq!(no_home.status.code(), Some(0), "{}", stderr(&no_home));
+    let empty_home = home.meiva(&["agents", "ls"]).env("HOME", "").run();
+    assert_eq!(empty_home.status.code(), Some(0), "{}", stderr(&empty_home));
     let doubled = home
         .meiva(&["agents", "ls"])
         .env("MEIVA_NODE_HOME", "~//host")
@@ -514,6 +516,24 @@ fn ctrl_c_during_a_send_names_the_key_to_try_again() {
 }
 
 #[test]
+fn ctrl_c_after_the_receipt_does_not_call_the_message_uncertain() {
+    let (go, wait) = channel::<String>();
+    let host = Server::start(LOOPBACK, move |_| reply(200, &wait.recv().unwrap()));
+    let home = Home::with_ports("ctrl-c-late", host.port(), closed_port());
+    let mut child = send_with_sigint(&home, libc::SIG_DFL).start();
+    let key = operation_key(&host.requests.recv().unwrap());
+    // More than a pipe holds: after its first byte the command is still printing the receipt.
+    let receipt = json!({ "operation_key": key, "padding": "x".repeat(1 << 20) });
+    go.send(receipt.to_string()).unwrap();
+    let mut printed = child.stdout.take().unwrap();
+    printed.read_exact(&mut [0]).unwrap();
+    interrupt(child.id());
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.signal(), Some(libc::SIGINT));
+    assert_eq!(stderr(&output), "");
+}
+
+#[test]
 fn a_send_in_the_background_goes_on_after_ctrl_c() {
     let (go, wait) = channel::<String>();
     let host = Server::start(LOOPBACK, move |_| reply(200, &wait.recv().unwrap()));
@@ -540,6 +560,22 @@ fn only_a_refusal_or_a_receipt_settles_a_send() {
         (
             b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n{}".to_vec(),
             "invalid host HTTP response",
+            false,
+        ),
+        (
+            reply(200, r#"{"operation_key":"#),
+            "invalid host response",
+            false,
+        ),
+        (
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n\xff".to_vec(),
+            "invalid UTF-8 response",
+            false,
+        ),
+        (reply(200, "{}"), "a receipt for another operation", false),
+        (
+            reply(200, r#"{"operation_key":"other"}"#),
+            "a receipt for another operation",
             false,
         ),
         (reply(422, r#"{"error":"no"}"#), "HTTP 422: no", true),

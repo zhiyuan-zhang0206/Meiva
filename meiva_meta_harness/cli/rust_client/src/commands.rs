@@ -5,7 +5,7 @@ use crate::config::{
     MEIVA_TOKEN_FILE_NAME,
 };
 use crate::http::{percent_encode, send_request, HttpResponse, DEFAULT_TIMEOUT};
-use crate::interrupt::print_on_ctrl_c;
+use crate::interrupt::NoticeOnCtrlC;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -611,6 +611,20 @@ pub fn cmd_agents_timeline(
     Ok(0)
 }
 
+/// The receipt for the operation `key`, as the Host wrote it.
+fn receipt_for(key: &str, resp: HttpResponse) -> Result<String, String> {
+    if !resp.is_success() {
+        return Err(node_http_error(&resp));
+    }
+    let text = String::from_utf8(resp.body).map_err(|e| format!("invalid UTF-8 response: {e}"))?;
+    let receipt: Value =
+        serde_json::from_str(&text).map_err(|e| format!("invalid host response: {e}"))?;
+    if receipt.get("operation_key").and_then(Value::as_str) != Some(key) {
+        return Err("host returned a receipt for another operation".to_string());
+    }
+    Ok(text)
+}
+
 pub fn cmd_agents_send(
     env: &Env,
     target: &AgentTarget,
@@ -644,9 +658,9 @@ pub fn cmd_agents_send(
             "meiva agents: the message may or may not have arrived; to try again without a second one, use --client-message-id {key}"
         )
     });
-    if let Some(notice) = &how_to_retry {
-        print_on_ctrl_c(format!("\n{notice}\n"));
-    }
+    let on_ctrl_c = how_to_retry
+        .as_ref()
+        .map(|notice| NoticeOnCtrlC::new(format!("\n{notice}\n")));
     let answer = send_request(
         gateway,
         "POST",
@@ -654,26 +668,16 @@ pub fn cmd_agents_send(
         Some(&token),
         Some(&body),
         DEFAULT_TIMEOUT,
-    );
+    )
+    .map_err(|e| e.display(DEFAULT_TIMEOUT));
     // Only a receipt says the message arrived, and only a 4xx says it did not.
-    let settled = answer
-        .as_ref()
-        .is_ok_and(|resp| resp.is_success() || (400..500).contains(&resp.status));
-    if let Some(notice) = how_to_retry.filter(|_| !settled) {
+    let refused = matches!(&answer, Ok(resp) if (400..500).contains(&resp.status));
+    let receipt = answer.and_then(|resp| receipt_for(&key, resp));
+    if let Some(notice) = how_to_retry.filter(|_| receipt.is_err() && !refused) {
         print_note(&notice);
     }
-    let resp = answer.map_err(|e| e.display(DEFAULT_TIMEOUT))?;
-    if !resp.is_success() {
-        return Err(node_http_error(&resp));
-    }
-    let decoded: Value =
-        serde_json::from_slice(&resp.body).map_err(|e| format!("invalid host response: {e}"))?;
-    let got_key = decoded.get("operation_key").and_then(Value::as_str);
-    if got_key != Some(key.as_str()) {
-        return Err("host returned a receipt for another operation".to_string());
-    }
-    let text = String::from_utf8(resp.body).map_err(|e| format!("invalid UTF-8 response: {e}"))?;
-    print_out(&text)?;
+    drop(on_ctrl_c);
+    print_out(&receipt?)?;
     Ok(0)
 }
 

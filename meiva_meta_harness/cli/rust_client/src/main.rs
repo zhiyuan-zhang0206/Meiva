@@ -250,8 +250,11 @@ fn read_env() -> Env {
             env.insert(key.to_string(), value);
         }
     }
-    // Like Python's `Path.home()`: `HOME`, else the account's home directory.
-    if let Some(home) = std::env::home_dir() {
+    // Like Python's `Path.home()`: `HOME`, else the account's home directory. Rust before 1.87 calls
+    // this deprecated, for its behavior on Windows only.
+    #[allow(deprecated)]
+    let home = std::env::home_dir();
+    if let Some(home) = home {
         env.insert("HOME".to_string(), home.into_os_string());
     }
     env
