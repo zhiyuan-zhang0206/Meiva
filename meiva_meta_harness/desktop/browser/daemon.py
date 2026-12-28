@@ -2,9 +2,12 @@
 
 Launches a real, headed Chrome with a remote-debugging (CDP) port and a
 dedicated persistent profile. Same entry pattern as the other meiva daemons
-(`python -m services.<name>.daemon`); `os.execvp` makes the supervised session's
-process become Chrome. Agents reach the browser over
-localhost CDP through the chrome-devtools-mcp plugin (`--browserUrl`).
+(`python -m services.<name>.daemon`). On macOS, `.app` bundles are launched
+through LaunchServices (`/usr/bin/open -n -g -a`) so TCC attributes the
+browser process tree to Chrome itself instead of the daemon's Python
+interpreter; other platforms and non-bundle binaries use `spawn_logged` in a
+detached session. Agents reach the browser over localhost CDP through the
+chrome-devtools-mcp plugin (`--browserUrl`).
 
 Flags (from the launchd unit): `--cdp-port` (default 9222, the fixed `browser` port),
 `--chrome-binary` (else the platform default), `--chrome-profile`, and the required launch fact
@@ -27,14 +30,14 @@ import urllib.error
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 from loguru import logger
 
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.daemon.shutdown import shutdown_signals
-from base.host.env.lifecycle import spawn_logged
+from base.host.env.lifecycle import run_bounded, spawn_logged
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -58,7 +61,21 @@ from .profile import profile_dir as profile_dir
 
 _CDP_TIMEOUT_S = 2.0
 _WATCH_POLL_S = 0.5
+_OPEN_TIMEOUT_S = 15.0
+_LAUNCH_APPEAR_TIMEOUT_S = 10.0
 PortOccupancy = Literal["launch", "adopt", "refuse", "reap_and_launch"]
+
+
+class _AppBundleLauncher(Protocol):
+    def __call__(
+        self,
+        app_bundle: Path,
+        chrome_flags: Sequence[str],
+        /,
+        *,
+        env: Mapping[str, str],
+        log_path: Path,
+    ) -> None: ...
 
 
 def assert_browser_capable(*, host: Host, chrome_binary: str | None = None) -> None:
@@ -93,6 +110,98 @@ def chrome_args(binary: str, port: int, profile: Path) -> list[str]:
         "--no-first-run",
         "--no-default-browser-check",
     ]
+
+
+# meiva:note
+# Return the enclosing `<Name>.app` bundle when `binary` matches `<Name>.app/Contents/MacOS/<exe>`
+# (with a non-empty bundle name); otherwise None.
+def macos_app_bundle(binary: str) -> Path | None:
+    path = Path(binary)
+    if path.parent.name != "MacOS" or path.parent.parent.name != "Contents":
+        return None
+    bundle = path.parent.parent.parent
+    if not bundle.name.endswith(".app") or bundle.name == ".app":
+        return None
+    return bundle
+
+
+# meiva:note
+# Build the LaunchServices invocation for a macOS `.app` bundle: `-n` starts a dedicated instance
+# without reusing the user's Chrome, `-g` keeps it in the background, and the inherited closed
+# `ProcessKind.CHROME` environment passes through without exposing values on `--env` argv.
+def launch_services_argv(
+    app_bundle: Path, chrome_flags: Sequence[str], *, log_path: Path
+) -> list[str]:
+    return [
+        "/usr/bin/open",
+        "-n",
+        "-g",
+        "-a",
+        str(app_bundle),
+        "--stdin",
+        os.devnull,
+        "--stdout",
+        str(log_path),
+        "--stderr",
+        str(log_path),
+        "--args",
+        *chrome_flags,
+    ]
+
+
+# meiva:note
+# Launch a macOS Chrome `.app` bundle via LaunchServices so TCC attributes Chrome's process tree
+# to Chrome itself rather than this daemon's Python interpreter.
+def launch_chrome_via_open(
+    app_bundle: Path,
+    chrome_flags: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    log_path: Path,
+) -> None:
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    argv = launch_services_argv(app_bundle, chrome_flags, log_path=log_path)
+    try:
+        result = run_bounded(
+            ProcessKind.TOOL,
+            argv,
+            _OPEN_TIMEOUT_S,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.error("meiva-browser LaunchServices launch failed: {}", exc)
+        sys.exit(127)
+    if result.returncode != 0:
+        logger.error(
+            "meiva-browser LaunchServices launch exited {}: {}",
+            result.returncode,
+            result.stderr.strip(),
+        )
+        sys.exit(127)
+
+
+# meiva:note
+# Wait for a LaunchServices-started Chrome to appear in the process table so startup lag does not
+# trigger a false exit in `watch_chrome`.
+def wait_for_cluster_chrome(
+    profile: Path,
+    *,
+    timers: Timers,
+    timeout_s: float = _LAUNCH_APPEAR_TIMEOUT_S,
+    poll_interval_s: float = _WATCH_POLL_S,
+    find_chrome: Callable[[Path], list[int]] = find_cluster_chrome,
+) -> list[int]:
+    deadline = timers.monotonic() + timeout_s
+    while True:
+        pids = find_chrome(profile)
+        if pids:
+            return pids
+        remaining = deadline - timers.monotonic()
+        if remaining <= 0:
+            return []
+        timers.sleep(min(poll_interval_s, remaining))
 
 
 # meiva:note
@@ -164,6 +273,7 @@ def watch_chrome(
     timers: Timers,
     companion: McpCompanion,
     poll_interval_s: float = _WATCH_POLL_S,
+    find_chrome: Callable[[Path], list[int]] = find_cluster_chrome,
 ) -> None:
     stopping = False
 
@@ -185,7 +295,7 @@ def watch_chrome(
                 stopping=stopping,
                 proc_running=proc_running,
                 proc_returncode=proc_rc,
-                cluster_pids=() if proc_running else find_cluster_chrome(profile),
+                cluster_pids=() if proc_running else find_chrome(profile),
             )
             if decision is None:
                 if proc is not None and proc_running:
@@ -218,6 +328,8 @@ def run_browser_daemon(
         probe_port_occupancy
     ),
     companion_factory: Callable[[list[str], Mapping[str, str]], McpCompanion] = McpCompanion,
+    launch_app_bundle: _AppBundleLauncher = launch_chrome_via_open,
+    find_chrome: Callable[[Path], list[int]] = find_cluster_chrome,
 ) -> None:
     companion = companion_factory(
         companion_argv(
@@ -241,7 +353,12 @@ def run_browser_daemon(
             cdp_port,
         )
         watch_chrome(
-            profile, None, timers=clock, poll_interval_s=poll_interval_s, companion=companion
+            profile,
+            None,
+            timers=clock,
+            poll_interval_s=poll_interval_s,
+            companion=companion,
+            find_chrome=find_chrome,
         )
         return
     if occupancy == "refuse":
@@ -275,12 +392,48 @@ def run_browser_daemon(
     local_state_warning = browser_profile.validate_local_state(profile, now=clock.now().timestamp())
     if local_state_warning is not None:
         logger.warning("meiva-browser: Local State validation warning: {}", local_state_warning)
-    proc = spawn_chrome(
-        chrome_args(binary, cdp_port, profile),
-        env=process_environment(ProcessKind.CHROME, environ=host.environ, homes=homes),
-        log_path=logs / "browser.log",
+    chrome_env = process_environment(ProcessKind.CHROME, environ=host.environ, homes=homes)
+    log_path = logs / "browser.log"
+    flags = chrome_args(binary, cdp_port, profile)
+    app_bundle = macos_app_bundle(binary) if host.platform.system == "darwin" else None
+    if app_bundle is not None:
+        launch_app_bundle(app_bundle, flags[1:], env=chrome_env, log_path=log_path)
+        pids = wait_for_cluster_chrome(
+            profile,
+            timers=clock,
+            poll_interval_s=poll_interval_s,
+            find_chrome=find_chrome,
+        )
+        if not pids:
+            logger.error(
+                "meiva-browser: LaunchServices launched {} but no cluster Chrome appeared on {}",
+                app_bundle,
+                profile,
+            )
+            sys.exit(1)
+        logger.info(
+            "meiva-browser: launched cluster Chrome via LaunchServices ({}, pids {})",
+            app_bundle,
+            pids,
+        )
+        watch_chrome(
+            profile,
+            None,
+            timers=clock,
+            poll_interval_s=poll_interval_s,
+            companion=companion,
+            find_chrome=find_chrome,
+        )
+        return
+    proc = spawn_chrome(flags, env=chrome_env, log_path=log_path)
+    watch_chrome(
+        profile,
+        proc,
+        timers=clock,
+        poll_interval_s=poll_interval_s,
+        companion=companion,
+        find_chrome=find_chrome,
     )
-    watch_chrome(profile, proc, timers=clock, poll_interval_s=poll_interval_s, companion=companion)
 
 
 @dataclass(frozen=True)
