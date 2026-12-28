@@ -2,7 +2,8 @@
 
 Memory Recall searches shared memory with the recent conversation and puts the best notes in front of
 an Agent's input, so that an Agent does not have to think of calling `meiva.memory.search()`. The
-Meta-Harness runs it for every harness. Its trigger, its per-window record and its failure rules are in
+Multi-Harness Runtime (MMHR) runs it for every harness. Its trigger, its per-window record and its
+failure rules are in
 [Standing context and Recall](../../../../meiva_meta_harness/docs/agents/harness/recall.md).
 
 It is off by default (`passive_memory_recall_enabled`).
