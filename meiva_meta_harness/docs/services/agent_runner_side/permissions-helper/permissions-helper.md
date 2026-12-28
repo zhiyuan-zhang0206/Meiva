@@ -52,7 +52,7 @@ can run while a request waits without starting another request.
 While the panel is visible, `screencapture_region` requires macOS 14 or later.
 ScreenCaptureKit excludes the panel by window ID. If exclusion fails, the
 request fails without writing an unfiltered image. With no panel the helper
-uses the system capture tool and gives up on it after 15 seconds. `screencapture_window` still targets one specific
+uses the system capture tool, and ends it and fails when it takes more than 15 seconds. `screencapture_window` still targets one specific
 window. Region coordinates are global logical points. Filtered captures clip to
 the visible extent, sample each display in local points at its backing scale and
 compose a spanning PNG at the highest participating scale, with transparent gaps.
@@ -142,7 +142,8 @@ the helper's direct `waitpid` children: only direct children are reaped with
 
 The host and permissions helper run as separate launchd jobs. The helper
 client connects to the socket selected by the caller's home and port.
-A request line may have at most 64 MiB; a longer one closes its connection.
+A request line may have at most 64 MiB; a longer one closes its connection. When a client leaves
+before a reply, the requests it had already sent after that one are not run.
 
 ## Key Dependencies
 - [Tool Calls & Code Execution](../../../../../meiva_harness/agent/graph/docs/tool-calls.md) — skills that drive the desktop call this helper via `meiva_meta_harness.host.permissions_helper.client`
@@ -165,7 +166,8 @@ movements at 10 ms intervals, and left-button up. All events are allocated befor
 any is posted; a local `defer` posts the release after the drag. Boolean and
 nonfinite values are rejected. The result carries `start` and `end` point objects.
 
-The `type` wire method takes `text` for whatever has the keyboard focus. One key event delivers about
+The `type` wire method takes `text`, at most 16,384 Unicode code points, for whatever has the keyboard
+focus; a longer one is refused and nothing is typed. No error carries the text. One key event delivers about
 20 UTF-16 units and drops the rest without an error, so the text is sent as key presses of at most
 that much, never cutting a code point. As in `bg_type`, a line break (CRLF counts as one) and a tab are
 the real Return and Tab keys: a field that submits on Return submits at each line break. The presses
@@ -173,7 +175,9 @@ carry no modifiers, whatever the user is holding. The corner fail-safe is checke
 stop in the middle leaves the text sent so far. `typed` in the reply counts the characters of the whole
 text, and an empty text presses nothing.
 
-A key press, move or scroll while Meiva holds a mouse button leaves the modifiers of that hold down.
+A key press, move or scroll while Meiva holds a mouse button leaves the modifiers of that hold down and
+carries them, as on a real keyboard. A key press of one of those modifiers itself, by its left or right
+key, is refused: its release would let go of the held one. `mouse_up` and `mouse_release_all` do that.
 
 Mouse buttons/counts/modifier chords and bounded holds are advertised as
 `ping.native_input_v1`: [Computer-mcp — native input contracts](../computer-mcp/native-input.md). Desktop-changing

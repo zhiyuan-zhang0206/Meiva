@@ -86,6 +86,42 @@ posted = []
 _ = try mouseUp([:])
 precondition(kinds() == [.leftMouseUp, .flagsChanged] && posted[1].code == 56 && posted[1].flags.isEmpty)
 """,
+    "a key press carries the held modifiers": r"""
+clean()
+_ = try mouseDown(["x": 1, "y": 2, "modifiers": ["shift"]])
+for (request, expected) in [
+    (["code": 0], [.maskShift]),
+    (["code": 0, "modifiers": ["shift"]], [.maskShift]),
+    (["code": 0, "modifiers": ["alt"]], [.maskShift, .maskAlternate]),
+    (["code": 0, "cmd": true], [.maskShift, .maskCommand]),
+] as [([String: Any], CGEventFlags)] {
+    posted = []
+    _ = try key(request)
+    let press = posted.filter { $0.type != .flagsChanged }
+    precondition(press.map { $0.type } == [.keyDown, .keyUp])
+    precondition(press.allSatisfy { $0.flags == expected }, "\(request): \(press.map { $0.flags })")
+}
+// After the hold a key carries its own modifiers only.
+_ = try mouseUp([:]); posted = []
+_ = try key(["code": 0])
+precondition(kinds() == [.keyDown, .keyUp] && posted.allSatisfy { $0.flags.isEmpty })
+""",
+    "a modifier key does not let go of the held one": r"""
+for (name, codes) in [("shift", [56, 60]), ("ctrl", [59, 62]), ("alt", [58, 61]), ("cmd", [54, 55])] {
+    clean()
+    _ = try mouseDown(["x": 1, "y": 2, "modifiers": [name]])
+    posted = []
+    for code in codes {
+        let refusal = fails { try key(["code": code]) }
+        precondition(refusal.contains("mouse_up") && posted.isEmpty, "\(name) \(code): \(refusal)")
+    }
+    _ = try mouseUp([:])
+    precondition(kinds() == [.leftMouseUp, .flagsChanged] && posted[1].flags.isEmpty)
+    posted = []
+    for code in codes { _ = try key(["code": code]) }
+    precondition(posted.count == 2 * codes.count, "\(name) works again after the hold")
+}
+""",
     "a hold does not end inside a key press": r"""
 clean()
 _ = try mouseDown(["x": 1, "y": 2, "modifiers": ["shift"]])

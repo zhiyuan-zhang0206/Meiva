@@ -17,6 +17,7 @@ func readLine(_ fd: Int32) -> Data? {
     var byte = [UInt8](repeating: 0, count: 1)
     while true {
         let n = read(fd, &byte, 1)
+        if n < 0 && errno == EINTR { continue }
         if n == 0 { return buf.isEmpty ? nil : buf }  // EOF
         if n < 0 { return nil }
         if byte[0] == 0x0A { return buf }  // '\n'
@@ -33,7 +34,8 @@ func readLine(_ fd: Int32) -> Data? {
 /// error line instead of nothing -- a silent no-write would leave the client
 /// blocked in recv() forever. `data(withJSONObject:)` answers such an object with an
 /// Objective-C exception, which `try` does not catch, so the object is checked first.
-func writeJSONLine(_ fd: Int32, _ obj: [String: Any]) {
+/// False when the line could not be written: the client has left.
+func writeJSONLine(_ fd: Int32, _ obj: [String: Any]) -> Bool {
     var data: Data
     if JSONSerialization.isValidJSONObject(obj),
        let d = try? JSONSerialization.data(withJSONObject: obj) {
@@ -42,14 +44,16 @@ func writeJSONLine(_ fd: Int32, _ obj: [String: Any]) {
         data = Data(#"{"id":null,"ok":false,"error":"response not serializable"}"#.utf8)
     }
     data.append(0x0A)
-    data.withUnsafeBytes { raw in
+    return data.withUnsafeBytes { raw in
         var off = 0
         let base = raw.bindMemory(to: UInt8.self).baseAddress!
         while off < data.count {
             let n = write(fd, base + off, data.count - off)
-            if n <= 0 { return }
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { return false }
             off += n
         }
+        return true
     }
 }
 

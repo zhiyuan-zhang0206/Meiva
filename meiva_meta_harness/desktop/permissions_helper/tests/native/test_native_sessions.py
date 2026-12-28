@@ -52,6 +52,23 @@ print("passed")
     assert run_swift(tmp_path, program, str(tmp_path / "out")) == "passed"
 
 
+# meiva:note
+# A process hands an ignored signal on to its children, and a shell pipeline relies on SIGPIPE to end.
+@pytest.mark.requires_host("darwin")
+def test_child_does_not_inherit_the_ignored_sigpipe(tmp_path: Path) -> None:
+    checks = r"""
+signal(SIGPIPE, SIG_IGN)  // as `serve` does
+let out = CommandLine.arguments[1]
+let reply = try spawnProcess(["name": "piped", "argv": ["/bin/sh", "-c", "kill -PIPE $$; echo ignored"],
+                              "env": [String: String](), "cwd": "/", "stdout": out, "stderr": out])
+var status: Int32 = 0
+precondition(waitpid(reply["pid"] as! pid_t, &status, 0) > 0)
+precondition(status & 0x7f == SIGPIPE, "the child lived on: \(status)")
+print("passed")
+"""
+    assert run_swift(tmp_path, _children() + checks, str(tmp_path / "out")) == "passed"
+
+
 @pytest.mark.requires_host("darwin")
 def test_helper_survives_a_log_it_cannot_write(tmp_path: Path) -> None:
     table = tmp_path / "children.json"

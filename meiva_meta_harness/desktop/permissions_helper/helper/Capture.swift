@@ -89,7 +89,8 @@ private func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage 
 }
 
 /// The system tool inherits this helper's grant but cannot exclude the panel. It gets 15 s, half of
-/// what a client waits for a reply: every other request waits behind this one.
+/// what a client waits for a reply: every other request waits behind this one. It is then ended, by
+/// force if need be, before the failure is reported, so that it does not write the file afterwards.
 func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
     guard let x = req["x"] as? Int, let y = req["y"] as? Int,
           let w = req["w"] as? Int, let h = req["h"] as? Int,
@@ -119,8 +120,15 @@ func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
     try p.run()
     guard exited.wait(timeout: .now() + 15) == .success else {
         p.terminate()
+        if exited.wait(timeout: .now() + 1) == .timedOut {
+            // Nobody has reaped it, so the pid is still its own. This wait is bounded too: a process
+            // stuck in the kernel outlives even SIGKILL.
+            kill(p.processIdentifier, SIGKILL)
+            _ = exited.wait(timeout: .now() + 1)
+        }
         throw OpError.bad("screencapture did not finish in time")
     }
+    p.waitUntilExit()
     if p.terminationStatus != 0 {
         throw OpError.bad("screencapture exited \(p.terminationStatus)")
     }

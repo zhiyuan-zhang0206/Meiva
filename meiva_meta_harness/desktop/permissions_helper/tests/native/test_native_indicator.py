@@ -426,3 +426,34 @@ print("passed")
 """
     indicator = re.sub(r"\bDate\b", "WallClock", _indicator())
     assert run_swift(tmp_path, _HARNESS + clock + indicator + checks) == "passed"
+
+
+@pytest.mark.requires_host("darwin")
+def test_capture_indicator_ends_after_its_timer_fired_early(tmp_path: Path) -> None:
+    timer = r"""
+/// A real timer, except that its first shot comes half a second early.
+final class DispatchSourceTimer {
+    private static var early = 0.5
+    private let timer: Dispatch.DispatchSourceTimer
+    init(_ queue: DispatchQueue) { timer = Dispatch.DispatchSource.makeTimerSource(queue: queue) }
+    func setEventHandler(handler: @escaping () -> Void) { timer.setEventHandler(handler: handler) }
+    func schedule(deadline: DispatchTime) {
+        timer.schedule(deadline: deadline - DispatchSourceTimer.early)
+        DispatchSourceTimer.early = 0
+    }
+    func resume() { timer.resume() }
+    func cancel() { timer.cancel() }
+}
+enum DispatchSource {
+    static func makeTimerSource(queue: DispatchQueue) -> DispatchSourceTimer { DispatchSourceTimer(queue) }
+}
+"""
+    checks = r"""
+let earliest = DispatchTime.now() + 0.8
+captureIndicator.hold(window(77, 42), seconds: 0.8)
+waitUntil("stream") { liveStreams().count == 1 }
+waitUntil("the lease to end") { liveStreams().isEmpty }
+precondition(DispatchTime.now() >= earliest, "the lease was cut short")
+print("passed")
+"""
+    assert run_swift(tmp_path, _HARNESS + timer + _indicator() + checks) == "passed"

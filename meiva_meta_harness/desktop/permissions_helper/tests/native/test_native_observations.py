@@ -39,6 +39,7 @@ class Process {
     var terminationHandler: ((Process) -> Void)?
     func waitUntilExit() { }
     func terminate() { }
+    let processIdentifier: pid_t = 0
 }
 var screenGranted = true
 func CGPreflightScreenCaptureAccess() -> Bool { screenGranted }
@@ -196,13 +197,18 @@ print("native observations contract passed")
 
 # meiva:note
 # A real child stands in for the system capture tool. The helper serves one request at a time, so a
-# tool that never ends would block every later request until the helper restarts.
+# tool that never ends would block every later request until the helper restarts. Once the request
+# has failed the tool must be gone: it could still write the file. The real one handles signals, so it
+# is asked to end before it is made to.
 @pytest.mark.requires_host("darwin")
-def test_region_capture_gives_up_on_a_stuck_system_tool(tmp_path: Path) -> None:
+@pytest.mark.parametrize("obeys", [True, False], ids=["ends when asked", "ignores SIGTERM"])
+def test_region_capture_gives_up_on_a_stuck_system_tool(tmp_path: Path, obeys: bool) -> None:
+    on_sigterm = "touch asked; exit" if obeys else ""
     tool = tmp_path / "capture-tool"
     _ = tool.write_text(
         '#!/bin/sh\ncase "$3" in */quick) printf png > "$3"; exit 0 ;; esac\n'
-        "echo $$ > tool.pid\nexec /bin/sleep 5\n"
+        f"trap '{on_sigterm}' TERM\necho $$ > tool.pid\n"
+        "for _ in $(seq 100); do /bin/sleep 0.1; done\n"
     )
     tool.chmod(0o755)
     region = between(
@@ -226,15 +232,15 @@ func capture(_ name: String) throws -> [String: Any] {
 }
 let quick = try capture("quick")
 precondition(quick["bytes"] as? Int == 3)
+let began = Date()
 do { _ = try capture("stuck"); fatalError("waited until the stuck tool ended") }
 catch OpError.bad(let message) { precondition(message.contains("did not finish"), message) }
 let text = try String(contentsOfFile: "tool.pid", encoding: .utf8)
 let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines))!
-// Well before it would have ended by itself.
-let deadline = Date(timeIntervalSinceNow: 2)
-while kill(pid, 0) == 0 && Date() < deadline { usleep(10_000) }
 precondition(kill(pid, 0) == -1 && errno == ESRCH, "the stuck tool was left running")
+precondition(Date().timeIntervalSince(began) < 8, "waited until the stuck tool ended by itself")
 print("passed")
 """
     )
     assert run_swift(tmp_path, program) == "passed"
+    assert (tmp_path / "asked").exists() == obeys

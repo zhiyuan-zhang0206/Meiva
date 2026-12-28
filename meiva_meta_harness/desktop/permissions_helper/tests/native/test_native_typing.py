@@ -63,6 +63,24 @@ precondition(typed == "\nname\tvalue\r\nnext\rlast\n\n".count)
 let typed = try type("")
 precondition(typed == 0 && posted.isEmpty, "\(presses())")
 """,
+    "refuses a text that is too long": r"""
+// Every event is allocated before the first is posted: a million tabs would take 600 MB.
+let limit = 16_384
+for (unit, expected) in [("Q", 820), ("\u{1F600}", 1639), ("\t", limit), ("\n", limit)] {
+    reset(); cursorDefault = CGPoint(x: 300, y: 300)
+    let longest = String(repeating: unit, count: limit)
+    let typed = try type(longest)
+    precondition(typed == limit && presses().count == expected, "\(presses().count) key presses")
+    for tooLong in [longest + unit, String(repeating: unit, count: 64 * limit)] {
+        reset(); cursorDefault = CGPoint(x: 300, y: 300)
+        do { _ = try type(tooLong); fatalError("typed \(tooLong.unicodeScalars.count) code points") }
+        catch OpError.bad(let message) {
+            precondition(message.contains("16384") && !message.contains(unit), message)
+        }
+        precondition(created == 0 && posted.isEmpty)
+    }
+}
+""",
     "stops between key presses": r"""
 cursorScript = [CGPoint(x: 300, y: 300), CGPoint(x: 0, y: 0)]
 do { _ = try type("one\ntwo"); fatalError("typed on after the stop gesture") } catch is UserAbort { }
@@ -96,7 +114,7 @@ def test_typed_text(tmp_path: Path, checks: str) -> None:
             between(background, "/// The flags are set even when", "/// Send `presses`"),
             between(
                 helper_source("Input.swift"),
-                "/// Type a UTF-8 string",
+                "/// Longest text of one `type`",
                 "// MARK: - Held mouse monitor",
             ),
             _PRELUDE,

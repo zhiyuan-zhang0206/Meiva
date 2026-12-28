@@ -443,7 +443,8 @@ func mouseReleaseAll(_ req: [String: Any]) throws -> [String: Any] {
 /// Flags are set explicitly (0 when no modifier) so a plain key after a Cmd+key
 /// event cannot inherit a stale Command flag. Dispatch refuses it without the
 /// Accessibility grant instead of posting events macOS would silently drop.
-/// The modifiers of a held mouse button stay down around it, so the hold cannot end inside it.
+/// The modifiers of a held mouse button stay down around it and apply to it, so the hold cannot end
+/// inside it. One of those modifiers is refused as the key: its release would let go of the held one.
 func key(_ req: [String: Any]) throws -> [String: Any] {
     let code = try inputInteger(req, "code", lower: 0, upper: 65535)
     let cmd = try inputBool(req, "cmd")
@@ -452,10 +453,6 @@ func key(_ req: [String: Any]) throws -> [String: Any] {
     guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: true),
           let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: false)
     else { throw OpError.bad("could not create key event") }
-    down.flags = flags
-    up.flags = flags
-    heldMouseLock.lock(); defer { heldMouseLock.unlock() }
-    let held = heldMouse?.flags ?? []
     let modifier: CGEventFlags
     switch code {
     case 54, 55: modifier = .maskCommand
@@ -464,11 +461,14 @@ func key(_ req: [String: Any]) throws -> [String: Any] {
     case 59, 62: modifier = .maskControl
     default: modifier = []
     }
-    if !modifier.isEmpty {
-        down.type = .flagsChanged; up.type = .flagsChanged
-        down.flags.formUnion(held.union(modifier))
-        up.flags = down.flags.subtracting(modifier)
+    heldMouseLock.lock(); defer { heldMouseLock.unlock() }
+    let held = heldMouse?.flags ?? []
+    guard held.isDisjoint(with: modifier) else {
+        throw OpError.bad("key \(code) is a modifier the held mouse button keeps down; call mouse_up first")
     }
+    if !modifier.isEmpty { down.type = .flagsChanged; up.type = .flagsChanged }
+    down.flags = flags.union(held).union(modifier)
+    up.flags = down.flags.subtracting(modifier)
     let modifiers = try inputModifierPairs(flags.subtracting(modifier), over: held)
     pressModifiers(modifiers)
     defer { releaseModifiers(modifiers) }
@@ -518,14 +518,21 @@ func mouseMove(_ req: [String: Any]) throws -> [String: Any] {
     return ["moved": ["x": x, "y": y]]
 }
 
+/// Longest text of one `type`, in Unicode code points. A key press takes at least one of them, so this
+/// also bounds the events allocated before the first is posted, and the time other requests wait.
+private let typeTextLimit = 16_384
+
 /// Type a UTF-8 string as synthetic keyboard input. Dispatch refuses it without
 /// the Accessibility grant instead of posting events macOS would silently drop.
 /// The text goes as Unicode payloads cut between code points. As in `bg_type`, a line break (CRLF
 /// counts as one) and a tab are the real Return and Tab keys: AppKit runs a payload that starts with
 /// one as that key alone and drops the text after it. The corner fail-safe is checked before every
-/// key press.
+/// key press. No error carries the text, which may be a secret.
 func typeText(_ req: [String: Any]) throws -> [String: Any] {
     guard let text = req["text"] as? String else { throw OpError.bad("type needs string text") }
+    guard text.unicodeScalars.count <= typeTextLimit else {
+        throw OpError.bad("text must have at most \(typeTextLimit) code points; send a longer one in parts")
+    }
     // One event delivers about 20 UTF-16 units and drops the rest without an error.
     let payloadLimit = 20
     var presses: [KeyPress] = []

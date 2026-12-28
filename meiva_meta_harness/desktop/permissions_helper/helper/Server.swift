@@ -223,6 +223,9 @@ func registerPermissions() {
 /// the socket file to mode 0700, and `getpeereid` admits only this process's
 /// uid; same-uid processes remain the documented residual threat surface.
 func serve() {
+    // A log nobody reads any more must not end the helper: a failed write is an error, not a signal.
+    // Sockets say the same for themselves (`acceptLoop`), and children start with the default action.
+    signal(SIGPIPE, SIG_IGN)
     let path = socketPath()
     reportResponsiblePID()
     // A second instance must never reach the `unlink` below: rebinding the path
@@ -339,11 +342,9 @@ func acceptLoop(listenFD fd: Int32) {
 func serveConnection(_ conn: Int32) {
     while let line = readLine(conn) {
         let req = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
-        if let req = req {
-            writeJSONLine(conn, dispatchRouted(req))
-        } else {
-            writeJSONLine(conn, ["id": NSNull(), "ok": false, "error": "JSON parse error"])
-        }
+        let reply = req.map(dispatchRouted) ?? ["id": NSNull(), "ok": false, "error": "JSON parse error"]
+        // Requests the client sent before it left are still in the socket and must not run.
+        guard writeJSONLine(conn, reply) else { break }
     }
     close(conn)
 }
