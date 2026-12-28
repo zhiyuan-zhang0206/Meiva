@@ -46,9 +46,11 @@ wait. While it is unknown whether a COMMIT that raised reached the file, they ra
 
 An SDK spawn and the offline `host_runtime.birth` command allocate the Agent UUID and workspace
 in memory, create the empty workspace, and write one registry row in host.db. Neither rewrites
-`host.json`. A failure before commit removes the workspace best effort; when the commit itself
-raises, the Agent may exist, and its workspace stays. Birth keeps no reservation table, operation
-key or receipt. A birth never waits for an alias: see below.
+`host.json`. A failure before commit removes the workspace and the state copied for a fork, best
+effort; when the commit itself raises, the Agent may exist, and both stay. After the commit the
+Agent exists: a start or a first message that fails is reported as `UnfinishedBirthError`, which
+names the Agent and the step, also to a creator on another host. Birth keeps no reservation table, operation
+key or receipt. A birth never waits for an alias and does not fail for want of one: see below.
 
 ## Fleet aliases
 
