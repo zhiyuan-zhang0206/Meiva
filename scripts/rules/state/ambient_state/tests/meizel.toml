@@ -1,6 +1,5 @@
 exports = ["conftest.py"]
 
 [uses]
-"test_ambient_bundle.py" = ["conftest.py"]
 "test_ambient_effects.py" = ["conftest.py"]
 "test_ambient_state.py" = ["conftest.py"]

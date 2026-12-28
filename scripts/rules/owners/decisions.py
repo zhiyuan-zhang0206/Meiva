@@ -11,13 +11,11 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 
 from scripts.rules.contracts import POLICY, PolicyLike
-from scripts.rules.owners.runtime_boundaries import access_errors as access_errors
 from scripts.rules.owners.runtime_boundaries import import_errors as import_errors
 
 __all__ = [
     "Decision",
     "Sites",
-    "access_errors",
     "allowlist_errors",
     "decision_table",
     "import_errors",
