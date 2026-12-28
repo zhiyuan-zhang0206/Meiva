@@ -7,4 +7,5 @@ exports = ["compact_summary.py", "history_dump.py", "repair.py", "tests"]
 "tests" = ["__init__.py", "dump_name.py"]
 
 [purity]
+"compact_summary.py" = "strict"
 "dump_name.py" = "strict"

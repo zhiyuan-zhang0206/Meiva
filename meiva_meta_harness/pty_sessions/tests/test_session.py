@@ -41,7 +41,6 @@ from meiva.support.sessions.record import SessionRecord
 from meiva_meta_harness.pty_sessions import session as session_module
 from meiva_meta_harness.pty_sessions.service import PtyService
 from meiva_meta_harness.pty_sessions.session import PtySession
-from meiva_meta_harness.pty_sessions.tests.client.pty_reaper import pty_reaper as pty_reaper
 from meiva_meta_harness.pty_sessions.tests.pty_service import service_socket
 
 MakeSession = Callable[[str, int], PtySession]

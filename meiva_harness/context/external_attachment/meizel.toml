@@ -8,5 +8,6 @@ exports = ["nodes.py", "state_channels.py", "state_schema.py"]
 "state_schema.py" = "builds the meiva.state.<plugin> namespace from the fields each plugin declares; the plugins and their fields are known only at run time"
 
 [purity]
+"__init__.py" = "strict"
 "nodes.py" = "strict"
 "state_channels.py" = "strict"

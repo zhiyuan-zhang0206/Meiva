@@ -1,4 +1,4 @@
-exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "preparation", "process_boot.py", "runtime", "state.py", "tests", "turn"]
+exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "preparation", "runtime", "state.py", "tests", "turn"]
 
 [uses]
 "checkpoint.py" = ["state.py"]
@@ -16,6 +16,7 @@ exports = ["checkpoint.py", "execution", "graph", "hooks", "llm", "messages", "p
 "state.py" = "feature state handles read and write the graph-state channels named <feature>__<field>; the fields come from each feature's own declared state class, which exists only once its agent-runtime module is loaded"
 
 [purity]
+"process_boot.py" = "strict"
 "__init__.py" = "strict"
 "nodes.py" = "strict"
 "state_channels.py" = "strict"

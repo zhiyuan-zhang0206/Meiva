@@ -3,3 +3,6 @@ exports = ["provider.py"]
 [uses]
 "provider.py" = ["models.py", "prefix_recovery.py"]
 "tests" = ["provider.py"]
+
+[purity]
+"models.py" = "strict"

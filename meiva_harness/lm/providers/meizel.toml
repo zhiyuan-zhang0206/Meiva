@@ -4,3 +4,6 @@ exports = ["google", "registry.py"]
 [uses]
 "registry.py" = ["alibaba", "anthropic", "deepseek", "google", "moonshot", "openai", "xiaomi", "zhipu"]
 "tests" = ["registry.py"]
+
+[purity]
+"__init__.py" = "strict"

@@ -1,6 +1,7 @@
 exports = ["checkpoint_serde.py", "live_events.py", "live_items.py", "timeline.py"]
 
 [purity]
+"live_events.py" = "strict"
 "sdk_calls.py" = "strict"
 "checkpoint_serde.py" = "strict"
 "live_items.py" = "strict"

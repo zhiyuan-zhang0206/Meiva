@@ -7,3 +7,7 @@ exports = ["checkpoint_messages.py", "execution.py", "graph_hooks.py", "seal.py"
 "sqlite_saver.py" = ["checkpoint_messages.py", "seal.py", "sqlite_checkpoint.py"]
 "tests" = ["checkpoint_messages.py", "seal.py", "sqlite_checkpoint.py", "sqlite_saver.py", "turn.py"]
 "turn.py" = ["seal.py"]
+
+[purity]
+"__init__.py" = "strict"
+"checkpoint_messages.py" = "strict"

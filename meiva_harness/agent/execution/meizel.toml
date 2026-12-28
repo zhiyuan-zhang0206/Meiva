@@ -12,6 +12,7 @@ exports = ["agent_traceback.py", "child.py", "domain.py", "parent_facts.py", "pr
 "child.py" = "_LazyStateSlot forwards every attribute read and write to the agent state object it builds on first use; the names are the plugin-declared state fields, which exist only once the plugins have loaded"
 
 [purity]
+"parent_facts.py" = "strict"
 "__init__.py" = "strict"
 "agent_traceback.py" = "strict"
 "result_kind.py" = "strict"
