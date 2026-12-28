@@ -1,8 +1,8 @@
 //! Unix domain socket transport with bounded dial retries, monotonic deadlines,
 //! and strict no-retry-after-write semantics.
 //! Mirrors `SocketLink`, `ReconnectingLink`, and `dial_unix_socket` in
-//! `meiva_meta_harness/desktop/mcp_socket_bridge.py`, but for two cases: a request of which no byte
-//! left is sent again, and a frame that is not the answer always ends the link.
+//! `meiva_meta_harness/desktop/mcp_socket_bridge.py`: a request of which no byte left is sent
+//! again, and a frame that is not the answer always ends the link.
 
 use crate::paths::BridgeKind;
 use crate::protocol::DaemonCaller;

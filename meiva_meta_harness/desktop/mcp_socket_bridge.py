@@ -49,7 +49,7 @@ _CONTENT_BLOCK_KEY_ALIASES: dict[str, str] = {
 
 
 class NotDeliveredError(Exception):
-    pass
+    """No byte of the request left, so it is safe to send it again on a new connection."""
 
 
 def is_transport_error(exc: BaseException) -> bool:
@@ -142,16 +142,33 @@ class SocketLink:
         self._extra_fields = extra_fields
         self._lock = asyncio.Lock()
         self._id = 0
+        self._in_step = True
+
+    @property
+    def in_step(self) -> bool:
+        """Whether every request sent has had its answer.
+
+        If not, the answer may still arrive, and the next request would read it as its own.
+        """
+        return self._in_step
 
     async def request(self, payload: dict[str, object]) -> object:
         async with self._lock:
             self._id += 1
             request = {"id": self._id, **payload, **self._extra_fields}
+            encoded = (json.dumps(request, ensure_ascii=False) + "\n").encode()
 
             async def roundtrip() -> object:
                 if self._writer.is_closing():
                     raise NotDeliveredError("socket closed before write")
-                self._writer.write((json.dumps(request, ensure_ascii=False) + "\n").encode())
+                self._in_step = False
+                self._writer.write(encoded)
+                # meiva:note
+                # asyncio sends at once inside write(), and closes the transport there only when
+                # that first send failed: the daemon restarted while this link was idle. After a
+                # partial send the transport is still open here, and a later failure is not retried.
+                if self._writer.is_closing():
+                    raise NotDeliveredError("socket closed before the first byte was sent")
                 await self._writer.drain()
 
                 line = await self._reader.readline()
@@ -162,6 +179,7 @@ class SocketLink:
                     raise RuntimeError(
                         f"{self._service_label} response id {resp.get('id')} != request {self._id}"
                     )
+                self._in_step = True
                 if resp.get("ok") is not True:
                     raise RuntimeError(resp.get("error", f"{self._service_label} error"))
                 return resp.get("result")
@@ -227,8 +245,9 @@ class ReconnectingLink:
                             raise
                         await self._asleep(self._base_delay * (1 << attempt))
                         continue
+                link = self._link
                 try:
-                    return await self._link.request(payload)
+                    return await link.request(payload)
                 except NotDeliveredError:
                     self._drop_link()
                     if attempt + 1 >= self._max_attempts:
@@ -241,7 +260,7 @@ class ReconnectingLink:
                             raise
                         await self._asleep(self._base_delay * (1 << attempt))
                         continue
-                    if self._close_on_error(exc):
+                    if not link.in_step or self._close_on_error(exc):
                         self._drop_link()
                     raise
             raise RuntimeError("ReconnectingLink exhausted attempts without raising")
@@ -382,7 +401,10 @@ async def serve_stdio(
             reply = await handle_jsonrpc_line(raw_line, server_name=server_name, link=link)
             if reply is None:
                 continue
-            encoded = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
+            # meiva:note
+            # JSON may carry half of an emoji (a lone `\ud83d`), which UTF-8 cannot. It becomes "?",
+            # because strict clients refuse the whole line over such an escape.
+            encoded = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8", "replace")
             try:
                 _ = stdout.write(encoded)
                 stdout.flush()
