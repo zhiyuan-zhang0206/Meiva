@@ -25,7 +25,7 @@ def _text(home: Path, error: Exception, model: str = "deepseek-flash") -> str | 
     ("error", "said"),
     [
         (
-            FatalProviderError("k", status=401, error_class="permanent", invalid_key=True),
+            FatalProviderError("k", status=401, error_class="permanent"),
             "DEEPSEEK_API_KEY",
         ),
         (FatalProviderError("k", status=402, error_class="permanent", billing=True), "credit"),
@@ -41,6 +41,7 @@ def test_a_model_failure_names_the_provider_and_what_to_do(
 def test_the_text_never_quotes_the_provider(tmp_path: Path) -> None:
     text = _text(tmp_path, FatalProviderError("key sk-1234 is invalid", status=401))
     assert text is not None and "sk-1234" not in text
+    assert "DEEPSEEK_API_KEY" in text
 
 
 def test_an_error_that_is_not_the_models_has_no_text(tmp_path: Path) -> None:
@@ -51,7 +52,7 @@ def test_a_refusal_that_no_node_classified_reads_the_same(tmp_path: Path) -> Non
     """The summary call of an automatic compaction raises the provider's own error."""
     response = httpx2.Response(401, request=httpx2.Request("POST", "https://model.invalid"))
     raw = AuthenticationError("key sk-1234 is invalid", response=response, body=None)
-    typed = FatalProviderError("k", status=401, error_class="permanent", invalid_key=True)
+    typed = FatalProviderError("k", status=401, error_class="permanent")
     assert _text(tmp_path, raw) == _text(tmp_path, typed)
 
 

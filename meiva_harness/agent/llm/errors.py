@@ -89,8 +89,8 @@ class FatalProviderError(Exception):
         self.context_overflow = context_overflow
         # True when the account is out of credit or quota.
         self.billing = billing
-        # True when the provider does not accept the API key itself.
-        self.invalid_key = invalid_key
+        # True when the provider does not accept the API key itself, which a 401 always says.
+        self.invalid_key = invalid_key or status == 401
 
 
 # meiva:note
