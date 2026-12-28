@@ -5,6 +5,7 @@
 # thread or executor worker to outlive cancellation of the invocation.
 
 import asyncio
+import codecs
 import os
 import select
 from typing import IO, Protocol
@@ -33,6 +34,8 @@ class ExecOutputPipe:
         self.timers = timers
         self.closed = False
         self.error: BaseException | None = None
+        # A read ends at a byte count, not at a character: the bytes of a split one wait here.
+        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self.loop: asyncio.AbstractEventLoop | None = None
         os.set_blocking(self.descriptor, False)
 
@@ -58,10 +61,12 @@ class ExecOutputPipe:
         try:
             for _ in range(4):
                 chunk = os.read(self.descriptor, 65536)
+                text = self.decoder.decode(chunk, final=not chunk)
+                if text:
+                    self.stream.write(text)
                 if not chunk:
                     self.close()
                     return
-                self.stream.write(chunk.decode("utf-8", errors="replace"))
         except BlockingIOError:
             return
         except (OSError, ValueError):

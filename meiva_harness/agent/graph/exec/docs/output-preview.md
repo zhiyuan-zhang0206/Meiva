@@ -46,7 +46,9 @@ or code (more for Chinese). On hard overflow, `truncate_both_ends` keeps
 `max_chars // 2` characters at each end, archives the text into
 `.exec_output/exec_*.txt` and names that path in the result. The result is capped
 once, when it is created; an earlier tool result is never shortened later, so the
-cached prompt prefix stays intact. Why 8,000:
+cached prompt prefix stays intact. If the archive cannot be written (a full or
+unwritable disk), the result still carries both ends and says the middle is lost: the
+code has already run, and an error out of the exec node would end the session. Why 8,000:
 [Tool output is capped near 2,000 tokens](../../../../../docs/decisions/agents/context/2026-12-22-tool-output-cap.md).
 
 The exec node keeps the latest 20 `exec_*.txt` files and every older one the
@@ -72,7 +74,8 @@ and pass a fixed `now`, so archive names are deterministic; they patch nothing. 
 hard-ring case writes more than the production 20-file capacity and checks that
 exact limit. Crop cases `replace` the fixture's limits. The storage-failure case
 puts a regular file where the archive directory belongs, a fault the disk produces,
-and asserts that the original output survives without a false recovery path.
+and asserts that the output (for a hard overflow, both its ends) survives without a
+false recovery path.
 
 ## Dependencies
 
