@@ -8,23 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.lm.harness.claude.delivery import key_uuid, user_message
 from base.lm.harness.claude.frames import MAX_FRAME_BYTES, TransportClosedError
 from base.lm.harness.claude.options import build_child_env
 from base.lm.harness.claude.transport import ClaudeSubprocessTransport
 from base.lm.harness.delivery import HarnessInput
-
-
-def validate_claude_effort(effort: str | None) -> str | None:
-    if effort is None:
-        return None
-    cleaned = effort.strip()
-    if not cleaned:
-        return None
-    if cleaned not in EFFORT_VOCAB:
-        raise ValueError(f"Unknown Claude reasoning effort: {cleaned!r}")
-    return cleaned
 
 
 def resolve_claude_binary(*, home_dir: Path, environ: Mapping[str, str]) -> Path:

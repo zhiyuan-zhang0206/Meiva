@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -24,6 +25,7 @@ from meiva_meta_harness.agent_host.invocation.agent_message_delivery import (
 from meiva_meta_harness.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from meiva_meta_harness.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from meiva_meta_harness.agent_host.invocation.host_runtime.birth import UnfinishedBirthError
 from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     Interrupt,
     InterruptResult,
@@ -72,6 +74,8 @@ from meiva_meta_harness.host.net.peer_exchange import (
     PeerRefusedError,
     PeerUnreachableError,
 )
+
+_log = logging.getLogger(__name__)
 
 
 class RemoteBirthHandler(Protocol):
@@ -322,6 +326,8 @@ class AgentPeerCalls:
         verified = RemoteSpawnReply.model_validate_json(reply.body)
         if verified.attempt != packet.attempt_digest or verified.agent != reply.agent:
             raise PeerContractError("Remote spawn reply does not match the request")
+        if verified.unfinished is not None:
+            raise UnfinishedBirthError(verified.agent, verified.unfinished)
         return verified.agent, verified.alias
 
     def peer_handler(self) -> tuple[frozenset[str], PeerMessageExchange]:
@@ -363,13 +369,26 @@ class AgentPeerCalls:
             display_to_user=call.display_to_user,
             fork_from=call.fork_from,
         )
+        unfinished = None
         try:
             child_agent, child_alias = await self._birth(packet, spawn_request)
+        except UnfinishedBirthError as exc:
+            _log.warning("Spawn for another machine left unfinished: %s", exc)
+            child_agent, child_alias, unfinished = exc.agent, None, str(exc)
         except (ValueError, RuntimeError, PermissionError) as exc:
             raise SpawnRefusedError(str(exc)) from exc
-        body = RemoteSpawnReply(attempt=packet.attempt_digest, agent=child_agent, alias=child_alias)
+        body = RemoteSpawnReply(
+            attempt=packet.attempt_digest,
+            agent=child_agent,
+            alias=child_alias,
+            unfinished=unfinished,
+        )
         return AgentMessagePacket(
-            local, packet.sender, child_agent, AGENT_SPAWN_REPLY, body.model_dump_json().encode()
+            local,
+            packet.sender,
+            child_agent,
+            AGENT_SPAWN_REPLY,
+            body.model_dump_json(exclude_defaults=True).encode(),
         )
 
     async def _birth(

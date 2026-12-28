@@ -75,6 +75,22 @@ def test_unrelated_cluster_plists_are_left_alone(
     assert other.exists()
 
 
+# meiva:note
+# This home's own plist is among those read: a truncated one must not stop the repair that rewrites it.
+def test_truncated_plist_is_not_a_foreign_job(tmp_path: Path) -> None:
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle
+
+    agents, sock_path = retire_env(tmp_path)
+    mine = launchd_job.helper_job_label(tmp_path / "home")
+    own = write_agent_plist(agents, mine, str(sock_path))
+    _ = own.write_bytes(own.read_bytes()[:-40])
+    stray = write_agent_plist(agents, "com.meiva.permissions-helper.stray", str(sock_path))
+
+    assert lifecycle.foreign_label_plists(
+        facts=launchd_facts(tmp_path / "home"), socket=sock_path, current_label=mine
+    ) == [stray]
+
+
 def test_long_mac_ipc_path_refuses_before_building_or_native_jobs(
     tmp_path: Path,
 ) -> None:

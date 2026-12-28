@@ -21,6 +21,10 @@ Client side, in this package:
   read a service that is not listening as "no sessions"
   (`ServiceDownError`); mutating requests raise, after a bounded wait for a
   service still coming up. `kill` of a session with no service is a noop.
+  A service that runs but takes no connection (its backlog is full) is not
+  absent: every request waits up to its timeout, then raises
+  `ServiceUnavailableError`. A request over the 1 MiB that the service reads is
+  refused before dialing.
 - `protocol.py` — the wire: one JSON object per line, `{id, method, ...}` in,
   `{id, ok, code, data, error}` out, the `id` echoed so the shared ownership
   probe pairs a ping with its answer. Codes: 0 ok, 1 error, 2 bad request, 3 no

@@ -137,7 +137,7 @@ func activeOverlayID() -> Int? {
 let indicatorHoldSeconds = 10.0
 
 func logIndicator(_ message: String) {
-    FileHandle.standardError.write(Data("MeivaPermissionsHelper: capture indicator \(message)\n".utf8))
+    logLine("capture indicator \(message)")
 }
 
 /// A window the next input lands on, by window-server ID and owning process.
@@ -253,7 +253,8 @@ final class CaptureIndicator {
         let windowID: Int
         let generation: Int
         let timer: DispatchSourceTimer
-        var deadline: Date
+        /// On the timer's own clock, which a correction of the wall clock does not move.
+        var deadline: DispatchTime
         /// nil while the start is still in flight.
         var running: (stream: SCStream, sink: IndicatorSink)?
     }
@@ -272,11 +273,10 @@ final class CaptureIndicator {
             return
         }
         lock.lock(); defer { lock.unlock() }
-        let deadline = Date(timeIntervalSinceNow: seconds)
+        let deadline = DispatchTime.now() + seconds
         if var current = lease, current.pid == window.pid, current.windowID == window.windowID {
             if deadline > current.deadline {
                 current.deadline = deadline
-                current.timer.schedule(deadline: .now() + seconds)
                 lease = current
             }
             return
@@ -286,7 +286,7 @@ final class CaptureIndicator {
         let ticket = generation
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.setEventHandler { [weak self] in self?.expire(ticket) }
-        timer.schedule(deadline: .now() + seconds)
+        timer.schedule(deadline: deadline)
         timer.resume()
         lease = Lease(pid: window.pid, windowID: window.windowID, generation: ticket,
                       timer: timer, deadline: deadline, running: nil)
@@ -374,12 +374,16 @@ final class CaptureIndicator {
         return true
     }
 
-    /// Timer handler. A fire left over from before an extension is ignored: only the current
-    /// lease, past its current deadline, is stopped.
+    /// Timer handler. The timer fires once per `schedule`, so a fire before the deadline, which an
+    /// extension has moved, arms it again: a lease always has a fire to come.
     private func expire(_ ticket: Int) {
         lock.lock(); defer { lock.unlock() }
-        guard let current = lease, current.generation == ticket, Date() >= current.deadline else { return }
-        _ = stopLocked()
+        guard let current = lease, current.generation == ticket else { return }
+        if DispatchTime.now() < current.deadline {
+            current.timer.schedule(deadline: current.deadline)
+        } else {
+            _ = stopLocked()
+        }
     }
 
     private func systemStopped(_ stream: SCStream, _ error: Error) {

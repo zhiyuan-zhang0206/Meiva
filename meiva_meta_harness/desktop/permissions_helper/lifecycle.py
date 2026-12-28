@@ -12,6 +12,7 @@ from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from xml.parsers.expat import ExpatError
 
 import base.paths
 from base.clock import Clock, Timers
@@ -385,7 +386,7 @@ def foreign_label_plists(*, facts: LaunchdFacts, socket: Path, current_label: st
     for plist in facts.agents_dir.glob(f"{HELPER_BUNDLE_ID}.*.plist"):
         try:
             data = object_of(plistlib.loads, plist.read_bytes())
-        except (plistlib.InvalidFileException, OSError):
+        except (OSError, ExpatError, ValueError):
             continue
         if is_object_dict(data) and activation_plan.is_foreign_label_job(
             data, label=current_label, socket=sock

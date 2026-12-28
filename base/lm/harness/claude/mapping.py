@@ -48,7 +48,9 @@ class ResultFields:
     num_turns: int
     duration_ms: int
     usage: Usage
-    cost_usd: float | None
+    # The CLI's running total, not the cost of this turn. A resumed session goes on from its
+    # earlier total, and `/clear` starts again from zero.
+    total_cost_usd: float | None
     result_text: str | None
     permission_denials: tuple[str, ...]
     # meiva:note
@@ -204,7 +206,7 @@ def parse_result(message: Mapping[str, object]) -> ResultFields:
         num_turns=int_or_zero(message.get("num_turns")),
         duration_ms=int_or_zero(message.get("duration_ms")),
         usage=usage_from(message.get("usage")),
-        cost_usd=float_or_none(message.get("total_cost_usd")),
+        total_cost_usd=float_or_none(message.get("total_cost_usd")),
         result_text=result_text,
         permission_denials=_denials(message.get("permission_denials")),
         api_error_status=api_error_status,

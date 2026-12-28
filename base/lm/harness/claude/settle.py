@@ -51,16 +51,26 @@ class PendingCompact:
         self.completion.mark_confirmed()
 
 
+def turn_cost(total: float | None, before: float | None) -> float | None:
+    """What a turn added to the CLI's running total; None when either end is unknown."""
+    if total is None or before is None:
+        return None
+    return total - before if total >= before else total
+
+
+# `cost_before` is the running total of the result before this one, None when nobody saw it.
 def settle_result(
     fields: ResultFields,
     *,
     turn: RunningTurn,
     session_id: str | None,
     totals: SessionTotals,
+    cost_before: float | None,
 ) -> ResultSettlement:
     text = "\n".join(turn.parts).strip() or (fields.result_text or "")
     resolved_session = fields.session_id or session_id
-    updated = totals.with_turn(fields.usage, fields.cost_usd)
+    cost = turn_cost(fields.total_cost_usd, cost_before)
+    updated = totals.with_turn(fields.usage, cost)
     is_error = fields.is_error or (bool(turn.assistant_errors) and not fields.interrupted)
     api_error_status, error_code, errors = _resolve_errors(fields, turn, is_error=is_error)
     completed = TurnCompleted(
@@ -74,8 +84,8 @@ def settle_result(
         num_turns=max(fields.num_turns, turn.steps, 1),
         duration_ms=fields.duration_ms,
         usage=fields.usage,
-        cost_usd=fields.cost_usd,
-        cumulative_cost_usd=updated.cost_usd,
+        cost_usd=cost,
+        cumulative_cost_usd=fields.total_cost_usd,
         permission_denials=fields.permission_denials,
         api_error_status=api_error_status,
         errors=errors,

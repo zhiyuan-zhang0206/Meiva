@@ -28,6 +28,12 @@ def test_byte_range(header: str | None, span: tuple[int, int] | None) -> None:
     assert byte_range(header, 10) == span
 
 
+# Python refuses to read a number this long.
+@pytest.mark.parametrize("header", ["bytes=0-{}", "bytes={}-", "bytes=-{}"])
+def test_byte_range_ignores_an_absurd_number(header: str) -> None:
+    assert byte_range(header.format("9" * 5000), 10) is None
+
+
 @pytest.mark.parametrize(("header", "size"), [("bytes=10-", 10), ("bytes=0-", 0)])
 def test_byte_range_outside_the_file(header: str, size: int) -> None:
     with pytest.raises(RangeNotSatisfiableError):
@@ -62,6 +68,8 @@ async def test_answers_whole_files_and_ranges(tmp_path: Path) -> None:
         assert stale.status == 200 and await _body(stale) == b"0123456789"
     with _answer(workspace, "a b.mp4", range="bytes=10-") as beyond:
         assert beyond.status == 416 and await _body(beyond) == b""
+    with _answer(workspace, "a b.mp4", range=f"bytes=0-{'9' * 5000}") as unread:
+        assert unread.status == 200 and await _body(unread) == b"0123456789"
 
 
 @pytest.mark.parametrize(

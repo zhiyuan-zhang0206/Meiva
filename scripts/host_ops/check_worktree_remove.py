@@ -21,15 +21,17 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-# The scan asks this machine's pty-sessions service (`$MEIVA_HOME/run/pty-sessions.sock`),
-# so it keeps the real home (no scratch home here). It reads only: no database, no writes
-# under the home.
+# The scan asks this machine's pty-sessions service (`<host home>/run/pty-sessions.sock`), so
+# it keeps the real host home (no scratch home here), resolved as the service resolves it: the
+# socket path depends on the length of the home. It reads only: no database, no writes under
+# the home.
 
 EXIT_MISSING_DEPENDENCY = 3
 
 try:
     from base.paths import run_dir
-    from base.paths.home import resolve_meiva_home
+    from base.paths.home import user_home
+    from base.paths.host_home import host_home
     from meiva_meta_harness.operations.toolchain.git.worktree_guard import (
         Invoker,
         find_live_anchors,
@@ -54,7 +56,7 @@ def main() -> int:
     target = Path(sys.argv[1])
     hits = find_live_anchors(
         target,
-        run=run_dir(resolve_meiva_home()),
+        run=run_dir(host_home(os.environ, user_home=user_home()).resolve()),
         invoker=Invoker(pid=os.getpid(), pgid=os.getpgrp()),
     )
     if hits:

@@ -13,26 +13,20 @@ func axWindowInfo(_ req: [String: Any]) throws -> [String: Any] {
         $0.localizedName == appName || $0.bundleIdentifier == appName
     }
     guard let app = running else { throw OpError.bad("app not running: \(appName)") }
+    // An app that does not answer holds every other request for as long as it is waited for.
+    let timeout: Float = 2
     let axApp = AXUIElementCreateApplication(app.processIdentifier)
+    AXUIElementSetMessagingTimeout(axApp, timeout)
 
     var winRef: CFTypeRef?
     guard AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &winRef) == .success,
-          let win = winRef
+          let win = winRef, CFGetTypeID(win) == AXUIElementGetTypeID()
     else { throw OpError.bad("no focused window for \(appName) (Accessibility granted?)") }
     let window = win as! AXUIElement
-
-    func axValue(_ attr: String) -> CFTypeRef? {
-        var v: CFTypeRef?
-        return AXUIElementCopyAttributeValue(window, attr as CFString, &v) == .success ? v : nil
-    }
-    var pos = CGPoint.zero
-    var size = CGSize.zero
-    if let pv = axValue(kAXPositionAttribute) { AXValueGetValue(pv as! AXValue, .cgPoint, &pos) }
-    if let sv = axValue(kAXSizeAttribute) { AXValueGetValue(sv as! AXValue, .cgSize, &size) }
-    for v in [pos.x, pos.y, size.width, size.height] where !v.isFinite {
-        throw OpError.bad("window geometry not finite for \(appName)")  // else JSON serialization throws and hangs the client
-    }
-    return ["app": appName, "x": pos.x, "y": pos.y, "w": size.width, "h": size.height]
+    AXUIElementSetMessagingTimeout(window, timeout)
+    guard let frame = axWindowFrame(window)
+    else { throw OpError.bad("window geometry not available for \(appName)") }
+    return ["app": appName, "x": frame.origin.x, "y": frame.origin.y, "w": frame.width, "h": frame.height]
 }
 
 // MARK: - AX tree
@@ -294,8 +288,9 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     let app = try axSelectedRunningApp(req)
     pruneAXTables()
     let appName = req["app"] as? String ?? app.localizedName ?? app.bundleIdentifier ?? String(app.processIdentifier)
-    let maxNodes = max(1, min(Int(numericDouble(req["max_nodes"]) ?? 600), axWalkLimit))
-    let maxDepth = max(1, min(Int(numericDouble(req["max_depth"]) ?? 14), 40))
+    // Bounded as Double: `Int` of a number out of its range ends the helper.
+    let maxNodes = Int(max(1, min(numericDouble(req["max_nodes"]) ?? 600, Double(axWalkLimit))))
+    let maxDepth = Int(max(1, min(numericDouble(req["max_depth"]) ?? 14, 40)))
     let budget = max(0.05, min((numericDouble(req["budget_ms"]) ?? 1500) / 1000, 10))
     let messagingTimeout = Float(max(0.05, min((numericDouble(req["timeout_ms"]) ?? 400) / 1000, 5)))
 
@@ -329,7 +324,6 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
         var scopedPid: pid_t = 0
         guard AXUIElementGetPid(scoped, &scopedPid) == .success, scopedPid == app.processIdentifier
         else { throw OpError.bad("scope \(scopeID) does not belong to \(appName)") }
-        AXUIElementSetMessagingTimeout(scoped, messagingTimeout)
         root = scoped
     } else {
         axElementTables[app.processIdentifier] = [:]
@@ -339,7 +333,6 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
                         "unreadable": 0, "elapsed_ms": 0]) { $1 }
             return meta
         }
-        AXUIElementSetMessagingTimeout(window, messagingTimeout)
         root = window
         originalWindow = window
     }
@@ -357,6 +350,7 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
         head += 1
         if nodes.count >= maxNodes { truncated = true; break }
         if Date().timeIntervalSince(started) > budget { timedOut = true; break }
+        bound(element)
         guard let values = axBatch(element, axTreeAttributes) else { unreadable += 1; continue }
         let role = axString(values[0])
         let id = axNextElementID
@@ -492,7 +486,7 @@ private let axActionTable: [String: String] = [
 func axAct(_ req: [String: Any]) throws -> [String: Any] {
     refreshAppKit()
     guard let appName = req["app"] as? String, let action = req["action"] as? String,
-          let rawID = numericDouble(req["id"]).map({ Int($0) })
+          let rawID = numericDouble(req["id"]).flatMap({ Int(exactly: $0) })
     else { throw OpError.bad("ax_act needs string app, string action and numeric id") }
     // The observed PID wins over display metadata. A same-named process or
     // reordered application inventory cannot redirect an element action.

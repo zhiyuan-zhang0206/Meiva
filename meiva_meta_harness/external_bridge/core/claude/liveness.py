@@ -226,8 +226,10 @@ class ClaudeLivenessTracker:
     def _schedule_result(
         self, call: str, block: Mapping[str, object], result: object, *, now: float
     ) -> None:
+        is_error = block.get("is_error") is True
         fields = self._schedules.call_input(call, "CronCreate")
-        cron = None if fields is None else fields.get("cron")
+        # The CLI refuses an expression that never matches, and there is no fire to look for.
+        cron = None if fields is None or is_error else fields.get("cron")
         fire = (
             cron_fire_after(cron, now, self.cron_zone)
             if isinstance(cron, str) and self.cron_zone is not None
@@ -236,7 +238,7 @@ class ClaudeLivenessTracker:
         self._schedules = self._schedules.tool_returned(
             call,
             content=_content_text(block.get("content")),
-            is_error=block.get("is_error") is True,
+            is_error=is_error,
             structured=result if is_object_dict(result) else None,
             now=now,
             fire_fallback=fire,

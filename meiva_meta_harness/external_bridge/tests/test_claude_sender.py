@@ -3,13 +3,14 @@
 import asyncio
 import json
 import os
+import socket
 import tracemalloc
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -17,16 +18,20 @@ import pytest
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.external_bridge.wire import (
     BRIDGE_ACK,
+    BRIDGE_ATTACHMENT_READ,
     BRIDGE_EVENTS,
+    BRIDGE_HINTS,
     BRIDGE_PULL,
     BridgeAck,
     BridgeBinding,
     BridgeEvents,
+    BridgeHint,
     BridgeInboxItem,
     BridgePayload,
     BridgeProjection,
     BridgeStatus,
 )
+from base.api_contracts.harness.values import AttachmentInfo
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.peer import PeerMessage
@@ -60,8 +65,22 @@ class _MockHost:
         self.acks: list[BridgeAck] = []
         self.events: list[BridgePayload] = []
         self.down = False
+        # What the Host answers on a path instead of serving it.
+        self.answers: dict[str, httpx.Response | httpx.TransportError] = {}
+        self.asked: list[str] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request.url.path)
+        match self.answers.get(request.url.path):
+            case None:
+                pass
+            case httpx.Response() as refusal:
+                return refusal
+            case error:
+                raise error
+        if request.url.path == BRIDGE_HINTS:
+            hint = BridgeHint(binding_id=_BINDING.binding_id, inbox_watermark=1)
+            return httpx.Response(200, text=f"data: {hint.model_dump_json()}\n\n")
         if request.url.path == BRIDGE_PULL:
             return httpx.Response(
                 200,
@@ -375,6 +394,7 @@ class _OpenSession:
     posts: list[tuple[Path, PeerMessage]]
     resumed: list[HarnessInput]
     refuse: bool = False
+    cli_missing: bool = False
 
     async def cycle(self) -> None:
         async with asyncio.TaskGroup() as tasks:
@@ -396,6 +416,11 @@ async def _open_session(tmp_path: Path) -> AsyncGenerator[_OpenSession]:
             raise ConnectionRefusedError
         session.posts.append((socket, message))
 
+    def resume_options() -> ClaudeResumeOptions:
+        if session.cli_missing:
+            raise FileNotFoundError("Claude CLI binary ('claude') not found")
+        return ClaudeResumeOptions(cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={})
+
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         sender = ClaudeSender(
             BridgeClient(
@@ -406,9 +431,7 @@ async def _open_session(tmp_path: Path) -> AsyncGenerator[_OpenSession]:
             tmp_path / "uploads",
             home,
             _SESSION_ID,
-            lambda: ClaudeResumeOptions(
-                cli_path=tmp_path / "claude", session_id=_SESSION_ID, environ={}
-            ),
+            resume_options,
             os.getpid(),
             pid_alive=lambda pid: pid in session.alive,
             run_turn=_make_resume_stub(transcript, resumed),
@@ -423,12 +446,12 @@ async def test_an_open_session_gets_a_message_once_and_its_transcript_is_the_rec
     tmp_path: Path, mid_turn: bool
 ) -> None:
     async with _open_session(tmp_path) as session:
-        socket = tmp_path / "4242.sock"
-        _write_session_file(session.home, 4242, "busy", socket=socket)
+        path = tmp_path / "4242.sock"
+        _write_session_file(session.home, 4242, "busy", socket=path)
         await session.cycle()
         await session.cycle()
         ((where, message),) = session.posts
-        assert (where, message.sender, message.body) == (socket, "Meiva", "Follow up")
+        assert (where, message.sender, message.body) == (path, "Meiva", "Follow up")
         assert session.host.acks == []
 
         transcript = session.home / "projects" / "demo" / f"{_SESSION_ID}.jsonl"
@@ -480,13 +503,94 @@ async def test_post_message_writes_one_line_and_leaves() -> None:
         writer.close()
 
     with TemporaryDirectory(prefix="ccs-") as short_dir:
-        socket = Path(short_dir) / "s.sock"
+        path = Path(short_dir) / "s.sock"
         with pytest.raises(OSError, match="No such file"):
-            await post_message(socket, PeerMessage("m-1", "Meiva", "Hello"))
-        async with await asyncio.start_unix_server(serve, path=str(socket)):
-            await post_message(socket, PeerMessage("m-1", "Meiva", "Hello"))
+            await post_message(path, PeerMessage("m-1", "Meiva", "Hello"))
+        async with await asyncio.start_unix_server(serve, path=str(path)):
+            await post_message(path, PeerMessage("m-1", "Meiva", "Hello"))
             line = await received.get()
     assert json.loads(line)["msg_id"] == "m-1" and line.count(b"\n") == 1
+
+
+async def test_post_message_gives_up_on_a_process_that_reads_nothing() -> None:
+    # A suspended process keeps its socket: the kernel accepts for it, up to its buffer.
+    with TemporaryDirectory(prefix="ccs-") as short_dir, socket.socket(socket.AF_UNIX) as listener:
+        path = Path(short_dir) / "s.sock"
+        listener.bind(str(path))
+        listener.listen()
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError):
+                await post_message(
+                    path, PeerMessage("m-1", "Meiva", "x" * 1024 * 1024), write_s=0.1
+                )
+
+
+@pytest.mark.parametrize(
+    "answer", [httpx.ConnectError("Host restarting"), httpx.Response(503), httpx.Response(409)]
+)
+async def test_a_resumed_turn_goes_on_when_the_host_does_not_take_its_ack(
+    tmp_path: Path, answer: httpx.Response | httpx.TransportError
+) -> None:
+    async with _open_session(tmp_path) as session:
+        session.alive = set()
+        session.host.answers[BRIDGE_ACK] = answer
+        await session.cycle()
+        assert len(session.resumed) == 1 and session.host.acks == []
+
+        session.host.answers.clear()
+        await session.cycle()
+        assert [ack.operation_id for ack in session.host.acks] == ["op-1"]
+        replies = [
+            event.provider_item_id
+            for event in session.host.events
+            if isinstance(event, BridgeProjection) and event.item.payload == "Replied"
+        ]
+        assert len(replies) == 2 and len(session.resumed) == 1
+
+
+async def test_a_closed_session_waits_for_a_missing_cli(tmp_path: Path) -> None:
+    async with _open_session(tmp_path) as session:
+        session.alive = set()
+        session.cli_missing = True
+        await session.cycle()
+        assert _status_events(session.host)[-1].status == "idle"
+        session.cli_missing = False
+        await session.cycle()
+        await session.cycle()
+        assert len(session.resumed) == 1
+        assert [ack.operation_id for ack in session.host.acks] == ["op-1"]
+
+
+@pytest.mark.parametrize("path", [BRIDGE_HINTS, BRIDGE_PULL, BRIDGE_EVENTS])
+async def test_a_host_that_fails_a_request_does_not_end_the_session(
+    tmp_path: Path, path: str
+) -> None:
+    async with _open_session(tmp_path) as session:
+        _write_session_file(session.home, 4242, "idle", socket=tmp_path / "4242.sock")
+        session.host.answers[path] = httpx.Response(500)
+        run = asyncio.create_task(session.sender.run())
+        async with asyncio.timeout(10):
+            while session.host.asked.count(path) < 2 and not run.done():
+                await asyncio.sleep(0.01)
+            session.host.answers.clear()
+            while not session.posts and not run.done():
+                await asyncio.sleep(0.01)
+        assert not run.done()
+        _ = run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+
+async def test_an_attachment_the_host_refuses_holds_back_only_its_message(tmp_path: Path) -> None:
+    async with _open_session(tmp_path) as session:
+        _write_session_file(session.home, 4242, "idle", socket=tmp_path / "4242.sock")
+        info = AttachmentInfo(id=uuid4(), name="a.pdf", size=3, content_type="application/pdf")
+        (item,) = session.host.items
+        session.host.items = [item.model_copy(update={"attachments": (info,)})]
+        session.host.answers[BRIDGE_ATTACHMENT_READ] = httpx.Response(404)
+        await session.cycle()
+        assert session.posts == [] and session.host.acks == []
+        assert _status_events(session.host)[-1].status == "idle"
 
 
 async def test_a_restarted_bridge_reads_the_whole_transcript_before_it_sends_anything(

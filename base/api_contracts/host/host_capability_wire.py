@@ -19,6 +19,7 @@ from base.api_contracts.host.schedule_capability import (
     ScheduleId,
     ScheduleOperation,
     ScheduleScript,
+    ScheduleTimeout,
     ScheduleTriggerKind,
 )
 from base.api_contracts.memory_search import (
@@ -65,7 +66,7 @@ class CreateSchedule(SdkWire):
     cron_expr: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     interval_seconds: Annotated[int, Field(ge=30)] | None = None
     timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
-    timeout_seconds: Annotated[int, Field(ge=1, le=86_400)] = 600
+    timeout_seconds: ScheduleTimeout = 600
     description: Annotated[str, Field(max_length=4096)] | None = None
     enabled: bool = True
 

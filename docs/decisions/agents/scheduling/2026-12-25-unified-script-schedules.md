@@ -55,8 +55,10 @@ This builds directly on the 2026-12-24 layout (keeping `<workspace>/schedules/<i
     are unaffected. Finishing a script calls `wake()` to drain deferred work promptly.
   - **Agent script circuit breaker:** After `5` consecutive `failed` runs on an `AgentSchedule`
     script (ignoring `running`, reset by any `succeeded` or `interrupted` run), the engine
-    disables the schedule, records the breaker reason in `last_error`, and sends one idempotent
-    `:circuit_open` notice. `NodeSchedule` rows are never auto-disabled by the breaker.
+    sends one idempotent `:circuit_open` notice, then disables the schedule and records the breaker
+    reason in `last_error`. While the owner cannot be told, the schedule goes on and its next
+    failure tries again: a disabled schedule has no later failure that would report it.
+    `NodeSchedule` rows are never auto-disabled by the breaker.
   - **Pure decision boundary:** Outcome parsing, wake target resolution, concurrency throttling,
     and circuit-breaker counting live in the `strict` pure module `host_schedules/script_result.py`.
 - **`/mcp/local`-only script creation.** Remote `/mcp` (`Door.CLOUD_MCP`) keeps

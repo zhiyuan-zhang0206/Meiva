@@ -11,11 +11,14 @@ _EXIF_ORIENTATION_TAG = 274
 _EXIF_TRANSPOSE_ORIENTATIONS = frozenset({5, 6, 7, 8})
 _SVG_PROBE_BYTES = 65_536
 _MAX_SVG_DIMENSION_PX = 65_536
+# Both patterns read untrusted text, so neither may look at a character again and again: a repeat
+# gives nothing back (`*+`), and an attribute is tried only where a run of name characters begins.
 _SVG_ATTR_RE = re.compile(
-    r"""([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""",
-    re.DOTALL,
+    r"""(?<![a-zA-Z0-9_.:-])[0-9.-]*+([a-zA-Z_:][a-zA-Z0-9_.:-]*+)\s*+=\s*+(?:"([^"]*)"|'([^']*)')"""
 )
-_SVG_LENGTH_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)\s*(px|pt|pc|in|cm|mm)?\s*$", re.I)
+_SVG_LENGTH_RE = re.compile(
+    r"^\s*+([0-9]++(?:\.[0-9]++)?|\.[0-9]++)\s*+(px|pt|pc|in|cm|mm)?\s*+$", re.I
+)
 _SVG_UNIT_TO_PX: dict[str, float] = {
     "": 1.0,
     "px": 1.0,

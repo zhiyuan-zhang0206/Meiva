@@ -9,6 +9,7 @@ from pathlib import Path
 
 from base.clock import Clock, ClockConfig, Timers
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.proc import run_bounded
 from meiva_meta_harness.desktop.permissions_helper.launchd_job import BoundedRunner, LaunchdFacts
 from meiva_meta_harness.desktop.permissions_helper.lifecycle import (
     BuildEnv,
@@ -89,7 +90,9 @@ import CoreFoundation
 enum OpError: Error { case bad(String) }
 enum Thread {
     static var waits: [Double] = []
-    static func sleep(forTimeInterval value: Double) { waits.append(value) }
+    /// What happens elsewhere while the input under test sleeps.
+    static var during: () -> Void = {}
+    static func sleep(forTimeInterval value: Double) { waits.append(value); during() }
 }
 var posted: [CGEvent] = []
 var created = 0
@@ -100,19 +103,23 @@ var cursorReadFails = false
 var cursorScript: [CGPoint] = []
 var cursorDefault = CGPoint(x: -8, y: 9)
 var mainOrigin = CGPoint.zero
+/// The modifiers the user is holding: macOS puts them on every new event.
+var userHolds: CGEventFlags = []
 func CGMainDisplayID() -> CGDirectDisplayID { 1 }
 func CGDisplayBounds(_ id: CGDirectDisplayID) -> CGRect {
     CGRect(origin: mainOrigin, size: CGSize(width: 1000, height: 800))
 }
 class CGEvent {
     var type: CGEventType = .null
-    var flags: CGEventFlags = []
+    var flags: CGEventFlags = userHolds
     var timestamp: UInt64 = 0
     var location: CGPoint = CGPoint(x: -8, y: 9)
     var button: CGMouseButton = .left
     var code: CGKeyCode = 0
     var clickState: Int64 = 0
     var wheels: [Int32] = []
+    /// The Unicode payload, in UTF-16 units. An event without one types its key's own character.
+    var units: [UInt16] = []
     init?() {
         created += 1
         if created == failAt { return nil }
@@ -136,11 +143,14 @@ class CGEvent {
         precondition(wheelCount == 2 && units == .pixel)
     }
     convenience init?(source: Any?) { self.init(cursorRead: ()) }
+    func keyboardSetUnicodeString(stringLength: Int, unicodeString: [UInt16]) {
+        units = Array(unicodeString.prefix(stringLength))
+    }
     func setIntegerValueField(_ field: CGEventField, value: Int64) { clickState = value }
     func post(tap: CGEventTapLocation) { posted.append(self) }
 }
 func reset() {
-    posted = []; created = 0; failAt = 0; Thread.waits = []
+    posted = []; created = 0; failAt = 0; Thread.waits = []; Thread.during = {}; userHolds = []
     reads = 0; cursorFailAt = 0; cursorReadFails = false; cursorScript = []
     cursorDefault = CGPoint(x: -8, y: 9); stubCalls = 0
 }
@@ -154,6 +164,16 @@ var overlayStops = 0
 func stopControlOverlay() { overlayStops += 1 }
 var abortStops = 0
 @discardableResult func stopCaptureIndicator() -> Bool { abortStops += 1; return true }
+"""
+
+
+# meiva:note
+# For a slice that could start a child, in a test that must not.
+NO_CHILDREN = r"""
+func spawnDetachedChild(argv: [String], environment: [String: String], cwd: String,
+                        stdoutPath: String, stderrPath: String) throws -> pid_t {
+    fatalError("inert test must not spawn a process")
+}
 """
 
 
@@ -174,6 +194,19 @@ def between(source: str, start: str, end: str | None = None) -> str:
         return start + body
     assert end in body, end
     return start + body.split(end, 1)[0]
+
+
+# meiva:note
+# Run `source` as a Swift script in `tmp_path` (so a socket it binds there has a short relative
+# path) and return what it printed. It must exit cleanly.
+def run_swift(tmp_path: Path, source: str, *args: str) -> str:
+    program = tmp_path / "program.swift"
+    _ = program.write_text(source)
+    result = run_bounded(
+        ["swift", str(program), *args], timeout=90, capture_output=True, text=True, cwd=tmp_path
+    )
+    assert result.returncode == 0, f"exit {result.returncode}\n{result.stderr}"
+    return result.stdout.strip()
 
 
 def request_fields() -> str:

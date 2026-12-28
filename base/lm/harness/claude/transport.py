@@ -75,6 +75,7 @@ class ClaudeSubprocessTransport:
         self._stderr_tail_chars = 0
         self._request_seq = 0
         self._closed = False
+        self._close_reason = "Claude transport is closed"
         self._closing = False
         self._eof_sent = False
 
@@ -115,7 +116,9 @@ class ClaudeSubprocessTransport:
 
     async def write(self, message: Mapping[str, object]) -> None:
         process = self._process
-        if process is None or process.stdin is None or self._closed:
+        if self._closed:
+            raise TransportClosedError(self._close_reason)
+        if process is None or process.stdin is None:
             raise TransportClosedError("Claude CLI is not running")
         payload = encode(message)
         async with self._write_lock:
@@ -131,17 +134,19 @@ class ClaudeSubprocessTransport:
         *,
         timeout: float | None = None,
     ) -> dict[str, object]:
-        if self._closed or self._process is None:
-            raise TransportClosedError(f"Claude transport closed before {subtype}")
+        if self._closed:
+            raise TransportClosedError(f"No {subtype} request: {self._close_reason}")
+        if self._process is None:
+            raise TransportClosedError(f"Claude transport not started before {subtype}")
         self._request_seq += 1
         request_id = f"req_{self._request_seq}"
         future: asyncio.Future[ControlResponse] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
         try:
-            await self.write(_build_control_request(request_id, subtype, payload))
-            reply = await asyncio.wait_for(
-                future, timeout if timeout is not None else self._control_timeout
-            )
+            # The write counts too: it waits for as long as the CLI does not read its stdin.
+            async with asyncio.timeout(timeout if timeout is not None else self._control_timeout):
+                await self.write(_build_control_request(request_id, subtype, payload))
+                reply = await future
         except TimeoutError:
             raise TimeoutError(f"Claude CLI did not answer {subtype} in time") from None
         finally:
@@ -252,7 +257,8 @@ class ClaudeSubprocessTransport:
                     case ControlResponse() as reply:
                         self._settle(reply)
                     case ControlRequest() as request:
-                        await self._refuse_control_request(request)
+                        # Not awaited: the CLI may read its stdin only once its output is read.
+                        _ = self._spawn(self._refuse_control_request(request))
                     case MessageFrame() as frame:
                         self._inbound.put_nowait(frame.data)
                     case None:
@@ -267,7 +273,8 @@ class ClaudeSubprocessTransport:
         tail = self.stderr_tail
         detail = f": {tail}" if tail else ""
         self._closed = True
-        self._fail_pending(f"Claude CLI closed its stdout (exit code: {code}){detail}")
+        self._close_reason = f"Claude CLI closed its stdout (exit code: {code}){detail}"
+        self._fail_pending(self._close_reason)
         self._emit_eof()
 
     async def _wait_exit_and_stderr(self, process: asyncio.subprocess.Process) -> None:
@@ -292,7 +299,8 @@ class ClaudeSubprocessTransport:
 
     def _fail_and_stop(self, error: Exception) -> None:
         self._closed = True
-        self._fail_pending(str(error))
+        self._close_reason = str(error)
+        self._fail_pending(self._close_reason)
         if not self._eof_sent:
             self._eof_sent = True
             self._inbound.put_nowait(error)

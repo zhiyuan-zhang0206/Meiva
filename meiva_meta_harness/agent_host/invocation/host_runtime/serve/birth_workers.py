@@ -6,7 +6,8 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from base.db.sqlite.schema import SchemaVersionError
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, NotStarted
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
 )
@@ -36,8 +37,10 @@ class BirthWorkers:
     delivery_service: DeliveryService
     roster: dict[UUID, Harness]
     bridge_agents: MutableSet[UUID]
-    # Ends an Agent's schedules here; the Host sets it once its schedule engine exists.
+    # End an Agent's schedules here, and read every schedule again; the Host sets both once its
+    # schedule engine exists.
     release_schedules: Callable[[UUID], None] = field(default=lambda _agent: None, repr=False)
+    reload_schedules: Callable[[], None] = field(default=lambda: None, repr=False)
     lanes: dict[UUID, asyncio.Task[None]] = field(default_factory=dict[UUID, asyncio.Task[None]])
 
     def start_active(self, client_run: frozenset[UUID]) -> None:
@@ -62,13 +65,14 @@ class BirthWorkers:
         _ = self.inbox.pending.pop(agent, None)
         return self.delivery_service.forget(agent)
 
-    def resume(self, agent: UUID) -> None:
-        """Run an Agent again after a move that did not happen."""
+    async def resume(self, agent: UUID) -> None:
+        """Run an Agent, and its schedules, again after a move that did not happen."""
         if agent in self.writes.unstarted:
             return
         self.active.add(agent)
         if agent not in self.lanes:
             self.start_managed(agent)
+        await asyncio.to_thread(self.reload_schedules)
 
     def forget(self, agent: UUID) -> None:
         """Drop an Agent that now lives on another Host."""
@@ -78,9 +82,19 @@ class BirthWorkers:
         self.harness.forget(agent)
 
     async def register(self, entry: AgentConfig) -> None:
-        """Run an Agent the registry has."""
+        """Run an Agent the registry has.
+
+        One that cannot start stays registered, as at boot: `writes.unstarted` has the reason, and
+        the error names the Agent, so that whoever asked does not create it again."""
         if entry.agent in self.active:
             return
+        try:
+            await self._start(entry)
+        except (Exception, SchemaVersionError) as error:
+            self.writes.unstarted[entry.agent] = NotStarted(f"it could not start: {error}")
+            raise self.writes.not_started(entry.agent) from error
+
+    async def _start(self, entry: AgentConfig) -> None:
         if self.stop.is_set():
             raise RuntimeError("Host is stopping")
         # A claimed session runs its own turns, so its Agent gets no provider launch settings and

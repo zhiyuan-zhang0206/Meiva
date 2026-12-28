@@ -8,11 +8,13 @@
 # Queries (`has_session`, `list_sessions`) read a service that is
 # not running as "no sessions", which is true: its sessions ended with it.
 # Mutating requests raise `ServiceUnavailableError` instead, after a bounded wait for a
-# service that is still coming up (a start races its own clients).
+# service that is still coming up (a start races its own clients). A service that runs but
+# takes no connection is never read as absent: every request waits for it, then raises.
 
 from __future__ import annotations
 
 import base64
+import errno
 import math
 import socket
 import time
@@ -103,7 +105,7 @@ class KillVerdict:
 # meiva:note
 # How many times a connect is tried for a wait of `wait_s` seconds: the first attempt, then one more
 # per fixed retry pause that fits in the wait. A pause is the unit instead of a deadline because
-# an attempt on a unix socket is a single syscall, so the pauses are the whole wait and no clock
+# an attempt on a unix socket answers at once, so the pauses are the whole wait and no clock
 # is read to decide when to stop.
 def connect_attempts(wait_s: float) -> int:
     if not math.isfinite(wait_s) or wait_s < 0:
@@ -111,10 +113,14 @@ def connect_attempts(wait_s: float) -> int:
     return 1 + math.ceil(wait_s / _CONNECT_RETRY_S)
 
 
-def _dial(path: str) -> socket.socket:
+# meiva:note
+# The timeout is set before the connect: on Linux a connect without one waits for as long as the
+# service's backlog is full.
+def _dial(path: str, timeout_s: float) -> socket.socket:
     check_service_socket(Path(path))
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
+        conn.settimeout(timeout_s)
         conn.connect(path)
     except BaseException:
         conn.close()
@@ -122,30 +128,48 @@ def _dial(path: str) -> socket.socket:
     return conn
 
 
-def _connect(wait_s: float, socket_path: Path) -> socket.socket:
+# meiva:note
+# Whether a process still holds the socket at `path`. macOS refuses a connect to a full backlog
+# with the same error as one to a socket file whose service died. A datagram socket tells them
+# apart: it cannot connect to a stream socket, and the kernel says so only when there is one.
+def _is_held(path: str) -> bool:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as probe:
+        return probe.connect_ex(path) == errno.EPROTOTYPE
+
+
+# meiva:note
+# A connection to the service, which gets `wait_s` to come up when it is down and `timeout_s` to
+# make room when it runs but its backlog is full.
+def _connect(socket_path: Path, *, wait_s: float, timeout_s: float) -> socket.socket:
     path = str(socket_path)
-    for _ in range(connect_attempts(wait_s) - 1):
+    attempts = 0
+    while True:
+        attempts += 1
         try:
-            return _dial(path)
-        except (FileNotFoundError, ConnectionRefusedError):
-            time.sleep(_CONNECT_RETRY_S)
-    try:
-        return _dial(path)
-    except (FileNotFoundError, ConnectionRefusedError) as exc:
-        raise ServiceDownError(f"no pty-sessions service is listening at {path}") from exc
+            return _dial(path, timeout_s)
+        except (FileNotFoundError, ConnectionRefusedError, BlockingIOError) as exc:
+            if _is_held(path):
+                if attempts >= connect_attempts(timeout_s):
+                    raise ServiceUnavailableError(
+                        f"the pty-sessions service at {path} took no connection for {timeout_s:g} s"
+                    ) from exc
+            elif attempts >= connect_attempts(wait_s):
+                raise ServiceDownError(f"no pty-sessions service is listening at {path}") from exc
+        time.sleep(_CONNECT_RETRY_S)
 
 
 # meiva:note
 # Send one request and return the response's data.
 #
 # `socket_path` names the service's socket (a read-only scan that must not create
-# the home passes one it computed from an explicit run directory).
+# the home passes one it computed from an explicit run directory). `timeout` bounds each wait on
+# a running service: for room in its backlog, for the send, for more of the answer.
 #
 # Raises:
 #     ServiceDownError: no service listens (after waiting up to `wait` seconds for
 #         one to accept).
-#     ServiceUnavailableError: a service was dialed and did not answer.
-#     ServiceError: the service refused or failed the request.
+#     ServiceUnavailableError: a service runs and did not answer.
+#     ServiceError: the service refused or failed the request, or would not read one this long.
 def request(
     method: str,
     *,
@@ -166,11 +190,17 @@ def _exchange(
     wait: float = 0.0,
 ) -> dict[str, object]:
     req_id = 1
-    conn = _connect(wait, socket_path)
-    with conn:
-        conn.settimeout(timeout)
+    message = protocol.encode({"id": req_id, "method": method, **fields})
+    size = len(message) - 1  # the service does not count the newline
+    if size > protocol.MAX_REQUEST_BYTES:
+        raise ServiceError(
+            protocol.BAD_REQUEST,
+            f"the {method} request has {size} bytes; "
+            f"the pty-sessions service reads at most {protocol.MAX_REQUEST_BYTES} bytes",
+        )
+    with _connect(socket_path, wait_s=wait, timeout_s=timeout) as conn:
         try:
-            conn.sendall(protocol.encode({"id": req_id, "method": method, **fields}))
+            conn.sendall(message)
             line = protocol.read_line(conn, limit=1 << 30)
         except (TimeoutError, OSError, ValueError) as exc:
             raise ServiceUnavailableError(f"pty-sessions {method} got no answer: {exc}") from exc

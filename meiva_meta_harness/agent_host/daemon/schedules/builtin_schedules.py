@@ -10,6 +10,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from base.api_contracts.host.schedule_capability import ScheduleTimeout
 from base.clock.recurring import RecurringTrigger, RecurringTriggerKind
 from base.paths import repo_root
 
@@ -36,7 +37,7 @@ class BuiltinSchedule(BaseModel):
     trigger_kind: RecurringTriggerKind
     cron_expr: str | None = None
     interval_seconds: int | None = None
-    timeout_seconds: Annotated[int, Field(gt=0)] = 600
+    timeout_seconds: ScheduleTimeout = 600
 
     @model_validator(mode="after")
     def _trigger(self) -> Self:
@@ -44,7 +45,6 @@ class BuiltinSchedule(BaseModel):
             kind=self.trigger_kind,
             cron_expr=self.cron_expr,
             interval_seconds=self.interval_seconds,
-            timeout_seconds=self.timeout_seconds,
         ).validate()
         return self
 

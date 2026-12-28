@@ -3,6 +3,7 @@
 import base64
 import contextlib
 import hashlib
+import logging
 import os
 import stat
 from collections.abc import AsyncGenerator, Callable
@@ -22,6 +23,7 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_HINTS,
     BRIDGE_PULL,
     MAX_BRIDGE_BATCH,
+    MAX_BRIDGE_BODY_BYTES,
     AdmissionReceipt,
     BridgeAck,
     BridgeAckResult,
@@ -37,6 +39,22 @@ from base.api_contracts.external_bridge.wire import (
     BridgePull,
 )
 from base.api_contracts.harness.values import AttachmentInfo
+
+_log = logging.getLogger(__name__)
+
+
+class HostFailedError(httpx.TransportError):
+    """The Host failed a request (5xx). Like an unreachable Host, it is asked again later."""
+
+
+def _check(response: httpx.Response) -> None:
+    """Raise for an answer that is not a success. A 4xx, which refuses the request itself, stays
+    an `HTTPStatusError`."""
+    if response.is_server_error:
+        path = response.request.url.path
+        _log.warning("Meiva Host failed %s: HTTP %d", path, response.status_code)
+        raise HostFailedError(f"HTTP {response.status_code}", request=response.request)
+    _ = response.raise_for_status()
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,7 +212,7 @@ class BridgeHost:
         response = await self.http.get(
             self.endpoint(BRIDGE_BINDINGS), headers=self.headers(), timeout=15
         )
-        _ = response.raise_for_status()
+        _check(response)
         return BridgeBindings.model_validate_json(response.content).bindings
 
 
@@ -209,18 +227,18 @@ class BridgeClient:
     def _scope(self) -> dict[str, object]:
         return self.binding.model_dump(include=set(BridgeBinding.model_fields))
 
-    async def _post(self, path: str, body: BridgeBinding) -> httpx.Response:
+    async def _post(self, path: str, content: str | bytes) -> httpx.Response:
         return await self.host.http.post(
             self.host.endpoint(path),
             headers=self.host.headers(),
-            content=body.model_dump_json(),
+            content=content,
             timeout=15,
         )
 
     async def pull(self, cursor: int, *, limit: int = MAX_BRIDGE_BATCH) -> BridgePage:
         query = BridgePull.model_validate({**self._scope(), "cursor": cursor, "limit": limit})
-        response = await self._post(BRIDGE_PULL, query)
-        _ = response.raise_for_status()
+        response = await self._post(BRIDGE_PULL, query.model_dump_json())
+        _check(response)
         return BridgePage.model_validate_json(response.content)
 
     async def ack(self, item: BridgeInboxItem, receipt: AdmissionReceipt) -> None:
@@ -231,8 +249,8 @@ class BridgeClient:
                 "receipt": receipt,
             }
         )
-        response = await self._post(BRIDGE_ACK, query)
-        _ = response.raise_for_status()
+        response = await self._post(BRIDGE_ACK, query.model_dump_json())
+        _check(response)
         _ = BridgeAckResult.model_validate_json(response.content)
 
     async def _fetch_attachment_window(
@@ -246,8 +264,8 @@ class BridgeClient:
                 "offset": offset,
             }
         )
-        response = await self._post(BRIDGE_ATTACHMENT_READ, query)
-        _ = response.raise_for_status()
+        response = await self._post(BRIDGE_ATTACHMENT_READ, query.model_dump_json())
+        _check(response)
         window = BridgeAttachmentWindow.model_validate_json(response.content)
         if window.id != attachment_id:
             raise ValueError("Bridge attachment response ID mismatch")
@@ -282,15 +300,20 @@ class BridgeClient:
         finally:
             opened.cleanup()
 
+    def _events_body(self, events: list[BridgePayload]) -> bytes:
+        body = {**self._scope(), "record_home": self.record_home, "events": events}
+        return BridgeEvents.model_validate(body).model_dump_json().encode()
+
     async def deliver(self, unsent: list[BridgePayload]) -> None:
         """Send `unsent` in order, dropping each batch once the Host has applied it."""
         while unsent:
             batch = unsent[:MAX_BRIDGE_BATCH]
-            body = BridgeEvents.model_validate(
-                {**self._scope(), "record_home": self.record_home, "events": batch}
-            )
-            response = await self._post(BRIDGE_EVENTS, body)
-            _ = response.raise_for_status()
+            content = self._events_body(batch)
+            while len(content) > MAX_BRIDGE_BODY_BYTES and len(batch) > 1:
+                batch = batch[: len(batch) // 2]
+                content = self._events_body(batch)
+            response = await self._post(BRIDGE_EVENTS, content)
+            _check(response)
             del unsent[: len(batch)]
 
     async def hints(self) -> AsyncGenerator[BridgeHint]:
@@ -302,7 +325,7 @@ class BridgeClient:
             headers={**self.host.headers(), "Accept": "text/event-stream"},
             timeout=35,
         ) as response:
-            _ = response.raise_for_status()
+            _check(response)
             data: list[str] = []
             async for line in response.aiter_lines():
                 if line.startswith("data:"):

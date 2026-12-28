@@ -64,7 +64,7 @@ class CodexSender:
                 item,
                 uploads_dir=self.uploads_dir,
             )
-        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.TransportError) as error:
+        except (OSError, RuntimeError, TimeoutError, ValueError, httpx.HTTPError) as error:
             _log.warning(
                 "Failed to stage attachments for inbox %d (%s)",
                 item.inbox_id,

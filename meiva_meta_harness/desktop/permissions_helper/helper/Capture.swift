@@ -88,7 +88,9 @@ private func filteredRegion(_ region: CGRect, overlayID: Int) throws -> CGImage 
     return image
 }
 
-/// The system tool inherits this helper's grant but cannot exclude the panel.
+/// The system tool inherits this helper's grant but cannot exclude the panel. It gets 15 s, half of
+/// what a client waits for a reply: every other request waits behind this one. It is then ended, by
+/// force if need be, before the failure is reported, so that it does not write the file afterwards.
 func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
     guard let x = req["x"] as? Int, let y = req["y"] as? Int,
           let w = req["w"] as? Int, let h = req["h"] as? Int,
@@ -110,16 +112,51 @@ func screencaptureRegion(_ req: [String: Any]) throws -> [String: Any] {
         try png.write(to: URL(fileURLWithPath: path), options: .atomic)
         return ["path": path, "bytes": png.count]
     }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-    p.arguments = ["-x", "-R\(x),\(y),\(w),\(h)", path]
-    try p.run()
-    p.waitUntilExit()
-    if p.terminationStatus != 0 {
-        throw OpError.bad("screencapture exited \(p.terminationStatus)")
+    let tool = try spawnDetachedChild(
+        argv: ["/usr/sbin/screencapture", "-x", "-R\(x),\(y),\(w),\(h)", path],
+        environment: ProcessInfo.processInfo.environment, cwd: FileManager.default.currentDirectoryPath,
+        stdoutPath: "/dev/null", stderrPath: "/dev/stderr"
+    )
+    guard let status = try waitOrStop(tool, seconds: 15) else {
+        throw OpError.bad("screencapture did not finish in time")
     }
+    // Darwin's wait status macros are unavailable to Swift.
+    let signal = status & 0x7f, code = (status >> 8) & 0xff
+    if signal != 0 { throw OpError.bad("screencapture was ended by signal \(signal)") }
+    if code != 0 { throw OpError.bad("screencapture exited \(code)") }
     let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? nil
     return ["path": path, "bytes": size ?? -1]
+}
+
+/// Wait for `child`, which nobody else waits for, and return its wait status. One that has not ended
+/// after `seconds` is asked to end and, a second later, killed; the answer is then nil.
+///
+/// Only `waitpid` says that it has ended, and only that frees its pid. Each signal follows a look that
+/// found the child not reaped, so it cannot reach another process.
+private func waitOrStop(_ child: pid_t, seconds: Double) throws -> Int32? {
+    func ended(within seconds: Double) throws -> Int32? {
+        let deadline = DispatchTime.now() + seconds
+        var status: Int32 = 0
+        while true {
+            let reaped = waitpid(child, &status, WNOHANG)
+            if reaped == child { return status }
+            if reaped < 0 && errno != EINTR {
+                throw OpError.bad("could not wait for child \(child): \(String(cString: strerror(errno)))")
+            }
+            if DispatchTime.now() >= deadline { return nil }
+            usleep(5_000)
+        }
+    }
+    if let status = try ended(within: seconds) { return status }
+    for signal in [SIGTERM, SIGKILL] {
+        kill(child, signal)
+        if try ended(within: 1) != nil { return nil }
+    }
+    // It is stuck in the kernel, where even SIGKILL has to wait. Reap it whenever it ends.
+    Thread.detachNewThread {
+        while waitpid(child, nil, 0) < 0 && errno == EINTR { }
+    }
+    return nil
 }
 
 // MARK: - Window capture

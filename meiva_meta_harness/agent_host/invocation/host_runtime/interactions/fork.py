@@ -42,7 +42,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 from meiva_meta_harness.domain.inbox.quiet_notice import QUIET_NOTICE_PAYLOAD
 
-from ..birth import ManagedBirthService
+from ..birth import ManagedBirthService, UnfinishedBirthError
 from ..config import AgentConfig, ForkOrigin, NodeConfig
 from ..provider_settings import resolve_target_machine
 from ..registry.host_registry import HostRegistry
@@ -552,4 +552,6 @@ def fork_error_status(exc: Exception) -> int | None:
         return 409
     if isinstance(exc, (ForkCrossMachineError, ForkHarnessMismatchError, ForkUnavailableError)):
         return 400
+    if isinstance(exc, UnfinishedBirthError):
+        return 503
     return None

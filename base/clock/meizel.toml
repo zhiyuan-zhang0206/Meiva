@@ -2,7 +2,7 @@ exports = ["ids.py", "recurring.py", "system_zone.py", "tests"]
 
 [uses]
 "system_zone.py" = ["__init__.py"]
-"tests" = ["__init__.py", "ids.py", "system_zone.py"]
+"tests" = ["__init__.py", "ids.py", "recurring.py", "system_zone.py"]
 
 [purity]
 "__init__.py" = "strict"

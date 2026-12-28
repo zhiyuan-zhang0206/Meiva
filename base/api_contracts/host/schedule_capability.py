@@ -14,6 +14,8 @@ type ScheduleTriggerKind = Literal["at", "cron", "every"]
 type ScheduleOperation = Literal["cancel", "enable", "disable", "run_now"]
 type ScheduleRunAction = Literal["continue", "stop", "cancel"]
 type ScheduleId = Annotated[int, Field(gt=0, le=MAX_SEQ)]
+# How long one script run may take. The one bound for every way to declare a schedule.
+type ScheduleTimeout = Annotated[int, Field(ge=1, le=86_400)]
 # A listing answers with every script an Agent has, within one reply (`HOST_SDK_READ_LIMIT`).
 type ScheduleScript = Annotated[str, Field(min_length=1, max_length=64 * 1024, pattern=r"\S")]
 
@@ -136,7 +138,7 @@ class CreateScheduleQuery(BaseModel):
     cron_expr: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     interval_seconds: Annotated[int, Field(ge=30)] | None = None
     timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
-    timeout_seconds: Annotated[int, Field(ge=1, le=86_400)] = 600
+    timeout_seconds: ScheduleTimeout = 600
     description: Annotated[str, Field(max_length=4096)] | None = None
     enabled: bool = True
     # Optional in the schema but absent is distinct from null: presence lives in
@@ -171,7 +173,7 @@ class CreateLocalScheduleQuery(BaseModel):
     cron_expr: Annotated[str, Field(min_length=1, max_length=256)] | None = None
     interval_seconds: Annotated[int, Field(ge=30)] | None = None
     timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
-    timeout_seconds: Annotated[int, Field(ge=1, le=86_400)] = 600
+    timeout_seconds: ScheduleTimeout = 600
     description: Annotated[str, Field(max_length=4096)] | None = None
     enabled: bool = True
     caller: CallerAgent = Field(default_factory=str)

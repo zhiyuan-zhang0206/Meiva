@@ -41,6 +41,11 @@ class TestLoadManifest:
         with pytest.raises(ManifestError, match="at least 30"):
             _ = load_manifest(path)
 
+    def test_a_time_limit_no_schedule_may_have_fails_fast(self, tmp_path: Path) -> None:
+        path = _manifest(tmp_path, [{"name": "x", "script": "x.py", "timeout_seconds": 86_401}])
+        with pytest.raises(ManifestError, match="86400"):
+            _ = load_manifest(path)
+
     @pytest.mark.parametrize("script", ["nope.py", "../x.py"])
     def test_a_script_outside_the_manifest_directory_fails(
         self, tmp_path: Path, script: str

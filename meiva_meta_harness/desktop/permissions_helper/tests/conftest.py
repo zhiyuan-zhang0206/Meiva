@@ -1,5 +1,4 @@
 # meiva:note
-# The homes the helper's own tests use.
+# The home the helper's own tests use.
 
-from base.paths.tests.homes import default_home as default_home
 from base.paths.tests.homes import unit_home as unit_home

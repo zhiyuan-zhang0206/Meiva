@@ -318,7 +318,7 @@ func bgClick(_ req: [String: Any]) throws -> [String: Any] {
 private let modifierKeyCodes = 54...63
 
 /// The down and up events of one key.
-private typealias KeyPress = (down: CGEvent, up: CGEvent)
+typealias KeyPress = (down: CGEvent, up: CGEvent)
 
 /// The window keystrokes may be sent to. Only native AppKit apps take them while in the background.
 /// Mac Catalyst apps are told apart by the UIKit device families their Info.plist declares; it is read
@@ -357,7 +357,7 @@ private func requireKeyWindow(_ target: BackgroundWindow) throws {
 
 /// The flags are set even when there are none: a new event may carry the modifiers the user is holding
 /// for the app in front.
-private func keyPress(_ code: Int, flags: CGEventFlags = [], units: [UInt16] = []) throws -> KeyPress {
+func keyPress(_ code: Int, flags: CGEventFlags = [], units: [UInt16] = []) throws -> KeyPress {
     func event(down: Bool) throws -> CGEvent {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(code), keyDown: down)
         else { throw OpError.bad("could not create key event") }

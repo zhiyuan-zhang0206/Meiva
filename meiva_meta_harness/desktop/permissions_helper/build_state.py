@@ -19,7 +19,7 @@ class BuildState(TypedDict):
 def read_build_state(path: Path) -> BuildState | None:
     try:
         raw = object_of(json.loads, path.read_text())
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     if not is_object_dict(raw):
         return None

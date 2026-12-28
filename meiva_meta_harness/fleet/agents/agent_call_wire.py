@@ -63,3 +63,6 @@ class RemoteSpawnReply(_Wire):
     attempt: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     agent: UUID7
     alias: AgentAlias | None
+    # What is left undone of an Agent that exists. Sent only then: every status that says a call
+    # failed also says that nothing was created.
+    unfinished: str | None = None

@@ -191,12 +191,17 @@ class FakeClaudeTransport:
         if self._harness.start_error is not None:
             raise self._harness.start_error
         self.started = True
+        self.push_init()
+
+    def push_init(self) -> None:
+        reported = self._harness.mcp_servers
         self.push(
             system_frame(
                 "init",
                 session_id=self._harness.session_id,
                 model=self._harness.model,
                 cwd=str(self.cwd),
+                **({} if reported is None else {"mcp_servers": reported}),
             )
         )
 
@@ -210,6 +215,8 @@ class FakeClaudeTransport:
         del timeout
         body = dict(payload) if payload is not None else {}
         self.requests.append((subtype, body))
+        if subtype == self._harness.unanswered:
+            await asyncio.Event().wait()
         if subtype == "initialize":
             if self._harness.init_error is not None:
                 raise self._harness.init_error
@@ -318,6 +325,8 @@ class FakeTransportFactory:
     start_error: Exception | None = None
     init_error: Exception | None = None
     close_error: Exception | None = None
+    mcp_servers: list[dict[str, object]] | None = None
+    unanswered: str | None = None
     transports: list[FakeClaudeTransport] = field(default_factory=list)
 
     def __call__(

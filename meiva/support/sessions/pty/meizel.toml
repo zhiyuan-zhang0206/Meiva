@@ -5,6 +5,7 @@ exports = ["client.py", "closure.py", "keys.py", "paths.py", "process_groups.py"
 "closure.py" = ["process_groups.py", "survivor_role.py"]
 "paths.py" = ["socket_dir.py"]
 "screen.py" = ["paths.py"]
+"tests" = ["client.py", "paths.py", "protocol.py", "screen.py"]
 
 [purity]
 "__init__.py" = "strict"

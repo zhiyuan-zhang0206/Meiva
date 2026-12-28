@@ -6,7 +6,7 @@ exports = ["__init__.py", "launchd_job.py", "lifecycle.py", "onboarding.py", "si
 "onboarding.py" = ["activation_plan.py", "lifecycle.py"]
 "lifecycle.py" = ["activation_plan.py", "build_state.py", "hardened_runtime.py", "launchd_job.py", "signing_identity.py"]
 "signing_identity.py" = ["hardened_runtime.py"]
-"tests" = ["__init__.py", "activation_plan.py", "launchd_job.py", "lifecycle.py", "onboarding.py", "signing_identity.py"]
+"tests" = ["__init__.py", "activation_plan.py", "build_state.py", "launchd_job.py", "lifecycle.py", "onboarding.py", "signing_identity.py"]
 
 [purity]
 "activation_plan.py" = "strict"
