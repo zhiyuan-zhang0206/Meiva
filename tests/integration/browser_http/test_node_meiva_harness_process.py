@@ -591,7 +591,9 @@ async def test_a_missing_model_credential_is_named_at_creation_and_in_the_timeli
         assert "fixture-model-key" not in answer.text + refused.text
 
 
-async def test_a_running_output_follows_its_own_call_and_stays_there(tmp_path: Path) -> None:
+async def test_running_outputs_follow_all_calls_of_their_message_and_stay_there(
+    tmp_path: Path,
+) -> None:
     home = tmp_path.resolve()
     port, browser_port = lease_fixture_ports(2)
     config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_parallel_model")
@@ -617,13 +619,16 @@ async def test_a_running_output_follows_its_own_call_and_stays_there(tmp_path: P
         assert sent.status_code == 200, sent.text
         running = steps(await get_when(client, timeline, lambda page: len(steps(page)) == 4))
         one, two = PARALLEL_STEPS
-        assert [row["payload"] for row in running] == [one, "", two, ""]
-        assert [row["status"] for row in running] == ["completed", "streaming"] * 2
-        assert running[1]["started_at"] == running[0]["ended_at"]
+        assert [row["payload"] for row in running] == [one, two, "", ""]
+        assert [row["status"] for row in running] == ["completed"] * 2 + ["streaming"] * 2
+        assert running[2]["started_at"] == running[0]["ended_at"]
         _ = (home / "workspace" / PARALLEL_GO).write_text("")
         final = steps(await get_when(client, timeline, partial(_projected, replies=1)))
     assert [row["item_id"] for row in final] == [row["item_id"] for row in running]
-    assert "one done" in str(final[1]["payload"]) and "two done" in str(final[3]["payload"])
+    assert "one done" in str(final[2]["payload"]) and "two done" in str(final[3]["payload"])
+    calls = [row["item_id"] for row in final[:2]]
+    assert [row["parent_item_id"] for row in running[2:]] == calls
+    assert [row["parent_item_id"] for row in final[2:]] == calls
     assert all(row["status"] == "completed" for row in final)
 
 

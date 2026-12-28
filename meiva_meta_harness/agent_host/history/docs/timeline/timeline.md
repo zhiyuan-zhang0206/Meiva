@@ -42,6 +42,28 @@ The rows of a turn stand in the order of its record. When the turn ends, a step 
 row is put before the next step that has one; the rows behind it move down by one place and open
 pages receive them again.
 
+## Tool calls and outputs: the order of the model's context
+
+The calls of one model message stand together, and their outputs follow in the order of the calls:
+`call 1, call 2, output 1, output 2`. Each output names its call in `parent_item_id`. An output row
+opens when its call is made, because it shows how long the tool runs.
+
+`provider/records/call_order.py` holds the one rule. A new call goes before the outputs that stand
+last if their calls belong to the same model message, or if they still ran when the call was made.
+The host applies it when it writes a live step (`show_step`; the outputs move down by one place, and
+open pages receive them again) and when it reads a record, so a row keeps its place when the turn
+ends. How each harness shows which calls belong together:
+
+| Harness | Live | Record |
+|---|---|---|
+| Claude Code | the message id in the call's `block` | `message.id`; an output can be recorded between two calls of a message |
+| Antigravity | the planner row in the call's `block` | all calls of a planner row precede the outputs |
+| Meiva Harness | all calls are sent before the first one ends | the message holds all calls |
+| Codex | calls that run at the same time; no message is named | the start and end of each command, in milliseconds |
+
+Codex calls of one message that ran one after the other stay `call, output, call, output`. Sessions
+attached through the Bridge keep the order in which their client reports the steps.
+
 ## Read-time assistant visibility (`reply_mode`, `non_human_wake`, `explicit_visibility`)
 
 `timeline_items` persists raw, unmutated

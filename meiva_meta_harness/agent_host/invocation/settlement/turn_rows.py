@@ -30,6 +30,7 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProviderTurn,
     normalize_projected_timestamp,
 )
+from meiva_meta_harness.agent_host.invocation.provider.records.call_order import call_of_output
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )
@@ -46,15 +47,6 @@ from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, Timel
 from meiva_meta_harness.domain.to_user.delivery.sqlite_store import PublicationMode
 
 _STORE = TimelineStoreV4()
-_TOOL_CALL_PREFIXES = ("tool_call:",)
-_TOOL_OUTPUT_PREFIXES = ("tool_call_output:",)
-
-
-def _strip_prefix(value: str, prefixes: tuple[str, ...]) -> str | None:
-    for prefix in prefixes:
-        if value.startswith(prefix):
-            return value[len(prefix) :]
-    return None
 
 
 def _coerce_harness(value: str) -> Harness | None:
@@ -302,28 +294,6 @@ def _item_v4_to_write(
     )
 
 
-def _outputs_after_calls(steps: Sequence[TimelineItem]) -> list[TimelineItem]:
-    """Put each output right after its own call, where its live row is.
-
-    A record of calls that ran in parallel holds all of the calls first."""
-    calls = {_strip_prefix(item.item_id, _TOOL_CALL_PREFIXES) for item in steps}
-    outputs = {
-        call: item
-        for item in steps
-        if (call := _strip_prefix(item.item_id, _TOOL_OUTPUT_PREFIXES)) is not None
-        and call in calls
-    }
-    ordered: list[TimelineItem] = []
-    for item in steps:
-        if _strip_prefix(item.item_id, _TOOL_OUTPUT_PREFIXES) in outputs:
-            continue
-        ordered.append(item)
-        call = _strip_prefix(item.item_id, _TOOL_CALL_PREFIXES)
-        if call in outputs:
-            ordered.append(outputs[call])
-    return ordered
-
-
 def _with_measured_span(conn: Connection, item: TimelineItem, item_id: str) -> TimelineItem:
     """Keep the time the live row measured for a call whose record does not say when it ended."""
     if item.kind != "tool_call" or item.ended_at is not None:
@@ -352,8 +322,7 @@ def write_step_rows(
     only_shown: bool = False,
 ) -> None:
     """Write the steps of a turn; with `only_shown` just those that have a row."""
-    calls_by_suffix: dict[str, str] = {}
-    last_call: str | None = None
+    calls: dict[str, str] = {}
     harness = _coerce_harness(stored.result.harness)
     status = (
         TimelineItemStatus.COMPLETED
@@ -365,21 +334,15 @@ def write_step_rows(
         )
     )
     allowed_kinds = {k.value for k in TimelineItemKind}
-    for item in _outputs_after_calls(work_steps):
+    for item in work_steps:
         if item.kind not in allowed_kinds:
             continue
         item_id = _step_row_id(conn, stored, item.item_id, item.kind)
         parent_item_id: str | None = None
         if item.kind == "tool_call":
-            suffix = _strip_prefix(item.item_id, _TOOL_CALL_PREFIXES)
-            if suffix is not None:
-                calls_by_suffix[suffix] = item_id
-            last_call = item_id
+            calls[item.item_id] = item_id
         elif item.kind == "tool_call_output":
-            suffix = _strip_prefix(item.item_id, _TOOL_OUTPUT_PREFIXES)
-            parent_item_id = (
-                calls_by_suffix.get(suffix) if suffix is not None else None
-            ) or last_call
+            parent_item_id = calls.get(call_of_output(item.item_id) or "")
         if only_shown and _STORE.get_item(conn, item_id) is None:
             continue
         _ = _STORE.upsert_item(
@@ -405,7 +368,7 @@ def order_projected_rows(
 
     A step that had no live row was just added at the end, behind steps that did have one."""
     successor: str | None = None
-    for step in reversed(_outputs_after_calls(steps)):
+    for step in reversed(steps):
         row_id = (
             turn.reply_item_id
             if step.item_id == reply_step_id

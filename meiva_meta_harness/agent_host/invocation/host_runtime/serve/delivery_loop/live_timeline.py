@@ -165,13 +165,19 @@ class LiveTimeline:
             if rev is not None and self.publish_delta is not None:
                 self.publish_delta(agent, item.item_id, rev, appended)
             return
-        stored = await self.records.save_step(
+        saved = await self.records.save_step(
             agent,
             item,
             turn_id=view.selection,
             provider_turn=view.provider_turn,
             harness=view.harness,
+            beside=view.steps.calls_beside(item.item_id),
         )
+        stored = saved[-1] if saved else None
+        for moved in saved[:-1]:
+            if view.stream_revs.get(moved.item_id) is not None:
+                view.stream_revs[moved.item_id] = moved.rev
+            await self._publish_enriched(agent, moved)
         if item.activity_pending:
             view.stream_revs[item.item_id] = None if stored is None else stored.rev
         else:

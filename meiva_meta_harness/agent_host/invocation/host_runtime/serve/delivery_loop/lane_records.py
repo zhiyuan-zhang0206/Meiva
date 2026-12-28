@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -25,6 +25,7 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
+from meiva_meta_harness.agent_host.invocation.provider.records.call_order import call_of_output
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
     record_delivery_batch,
@@ -320,8 +321,10 @@ class LaneRecords:
         turn_id: str,
         provider_turn: ProviderTurn,
         harness: Harness,
-    ) -> TimelineItemV4 | None:
-        """Save one step of a turn. None when it is final or refused."""
+        beside: Collection[str] = (),
+    ) -> tuple[TimelineItemV4, ...]:
+        """Save one step of a turn, and return the rows that changed, its own last. There is none
+        when it is final or refused. `beside` are the other calls of the same model message."""
         status = (
             TimelineItemStatus.STREAMING if item.activity_pending else TimelineItemStatus.COMPLETED
         )
@@ -330,13 +333,13 @@ class LaneRecords:
             item,
             item_id=item.item_id,
             turn_id=turn_id,
-            parent_item_id=None,
+            parent_item_id=call_of_output(item.item_id),
             status=status,
             harness=harness,
             session_id=provider_turn.session_id,
             provider_turn_id=provider_turn.provider_turn_id,
         )
-        return await self._write(agent, lambda conn: show_step(conn, row))
+        return await self._write(agent, lambda conn: show_step(conn, row, beside=beside))
 
     async def open_reply(
         self,

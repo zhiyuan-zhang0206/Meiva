@@ -16,14 +16,16 @@ from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
-from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
+from base.api_contracts.harness.arp.events import ArpEvent, TimelineItemAdded, TurnFaulted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import (
     AssistantText,
     ReasoningDelta,
+    ReasoningText,
     TextBlockCompleted,
     TextDelta,
+    ToolResult,
     ToolUse,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -81,6 +83,7 @@ class _Viewer:
         self.saved: dict[str, list[TimelineItemStatus]] = {}
         self.shown: dict[str, str] = {}
         self.held: tuple[TimelineItemV4, ...] = ()
+        self.received: dict[str, TimelineItemV4] = {}
         self.delivery = DeliveryService(
             self.writes,
             system_clock(),
@@ -91,6 +94,7 @@ class _Viewer:
         )
 
     def _upsert(self, _agent: UUID, item: TimelineItemV4) -> None:
+        self.received[item.item_id] = item
         if item.kind in ("reasoning", "assistant_message"):
             self.saved.setdefault(item.kind.value, []).append(item.status)
             self.shown[item.kind.value] = item.payload
@@ -309,52 +313,144 @@ async def test_a_later_turn_that_reuses_a_step_id_keeps_both_rows(tmp_path: Path
         ]
 
 
-def _parallel_record() -> list[TimelineItem]:
-    """Two calls in parallel, as a provider records them: no end for a call, outputs last."""
-    at = _AT.isoformat()
-    calls = [
-        TimelineItem(
-            item_id=work_item_id("tool_call", name),
-            kind="tool_call",
-            payload=name,
-            source="Bash",
-            started_at=at,
-        )
-        for name in ("one", "two")
-    ]
-    outputs = [
-        TimelineItem(
-            item_id=work_item_id("tool_call_output", name),
-            kind="tool_call_output",
-            payload=f"{name} done",
-            started_at=at,
-            ended_at=at,
-        )
-        for name in ("one", "two")
-    ]
-    return [*calls, *outputs]
+type _ToolKind = Literal["tool_call", "tool_call_output"]
+_TOOL_KINDS: tuple[_ToolKind, ...] = ("tool_call", "tool_call_output")
 
 
-@pytest.mark.parametrize("seen_live", [True, False])
-async def test_parallel_outputs_follow_their_calls_live_and_in_the_final_rows(
-    tmp_path: Path, seen_live: bool
+def _use(name: str, message: str | None = None) -> ToolUse:
+    block = None if message is None else f"{message}:{name}"
+    return ToolUse(_TURN, name, "Bash", {"command": name}, block=block)
+
+
+def _done(name: str) -> ToolResult:
+    return ToolResult(_TURN, name, is_error=False, content=f"{name} done")
+
+
+def _sent(kind: _ToolKind, name: str, *, pending: bool = False) -> TimelineItemAdded:
+    """A step as Meiva Harness sends it: finished items under the names of its record."""
+    at = system_clock().now().isoformat()
+    item = TimelineItem(
+        item_id=work_item_id(kind, name),
+        kind=kind,
+        payload=name if kind == "tool_call" else "" if pending else f"{name} done",
+        started_at=at,
+        ended_at=None if pending else at,
+        activity_pending=True if pending else None,
+    )
+    return TimelineItemAdded(_TURN, item)
+
+
+def _written(*names: str) -> list[ArpEvent]:
+    return [
+        event
+        for name in names
+        for event in (_sent("tool_call", name), _sent("tool_call_output", name, pending=True))
+    ]
+
+
+# Two model messages, of three calls and of two. Each harness reports them in its own way.
+_ROUNDS: dict[str, list[ArpEvent]] = {
+    # A call runs, and can end, while the next one of its message is still written.
+    "claude": [
+        *(_use("a1", "m1"), _done("a1"), _use("a2", "m1"), _use("a3", "m1")),
+        *(_done("a3"), _done("a2")),
+        *(_use("b1", "m2"), _done("b1"), _use("b2", "m2"), _done("b2")),
+    ],
+    # No message is named, but the calls run at the same time.
+    "codex": [
+        *(_use("a1"), _use("a2"), _use("a3"), _done("a2"), _done("a1"), _done("a3")),
+        *(_use("b1"), _use("b2"), _done("b1"), _done("b2")),
+    ],
+    "meiva": [
+        *_written("a1", "a2", "a3"),
+        *(_sent("tool_call_output", name) for name in ("a1", "a2", "a3")),
+        *_written("b1", "b2"),
+        *(_sent("tool_call_output", name) for name in ("b1", "b2")),
+    ],
+}
+
+
+_CALLS = (("a1", "a2", "a3"), ("b1", "b2"))
+_EXPECTED = [text for calls in _CALLS for text in (*calls, *(f"{name} done" for name in calls))]
+
+
+def _rounds_record() -> list[TimelineItem]:
+    """The two messages as a record holds them, without any time."""
+    return [
+        TimelineItem(
+            item_id=work_item_id(kind, name),
+            kind=kind,
+            payload=name if kind == "tool_call" else f"{name} done",
+        )
+        for calls in _CALLS
+        for kind in _TOOL_KINDS
+        for name in calls
+    ]
+
+
+@pytest.mark.parametrize("harness", _ROUNDS)
+async def test_outputs_stand_after_all_calls_of_their_message_live_and_in_the_final_rows(
+    tmp_path: Path, harness: str
 ) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.CLAUDE_CODE)
-    kinds = ("tool_call", "tool_call_output")
+
+    def received() -> list[str]:
+        """What an open page shows, which got only the rows that were sent to it."""
+        rows = sorted(viewer.received.values(), key=lambda item: int(item.seq))
+        return [item.payload for item in rows if item.kind in _TOOL_KINDS]
+
     async with viewer.turn():
-        if seen_live:
-            await viewer.send(
-                *(ToolUse(_TURN, name, "Bash", {"command": name}) for name in ("one", "two"))
-            )
-            await wait_for(lambda: len(viewer.rows(*kinds)) == 4, "The calls were not saved")
-            assert viewer.rows(*kinds) == ["one", "", "two", ""]
-        measured = viewer.spans("tool_call")
-        _project(viewer, "parallel", *_parallel_record(), reply="done")
-        assert viewer.rows(*kinds) == ["one", "one done", "two", "two done"]
+        await viewer.send(*_ROUNDS[harness])
+        await wait_for(lambda: "b2 done" in received(), "The calls were not shown")
+        assert viewer.rows(*_TOOL_KINDS) == received() == _EXPECTED
+        _assert_outputs_name_their_calls(viewer)
+        live, measured = viewer.places(), viewer.spans("tool_call")
+        _project(viewer, "parallel", *_rounds_record(), reply="done")
+        assert viewer.places()[: len(live)] == live
+        assert viewer.rows(*_TOOL_KINDS) == _EXPECTED
+        _assert_outputs_name_their_calls(viewer)
         # What the record does not say does not erase what was measured.
-        if seen_live:
-            assert all(end is not None for _, end in measured)
-            assert viewer.spans("tool_call") == measured
+        assert None not in [end for _, end in measured]
+        assert viewer.spans("tool_call") == measured
+
+
+async def test_outputs_stand_after_all_calls_of_their_message_when_only_the_record_shows_them(
+    tmp_path: Path,
+) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.CLAUDE_CODE)
+    async with viewer.turn():
+        _project(viewer, "parallel", *_rounds_record(), reply="done")
+        assert viewer.rows(*_TOOL_KINDS) == _EXPECTED
+        _assert_outputs_name_their_calls(viewer)
+
+
+def _assert_outputs_name_their_calls(viewer: _Viewer) -> None:
+    calls = {item.item_id: item.payload for item in viewer.page() if item.kind == "tool_call"}
+    outputs = [item for item in viewer.page() if item.kind == "tool_call_output"]
+    assert len(outputs) == len(calls) == 5
+    for output in outputs:
+        assert output.payload == f"{calls[output.parent_item_id or '']} done"
+
+
+async def test_a_running_output_makes_way_for_the_next_call_and_for_nothing_else(
+    tmp_path: Path,
+) -> None:
+    viewer = _Viewer(tmp_path.resolve(), Harness.CODEX)
+    kinds = ("reasoning", "tool_call", "tool_call_output")
+    async with viewer.turn():
+        await viewer.send(_use("one"), _use("two"))
+        await wait_for(lambda: len(viewer.rows(*kinds)) == 4, "The calls were not saved")
+        assert viewer.rows(*kinds) == ["one", "two", "", ""]
+        assert [item.status for item in viewer.page() if item.kind == "tool_call_output"] == [
+            _STREAMING,
+            _STREAMING,
+        ]
+        await viewer.send(ReasoningText(_TURN, "hm", block="thought"), _use("three"))
+        await wait_for(lambda: "three" in viewer.rows(*kinds), "The call was not saved")
+        assert viewer.rows(*kinds)[:6] == ["one", "two", "", "", "hm", "three"]
+        await viewer.send(_done("two"), _done("one"))
+        await wait_for(lambda: "one done" in viewer.rows(*kinds), "The output was not saved")
+        assert viewer.rows(*kinds)[:4] == ["one", "two", "one done", "two done"]
 
 
 _SHOWN = "MEIVA_DISPLAY_TO_USER\nI will look."

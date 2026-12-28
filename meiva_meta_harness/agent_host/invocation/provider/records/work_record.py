@@ -1,8 +1,10 @@
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import groupby
 
 from base.api_contracts.harness.values import TimelineItem, work_item_id
+from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, scrub
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
@@ -14,6 +16,7 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.record.read impor
     project_record_rows,
 )
 
+from .call_order import in_context_order
 from .work_steps import bounded_work_item, work_chat_visibility
 
 
@@ -42,7 +45,61 @@ def project_work_record(
     attributed = {turn for turn, key in projected.input_turns if key in keys}
     observed = tuple(row for row in projected.items if input_key is None or row.turn in attributed)
     launches = _agy_tool_launches(files) if harness == "antigravity" else {}
-    return _work_items(observed, settled_tools_only=settled_tools_only, launches=launches)
+    items = _work_items(observed, settled_tools_only=settled_tools_only, launches=launches)
+    if harness == "codex":
+        items = _as_they_ran(items)
+    return in_context_order(items, _claude_messages(files) if harness == "claude_code" else {})
+
+
+def _claude_messages(files: Sequence[FileRow]) -> dict[str, str]:
+    """The model message of each call, by item id. Claude Code writes a message as a row for each
+    block, and the output of a call that has ended can stand between two of them."""
+    messages: dict[str, str] = {}
+    for file in files:
+        message = file.row.get("message")
+        if not is_object_dict(message) or not isinstance(name := message.get("id"), str):
+            continue
+        blocks = message.get("content")
+        for block in blocks if is_object_list(blocks) else ():
+            if (
+                is_object_dict(block)
+                and block.get("type") == "tool_use"
+                and isinstance(call := block.get("id"), str)
+            ):
+                messages[work_item_id("tool_call", call)] = name
+    return messages
+
+
+def _as_they_ran(items: Sequence[TimelineItem]) -> tuple[TimelineItem, ...]:
+    """The steps of a Codex record, which writes a call with its output when the call has ended.
+
+    Calls between two other steps stand in the order in which they began, each after the outputs
+    that were there by then. This is the order of the events."""
+    ordered: list[TimelineItem] = []
+    for is_tool, group in groupby(
+        items, lambda item: item.kind in {"tool_call", "tool_call_output"}
+    ):
+        run = tuple(group)
+        ordered.extend(_tools_as_they_ran(run) if is_tool else run)
+    return tuple(ordered)
+
+
+def _tools_as_they_ran(run: Sequence[TimelineItem]) -> Sequence[TimelineItem]:
+    moments = {item.item_id: _moment(item, place) for place, item in enumerate(run)}
+    known = {name: moment for name, moment in moments.items() if moment is not None}
+    if len(known) < len(moments):
+        return run
+    return sorted(run, key=lambda item: known[item.item_id])
+
+
+def _moment(item: TimelineItem, place: int) -> tuple[datetime, bool, int] | None:
+    """When a call began or an output ended. An output that ended as a call began comes first."""
+    start, end = _record_time(item.started_at), _record_time(item.ended_at)
+    if start is None:
+        return None
+    if item.kind == "tool_call_output" and end is not None and end > start:
+        return end, False, place
+    return start, True, place
 
 
 def _work_items(
