@@ -87,6 +87,12 @@ protects its element IDs against `ax_tree` on that process. Pointer, keyboard,
 clipboard writes, visual clicks, focus, menus and raising windows require the
 whole screen. On conflict, coordinate with the named holders or wait for release.
 
+From an MCP client that shows images, `snapshot(inline_image=true)` returns the picture with
+the path. Pass the returned `inline_frame` unchanged as `frame` when you click, move or drag at
+coordinates read from that picture. In `execute_code` the picture is not shown: open `path` with
+`meiva.self.attach`. `include_ax_tree=true` adds the front window's controls to a whole-screen
+snapshot; prefer `ax_act` on an `eN` id over a click.
+
 Control one host at a time. Call `meiva.mcps.computer_use.release_control()`
 when done locally, or `meiva.mcps.computer_use.release_control(host="peer")`
 for the remote host you controlled. Release before switching hosts.

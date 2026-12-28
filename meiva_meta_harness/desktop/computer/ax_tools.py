@@ -3,10 +3,11 @@
 The helper walks one application window through the macOS accessibility API and
 returns raw nodes (logical points, bounded by node / depth / time caps). This
 module turns them into what a model reads: a filtered, collapsed, indented text
-tree whose coordinates are physical pixels (the `click` space), plus a
-`quality` verdict that says when the tree is not worth trusting so the caller
-falls back to `snapshot` + `find_text` / `click_text` / `click`. Nothing here
-falls back by itself: the fallback stays a visible, audited caller decision.
+tree whose coordinates are physical pixels (the `click` space), or the inline
+image's pixels in a `snapshot` that attaches one, plus a `quality` verdict that
+says when the tree is not worth trusting so the caller falls back to `snapshot`
++ `find_text` / `click_text` / `click`. Nothing here falls back by itself: the
+fallback stays a visible, audited caller decision.
 
 Everything below `ax_tree_tool` is a pure function of the helper's result, so
 filtering, truncation and the quality verdict are tested without a desktop.
@@ -444,6 +445,14 @@ def _resolve_unique_pid(
     if len(matches) != 1:
         raise ComputerUseError("AX app is missing or ambiguous; select its pid")
     return matches[0]["pid"]
+
+
+def frontmost_pid(helper: DesktopHelper) -> int:
+    """The process whose window `snapshot(include_ax_tree=true)` reads."""
+    app = helper.frontmost_app()["app"]
+    if not app:
+        raise ComputerUseError("include_ax_tree needs a frontmost app and no app is frontmost")
+    return _resolve_unique_pid(helper, app=app)
 
 
 def _target_pid(target: dict[str, object]) -> int:

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+from base64 import b64encode
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 from uuid import UUID
 
 from base.api_contracts.host.desktop_mcp import with_host_property
@@ -14,6 +16,7 @@ from . import ax_act, ax_tools
 from . import ocr as ocr_mod
 from .ax_ids import AgentAxSession
 from .errors import ComputerUseError
+from .inline_image import DEFAULT_EDGE, MAX_EDGE, MIN_EDGE, inline_frame
 from .input import (
     COORDINATION_PROPERTIES,
     ClickInput,
@@ -76,16 +79,67 @@ def _require(tool: str, args: dict[str, object]) -> None:
             raise ComputerUseError(f"{tool} requires argument {key!r}")
 
 
-def mcp_result(result: dict[str, object]) -> dict[str, object]:
+def mcp_result(
+    result: dict[str, object], *, image: bytes | None = None, mime_type: str = "image/jpeg"
+) -> dict[str, object]:
     """Wrap a tool's plain-dict result in the MCP CallToolResult shape.
 
     The per-agent wrapper and the direct dial both validate the daemon's
     call_tool result as `mcp.types.CallToolResult`, which requires a `content`
-    block list; the semantic dict rides as one JSON text block."""
-    return {
-        "content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
-        "isError": False,
-    }
+    block list; the semantic dict rides as one JSON text block, always first,
+    and `image` as an image block after it."""
+    content: list[dict[str, object]] = [
+        {"type": "text", "text": json.dumps(result, ensure_ascii=False)}
+    ]
+    if image is not None:
+        data = b64encode(image).decode("ascii")
+        content.append({"type": "image", "data": data, "mimeType": mime_type})
+    return {"content": content, "isError": False}
+
+
+# What a `snapshot` call adds to its capture.
+class SnapshotOptions(NamedTuple):
+    max_edge: int | None  # the attached JPEG's longest edge in px; None attaches no image
+    include_ax_tree: bool
+
+
+def _flag(args: dict[str, object], name: str) -> bool:
+    value = args.get(name, False)
+    if not isinstance(value, bool):
+        raise ComputerUseError(f"{name} must be a boolean")
+    return value
+
+
+def _inline_edge(args: dict[str, object]) -> int | None:
+    edge = args.get("max_edge")
+    if not _flag(args, "inline_image"):
+        if edge is not None:
+            raise ComputerUseError("max_edge needs inline_image=true")
+        return None
+    if args.get("include_ocr") or args.get("include_ax"):
+        raise ComputerUseError(
+            "inline_image cannot be combined with include_ocr or include_ax: they report "
+            "full-resolution pixels, not inline_frame pixels"
+        )
+    if edge is None:
+        return DEFAULT_EDGE
+    if isinstance(edge, bool) or not isinstance(edge, int) or not MIN_EDGE <= edge <= MAX_EDGE:
+        raise ComputerUseError(f"max_edge must be an integer from {MIN_EDGE} to {MAX_EDGE}")
+    return edge
+
+
+def snapshot_options(args: dict[str, object]) -> SnapshotOptions:
+    """Refuse contradictory `snapshot` arguments. It reads nothing else, so it can run before
+    the first helper call."""
+    if "region" in args and "target" in args:
+        raise ComputerUseError("snapshot accepts region or target, not both")
+    options = SnapshotOptions(_inline_edge(args), _flag(args, "include_ax_tree"))
+    if "region" in args or "target" in args:
+        if args.get("include_ax"):
+            raise ComputerUseError("include_ax is available only for a whole-screen snapshot")
+        if options.include_ax_tree:
+            raise ComputerUseError("include_ax_tree is available only for a whole-screen snapshot")
+    return options
 
 
 def _capture_window_snapshot(
@@ -116,15 +170,14 @@ def _snapshot_tool(
     agent_id: UUID | None,
     ocr_cache: OcrCache | None,
     *,
+    ax_session: AgentAxSession,
+    tree_pid: int | None,
     stamp: str,
     home: Path,
     swiftc: str | None,
 ) -> dict[str, object]:
-    if "region" in args and "target" in args:
-        raise ComputerUseError("snapshot accepts region or target, not both")
+    options = snapshot_options(args)
     if "region" in args or "target" in args:
-        if args.get("include_ax"):
-            raise ComputerUseError("include_ax is available only for a whole-screen snapshot")
         if "region" in args:
             region = CaptureRegion.parse(args["region"])
             path, scale, (pw, ph) = capture_region(
@@ -151,6 +204,7 @@ def _snapshot_tool(
             "screen": {"width": size["w"], "height": size["h"], "scale": scale},
             "pixels": {"width": pw, "height": ph},
         }
+        frame = CaptureFrame(CoordinateSpace.REGION_PIXELS, 0, 0, scale, pw, ph)
         if args.get("include_ax"):
             app = helper.frontmost_app()["app"]
             if app:
@@ -163,6 +217,22 @@ def _snapshot_tool(
                     "w": ax["w"] * scale,
                     "h": ax["h"] * scale,
                 }
+    if options.max_edge is not None:
+        # `frame` keeps describing the PNG at `path`, and its absence a whole-screen capture.
+        frame = inline_frame(frame, options.max_edge)
+        result["inline_frame"] = frame.as_dict()
+    if options.include_ax_tree:
+        result["ax_tree"] = ax_tools.ax_tree_tool(
+            helper,
+            {"mode": "interactive"},
+            agent_id,
+            frame.scale,
+            ax_session,
+            stamp,
+            home=home,
+            swiftc=swiftc,
+            tree_pid=tree_pid,
+        )
     if args.get("include_ocr"):
         # Soft failure: snapshot stays usable without text recognition.
         try:
@@ -377,10 +447,6 @@ def _execute(
 ) -> dict[str, object]:
     del pointer  # Retain the internal call signature; cursor reads are now live.
     _require(tool, args)
-    if tool == "snapshot":
-        return _snapshot_tool(
-            helper, args, agent_id, ocr_cache, stamp=stamp, home=home, swiftc=swiftc
-        )
     if tool == "find_text":
         return find_text_tool(
             helper, args, agent_id, ocr_cache, stamp=stamp, home=home, swiftc=swiftc
@@ -426,7 +492,19 @@ def execute_tool(
     home: Path,
     swiftc: str | None,
 ) -> dict[str, object]:
-    """The daemon's entry: the accessibility tools, else `_execute`."""
+    """The daemon's entry: the tools that use the caller's accessibility session, else `_execute`."""
+    if tool == "snapshot":
+        return _snapshot_tool(
+            helper,
+            args,
+            agent_id,
+            ocr_cache,
+            ax_session=ax_session,
+            tree_pid=tree_pid,
+            stamp=stamp,
+            home=home,
+            swiftc=swiftc,
+        )
     if tool == "ax_tree":
         return ax_tools.ax_tree_tool(
             helper,
@@ -497,6 +575,17 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "geometry; include_ocr returns boxes in this capture's pixel space. "
             "OCR failure returns ocr:[] and ocr_error without failing the capture. "
             "The PNG is saved at the returned path; open it with your own image-reading tool to look at it (a Meiva Harness agent: meiva.self.attach). "
+            "inline_image=true also attaches a downscaled JPEG and returns inline_frame. Every "
+            "coordinate you read from the attached image, or from ax_tree in that reply, is in "
+            "inline_frame: pass it unchanged as frame to click/move/drag. Without frame, "
+            "coordinates mean full-resolution pixels and the click lands in the wrong place. "
+            "max_edge caps the JPEG's longest edge (default 1568, small enough that no Claude model "
+            "shrinks it again; up to 2576 for models with high-resolution vision). "
+            "inline_image cannot be combined with include_ocr or include_ax. In execute_code the "
+            "attached image is not shown: open path with meiva.self.attach. "
+            "include_ax_tree=true (whole screen only) adds the front window's interactive elements "
+            "as ax_tree, in full-resolution pixels unless inline_image is set; prefer ax_act on an "
+            "eN id over a pixel click. "
             "To read small text or fine detail, capture just that area with region: a crop keeps "
             "the display's full native resolution (a whole-screen image is large, and a model "
             "provider may scale a large image down before it is read), and the returned frame "
@@ -527,6 +616,9 @@ _BASE_TOOLS: list[dict[str, object]] = [
                 },
                 "include_ax": {"type": "boolean", "default": False},
                 "include_ocr": {"type": "boolean", "default": False},
+                "inline_image": {"type": "boolean", "default": False},
+                "max_edge": {"type": "integer", "minimum": MIN_EDGE, "maximum": MAX_EDGE},
+                "include_ax_tree": {"type": "boolean", "default": False},
                 "task_id": {"type": "integer"},
             },
         },

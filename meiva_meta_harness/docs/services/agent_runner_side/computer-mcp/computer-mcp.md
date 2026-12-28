@@ -66,7 +66,9 @@ helper's logical-point space via the backing scale reported by `snapshot`
 PNG under `$MEIVA_HOME/logs/computer/snapshots/` and returns its path;
 `include_ocr` adds recognized text boxes (Vision framework, built on demand
 from `meiva_meta_harness/desktop/computer/ocr/ocr.swift` into `$MEIVA_HOME/logs/computer/ocr-bin/`),
-`include_ax` adds the focused window geometry.
+`include_ax` adds the focused window geometry. `inline_image` attaches a downscaled JPEG
+to the reply and `include_ax_tree` adds the front window's interactive elements:
+[an image in the reply](observation-frames.md#an-image-in-the-reply).
 
 Explicit observation selectors, cropped captures and coordinate frames are owned
 by `targets.py` and `screen.py`: [Computer-mcp — explicit observation frames](observation-frames.md).
@@ -94,7 +96,7 @@ The computer MCP sidecar takes its environment from the sidecar recipe.
 
 | Access | Operations | Effect |
 | --- | --- | --- |
-| Read | `snapshot`, `find_text`, `list_apps`, `list_windows`, `window_info`, `session_info`, `frontmost_app`, `cursor_position`, `clipboard_read`, `ax_tree` | No lease or renewal. A peer's app lease protects its PID against `ax_tree` because a walk can replace live element IDs. |
+| Read | `snapshot`, `find_text`, `list_apps`, `list_windows`, `window_info`, `session_info`, `frontmost_app`, `cursor_position`, `clipboard_read`, `ax_tree` | No lease or renewal. A peer's app lease protects its PID against `ax_tree` and `snapshot(include_ax_tree=true)` because a walk can replace live element IDs. |
 | App | `ax_act` on an `eN` with `press`, `set_value`, `select_text` or `perform_action` except `AXRaise` | Exclusive on the caller's observed PID. Different PIDs can have different owners. |
 | Screen | `click`, `click_text`, `drag`, `mouse_down`, `mouse_up`, `move`, `scroll`, `type_text`, `key`, `focus_app`, `clipboard_write`, plus `ax_act` on `px:N` or with `focus`, `show_menu` or `AXRaise` | Exclusive against every other agent's screen and app leases. |
 
@@ -145,7 +147,8 @@ convention, like the rest of the peer model.
 ## Events
 `computer_action` (audit): action / app / outcome /
 error / coords / task_id and a snapshot path when applicable.
-Each identified action emits one event, including failures.
+Each identified action emits one event, including failures. An inline image is
+never part of the event, and failing to encode one is recorded as an error.
 
 ## Key Dependencies
 - [Permissions Helper — macOS Desktop Automation Daemon](../permissions-helper/permissions-helper.md) — the signed helper every action executes

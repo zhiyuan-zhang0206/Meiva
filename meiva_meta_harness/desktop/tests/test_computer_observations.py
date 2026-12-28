@@ -108,6 +108,49 @@ async def test_observation_selectors_fail_before_capture_or_focus(
     )
 
 
+_REGION = {"x": 0, "y": 0, "w": 10, "h": 10}
+_WINDOW = {"pid": 77, "window_id": 42}
+
+
+@pytest.mark.parametrize(
+    ("args", "reason"),
+    [
+        ({"max_edge": 800}, "max_edge needs inline_image=true"),
+        ({"max_edge": 800, "inline_image": False}, "max_edge needs inline_image=true"),
+        *(
+            ({"inline_image": True, "max_edge": edge}, "max_edge must be an integer")
+            for edge in (255, 2577, 0, -800, True, 800.0, "800")
+        ),
+        *(
+            ({flag: value}, f"{flag} must be a boolean")
+            for flag in ("inline_image", "include_ax_tree")
+            for value in ("true", 1, 0, None)
+        ),
+        ({"inline_image": True, "include_ocr": True}, "cannot be combined with include_ocr"),
+        ({"inline_image": True, "include_ax": True}, "cannot be combined with include_ocr"),
+        ({"include_ax_tree": True, "region": _REGION}, "include_ax_tree is available only"),
+        ({"include_ax_tree": True, "target": _WINDOW}, "include_ax_tree is available only"),
+        # An otherwise valid tree request does not reach the front-app lookup first.
+        ({"include_ax_tree": True, "max_edge": 800}, "max_edge needs inline_image=true"),
+        (
+            {"include_ax_tree": True, "inline_image": True, "max_edge": 9999},
+            "max_edge must be an integer",
+        ),
+        (
+            {"include_ax_tree": True, "inline_image": True, "include_ocr": True},
+            "cannot be combined with include_ocr",
+        ),
+    ],
+)
+async def test_contradictory_snapshot_arguments_never_reach_the_helper(
+    desktop: Desktop, args: dict[str, object], reason: str
+) -> None:
+    response = await desktop.call("snapshot", args)
+    assert response["ok"] is False
+    assert response["error"].startswith("ComputerUseError: ") and reason in response["error"]
+    assert desktop.requests == []
+
+
 async def test_window_identity_and_focus_confirmation_failures_are_explicit(
     desktop: Desktop,
 ) -> None:
