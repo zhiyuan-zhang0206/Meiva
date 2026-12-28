@@ -394,8 +394,18 @@ pub(crate) fn drain_host_if_running(
     service: &ServiceRef,
     timeout_s: f64,
 ) -> Result<DrainOutcome, String> {
-    if timeout_s <= 0.0 || rt.supervisor.status(service).state != ServiceState::Running {
-        return Ok(DrainOutcome::default());
+    match rt.supervisor.status(service).state {
+        ServiceState::Running => {}
+        ServiceState::Unknown => {
+            return Ok(DrainOutcome {
+                degraded: vec![
+                    "host: it was stopped without waiting for its turns, because its state is unknown"
+                        .to_owned(),
+                ],
+                ..DrainOutcome::default()
+            });
+        }
+        ServiceState::Stopped | ServiceState::NotLoaded => return Ok(DrainOutcome::default()),
     }
     let unasked =
         "host: it was stopped without waiting for its turns, because it did not answer".to_owned();
@@ -471,19 +481,22 @@ pub fn stop_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifecy
     let result: Result<(), String> = (|| {
         let installed = find_installed(&rt.config.agents_dir, &rt.config.host_home, rt.uid);
         let bridges = if req.include_bridges {
-            discover_bridges(&rt.config.agents_dir).units
+            discover_bridges(&rt.config.agents_dir)
         } else {
-            Vec::new()
+            Default::default()
         };
-        for host_svc in installed.hosts() {
+        // A stop that leaves the turns no time asks no Host. An update always asks, unless forced.
+        let asked = installed.hosts().filter(|_| req.drain_timeout_s > 0.0);
+        for host_svc in asked {
             let outcome = drain_host_if_running(rt, &host_svc.service, req.drain_timeout_s)?;
             degraded.extend(outcome.degraded.clone());
             drain_outcomes.push(outcome);
         }
-        for service in stop_order(&installed, &bridges, rt.uid) {
+        for service in stop_order(&installed, &bridges.units, rt.uid) {
             rt.supervisor.stop(&service)?;
             stopped.push(service.label);
         }
+        degraded.extend(bridges.unreadable);
         for unknown in &installed.unreadable {
             if rt.supervisor.status(unknown).state == ServiceState::Running {
                 degraded.push(format!(
@@ -543,20 +556,30 @@ pub(crate) fn require_release_serving(
     Ok(health)
 }
 
-pub(crate) fn maybe_switch_harness_current(
+/// The Meiva Harness of a release, which is the one its Host runs; `None` for a Host without one.
+///
+/// An error when it is not installed: the Host would go on with the harness of another release.
+pub(crate) fn harness_release(
     config: &RootConfig,
     commit_sha: &str,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     if config.meiva_harness_executable.is_none() {
-        return Ok(());
+        return Ok(None);
     }
-    let root = config.meiva_home.join("harness");
-    let candidate = root.join("releases").join(commit_sha);
-    if candidate.is_dir() {
-        atomic_symlink(&root.join("current"), &candidate)
-            .map_err(|err| format!("failed switching harness current symlink: {err}"))?;
+    let candidate = config.meiva_home.join("harness/releases").join(commit_sha);
+    if !candidate.is_dir() {
+        return Err(format!(
+            "the Meiva Harness of commit {commit_sha} is not installed at {}; update to a release \
+             staged since host.json has meiva_harness_executable, or remove that setting",
+            candidate.display()
+        ));
     }
-    Ok(())
+    Ok(Some(candidate))
+}
+
+pub(crate) fn switch_harness(config: &RootConfig, release: &Path) -> Result<(), String> {
+    atomic_symlink(&config.meiva_home.join("harness/current"), release)
+        .map_err(|err| format!("failed switching harness current symlink: {err}"))
 }
 
 fn running_release(
@@ -735,7 +758,11 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
             rt.uid,
         )?;
         require_nothing_at_odds(rt, &prepared, &release, &release_name)?;
-        maybe_switch_harness_current(&prepared.config, &commit_sha)?;
+        let switched = harness_release(&prepared.config, &commit_sha)
+            .and_then(|one| one.map_or(Ok(()), |one| switch_harness(&prepared.config, &one)));
+        if let Err(err) = switched {
+            degraded.push(format!("harness: {err}"));
+        }
         prepared.units.install_launchers(&layout)?;
         let _ = remove_replaced(
             &prepared.installed,

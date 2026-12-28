@@ -20,7 +20,8 @@ use meiva_host_root::config::load_root_config;
 use meiva_host_root::fs_ops::{atomic_symlink, HostLayout};
 use meiva_host_root::host_units::{FakeUnitRenderer, NoopPermissionsHelperConverger};
 use meiva_host_root::lifecycle::{
-    stage_release, start_services, Clock, FakeHostProber, HostProber, RootRuntime, StageError,
+    stage_release, start_services, stop_services, Clock, FakeHostProber, HostProber, RootRuntime,
+    StageError,
 };
 use meiva_host_root::server::RootServer;
 use meiva_host_root::stage_builder::{FakeStageBuilder, StageBuilder, SubprocessStageBuilder};
@@ -111,10 +112,12 @@ impl HostProber for ScriptedProber {
     }
 }
 
-/// A supervisor under which the services in `dead` can be started, but end at once.
+/// A supervisor under which the services in `dead` can be started, but end at once, and which
+/// cannot tell whether those in `unknown` run.
 struct Supervisor {
     fake: FakeSupervisor,
     dead: Mutex<BTreeSet<&'static str>>,
+    unknown: Mutex<BTreeSet<&'static str>>,
 }
 
 impl ServiceSupervisor for Supervisor {
@@ -135,6 +138,14 @@ impl ServiceSupervisor for Supervisor {
             .contains(service.label.as_str())
         {
             return ProcessStatus::stopped();
+        }
+        if self
+            .unknown
+            .lock()
+            .expect("unknown")
+            .contains(service.label.as_str())
+        {
+            return ProcessStatus::unknown();
         }
         self.fake.status(service)
     }
@@ -232,6 +243,7 @@ impl Rig {
         let supervisor = Arc::new(Supervisor {
             fake,
             dead: Mutex::default(),
+            unknown: Mutex::default(),
         });
         let clock = Arc::new(ManualClock::default());
         let prober = Arc::new(ScriptedProber {
@@ -294,6 +306,24 @@ impl Rig {
         let req = json!({"release_id": REL_B, "include_bridges": include_bridges});
         let req: RootActivateRequest = serde_json::from_value(req).expect("request");
         activate_release(&self.rt, &req)
+    }
+
+    fn stop(&self) -> meiva_host_root::wire::RootLifecycleReply {
+        stop_services(&self.rt, &RootLifecycleRequest::default())
+    }
+
+    /// Have `host.json` name a Meiva Harness, of which only the releases `installed` are there.
+    fn configure_harness(&self, installed: &[&str]) -> PathBuf {
+        let harness = self.tmp.0.join("user/.meiva/harness");
+        for sha in installed {
+            fs::create_dir_all(harness.join("releases").join(sha)).expect("harness release");
+        }
+        let path = self.layout.config_path();
+        let mut config: Value =
+            serde_json::from_slice(&fs::read(&path).expect("host.json")).expect("json");
+        config["meiva_harness_executable"] = json!(harness.join("current/bin/meiva-harness"));
+        write(&path, config.to_string(), 0o600);
+        harness.join("current")
     }
 
     fn deploy_status(&self) -> Value {
@@ -468,6 +498,150 @@ fn a_failed_activation_says_where_it_stopped() {
 }
 
 // --- staging -------------------------------------------------------------------------------------
+
+#[test]
+fn a_host_whose_state_is_unknown_is_stopped_only_by_force_or_by_name() {
+    let rig = Rig::new();
+    let _ = rig.supervisor.unknown.lock().expect("unknown").insert(HOST);
+    let reply = rig.activate(false);
+    assert!(!reply.ok);
+    let error = reply.error.expect("error");
+    assert!(
+        error.starts_with(&format!("whether {HOST} runs is unknown")),
+        "{error}"
+    );
+    assert_eq!(rig.supervisor.fake.calls(), Vec::<String>::new());
+    assert_eq!(reply.current_release.as_deref(), Some(REL_A));
+
+    let reply = rig.stop();
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(
+        reply.degraded,
+        ["host: it was stopped without waiting for its turns, because its state is unknown"]
+    );
+    assert!(rig
+        .supervisor
+        .fake
+        .calls()
+        .contains(&format!("stop:{HOST}")));
+
+    let rig = Rig::new();
+    let _ = rig.supervisor.unknown.lock().expect("unknown").insert(HOST);
+    let forced = json!({"release_id": REL_B, "force": true, "health_timeout_s": 1.0});
+    let _ = activate_release(
+        &rig.rt,
+        &serde_json::from_value(forced).expect("forced request"),
+    );
+    assert!(rig
+        .supervisor
+        .fake
+        .calls()
+        .contains(&format!("stop:{HOST}")));
+}
+
+#[test]
+fn a_stop_names_a_bridge_that_it_cannot_stop() {
+    let rig = Rig::new();
+    let plist = rig.rt.config.agents_dir.join(format!("{BRIDGE}.plist"));
+    let xml = format!("<plist><dict><key>Label</key><string>{BRIDGE}</string></dict></plist>");
+    write(&plist, xml, 0o600);
+    let reply = rig.stop();
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(reply.degraded.len(), 1, "{:?}", reply.degraded);
+    assert!(reply.degraded[0].starts_with(&format!("{BRIDGE}: Bridge plist ProgramArguments")));
+}
+
+#[test]
+fn bridges_that_cannot_be_listed_are_not_taken_for_none() {
+    let rig = Rig::new();
+    let agents = rig.rt.config.agents_dir.clone();
+    if unsafe { libc::geteuid() } != 0 {
+        fs::set_permissions(&agents, fs::Permissions::from_mode(0o000)).expect("chmod");
+        let reply = rig.stop();
+        fs::set_permissions(&agents, fs::Permissions::from_mode(0o700)).expect("chmod");
+        assert_eq!(reply.degraded.len(), 1, "{:?}", reply.degraded);
+        assert!(reply.degraded[0].starts_with("bridges: "));
+    }
+    fs::remove_dir_all(&agents).expect("remove");
+    assert_eq!(rig.stop().degraded, Vec::<String>::new());
+    write(&agents, "a file", 0o600);
+    let reply = rig.stop();
+    assert_eq!(reply.degraded.len(), 1, "{:?}", reply.degraded);
+    assert!(reply.degraded[0].starts_with("bridges: "));
+}
+
+#[test]
+fn an_update_that_gives_the_turns_no_time_still_asks_the_host() {
+    let request = json!({"release_id": REL_B, "drain_timeout_s": 0.0});
+    let request: RootActivateRequest = serde_json::from_value(request).expect("request");
+    let rig = Rig::new();
+    rig.answer(|_, _| None);
+    let reply = activate_release(&rig.rt, &request);
+    assert!(!reply.ok);
+    let error = reply.error.expect("error");
+    assert!(error.contains("runs but does not answer"), "{error}");
+    assert_eq!(rig.supervisor.fake.calls(), Vec::<String>::new());
+    assert_eq!(reply.current_release.as_deref(), Some(REL_A));
+
+    let rig = Rig::new();
+    let reply = activate_release(&rig.rt, &request);
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(rig.deploy_status()["quiesce"]["drained"], json!(true));
+
+    // An explicit stop without time is the forced one: it asks nobody, and has nothing to say.
+    let rig = Rig::new();
+    rig.answer(|_, _| None);
+    let request = json!({"drain_timeout_s": 0.0});
+    let reply = stop_services(&rig.rt, &serde_json::from_value(request).expect("request"));
+    assert!(reply.ok && reply.degraded.is_empty(), "{reply:?}");
+}
+
+#[test]
+fn an_activation_without_the_harness_of_its_release_changes_nothing() {
+    let rig = Rig::new();
+    let _ = rig.configure_harness(&[SHA_A]);
+    let reply = rig.activate(false);
+    assert!(!reply.ok);
+    let error = reply.error.expect("error");
+    assert!(
+        error.contains(&format!("Meiva Harness of commit {SHA_B} is not installed")),
+        "{error}"
+    );
+    assert_eq!(rig.supervisor.fake.calls(), Vec::<String>::new());
+    assert_eq!(reply.current_release.as_deref(), Some(REL_A));
+
+    let current = rig.configure_harness(&[SHA_B]);
+    let reply = rig.activate(false);
+    assert!(reply.ok, "{:?}", reply.error);
+    let target = fs::read_link(current).expect("harness link");
+    assert!(target.ends_with(SHA_B), "{}", target.display());
+}
+
+#[test]
+fn a_start_without_the_harness_of_its_release_says_so() {
+    let rig = Rig::new();
+    let _ = rig.configure_harness(&[SHA_B]);
+    let reply = rig.start();
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(reply.degraded.len(), 1, "{:?}", reply.degraded);
+    let line = format!("harness: the Meiva Harness of commit {SHA_A} is not installed");
+    assert!(reply.degraded[0].starts_with(&line));
+}
+
+#[test]
+fn a_harness_link_that_cannot_be_replaced_keeps_the_release_to_go_back_to() {
+    let rig = Rig::new();
+    let before = rig.layout.releases_dir().join("rel-before");
+    fs::create_dir_all(&before).expect("mkdir");
+    atomic_symlink(&rig.layout.previous_link(), &before).expect("previous");
+    let current = rig.configure_harness(&[SHA_B]);
+    fs::create_dir_all(current.join("in-the-way")).expect("mkdir");
+    let reply = rig.activate(false);
+    assert!(!reply.ok);
+    assert!(reply.error.expect("error").contains("harness current"));
+    assert_eq!(reply.current_release.as_deref(), Some(REL_A));
+    assert_eq!(reply.previous_release.as_deref(), Some("rel-before"));
+}
 
 #[test]
 fn a_stage_reads_the_host_json_of_that_moment() {

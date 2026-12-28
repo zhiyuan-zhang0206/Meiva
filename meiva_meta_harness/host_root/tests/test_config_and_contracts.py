@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from base.api_contracts.host.root import (
 )
 from meiva_meta_harness.host_deploy.config import HostUnitConfig, LocalDeployConfig
 from meiva_meta_harness.host_root.config import load_root_config, read_bearer_token
+from meiva_meta_harness.host_root.install import render_root_systemd_unit
 
 
 def _write_host_json(host_home: Path, payload: dict[str, object]) -> None:
@@ -132,3 +134,28 @@ def test_read_bearer_token_fails_closed(tmp_path: Path) -> None:
     token_file.unlink()
     token_file.symlink_to(real)
     assert read_bearer_token(host_home) is None
+
+
+@pytest.mark.parametrize(
+    ("setting", "name"),
+    [
+        ({"env": {"HTTPS_PROXY": "http://proxy.invalid\0ExecStartPre=/bin/false"}}, "HTTPS_PROXY"),
+        ({"extra_path": "/usr/bin\nExecStartPre=/bin/false:/bin"}, "PATH"),
+        ({"extra_path": "/usr/bin\rExecStartPre=/bin/false:/bin"}, "PATH"),
+    ],
+)
+def test_a_setting_cannot_add_a_line_to_the_systemd_unit(
+    tmp_path: Path, setting: dict[str, object], name: str
+) -> None:
+    host_home = tmp_path / "host"
+    _write_host_json(host_home, _base_payload(tmp_path, **setting))
+    config = load_root_config(host_home, user_home=tmp_path / "user")
+    root_bin = Path("/current/rust-bin/meiva-host-root")
+    with pytest.raises(ValueError, match=f"^{name} must not contain") as refused:
+        _ = render_root_systemd_unit(config, root_bin=root_bin)
+    assert "ExecStartPre" not in str(refused.value)
+
+    with pytest.raises(ValueError, match=r"^the host home must"):
+        _ = render_root_systemd_unit(
+            replace(config, host_home=Path("/srv/a\nb")), root_bin=root_bin
+        )

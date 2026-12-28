@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import plistlib
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from stat import S_IMODE
 
@@ -300,6 +301,16 @@ def test_a_python_root_is_installed_under_the_package_of_its_release(
     unit = render_root_systemd_unit(cfg, python_bin=current / ".venv/bin/python")
 
     assert f"/current/.venv/bin/python -I -B -m {package}.host_root --host-home " in unit
+
+
+def test_a_proxy_url_reaches_the_systemd_root_as_it_is_in_host_json(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    proxy = 'http://user:p%40ss"\\@proxy.invalid:8080'
+    cfg = replace(cfg, deploy=cfg.deploy.model_copy(update={"env": {"HTTPS_PROXY": proxy}}))
+    unit = render_root_systemd_unit(cfg, root_bin=Path("/current/rust-bin/meiva-host-root"))
+    # In a quoted assignment, systemd reads `%%` as `%` and takes the character after a backslash.
+    escaped = 'http://user:p%%40ss\\"\\\\@proxy.invalid:8080'
+    assert f'Environment="HTTPS_PROXY={escaped}"' in unit.splitlines()
 
 
 def _install_root_unit(cfg: RootConfig, arguments: list[str]) -> None:

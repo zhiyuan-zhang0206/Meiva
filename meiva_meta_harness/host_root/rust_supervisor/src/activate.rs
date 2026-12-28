@@ -14,8 +14,8 @@ use crate::host_units::{
     default_unit_mode, point_path_entry, prepare_release, remove_replaced, PreparedRelease,
 };
 use crate::lifecycle::{
-    answering_host, drain_host_if_running, link_name, maybe_delay, maybe_switch_harness_current,
-    require_release_serving, wait_until, RootRuntime,
+    answering_host, drain_host_if_running, harness_release, link_name, maybe_delay,
+    require_release_serving, switch_harness, wait_until, RootRuntime,
 };
 use crate::metrics::{
     base_status_extra, build_cross_step_downtime, clear_last_stop, read_last_stop,
@@ -154,11 +154,22 @@ fn stop_and_quiesce_hosts(
     hosts: &[&InstalledService],
     state: &mut ActivationState,
 ) -> Result<(), String> {
-    let running_hosts: Vec<&InstalledService> = hosts
-        .iter()
-        .copied()
-        .filter(|h| rt.supervisor.status(&h.service).state == ServiceState::Running)
-        .collect();
+    let mut running_hosts: Vec<&InstalledService> = Vec::new();
+    let mut unknown: Vec<&str> = Vec::new();
+    for host in hosts.iter().copied() {
+        match rt.supervisor.status(&host.service).state {
+            ServiceState::Running => running_hosts.push(host),
+            ServiceState::Unknown => unknown.push(&host.service.label),
+            ServiceState::Stopped | ServiceState::NotLoaded => {}
+        }
+    }
+    if !unknown.is_empty() && !req.force {
+        return Err(format!(
+            "whether {} runs is unknown, so its turns could be cut off; a forced update stops it \
+             all the same",
+            unknown.join(", ")
+        ));
+    }
     state.was_stopped_before = running_hosts.is_empty();
 
     if req.force {
@@ -167,7 +178,7 @@ fn stop_and_quiesce_hosts(
         q.insert("drained".to_owned(), Value::Null);
         q.insert("remaining_turns".to_owned(), Value::Null);
         state.quiesce_info = Some(q);
-    } else if !running_hosts.is_empty() && req.drain_timeout_s > 0.0 {
+    } else if !running_hosts.is_empty() {
         let t_q = rt.clock.monotonic_s();
         state.t_quiesce_start = Some(t_q);
         let mut drained_all = true;
@@ -217,10 +228,15 @@ fn swap_release_symlinks(
     layout: &HostLayout,
     config: &RootConfig,
     release_dir: &Path,
-    commit_sha: &str,
+    harness: Option<&Path>,
     state: &mut ActivationState,
 ) -> Result<(), String> {
     let t_switch = rt.clock.monotonic_s();
+    // The harness first: when its link cannot be replaced, `previous` still names the release to go
+    // back to.
+    if let Some(harness) = harness {
+        switch_harness(config, harness)?;
+    }
     let prior = read_symlink_target(&layout.current_link());
     let resolved_new = resolve_path(release_dir);
     if let Some(prev_target) = prior {
@@ -229,7 +245,6 @@ fn swap_release_symlinks(
                 .map_err(|err| format!("failed swapping previous symlink: {err}"))?;
         }
     }
-    maybe_switch_harness_current(config, commit_sha)?;
     atomic_symlink(&layout.current_link(), release_dir)
         .map_err(|err| format!("failed swapping current symlink: {err}"))?;
     if let Err(err) = point_path_entry(&rt.config.user_home, &layout.current_link()) {
@@ -606,6 +621,7 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
             rt.supervisor.as_ref(),
             rt.uid,
         )?;
+        let harness = harness_release(&prepared.config, &commit_sha)?;
         let hosts: Vec<&InstalledService> = prepared.installed.hosts().collect();
         stop_and_quiesce_hosts(rt, req, &prepared, &hosts, &mut state)?;
         swap_release_symlinks(
@@ -613,7 +629,7 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
             &layout,
             &prepared.config,
             &release_dir,
-            &commit_sha,
+            harness.as_deref(),
             &mut state,
         )?;
         state.removed_services = remove_replaced(

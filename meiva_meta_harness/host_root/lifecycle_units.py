@@ -217,11 +217,19 @@ def current_release(layout: HostLayout) -> Path:
 
 
 def harness_release(config: RootConfig, commit_sha: str) -> Path | None:
-    """The Meiva Harness of a release, which is the one its Host runs."""
+    """The Meiva Harness of a release, which is the one its Host runs; None for a Host without one.
+
+    Raises when it is not installed: the Host would go on with the harness of another release.
+    """
     if config.meiva_harness_executable is None:
         return None
     candidate = harness_root(config.meiva_home) / "releases" / commit_sha
-    return candidate if candidate.is_dir() else None
+    if not candidate.is_dir():
+        raise FileNotFoundError(
+            f"the Meiva Harness of commit {commit_sha} is not installed at {candidate}; update to a "
+            "release staged since host.json has meiva_harness_executable, or remove that setting"
+        )
+    return candidate
 
 
 def running_release(

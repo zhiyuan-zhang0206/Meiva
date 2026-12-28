@@ -154,6 +154,19 @@ def render_root_plist(
     )
 
 
+def _require_single_line(fields: Mapping[str, str]) -> None:
+    """systemd ends a line of a unit at each of these characters, and reads the rest as another."""
+    for name, value in fields.items():
+        if any(end in value for end in "\0\r\n"):
+            raise ValueError(f"{name} must not contain a line break or NUL in a systemd unit")
+
+
+def _systemd_environment(key: str, value: str) -> str:
+    """One `Environment=` line. systemd expands `%` there, which a proxy URL has in its password."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+    return f'Environment="{key}={escaped}"'
+
+
 def render_root_systemd_unit(
     config: RootConfig,
     *,
@@ -161,9 +174,20 @@ def render_root_systemd_unit(
     root_bin: Path | None = None,
 ) -> str:
     """Render the `systemd --user` unit file for a Linux node's `meiva-root` daemon."""
-    exec_start = shlex.join(_program_arguments(config, python_bin=python_bin, root_bin=root_bin))
+    arguments = _program_arguments(config, python_bin=python_bin, root_bin=root_bin)
+    environment = _root_environment(config)
+    _require_single_line(
+        {
+            "the host name": config.node,
+            "the host home": str(config.host_home),
+            "the root command": "".join(arguments),
+            "a variable name": "".join(environment),
+            **environment,
+        }
+    )
+    exec_start = shlex.join(arguments)
     env_lines = "\n".join(
-        f'Environment="{key}={value}"' for key, value in sorted(_root_environment(config).items())
+        _systemd_environment(key, value) for key, value in sorted(environment.items())
     )
     return (
         "[Unit]\n"

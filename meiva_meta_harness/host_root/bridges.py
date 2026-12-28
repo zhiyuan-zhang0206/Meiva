@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import plistlib
 import shutil
 from dataclasses import dataclass
@@ -30,7 +29,6 @@ from .config import RootConfig
 BRIDGE_PLIST_PREFIX: Final[str] = "meiva.bridge."
 _PLIST_DICT = TypeAdapter(dict[str, object])
 _STR_LIST = TypeAdapter(list[str])
-_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,7 +61,7 @@ def _bridge_definition(plist_path: Path) -> dict[str, object]:
     raw = plist_path.read_bytes()
     try:
         return _PLIST_DICT.validate_python(plistlib.loads(raw))
-    except (ExpatError, ValueError) as exc:
+    except (ExpatError, LookupError, ValueError, TypeError, AttributeError) as exc:
         raise ValueError(f"Bridge plist is not a dictionary: {plist_path}") from exc
 
 
@@ -97,14 +95,24 @@ def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
 class DiscoveredBridges(NamedTuple):
     units: tuple[BridgeUnit, ...] = ()
     unreadable: tuple[str, ...] = ()
-    """The installed Bridges whose plist says nothing usable, one line each."""
+    """What keeps the installed Bridges from being known, one line each: a plist that says nothing
+    usable, or a directory that cannot be listed."""
 
 
 def discover_bridges(agents_dir: Path) -> DiscoveredBridges:
     """The installed `meiva.bridge.*.plist` LaunchAgents in `agents_dir`."""
     units: list[BridgeUnit] = []
     unreadable: list[str] = []
-    for path in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist")):
+    try:
+        # `Path.glob` takes a directory that it may not list for an empty one.
+        paths = sorted(agents_dir.iterdir())
+    except FileNotFoundError:
+        paths = []
+    except OSError as error:
+        return DiscoveredBridges(unreadable=(f"bridges: {error}",))
+    for path in paths:
+        if not (path.name.startswith(BRIDGE_PLIST_PREFIX) and path.name.endswith(".plist")):
+            continue
         try:
             units.append(_parse_bridge_plist(path))
         except (OSError, ValueError) as error:
@@ -162,12 +170,18 @@ def retarget_bridge_plist(unit: BridgeUnit, *, python_bin: Path) -> bytes:
 
 
 def referenced_bridge_releases(meiva_home: Path, agents_dir: Path) -> set[str]:
-    """Return release names referenced by installed `meiva.bridge.*` plists."""
+    """Return release names referenced by installed `meiva.bridge.*` plists.
+
+    Raises when one of them says nothing usable: the release that Bridge runs from is unknown then,
+    and a prune would take it for unused.
+    """
     releases = bridge_releases_dir(meiva_home).resolve()
     names: set[str] = set()
     found = discover_bridges(agents_dir)
-    for line in found.unreadable:
-        _log.warning("Unreadable bridge plist during prune check: %s", line)
+    if found.unreadable:
+        raise ValueError(
+            f"which releases the Bridges run is unknown: {'; '.join(found.unreadable)}"
+        )
     for unit in found.units:
         args = unit.program_arguments
         exe = Path(args[launcher_prefix_length(args)])
