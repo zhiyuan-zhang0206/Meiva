@@ -1,5 +1,5 @@
 # meiva:note
-# What MMH says in front of an input, for every harness it drives: the standing context a new window
+# What MMHR says in front of an input, for every harness it drives: the standing context a new window
 # needs, the handoff, Recall's notes and the Agent's steps. An adapter owns only how the text reaches
 # its harness, so an Agent reads the same context whichever harness runs it.
 # meiva:link docs/decisions/agents/context/recall/2026-12-22-mmh-owns-standing-context-and-recall.md

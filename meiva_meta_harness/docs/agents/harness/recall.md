@@ -1,6 +1,6 @@
 # Standing context and Recall
 
-`agent_host/invocation/composer/` builds the text MMH puts in front of an Agent's input. All four
+`agent_host/invocation/composer/` builds the text MMHR puts in front of an Agent's input. All four
 harnesses get it from one service, `input_context.py:InputContext`, in this order: standing context,
 the handoff after a harness switch, Recall's notes, the Agent's steps in a new window. An adapter only
 decides how the text reaches its harness. Reasons:
@@ -18,7 +18,7 @@ The paths of memory and of the workspace go through `base/agents/prompt/profile.
 writes `~` for the user's home directory, or the full path for a harness whose file tool refuses `~`
 (`InputProfile.file_tool_expands_home`; Antigravity).
 
-Its first line spells out Meiva Meta-Harness (MMH). A window that follows a compaction gets the same
+Its first line spells out Meiva Multi-Harness Runtime (MMHR). A window that follows a compaction gets the same
 sections, one sentence that says why, and the request to compare `to_user.md` with the work first.
 Recall depends on the input, so each of its notes stays a `<system_note>` of its own. Antigravity has no
 system prompt for the SDK guidance and gets it as a note after the standing context.
@@ -88,7 +88,7 @@ batched with a message is left out.
 **No repeats.** `recall_record.py:RecallRecords` holds what the current window has been offered. Those
 skills are not candidates again. Those notes are excluded from the search, and their passages go to the
 reranker so that a redundant note scores low. A skill the Agent opened by itself can still be offered:
-MMH does not see which files an Agent reads.
+MMHR does not see which files an Agent reads.
 
 **Batches.** Skills beyond the model's `max_questions` are asked in concurrent requests. All of them
 are measured before the first is sent, and one failure drops the whole result.

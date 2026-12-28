@@ -25,7 +25,7 @@ def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMe
 
 
 def context_message(ctx: MeivaContext, item: ClaimedInbound) -> BaseMessage:
-    """What MMH says in front of an input, already rendered."""
+    """What MMHR says in front of an input, already rendered."""
     note = OpeningNote(
         text=item.content,
         tag=NoteTag.CONTEXT,

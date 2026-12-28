@@ -53,7 +53,7 @@ BY_DESIGN: dict[str, str] = {
 ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/integration/test_agent_move_process.py": (
         "integration",
-        "kills two real Host processes mid-move and reads the MMH schedule and registry state",
+        "kills two real Host processes mid-move and reads the MMHR schedule and registry state",
     ),
     "tests/components/meiva/sdk/tests/namespaces/agents/test_schedule_process_refusals.py": (
         "integration",
@@ -61,27 +61,27 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/components/meiva/builtins/memory/tests/scaffolding/test_repositories.py": (
         "integration",
-        "exercises MMH memory setup and Git ownership with the built-in memory pool scripts",
+        "exercises MMHR memory setup and Git ownership with the built-in memory pool scripts",
     ),
     "tests/components/meiva/sdk/support/sessions/pty/tests/test_client_connect_wait.py": (
         "integration",
-        "exercises the SDK socket client with the MMH socket fixture",
+        "exercises the SDK socket client with the MMHR socket fixture",
     ),
     "tests/components/meiva/sdk/support/sessions/pty/tests/test_socket_dir.py": (
         "integration",
-        "exercises SDK socket permissions with the MMH short Unix socket fixture",
+        "exercises SDK socket permissions with the MMHR short Unix socket fixture",
     ),
     "tests/components/meiva/sdk/support/sessions/tests/test_backend.py": (
         "integration",
-        "runs SDK shell commands through the MMH persistent PTY service",
+        "runs SDK shell commands through the MMHR persistent PTY service",
     ),
     "tests/components/meiva/sdk/support/sessions/tests/test_log_prefix.py": (
         "integration",
-        "compares the SDK session header with the MMH persistent PTY log writer",
+        "compares the SDK session header with the MMHR persistent PTY log writer",
     ),
     "tests/components/meiva/sdk/support/sessions/tests/test_pty_backend.py": (
         "integration",
-        "exercises the SDK session backend against the MMH PTY service",
+        "exercises the SDK session backend against the MMHR PTY service",
     ),
     "tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py": (
         "contract",

@@ -59,7 +59,7 @@ rg -il "<keyword>" "${MEIVA_HOME:-$HOME/.meiva}/vault/memory"
 A note starts with frontmatter (`description`, optional `tags`); a weak textual
 match is a weak match, so open the note itself afterwards.
 
-Agents on every MMH harness use Meiva memory. Use `meiva.memory.SHARED_PATH`
+Agents on every MMHR harness use Meiva memory. Use `meiva.memory.SHARED_PATH`
 for cluster notes and `meiva.memory.PERSONAL_PATH` for notes in the agent's
 workspace. Leave provider-native memories alone.
 

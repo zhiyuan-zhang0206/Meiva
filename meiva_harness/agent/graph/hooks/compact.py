@@ -168,7 +168,7 @@ async def generate_summary(
 
     # meiva:note
     # The checkpoint instruction and the contract it points at are one `<harness-notice>`, so
-    # the model reads where the order ends without conflating it with MMH `<system_note>`.
+    # the model reads where the order ends without conflating it with MMHR `<system_note>`.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md
     instruction = HumanMessage(
         content=HARNESS_NOTICE_TAG.wrap(

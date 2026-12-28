@@ -67,7 +67,7 @@ The config-field validators reject a `harness` key that was not taken out first 
 An agent can run on whichever harness fits the task or has available subscription
 quota. Its UUID and workspace persist across switches, and only one harness runs it
 at a time. Use `meiva.self.restart(letter, config_overlay=...)` inside a running turn,
-naming the target harness and model. MMH records the request, waits for the turn to
+naming the target harness and model. MMHR records the request, waits for the turn to
 settle, and applies it before taking the next queued input. Users use
 `meiva agents configure` with `--harness`, `--model`, and an optional `--message`
 for an idle agent.
@@ -75,7 +75,7 @@ for an idle agent.
 **A switch shares no conversation.** The target starts with its own history and prompt.
 Returning to a harness resumes its own saved session when one exists. The switch
 does not replay an earlier transcript or call a model to summarize it. The first
-input carries these MMH system notes in order:
+input carries these MMHR system notes in order:
 
 1. The caller's letter, when present, verbatim up to 64 KiB of UTF-8. Write it like
    a compact summary, with the goal, current state, decisions and their reasons,
@@ -94,9 +94,9 @@ fallback delivers the note with runnable work, ahead of the failed input when
 it is retried.
 See [the switch decision and its addendum](../../../../docs/decisions/agents/graph/2026-11-12-harness-switch-keeps-session-records.md).
 
-## MMH input composition
+## MMHR input composition
 
-MMH composes the standing context and the Recall notes of every harness:
+MMHR composes the standing context and the Recall notes of every harness:
 [Standing context and Recall](recall.md). Free human chat and system notes both enter the
 model in the user role.
 
@@ -117,12 +117,12 @@ The built-in loop reads its memory notes and discipline through its own window
 initialization. Its project skill note adds skills outside its SDK skill index.
 Handoff letters and per-turn items follow their original delivery rules.
 
-MMH launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, and with
+MMHR launches Claude with `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`, and with
 `CLAUDE_CODE_SILENT_TURN_REMINDER=0` because the CLI's reminder to update the user
-contradicts MMH's display rules. It launches Codex app-server
+contradicts MMHR's display rules. It launches Codex app-server
 with `-c features.memories=false`, `-c memories.generate_memories=false`, and
-`-c memories.use_memories=false`. These launch settings apply to MMH processes.
-Standalone use keeps its own settings. All MMH agents use
+`-c memories.use_memories=false`. These launch settings apply to MMHR processes.
+Standalone use keeps its own settings. All MMHR agents use
 `meiva.memory.SHARED_PATH` and `meiva.memory.PERSONAL_PATH`.
 
 ## No launcher, no birth
@@ -221,4 +221,4 @@ turn ends, before it takes the next input. It survives a Host restart.
 are available to operators in Host status. Provider turn failures appear in
 the Agent's timeline.
 
-What MMH adds to a harness's input: [Standing context and Recall](recall.md).
+What MMHR adds to a harness's input: [Standing context and Recall](recall.md).

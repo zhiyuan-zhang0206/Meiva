@@ -8,7 +8,7 @@ application operations with the existing typed `/host-local/*` bindings.
 An admitted Peer request calls the receiving Host's local operation. The write
 and its receipt belong to the Host transaction.
 
-The [MMH composition entry](../deploy_tools/composition/host_runtime.py) binds the Host
+The [MMHR composition entry](../deploy_tools/composition/host_runtime.py) binds the Host
 and attaches Fleet when the bootstrap enrolls peers. Fleet depends on Host
 operations through the [manifest](../meizel.toml). The local API serves with
 zero enrolled peers and uses the local bearer. The private listener uses the

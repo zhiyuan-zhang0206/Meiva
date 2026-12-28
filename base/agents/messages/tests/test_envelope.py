@@ -1,5 +1,5 @@
 # meiva:note
-# Checks both MMH message formats, source validation, and the body offset.
+# Checks both MMHR message formats, source validation, and the body offset.
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
 
 from __future__ import annotations
@@ -63,11 +63,11 @@ class TestSystemSource:
     def test_system_wrapped_in_note_tags(self) -> None:
         assert wrap_inbound(
             "\u8bf7\u68b3\u7406\u5e76\u8c03 meiva.compact", "system", inputs=_ENVELOPE_INPUTS
-        ) == _note(f"Notice from MMH {_TS}:\n\n" + "\u8bf7\u68b3\u7406\u5e76\u8c03 meiva.compact")
+        ) == _note(f"Notice from MMHR {_TS}:\n\n" + "\u8bf7\u68b3\u7406\u5e76\u8c03 meiva.compact")
 
     def test_system_subtype_wrapped_in_note_tags(self) -> None:
         assert wrap_inbound("raw msg", "system:health_check", inputs=_ENVELOPE_INPUTS) == _note(
-            f"Notice from MMH (health check) {_TS}:\n\nraw msg"
+            f"Notice from MMHR (health check) {_TS}:\n\nraw msg"
         )
 
     def test_plain_peer_header_preserves_a_literal_closing_tag_in_the_body(self) -> None:
@@ -104,13 +104,13 @@ class TestWatcherPrefix:
 
     def test_watcher_wrap_includes_id(self) -> None:
         assert wrap_inbound("disk 90%", "watcher:42", inputs=_ENVELOPE_INPUTS) == _bg_note(
-            f"Watcher notice from MMH watcher #42 {_TS}:\n\ndisk 90%"
+            f"Watcher notice from MMHR watcher #42 {_TS}:\n\ndisk 90%"
         )
 
     def test_schedule_source_is_valid(self) -> None:
         validate_source("schedule:7")  # no raise
         assert wrap_inbound("consolidate now", "schedule:7", inputs=_ENVELOPE_INPUTS) == _note(
-            f"Schedule fire from MMH schedule #7 {_TS}:\n\nconsolidate now"
+            f"Schedule fire from MMHR schedule #7 {_TS}:\n\nconsolidate now"
         )
 
     def test_shell_source_is_valid(self) -> None:
@@ -119,7 +119,7 @@ class TestWatcherPrefix:
         validate_source("shell:5")  # no raise
         assert wrap_inbound(
             "build exited with code 0", "shell:5", inputs=_ENVELOPE_INPUTS
-        ) == _bg_note(f"Shell notice from MMH shell session #5 {_TS}:\n\nbuild exited with code 0")
+        ) == _bg_note(f"Shell notice from MMHR shell session #5 {_TS}:\n\nbuild exited with code 0")
 
     def test_shell_rejects_non_int(self) -> None:
         import pytest

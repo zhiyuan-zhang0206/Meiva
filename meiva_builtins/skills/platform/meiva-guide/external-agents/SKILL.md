@@ -95,9 +95,9 @@ question in the user's persistent queue. There is no public `meiva.attach` call.
 - **Message and steer normally:** Call `meiva.agents.send_message(agent_id, content, operation_key=key)`
   from an agent, or, as the user, `meiva agents send <id> "<text>" --new-operation`
   from a shell.
-  The Meiva Meta-Harness (MMH) submits free human chat and system notes in the
+  The Meiva Multi-Harness Runtime (MMHR) submits free human chat and system notes in the
   user role. A human chat may begin with a timestamp. Peer messages, question
-  replies, schedule fires, and other MMH notices are enclosed in `<system_note>`
+  replies, schedule fires, and other MMHR notices are enclosed in `<system_note>`
   and `</system_note>`, with the purpose and sender on the first line inside
   the tags. Identify peer agents by UUID, alias, and label. Chat inputs can
   join the agent's pending queue in arrival order: a `steer` send also flushes

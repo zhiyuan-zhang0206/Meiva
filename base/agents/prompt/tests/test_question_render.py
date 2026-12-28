@@ -52,6 +52,6 @@ def test_the_reinjection_lists_each_question_with_its_content_and_options() -> N
     assert "c" * CONTENT_CHARS in text and "c" * (CONTENT_CHARS + 1) not in text
     assert "Type: single_select. Options:\n1. Web\n2. CLI" in text
     assert text.endswith(
-        'An answer arrives in an MMH system note with a "Re: question #<id>" block. '
+        'An answer arrives in an MMHR system note with a "Re: question #<id>" block. '
         "meiva.ui.close_question(id) closes one."
     )

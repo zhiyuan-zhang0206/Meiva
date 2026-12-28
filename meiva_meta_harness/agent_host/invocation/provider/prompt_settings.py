@@ -1,4 +1,4 @@
-"""The per-Agent settings MMH composes an input from."""
+"""The per-Agent settings MMHR composes an input from."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,7 +23,7 @@ class PromptSettings:
 
 
 class AgentProfile(Protocol):
-    """What MMH reads about an Agent to compose its context, whichever harness runs it."""
+    """What MMHR reads about an Agent to compose its context, whichever harness runs it."""
 
     @property
     def harness(self) -> Harness: ...

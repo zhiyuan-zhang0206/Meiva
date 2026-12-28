@@ -10,7 +10,7 @@ rename them, and explains the lint that keeps retired names from growing.
 
 | Concept | Word | Retired |
 |---|---|---|
-| One deployed single-machine instance of MMH, with its `~/.meiva/host/` home, `host.json` and `host.db` | **Host** | node, machine |
+| One deployed single-machine instance of MMHR, with its `~/.meiva/host/` home, `host.json` and `host.db` | **Host** | node, machine |
 | The process that serves a host's API on `:8280` | **`agent_host`**, or "the host runtime"; only where it must be told apart from the host | — |
 | The small positive number people use to name an Agent | **alias** | number, agent number, short id |
 | The alias table every host holds whole | **fleet aliases**; a host **claims** one with all hosts | registry, directory, gateway |
@@ -18,16 +18,16 @@ rename them, and explains the lint that keeps retired names from growing.
 | A network address: an IP, DNS or tailnet name, with or without a port | **address** or **endpoint** | host |
 | Node.js | **node** (`node_bin`, `node_modules`) | — |
 | A process or app that runs directly on the operating system | **native** | — |
-| The orchestration, event projection, scheduling, and API layer above every harness | **Meiva Meta Harness (MMH)** | — |
+| The orchestration, event projection, scheduling, and API layer above every harness | **Meiva Multi-Harness Runtime (MMHR)** | Meiva Meta-Harness, MMH |
 | The operations and snapshots of a single Host | **Host Local API** | — |
-| The optional MMH layer that connects Hosts | **Fleet** (`meiva_meta_harness/fleet/`) | — |
+| The optional MMHR layer that connects Hosts | **Fleet** (`meiva_meta_harness/fleet/`) | — |
 | The four kinds of cross-Host operation, named by the function in `fleet/ask.py` | **owner** (`ask_owner`), **gather** (`ask_all`), **any** (`ask_any`), **all required** (`require_all`); see the [Fleet contract](../../../meiva_meta_harness/fleet/README.md#the-four-kinds-of-cross-host-operation) | broadcast, fan-out |
 | The program that runs one agent's loop | **harness** | — |
 | The built-in agent CLI (`harness="meiva"`) and a peer of Claude Code, Codex, and Antigravity | **Meiva Harness (MH)** (`MeivaHarness*`, `meiva_harness_*`) | native |
 | The shared command and event contract for Meiva Harness, Claude Code, Codex, and Antigravity | **Agent Runtime Protocol (ARP)** | — |
 | An agent whose harness process a host supervises | **hosted agent** | native agent |
-| Free chat typed by the human. MMH may prefix the text with a timestamp for the harness. The MMH timeline shows the original body and its own message time. | **MMH human message** | — |
-| An MMH message carrying peer messages, structured replies, schedules, lifecycle notes, or MMH platform context blocks. Its text begins with `<system_note>`, then a line identifying the message and sender, and ends with `</system_note>`. Every harness receives both MMH message kinds in the user role. Background shell/watcher completions use `<background-task-notification>`; MH-internal attachments, compaction summaries, reminders, and notices use `<attachment>`, `<context-summary>`, `<harness-reminder>`, and `<harness-notice>`. See [Message Format](../../../meiva_harness/agent/messages/docs/message-format.md#system-note-envelope). | **MMH system note** | — |
+| Free chat typed by the human. MMHR may prefix the text with a timestamp for the harness. The MMHR timeline shows the original body and its own message time. | **MMHR human message** | — |
+| An MMHR message carrying peer messages, structured replies, schedules, lifecycle notes, or MMHR platform context blocks. Its text begins with `<system_note>`, then a line identifying the message and sender, and ends with `</system_note>`. Every harness receives both MMHR message kinds in the user role. Background shell/watcher completions use `<background-task-notification>`; MH-internal attachments, compaction summaries, reminders, and notices use `<attachment>`, `<context-summary>`, `<harness-reminder>`, and `<harness-notice>`. See [Message Format](../../../meiva_harness/agent/messages/docs/message-format.md#system-note-envelope). | **MMHR system note** | — |
 | The human owner acting through the Meiva web UI, the `meiva` CLI or an SDK, and the HTTP, relay and CLI surfaces that act for them | **user** (`User*`, `user_*`, `USER_*`, `user:<cluster>`) | operator (`Operator*`, `operator_*`, `OPERATOR_*`, `operator:<cluster>`) |
 | A wake policy carried by a periodic `cron` or `every` schedule (or future event counter) that polls deterministic deltas at zero LLM cost, fires when **any** enabled meter crosses its threshold (OR semantics), stays silent when real activity is zero (even on wall-clock backstops), and advances watermarks only after delivery succeeds. A schedule carrying this policy is a **metered schedule** (used by self-evolution and planned for memory Dream consolidation). | **metered wake** (`metered schedule`) | — |
 
@@ -51,47 +51,47 @@ and a host taken as a target, signer, sender or source is `target_host`, `signer
 ## Agent stack and deployment
 
 A harness runs turns. It takes input, calls its model and tools, and produces output.
-The Meiva Meta Harness (MMH) makes that loop a persistent, addressable Meiva agent
+The Meiva Multi-Harness Runtime (MMHR) makes that loop a persistent, addressable Meiva agent
 that can cooperate with other agents.
 
 The [adapter contract](../../../base/lm/harness/docs/harness.md) is the narrow waist.
-`connect(resume)` binds the session. MMH passes down only input via `send(text)`
+`connect(resume)` binds the session. MMHR passes down only input via `send(text)`
 (with any attached image blocks), `interrupt()`, and `close()`. The harness
 passes up only its `stream()` of events, including output text, tool steps, usage,
 and turn end. The contract's nine invariants govern delivery and session behavior.
 
-MMH owns six duties:
+MMHR owns six duties:
 
 1. **Identity.** UUID, alias, label, `agent.db`, `agents_meta.harness`, harness
    epochs, and the launchability birth gate. A restart that switches
    harness opens a new epoch with a separate conversation.
 2. **Input.** The inbox renders as exactly two message kinds, human message and
-   system note, both delivered with the user role. MMH owns mid-turn steering,
+   system note, both delivered with the user role. MMHR owns mid-turn steering,
    attachments and images, slash-skill expansion, handoff and continuation context,
    and the delivery ledger and reconciliation that establish which inputs landed.
-3. **Capabilities.** MMH supplies `meiva.*` through `execute_code` in the Meiva
+3. **Capabilities.** MMHR supplies `meiva.*` through `execute_code` in the Meiva
    Harness (MH) and through MCP or the CLI in external harnesses. It converges
-   MMH skills into each harness's skills directory and provides memory,
+   MMHR skills into each harness's skills directory and provides memory,
    subagents through `spawn_agent`, and schedules.
-4. **Output routing.** MMH extracts the public reply in naive or prefix mode
+4. **Output routing.** MMHR extracts the public reply in naive or prefix mode
    and applies the reply-visibility correction. `display_to_user` and `ask` are
    written to the agent's own database on its Host; `send_message` goes through
    a direct call to the target's Host.
-5. **Lifecycle.** MMH wakes agents for inbox work by claiming input before running
+5. **Lifecycle.** MMHR wakes agents for inbox work by claiming input before running
    a turn, keeps resident sessions with an idle TTL, and prepares credentials,
    environment, and PATH. Interrupt targets only the current turn's foreground
    work. A smooth stop drains, checkpoints, and sends a continuation note. A
    fault retires the session. Close waits for the process tree to exit.
-6. **Records.** MMH reads each external harness's timeline from its CLI record
+6. **Records.** MMHR reads each external harness's timeline from its CLI record
    file and MH's timeline from its Meiva Harness checkpoints. It records work steps
    and per-turn usage and cost, and maps harness-internal background work,
    subagents, and schedules for display.
 
 The harness keeps its model calls, its own tools, its context management
-(including MH compaction), and its own subagents and schedules. Whatever MMH
-injects into a harness belongs to MMH.
+(including MH compaction), and its own subagents and schedules. Whatever MMHR
+injects into a harness belongs to MMHR.
 
-Each **Host** is a deployed single-machine instance of MMH at `~/.meiva/host/`.
+Each **Host** is a deployed single-machine instance of MMHR at `~/.meiva/host/`.
 It serves the Host Local API and supports its browser, CLI, SDK and MCP clients with
 zero peers. Fleet uses this API for enrollment and authentication, live read
 fan-out, point-to-point writes, global aliases, release orchestration and
@@ -99,29 +99,36 @@ shared-account probe scheduling. The
 [Host and Fleet contract](../../../meiva_meta_harness/fleet/README.md) defines
 partial reads and the at-least-once, at-most-once and effectively-once guarantees.
 
-MH runs the `meiva_harness/agent/` loop with `execute_code`. It runs under MMH alongside
-the external harnesses `claude_code`, `codex`, and `antigravity`. MMH operates independently
-of MH. The [target separation](design-principles.md) places MMH in `meiva_meta_harness/` at
+MH runs the `meiva_harness/agent/` loop with `execute_code`. It runs under MMHR alongside
+the external harnesses `claude_code`, `codex`, and `antigravity`. MMHR operates independently
+of MH. The [target separation](design-principles.md) places MMHR in `meiva_meta_harness/` at
 `~/.meiva/host/` and MH in `meiva_harness/` at `~/.meiva/harness/`.
 In [Station 3](../../decisions/2026-12-17-five-station-post-pg-architecture.md#station-3-harness-protocol-and-capability-unification),
-MH's private transcripts move from the MMH `agent.db` into `meiva_harness.db`. MH remains a
+MH's private transcripts move from the MMHR `agent.db` into `meiva_harness.db`. MH remains a
 supported harness and continues on the Station 3 plan.
 
-Use **MMH** and **MH** after the first full mention in a document. MMH keeps the existing
+Use **MMHR** and **MH** after the first full mention in a document. MMHR keeps the existing
 `agent_host`, `host_runtime`, SDK, and MCP identifiers. MH code uses the `meiva_harness` names.
+
+**Meiva Multi-Harness Runtime (MMHR)** is the formal name of what was called the Meiva
+Meta-Harness (MMH). Its top-level package is still `meiva_meta_harness/` and is planned to
+become `mmhr/` in a later change, together with the distribution `meiva-meta-harness` and the
+`mmh` directories under `packaging/` and `tests/integration/`. Dated decision records keep the
+name and the file name they were written with. Session records do too, so code that reads
+them still recognizes the old headings and the `mmh-context-window:` key.
 
 ### Layer qualifiers
 
 In Meiva docs and UI, an unqualified **descendant**, **schedule**, **memory**, **background
-task**, **session**, **tool**, or **note** belongs to MMH. Qualify a harness-internal concept
+task**, **session**, **tool**, or **note** belongs to MMHR. Qualify a harness-internal concept
 by its harness name (for example, "Claude Code descendant" or "Claude Code `Agent` tool").
-Use **MMH** explicitly when comparing layers.
+Use **MMHR** explicitly when comparing layers.
 
-- Antigravity and Claude Code agents communicate through MMH. When they run on different
+- Antigravity and Claude Code agents communicate through MMHR. When they run on different
   hosts, the peer protocol routes their messages between those hosts.
-- MMH owns and runs MMH schedules, including an `AgentSchedule` in `agent.db` and a host
+- MMHR owns and runs MMHR schedules, including an `AgentSchedule` in `agent.db` and a host
   schedule in `host.db`. A harness schedule lives and runs inside its harness.
-- An MMH descendant (created via `spawn_agent`) is a full Meiva agent with a UUID, alias,
+- An MMHR descendant (created via `spawn_agent`) is a full Meiva agent with a UUID, alias,
   inbox, and a place in the roster, sidebar (when `display_to_user=True`), and Inspector.
   A harness-internal descendant lives inside one harness session and maps into Meiva's
   `descendant` concept at the harness boundary.

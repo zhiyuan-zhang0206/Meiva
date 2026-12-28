@@ -1,11 +1,11 @@
 # Managed harness sessions
 
-The Meiva Meta Harness (MMH) manages one resident session per active agent. Each harness owns its
+The Meiva Multi-Harness Runtime (MMHR) manages one resident session per active agent. Each harness owns its
 conversation, including turns triggered by background work. The common session protocol covers
 opening a fresh or resumed session, delivering and steering chat, targeted interrupt, compact,
 context usage, and close.
 
-MMH subscribes to session events before submitting input and continuously drains that stream.
+MMHR subscribes to session events before submitting input and continuously drains that stream.
 One command lane serializes input, interrupt and compact. A batch contains an ordered prefix of
 eligible inbox rows and has a deterministic input key. A steer snapshots the eligible queue and
 addresses the observed turn. A harness may close, start another turn, or consume a queued input
@@ -13,7 +13,7 @@ while the user is idle.
 
 ## Session binding
 
-MMH saves the opened native session ID before delivering input. The host keeps one
+MMHR saves the opened native session ID before delivering input. The host keeps one
 current record per agent and external harness using `FileSessionRegistry`. The records
 are under `state/harness/sessions` within the host home, keyed by the lossless decimal
 representation of the agent UUID. Startup reads this binding before scanning the provider's
@@ -41,7 +41,7 @@ publication reference.
 Usage is not part of a turn. The Host books each model call by itself, from the same record files
 ([LLM usage](../../../../meiva_harness/lm/usage/README.md#external-clis)).
 
-The live event frame tells MMH when to scan. [Durable evidence](input-output-evidence.md)
+The live event frame tells MMHR when to scan. [Durable evidence](input-output-evidence.md)
 determines the final output and input attribution. A provider writer that has stopped can leave
 a readable open span, which projects as interrupted. A verified later close can resolve that
 span under the same identity.
@@ -54,6 +54,6 @@ The context meter follows the active harness's context usage and its compaction 
 
 ## Session shutdown
 
-A session can remain resident while it has queued input or background work. On shutdown MMH stops
+A session can remain resident while it has queued input or background work. On shutdown MMHR stops
 new input and drains the session through the protocol's close and process-tree reap. The host
 then scans once more, with the writer gone, before admitting another writer.

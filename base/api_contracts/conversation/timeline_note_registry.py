@@ -1,6 +1,6 @@
 """Two-layer declarative registry for `system_note` types and rendering icons.
 
-Layer 1 belongs to Meta Harness core (cross-harness notes such as peer agent messages,
+Layer 1 belongs to the Multi-Harness Runtime core (cross-harness notes such as peer agent messages,
 structured question answers, platform notices,
 background task results and scheduled wakes). Layer 2 holds declarative descriptors
 registered by individual harnesses (`Harness.MEIVA` for the `meiva_harness/` package,

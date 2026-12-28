@@ -1,7 +1,7 @@
 # Memory index notes
 
 An Agent starts every context window with two indexes in front of it, and only the indexes: each memory
-is one file beside its index, read on demand. The Meta-Harness renders both for every harness
+is one file beside its index, read on demand. The Multi-Harness Runtime renders both for every harness
 (`meiva_meta_harness/agent_host/invocation/composer/memory_notes.py`), as part of the
 [standing context](../../../../meiva_meta_harness/docs/agents/harness/recall.md).
 

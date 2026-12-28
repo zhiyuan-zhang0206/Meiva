@@ -83,7 +83,7 @@ MessageContent = str | list[str | dict[str, object]]
 
 
 def _unwrap_envelope(text: str) -> str:
-    # Remove one outer harness XML envelope or MMH `<system_note>` wrapper; leave inner literals intact.
+    # Remove one outer harness XML envelope or MMHR `<system_note>` wrapper; leave inner literals intact.
     for tag in HARNESS_XML_TAGS:
         unwrapped = tag.unwrap(text)
         if unwrapped is not None:
@@ -94,7 +94,7 @@ def _unwrap_envelope(text: str) -> str:
 def _inbound_text(content: MessageContent) -> str:
     # meiva:note
     # A message's text blocks joined, each rendered as its own text: a block that is one
-    # complete envelope (an attach notice, background-task notification, or MMH system note)
+    # complete envelope (an attach notice, background-task notification, or MMHR system note)
     # loses its outer framing, because the framing is not content the card shows.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md
     from meiva_harness.lm.reasoning import content_blocks

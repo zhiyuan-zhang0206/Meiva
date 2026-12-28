@@ -1,5 +1,5 @@
 # meiva:note
-# The standing guidance every harness gets from MMH: how to answer the user, how to keep memory, and
+# The standing guidance every harness gets from MMHR: how to answer the user, how to keep memory, and
 # the working rules that hold whichever harness runs the Agent. Guidance about one harness's own
 # tools belongs to that harness. Each section has one per-Agent `prompt_*_enabled` switch.
 # meiva:link docs/decisions/agents/context/recall/2026-12-22-mmh-owns-standing-context-and-recall.md
@@ -141,15 +141,15 @@ _GEMINI_FILE_LINKS = (
 
 _VISIBILITY_SYNTAX = (
     f"{REPLY_VISIBILITY_RULE} Text with a missing or invalid prefix is folded into "
-    "Details. An MMH system note may ask you to resend it with a valid prefix. "
+    "Details. An MMHR system note may ask you to resend it with a valid prefix. "
     "Tool calls without accompanying text, tool results and reasoning need no prefix."
 )
 
 _INBOUND_MESSAGES = (
-    "MMH delivers both free human chat and system notes in the user role. "
-    "Free human chat may begin with a timestamp. An MMH system note is enclosed by "
+    "MMHR delivers both free human chat and system notes in the user role. "
+    "Free human chat may begin with a timestamp. An MMHR system note is enclosed by "
     "<system_note> and </system_note>; its first line identifies what it is and who sent it. "
-    "Peer messages, question replies, schedule fires, and MMH platform context use this envelope. "
+    "Peer messages, question replies, schedule fires, and MMHR platform context use this envelope. "
     "Background shell and watcher completions use <background-task-notification>. "
     "Harness-internal messages use <attachment>, <context-summary>, <harness-reminder>, "
     "and <harness-notice>. Identify peers by their UUID, alias, and label."

@@ -427,7 +427,7 @@ GET_INBOX = OperationBinding(
     key="get_inbox",
     family="self",
     description=(
-        "Read the caller's inbox. Message content is human chat or an MMH system note "
+        "Read the caller's inbox. Message content is human chat or an MMHR system note "
         "whose first line identifies the input and sender."
     ),
     mcp=mcp_binding(GetInboxQuery, InboxPageResult, get_inbox_mcp, caller="required"),

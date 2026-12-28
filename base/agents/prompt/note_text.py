@@ -1,6 +1,6 @@
 # meiva:note
 # The wording of the context notes, as functions of the values they state. Meiva Harness writes the
-# execution timeout; MMH writes the rest, and gives a bridged session the workspace files text too. Nothing in this module reads the process. The timezone note
+# execution timeout; MMHR writes the rest, and gives a bridged session the workspace files text too. Nothing in this module reads the process. The timezone note
 # states the IANA name plus the offset in force at `now`, so a zone with daylight saving is correct on
 # the day the window is established.
 from __future__ import annotations

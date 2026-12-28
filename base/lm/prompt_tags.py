@@ -1,11 +1,11 @@
 # meiva:note
-# Semantic XML envelopes for non-human prompt blocks that are NOT MMH `<system_note>` platform
+# Semantic XML envelopes for non-human prompt blocks that are NOT MMHR `<system_note>` platform
 # messages: inline file attachments (`<attachment>`), background shell / watcher notifications
 # (`<background-task-notification>`), Meiva Harness compaction summaries (`<context-summary>`),
 # and harness-internal reminders and notices (`<harness-reminder>`, `<harness-notice>`).
 #
-# `<system_note>` in `base/lm/system_note.py` stays reserved strictly for Meiva Meta-Harness
-# (MMH) cross-agent and platform messages delivered into underlying harnesses.
+# `<system_note>` in `base/lm/system_note.py` stays reserved strictly for Meiva Multi-Harness Runtime
+# (MMHR) cross-agent and platform messages delivered into underlying harnesses.
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
 from __future__ import annotations
 

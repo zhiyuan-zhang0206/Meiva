@@ -9,7 +9,7 @@ from meiva_harness.agent.messages import COMPACT_SUMMARY_HEADER
 
 # meiva:note
 # The whole summary travels inside a `<context-summary>` envelope so the model reads where it
-# ends without conflating MH compaction with MMH `<system_note>` events; the header inside it
+# ends without conflating MH compaction with MMHR `<system_note>` events; the header inside it
 # stays the classifier's one invariant.
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
 def compose_summary_message(summary: str, *, inputs: TimestampPolicy) -> str:

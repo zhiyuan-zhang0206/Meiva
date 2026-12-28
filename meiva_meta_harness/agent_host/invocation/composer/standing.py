@@ -1,6 +1,6 @@
 # meiva:note
 # The standing context of one context window: everything an Agent is told before its first input and
-# again after each compaction. MMH builds it for every harness it drives, so its content does not
+# again after each compaction. MMHR builds it for every harness it drives, so its content does not
 # depend on which harness runs the Agent or on whether Meiva Harness is installed.
 # meiva:link docs/decisions/agents/context/recall/2026-12-22-mmh-owns-standing-context-and-recall.md
 from __future__ import annotations
@@ -48,7 +48,7 @@ _SHARING_FILES = (
 )
 
 _AFTER_COMPACTION = (
-    "The harness compacted its context. The following is your standing MMH context "
+    "The harness compacted its context. The following is your standing MMHR context "
     "for the new window."
 )
 _CHECK_DOCUMENT = (

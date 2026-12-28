@@ -16,13 +16,13 @@ of a turn does not touch background work, but it does end the foreground command
 
 ## When a CLI process is closed
 
-MMH keeps one resident session per active agent. An idle session that holds work through
+MMHR keeps one resident session per active agent. An idle session that holds work through
 `background_work()` remains eligible to receive autonomous turns. Idle eviction, configuration
 changes, freeze, an unresponsive interrupt, a [CLI update that breaks the
 session](cli-convergence.md#updates-under-a-running-session) and host shutdown use the session's
 close path to reap the owned processes. An in-band interrupt leaves unrelated background work running.
 
-MMH keeps consuming the session event stream between inputs. Autonomous turns are projected
+MMHR keeps consuming the session event stream between inputs. Autonomous turns are projected
 through the same record path as input-origin turns. Their visible replies occupy the same stored
 publication sequence as other Chat replies.
 
@@ -97,7 +97,7 @@ Known limits, from replaying real session records:
 
 A turn the CLI starts while the agent is idle (a fired timer, a finished background task; recorded for a
 background `Bash` and an async sub-agent) is observed as `TurnStarted(origin=HARNESS)`, not relayed as an
-inbound message. MMH projects its durable record under the harness origin
+inbound message. MMHR projects its durable record under the harness origin
 ([details](../claude/docs/background-tasks.md#outliving-a-host-turn)). The reply follows the same
 visibility prefix rule as any reply.
 

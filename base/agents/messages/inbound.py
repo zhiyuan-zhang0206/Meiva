@@ -37,7 +37,7 @@ class InboundKind(StrEnum):
     """Legal values for the live inbound queue kinds.
 
     The claim node dispatches the kinds accepted by the live queue. `CONTEXT` has no row: it is
-    text MMH already rendered, delivered with an input or into a running turn.
+    text MMHR already rendered, delivered with an input or into a running turn.
     """
 
     CHAT = "chat"
@@ -65,7 +65,7 @@ class InboundPeer:
 # meiva:note
 # One inbound row handed to the claim node; the Meiva Harness inbox reads it from the agent's SQLite store.
 #
-# The claim node uses `source` to frame free human chat and MMH system notes. Lifecycle kinds
+# The claim node uses `source` to frame free human chat and MMHR system notes. Lifecycle kinds
 # build their own system notes; pending question replies use the `reply` source.
 class ClaimedInbound(NamedTuple):
     id: int

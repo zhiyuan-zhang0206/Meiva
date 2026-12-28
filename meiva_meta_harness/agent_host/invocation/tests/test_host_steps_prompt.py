@@ -485,11 +485,11 @@ async def test_every_harness_opens_a_window_with_the_same_note(
     assert [prompt.index(marker) for marker in markers] == sorted(
         prompt.index(marker) for marker in markers
     )
-    heading = f"{SYSTEM_NOTE_OPEN}\nStanding context from Meiva Meta-Harness (MMH):"
+    heading = f"{SYSTEM_NOTE_OPEN}\nStanding context from Meiva Multi-Harness Runtime (MMHR):"
     opening, _, sections = prompt.partition("\n\n")
     assert opening == heading
     assert prompt.count(f"{SYSTEM_NOTE_OPEN}\n") == 1
-    assert prompt.count("Meiva Meta-Harness") == prompt.count("in the user role") == 1
+    assert prompt.count("Meiva Multi-Harness Runtime") == prompt.count("in the user role") == 1
     assert prompt.count(REPLY_VISIBILITY_RULE) == 1
     session = SessionContext(ContextWindow(resumed=True))
     resumed = await context.lead(session, turn, profile, _no_compaction)

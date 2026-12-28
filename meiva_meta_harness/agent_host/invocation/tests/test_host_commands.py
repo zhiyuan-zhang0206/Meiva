@@ -212,7 +212,7 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
             "schedule:node:8:2026-12-18T09:00:00Z",
             InboxKind.SCHEDULE,
             None,
-            "Schedule fire from MMH schedule #8",
+            "Schedule fire from MMHR schedule #8",
         ),
         (
             f"agent:{_CODEX_AGENT}",
@@ -226,11 +226,11 @@ async def test_external_harness_prepare_input_expands_commands_and_skills(
             "shell-bg-complete:5",
             InboxKind.BACKGROUND_TASK,
             None,
-            "Shell notice from MMH shell session #5",
+            "Shell notice from MMHR shell session #5",
         ),
     ],
 )
-async def test_hosted_harness_receives_an_mmh_envelope(
+async def test_hosted_harness_receives_an_mmhr_envelope(
     tmp_path: Path,
     principal: str,
     key: str,

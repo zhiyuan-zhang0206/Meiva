@@ -1,5 +1,5 @@
 # meiva:note
-# The `<system_note>` tags reserved strictly for Meiva Meta-Harness (MMH) cross-agent and
+# The `<system_note>` tags reserved strictly for Meiva Multi-Harness Runtime (MMHR) cross-agent and
 # platform messages delivered into underlying harnesses (peer messages, structured replies,
 # schedules, lifecycle notes, and platform context). The open and close tags are on their
 # own lines. Harness-internal prompt envelopes (`<attachment>`, `<background-task-notification>`,
@@ -56,13 +56,15 @@ def unwrap_system_note(text: str) -> str:
     return text[len(SYSTEM_NOTE_LEAD) : -len(SYSTEM_NOTE_TRAIL)]
 
 
-_STANDING_HEADING = "Standing context from Meiva Meta-Harness (MMH):"
+_STANDING_HEADING = "Standing context from Meiva Multi-Harness Runtime (MMHR):"
 # meiva:note
 # The first line of the note that opens a context window. It is how a session's own record tells that
 # the window was given its standing context. A record is never rewritten, so a session that an earlier
-# version opened keeps one of the two "Notice from MMH" headings for good, and they stay readable.
+# version opened keeps one of these older headings for good, with the name MMHR had then, and they
+# stay readable.
 _KNOWN_HEADING = re.compile(
     re.escape(_STANDING_HEADING)
+    + r"|Standing context from Meiva Meta-Harness \(MMH\):"
     + r"|Notice from MMH \(context window \d{1,19}\)"
     + r"|(?:.* )?Notice from MMH \(turn guidance\):",
     re.ASCII,
@@ -74,6 +76,9 @@ def context_window_note(content: str) -> str:
     return wrap_system_note(f"{_STANDING_HEADING}\n\n{content}")
 
 
+# meiva:note
+# The key is stored with the input it names, in session records that are never rewritten, so it keeps
+# the abbreviation MMHR had when the first ones were written.
 CONTEXT_WINDOW_KEY_PREFIX = "mmh-context-window:"
 
 
@@ -82,7 +87,7 @@ def context_window_key(root_key: str, revision: int) -> str:
 
 
 def is_context_window_key(key: str, root_key: str) -> bool:
-    """Whether MMH made `key` to refresh the standing context of the turn `root_key` opened."""
+    """Whether MMHR made `key` to refresh the standing context of the turn `root_key` opened."""
     return key.startswith(CONTEXT_WINDOW_KEY_PREFIX) and key.endswith(f":{root_key}")
 
 

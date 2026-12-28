@@ -129,7 +129,7 @@ InputBlock = TextBlock | ImageBlock | AudioBlock | VideoBlock | FileBlock
 # What one input holds is an ordered sequence of blocks, text and inline media: a wake's messages
 # each become a text block with the attachments that belong to the message right behind it. Each
 # adapter sends the ordered blocks through its native protocol. Meiva Harness renders inbox messages
-# itself, so its input carries them as `prompt` and the blocks hold only what MMH says in front of them.
+# itself, so its input carries them as `prompt` and the blocks hold only what MMHR says in front of them.
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class HarnessInput:

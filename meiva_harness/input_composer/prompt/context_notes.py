@@ -1,6 +1,6 @@
 # meiva:note
-# What Meiva Harness itself tells a new context window: facts about its own execution that MMH cannot
-# know. Everything else an Agent is told at the start of a window comes from MMH with the input.
+# What Meiva Harness itself tells a new context window: facts about its own execution that MMHR cannot
+# know. Everything else an Agent is told at the start of a window comes from MMHR with the input.
 # meiva:link meiva_harness/agent/graph/docs/context-notes/context-notes.md
 from __future__ import annotations
 
