@@ -40,6 +40,7 @@ from meiva_meta_harness.host_deploy import (
     prune_superseded,
     read_symlink_target,
     record_stage_timings,
+    release_distribution,
     render_host_units,
     run_backend_preflight,
     run_harness_preflight,
@@ -56,6 +57,7 @@ from .bridges import (
     stage_bridge_venv,
 )
 from .config import RootConfig
+from .install import require_restartable_root
 
 _log = logging.getLogger(__name__)
 _SHA_ADAPTER: TypeAdapter[str] = TypeAdapter(GitSha)
@@ -251,7 +253,7 @@ def _default_stage_host(
         _ = install_unit_venv(
             source=source_root,
             release_dir=release_dir,
-            unit="meiva-meta-harness",
+            unit=release_distribution(source_root),
             config=config.deploy,
             homes=homes,
             run=run,
@@ -566,6 +568,7 @@ def stage_release(
         source_root = extract_release_archive(archive_path, extract_dir)
         _mark_elapsed(stage_timings, "extract_s", t_extract, monotonic)
         _validate_archive_sha(source_root, validated_sha)
+        require_restartable_root(config, source_root)
         staged_bridges = _run_stage_steps(
             source_root=source_root,
             validated_id=validated_id,

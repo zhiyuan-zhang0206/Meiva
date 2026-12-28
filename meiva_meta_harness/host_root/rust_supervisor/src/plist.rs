@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use plist::{Dictionary, Value};
 
 use crate::fs_ops::resolve_path;
+use crate::release_package::module_in_release;
 use crate::supervisor::ServiceRef;
 use crate::wire::validate_release_id;
 
@@ -287,13 +288,20 @@ fn bridge_arguments(dict: &Dictionary, path: &Path) -> Result<Vec<String>, Strin
     Ok(args)
 }
 
-/// Return the plist with its bridge interpreter pointed at `python_bin`.
+/// Return the plist with its interpreter, and the module it runs, those of `python_bin`.
 pub fn retarget_bridge_plist(unit: &BridgeUnit, python_bin: &Path) -> Result<Vec<u8>, String> {
     let raw = fs::read(&unit.plist_path).map_err(|err| err.to_string())?;
     let mut dict = parse_plist_dict(&raw)?;
     let mut args = bridge_arguments(&dict, &unit.plist_path)?;
     let interpreter = launcher_prefix_length(&args);
     args[interpreter] = python_bin.display().to_string();
+    // `<bridge release>/.venv/bin/python`
+    if let Some(release) = python_bin.ancestors().nth(3) {
+        let flag = args[interpreter..].iter().position(|arg| arg == "-m");
+        if let Some(module) = flag.and_then(|at| args.get_mut(interpreter + at + 1)) {
+            *module = module_in_release(module, release);
+        }
+    }
     dict.insert(
         "ProgramArguments".to_owned(),
         Value::Array(args.into_iter().map(Value::String).collect()),
@@ -320,5 +328,55 @@ mod tests {
             0
         );
         assert_eq!(launcher_prefix_length(&["/bin/python", "--run", "--"]), 0);
+    }
+
+    #[test]
+    fn a_retargeted_bridge_runs_its_module_under_the_package_of_the_release() {
+        let root = std::env::temp_dir().join(format!("meiva-retarget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let packages = ["meiva_meta_harness", "mmhr"];
+        for package in packages {
+            let site = root
+                .join(package)
+                .join(".venv/lib/python3.12/site-packages");
+            fs::create_dir_all(site.join(package)).expect("mkdir");
+        }
+        let write = |name: &str, args: &[&str]| {
+            let mut dict = Dictionary::new();
+            dict.insert(
+                "ProgramArguments".to_owned(),
+                Value::Array(args.iter().map(|arg| Value::from(*arg)).collect()),
+            );
+            let path = root.join(name);
+            Value::Dictionary(dict).to_file_xml(&path).expect("write");
+            BridgeUnit {
+                label: name.to_owned(),
+                plist_path: path,
+                program_arguments: Vec::new(),
+                mode: 0o600,
+            }
+        };
+        let retarget = |unit: &BridgeUnit, package: &str| {
+            let python = root.join(package).join(".venv/bin/python");
+            let raw = retarget_bridge_plist(unit, &python).expect("retarget");
+            let mut args = program_arguments(&parse_plist_dict(&raw).expect("dict")).expect("args");
+            assert_eq!(args.remove(0), python.display().to_string());
+            args
+        };
+        for (from, to) in [(packages[0], packages[1]), (packages[1], packages[0])] {
+            let module = format!("{from}.external_bridge");
+            let unit = write(
+                "module",
+                &["/old/python", "-I", "-m", &module, "-m", &module],
+            );
+            let moved = format!("{to}.external_bridge");
+            assert_eq!(retarget(&unit, to), ["-I", "-m", &moved, "-m", &module]);
+            assert_eq!(retarget(&unit, from), ["-I", "-m", &module, "-m", &module]);
+        }
+        let foreign = write("foreign", &["/old/python", "-m", "other.bridge"]);
+        assert_eq!(retarget(&foreign, "mmhr"), ["-m", "other.bridge"]);
+        let bare = write("bare", &["/old/python", "-m"]);
+        assert_eq!(retarget(&bare, "mmhr"), ["-m"]);
+        let _ = fs::remove_dir_all(&root);
     }
 }

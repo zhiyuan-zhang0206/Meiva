@@ -15,7 +15,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -29,6 +29,7 @@ from base.paths import permissions_helper_app_path
 
 from ..config import LocalDeployConfig
 from ..contracts import SubprocessRunner
+from ..release_package import release_package
 from .deploy_inputs import tree_digest
 
 _WEB_MARKER: Final[str] = ".meiva-web-build"
@@ -41,6 +42,7 @@ _POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds", "rust-builds")
 class RustCrateSpec:
     """Known workspace-independent Rust runtime crate, binary name, and codesign identifier."""
 
+    # Below the release's top-level package in `RUST_CRATES`, below the source root once discovered.
     rel_dir: str
     binary_name: str
     codesign_identifier: str
@@ -59,17 +61,17 @@ class RustBuildResult:
 
 RUST_CRATES: Final[tuple[RustCrateSpec, ...]] = (
     RustCrateSpec(
-        "meiva_meta_harness/desktop/rust_bridge",
+        "desktop/rust_bridge",
         "meiva-mcp-bridge",
         "com.meiva.mcp-bridge",
     ),
     RustCrateSpec(
-        "meiva_meta_harness/cli/rust_client",
+        "cli/rust_client",
         "meiva",
         "com.meiva.cli",
     ),
     RustCrateSpec(
-        "meiva_meta_harness/host_root/rust_supervisor",
+        "host_root/rust_supervisor",
         "meiva-host-root",
         "com.meiva.host-root",
     ),
@@ -139,7 +141,7 @@ def install_unit_venv(
     *,
     source: Path,
     release_dir: Path,
-    unit: Literal["meiva-meta-harness", "meiva-harness"],
+    unit: str,
     config: LocalDeployConfig,
     homes: ProcessHomes,
     run: SubprocessRunner,
@@ -393,9 +395,9 @@ def install_web_output(source: Path, release: Path) -> None:
 
 def discover_rust_crates(source_root: Path) -> tuple[RustCrateSpec, ...]:
     """Return known Rust crates present in `source_root` (each holding a `Cargo.toml`)."""
-    return tuple(
-        spec for spec in RUST_CRATES if (source_root / spec.rel_dir / "Cargo.toml").is_file()
-    )
+    package = release_package(source_root)
+    crates = (replace(spec, rel_dir=f"{package}/{spec.rel_dir}") for spec in RUST_CRATES)
+    return tuple(spec for spec in crates if (source_root / spec.rel_dir / "Cargo.toml").is_file())
 
 
 def locate_cargo_binary(*, user_home: Path, path_env: str) -> Path | None:

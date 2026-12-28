@@ -19,6 +19,8 @@ from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host_deploy import (
     SubprocessRunner,
     install_unit_venv,
+    module_in_release,
+    release_distribution,
     select_releases_to_prune,
     validate_release_id,
 )
@@ -133,7 +135,7 @@ def stage_bridge_venv(
         _ = install_unit_venv(
             source=source,
             release_dir=release_dir,
-            unit="meiva-meta-harness",
+            unit=release_distribution(source),
             config=config.deploy,
             homes=homes,
             run=run,
@@ -146,10 +148,15 @@ def stage_bridge_venv(
 
 
 def retarget_bridge_plist(unit: BridgeUnit, *, python_bin: Path) -> bytes:
-    """Return the plist with its bridge interpreter pointed at `python_bin`."""
+    """Return the plist with its interpreter, and the module it runs, those of `python_bin`."""
     loaded = _bridge_definition(unit.plist_path)
     args = _bridge_arguments(loaded, unit.plist_path)
-    args[launcher_prefix_length(args)] = str(python_bin)
+    interpreter = launcher_prefix_length(args)
+    args[interpreter] = str(python_bin)
+    if "-m" in args[interpreter:-1]:
+        module = args.index("-m", interpreter) + 1
+        # `<bridge release>/.venv/bin/python`
+        args[module] = module_in_release(args[module], python_bin.parents[2])
     loaded["ProgramArguments"] = args
     return plistlib.dumps(loaded, fmt=plistlib.FMT_XML, sort_keys=False)
 

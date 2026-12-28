@@ -11,18 +11,20 @@ use serde::{Deserialize, Serialize};
 use crate::config::RootConfig;
 use crate::fs_ops::{round_ms, HostLayout};
 use crate::plist::discover_bridges;
+use crate::release_package::release_package;
 use crate::subprocess::{format_failure_detail, run_bounded, Ended, MAX_OUTPUT_BYTES};
 
 /// Matches `DEPLOY_UV_PNPM_TIMEOUT_S` in `base/host/env/process_lifecycle.py`.
 pub const DEFAULT_STAGE_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// Invokes the single-source Python stage and prune steps once and exits, freeing Python RSS.
+/// `{package}` stands for the package of the release whose interpreter runs it.
 const PYTHON_STAGE_ENTRYPOINT: &str = "\
 import dataclasses, json, sys, time
 from pathlib import Path
-from meiva_meta_harness.host_deploy import HostLayout, default_run_subprocess, elapsed_seconds
-from meiva_meta_harness.host_root.config import load_root_config
-from meiva_meta_harness.host_root.staging import default_stage_steps, run_default_prune_steps
+from {package}.host_deploy import HostLayout, default_run_subprocess, elapsed_seconds
+from {package}.host_root.config import load_root_config
+from {package}.host_root.staging import default_stage_steps, run_default_prune_steps
 
 source_root, release_id, sha, host_home, user_home, agents_dir, bridges_flag, keep_staging_json = sys.argv[1:9]
 config = load_root_config(Path(host_home), user_home=Path(user_home))
@@ -125,11 +127,8 @@ impl SubprocessStageBuilder {
         if let Some(cmd) = &self.command_override {
             return (cmd.clone(), Vec::new());
         }
-        let current_venv_python = HostLayout::new(config.host_home.clone())
-            .current_link()
-            .join(".venv")
-            .join("bin")
-            .join("python");
+        let current = HostLayout::new(config.host_home.clone()).current_link();
+        let current_venv_python = current.join(".venv").join("bin").join("python");
         let python = if current_venv_python.is_file() {
             current_venv_python
         } else {
@@ -141,7 +140,7 @@ impl SubprocessStageBuilder {
                 "-I".to_owned(),
                 "-B".to_owned(),
                 "-c".to_owned(),
-                PYTHON_STAGE_ENTRYPOINT.to_owned(),
+                PYTHON_STAGE_ENTRYPOINT.replace("{package}", release_package(&current)),
             ],
         )
     }
@@ -339,6 +338,32 @@ mod tests {
         assert!(PYTHON_STAGE_ENTRYPOINT.contains("steps.stage_rust_pools("));
         assert!(PYTHON_STAGE_ENTRYPOINT.contains("run_default_prune_steps("));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stage_entrypoint_imports_the_package_of_the_release_that_runs_it() {
+        for package in ["meiva_meta_harness", "mmhr"] {
+            let dir = temp_dir(package);
+            let cfg = test_config(&dir);
+            let venv = cfg.host_home.join("current/.venv");
+            fs::create_dir_all(venv.join("bin")).expect("mkdir");
+            fs::create_dir_all(venv.join("lib/python3.12/site-packages").join(package))
+                .expect("mkdir");
+            let python = write_script(&venv.join("bin"), "python", "#!/bin/sh\n");
+
+            let (program, args) = SubprocessStageBuilder::default().resolve_program(&cfg);
+
+            assert_eq!(program, python);
+            let script = args.last().expect("script");
+            assert!(!script.contains("{package}"));
+            for module in ["host_deploy", "host_root.config", "host_root.staging"] {
+                assert!(
+                    script.contains(&format!("\nfrom {package}.{module} import ")),
+                    "{script}"
+                );
+            }
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
