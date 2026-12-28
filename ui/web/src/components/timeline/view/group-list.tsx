@@ -229,6 +229,7 @@ export function useTimelineGroupWindow({
 }
 
 export function TimelineGroupList({
+  items,
   hasMoreOlder,
   turnActive,
   loading = false,
@@ -241,6 +242,7 @@ export function TimelineGroupList({
   virtualRange,
   rowRange,
 }: {
+  items: readonly BackendTimelineItem[];
   hasMoreOlder: boolean;
   turnActive: boolean;
   loading?: boolean;
@@ -254,6 +256,11 @@ export function TimelineGroupList({
   rowRange: (index: number) => { start: number; end: number; before: number; after: number };
 }) {
   const senderRoster = useSenderRoster();
+  // Every loaded call, not the block's own: a reply can stand between a call and its output.
+  const calls = useMemo(
+    () => new Map(items.filter((item) => item.kind === "tool_call").map((item) => [item.item_id, item])),
+    [items],
+  );
   const renderRow = (item: BackendTimelineItem, rank: number) => {
     const renderKey = renderKeyOf(item);
     const config = senderRoster && item.kind === "system_note" && item.note_type === "peer_message"
@@ -284,6 +291,9 @@ export function TimelineGroupList({
         key={renderKey}
         displayRank={rank}
         item={item}
+        parentCall={
+          item.kind === "tool_call_output" && item.parent_item_id ? calls.get(item.parent_item_id) : undefined
+        }
         config={config}
         expanded={expanded}
         copyable={copyable}
