@@ -8,11 +8,6 @@ import pytest
 from scripts.ci import rust_bridge_parity_check
 
 
-def test_parity_check_passes_against_python_mcp_wrappers() -> None:
-    env = dict(os.environ)
-    assert rust_bridge_parity_check.main(["--python-wrappers"], env) == 0
-
-
 def test_parity_check_rejects_unnormalized_snake_case_reply() -> None:
     bad_tools = [
         {

@@ -44,8 +44,7 @@ CONNECT_DELAY_S = 0.5
 class BrowserLineSession:
     """MCP-session-shaped client over the browser-mcp service's line protocol.
 
-    Replaces the per-agent `meiva_meta_harness.desktop.browser.mcp_wrapper` stdio bridge: the
-    browser daemon already owns the single chrome-devtools-mcp upstream, so
+    The browser daemon owns the single chrome-devtools-mcp upstream, so
     this process-less connection is all the daemon needs to expose the same
     tools. `list_tools` / `call_tool` are the only methods the MCP daemon's
     request loop uses, so duck-typing the ClientSession contract is enough.

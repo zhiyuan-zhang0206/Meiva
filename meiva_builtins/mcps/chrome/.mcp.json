@@ -1,11 +1,6 @@
 {
   "mcpServers": {
     "chrome": {
-      "command": ".venv/bin/python",
-      "args": [
-        "-m",
-        "meiva_meta_harness.desktop.browser.mcp_wrapper"
-      ],
       "requires": {
         "display": true
       },

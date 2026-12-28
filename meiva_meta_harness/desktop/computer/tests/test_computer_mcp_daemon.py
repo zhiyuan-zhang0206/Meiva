@@ -25,6 +25,7 @@ from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.paths import computer_mcp_socket, desktop_peer_socket, meiva_home
 from meiva.support.context.tests.agents import agent_uuid
+from meiva_meta_harness.desktop.mcp_socket_bridge import SocketLink, dial_unix_socket
 from meiva_meta_harness.host.permissions_helper.client import UserAbortError
 from meiva_meta_harness.host.permissions_helper.wire import (
     AxWindowInfo,
@@ -42,7 +43,6 @@ from meiva_meta_harness.host.permissions_helper.wire import (
 )
 
 from ..mcp_daemon import ComputerMcpDaemon
-from ..mcp_wrapper import ReconnectingSocketLink
 from ..ocr import OcrItem
 from ..ocr import text as ocr_text_mod
 from ..protocol import Response, WireRequest
@@ -89,18 +89,25 @@ async def test_remote_call_uses_host_home_from_sidecar_environment() -> None:
                 "local",
                 env=env,
             )
-            link = ReconnectingSocketLink(
-                sock=str(computer_mcp_socket(homes.meiva_home)),
-                timeout_reader=lambda: 5.0,
-                agent_id=None,
-            )
             try:
-                reply = await link.request(
-                    {"method": "call_tool", "tool": "cursor_position", "args": {"host": "peer"}}
+                reader, writer = await dial_unix_socket(
+                    str(computer_mcp_socket(homes.meiva_home)), service_label="computer MCP daemon"
                 )
-                assert reply == result
+                link = SocketLink(
+                    reader,
+                    writer,
+                    service_label="computer MCP daemon",
+                    timeout_reader=lambda: 5.0,
+                    extra_fields={"agent_id": None},
+                )
+                try:
+                    reply = await link.request(
+                        {"method": "call_tool", "tool": "cursor_position", "args": {"host": "peer"}}
+                    )
+                    assert reply == result
+                finally:
+                    link.close()
             finally:
-                link.close()
                 with suppress(ProcessLookupError):
                     child.terminate()
                 try:

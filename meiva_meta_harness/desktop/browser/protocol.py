@@ -1,7 +1,7 @@
 """Wire types for the browser-mcp line protocol (one JSON object per line).
 
-The per-machine daemon (`mcp_daemon`, server), the per-agent bridge
-(`mcp_wrapper`, client), and the shared MCP daemon's in-process line client
+The per-machine daemon (`mcp_daemon`, server), the per-agent Rust bridge
+(`meiva-mcp-bridge`, client), and the shared MCP daemon's in-process line client
 (`meiva/mcps/browser.py`) speak this protocol. These TypedDicts are its single
 definition so they stay in lockstep — a producer that builds a malformed envelope
 is caught at construction rather than on the wire.
@@ -14,7 +14,7 @@ is caught at construction rather than on the wire.
   Response: {"id": 1, "ok": true,  "result": ...}   # tool dicts / CallToolResult dump / None
             {"id": 2, "ok": false, "error": "message"}
 
-The bridge passes tool dicts and results on to the MCP client as they are. MCP has optional
+The bridge normalizes MCP field names for the client. MCP has optional
 members but no nullable ones, so an unset member is left out (`exclude_none`), never sent as null.
 """
 

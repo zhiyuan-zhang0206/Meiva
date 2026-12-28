@@ -6,6 +6,7 @@ import sys
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
+from stat import S_IXUSR
 from uuid import UUID
 
 import pytest
@@ -23,6 +24,7 @@ from base.host.env.agent_env import (
 )
 from base.lm.harness.claude.options import build_cli_args
 from base.lm.harness.session.acp.transport import StdioMcpToolScope
+from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.paths import (
     MCP_SUN_PATH_MAX,
     chrome_mcp_socket,
@@ -39,15 +41,26 @@ from meiva_meta_harness.agent_host.invocation.provider.session_open import (
     open_host_codex_session,
 )
 from meiva_meta_harness.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
-from meiva_meta_harness.desktop.browser import mcp_wrapper as browser_wrapper
-from meiva_meta_harness.desktop.computer import mcp_wrapper as computer_wrapper
 
 _AGENT = UUID("01900000-0000-7000-8000-000000000042")
 
 
-def _scopes(host_sock: Path, environ: dict[str, str]) -> tuple[StdioMcpToolScope, ...]:
+@pytest.fixture
+def staged_bridge(tmp_path: Path) -> tuple[Path, Path]:
+    """Model release layout so backend CI can render provider configs without building Rust."""
+    release = tmp_path.resolve()
+    binary = release / "rust-bin" / "meiva-mcp-bridge"
+    binary.parent.mkdir()
+    _ = binary.write_text("#!/bin/sh\nexit 0\n")
+    binary.chmod(binary.stat().st_mode | S_IXUSR)
+    return release / ".venv" / "bin" / "python", binary
+
+
+def _scopes(
+    python: Path, host_sock: Path, environ: dict[str, str]
+) -> tuple[StdioMcpToolScope, ...]:
     servers = desktop_mcps.desktop_mcp_servers(
-        python=Path(sys.executable),
+        python=python,
         agent_id=_AGENT,
         socket_path=host_sock,
         environ=environ,
@@ -65,7 +78,10 @@ def _bind_unix_socket(path: Path) -> socket.socket:
     return sock
 
 
-def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None:
+def test_desktop_mcp_long_node_home_server_client_parity(
+    tmp_path: Path, staged_bridge: tuple[Path, Path]
+) -> None:
+    python, _ = staged_bridge
     long_home = tmp_path / ("cutover-" + "z" * 85) / "node-home"
     run_dir = long_home / "run"
     run_dir.mkdir(parents=True)
@@ -93,7 +109,7 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         assert injected[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert injected[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
 
-        scopes = _scopes(host_sock, base_env)
+        scopes = _scopes(python, host_sock, base_env)
         assert [scope.server.name for scope in scopes] == ["chrome", "computer_use"]
         assert dict(scopes[0].server.env)[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
         assert dict(scopes[1].server.env)[COMPUTER_MCP_SOCKET_ENV] == str(comp_sock)
@@ -113,14 +129,6 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
 
         assert mcps.direct_desktop_proxy("chrome", base_env) is not None
         assert mcps.direct_desktop_proxy("computer_use", base_env) is not None
-        assert (
-            browser_wrapper.direct_socket_path(browser_wrapper.parse_args([]), environ=base_env)
-            == chrome_sock
-        )
-        assert (
-            computer_wrapper.direct_socket_path(computer_wrapper.parse_args([]), environ=base_env)
-            == comp_sock
-        )
     finally:
         s_chrome.close()
         s_comp.close()
@@ -128,7 +136,10 @@ def test_desktop_mcp_long_node_home_server_client_parity(tmp_path: Path) -> None
         comp_sock.unlink(missing_ok=True)
 
 
-def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> None:
+def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host(
+    staged_bridge: tuple[Path, Path],
+) -> None:
+    python, binary = staged_bridge
     with tempfile.TemporaryDirectory(prefix="mh-dm-", dir="/tmp") as td:
         run_dir = Path(td)
         host_sock = run_dir / "host-sdk.sock"
@@ -141,7 +152,7 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> N
             environ = {"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock), "HTTPS_PROXY": "p"}
             # Claude and Codex put these on a command line: socket paths and the Agent id only.
             servers = desktop_mcps.desktop_mcp_servers(
-                python=Path(sys.executable),
+                python=python,
                 agent_id=_AGENT,
                 socket_path=host_sock,
                 environ=environ,
@@ -163,11 +174,11 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> N
             comp_env = dict(scopes[1].server.env)
             assert chrome_env[CHROME_MCP_SOCKET_ENV] == str(chrome_sock)
             assert comp_env[COMPUTER_MCP_SOCKET_ENV] == str(computer_sock)
-            assert scopes[0].server.args == ("-m", "meiva_meta_harness.desktop.browser.mcp_wrapper")
-            assert scopes[1].server.args == (
-                "-m",
-                "meiva_meta_harness.desktop.computer.mcp_wrapper",
-            )
+            assert [scope.server.command for scope in scopes] == [binary, binary]
+            assert [scope.server.args for scope in scopes] == [
+                ("--kind", "browser"),
+                ("--kind", "computer"),
+            ]
         finally:
             s_chrome.close()
             s_comp.close()
@@ -183,11 +194,18 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host() -> N
     ],
 )
 def test_managed_desktop_servers_and_instructions(
-    tmp_path: Path, browser: bool, computer: bool, expected: dict[str, str]
+    tmp_path: Path,
+    staged_bridge: tuple[Path, Path],
+    browser: bool,
+    computer: bool,
+    expected: dict[str, str],
 ) -> None:
     """Configured services are mounted even before the daemons open their sockets."""
     root = tmp_path.resolve()
     executable = Path(sys.executable)
+    python, binary = staged_bridge
+    if not expected:
+        binary.unlink()
 
     def config(harness: Harness) -> HostHarnessConfig:
         return HostHarnessConfig(
@@ -196,9 +214,7 @@ def test_managed_desktop_servers_and_instructions(
             {"HOME": str(root)},
             executable,
             root,
-            tools=HostToolLaunch(
-                root / "host-sdk.sock", executable, _AGENT, lambda _: nullcontext()
-            ),
+            tools=HostToolLaunch(root / "host-sdk.sock", python, _AGENT, lambda _: nullcontext()),
             meiva_home=root / "meiva-home",
             settings=prompt_settings(),
             shared_browser=browser,
@@ -210,19 +226,12 @@ def test_managed_desktop_servers_and_instructions(
     )
     codex = open_host_codex_session(config(Harness.CODEX), system_clock())
     argv = build_cli_args(claude.config, cli_path="claude")
-    assert [server.name for server in claude.config.mcp_servers] == list(expected)
     if expected:
         mcp_config = object_of(json.loads, argv[argv.index("--mcp-config") + 1])
         assert is_object_dict(mcp_config)
         claude_servers = mcp_config["mcpServers"]
         assert is_object_dict(claude_servers) and sorted(claude_servers) == sorted(expected)
-    assert [server.name for server in codex.config.mcp_servers] == list(expected.values())
-    for server in codex.config.mcp_servers:
-        env = dict(server.env)
-        assert env["MEIVA_AGENT_ID"] == str(_AGENT)
-        key = COMPUTER_MCP_SOCKET_ENV if server.name == "meiva_computer" else CHROME_MCP_SOCKET_ENV
-        assert key in env
-
+    _assert_desktop_servers(claude.config.mcp_servers, codex.config.mcp_servers, binary, expected)
     _assert_desktop_instructions(
         browser,
         computer,
@@ -230,6 +239,25 @@ def test_managed_desktop_servers_and_instructions(
         claude.config.system_prompt_append or "",
         agy_sdk_note(config(Harness.ANTIGRAVITY)) or "",
     )
+
+
+def _assert_desktop_servers(
+    claude: tuple[StdioMcpServer, ...],
+    codex: tuple[StdioMcpServer, ...],
+    binary: Path,
+    expected: dict[str, str],
+) -> None:
+    assert [server.name for server in claude] == list(expected)
+    assert [server.name for server in codex] == list(expected.values())
+    for server in (*claude, *codex):
+        assert server.command == binary
+        kind = "computer" if server.name in {"computer_use", "meiva_computer"} else "browser"
+        assert server.args == ("--kind", kind)
+    for server in codex:
+        env = dict(server.env)
+        assert env["MEIVA_AGENT_ID"] == str(_AGENT)
+        key = COMPUTER_MCP_SOCKET_ENV if server.name == "meiva_computer" else CHROME_MCP_SOCKET_ENV
+        assert key in env
 
 
 def _assert_desktop_instructions(

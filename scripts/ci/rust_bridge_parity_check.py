@@ -1,4 +1,4 @@
-"""Cross-language stdio MCP parity check for `meiva-mcp-bridge` and Python MCP wrappers.
+"""Check `meiva-mcp-bridge` against the desktop daemon and MCP wire contracts.
 
 Starts a local Unix-domain mock daemon speaking the browser/computer daemon wire protocol,
 drives the target bridge over stdio JSON-RPC 2.0, and validates every response against
@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -274,7 +273,7 @@ def verify_responses(
 
 
 def _run_case(
-    command: list[str],
+    binary: Path,
     kind: BridgeKind,
     *,
     base_env: dict[str, str],
@@ -307,7 +306,7 @@ def _run_case(
             )
             env = _child_env(kind, sock, base_env=base_env, agent_id=agent_id)
             proc = subprocess.run(  # noqa: S603 - explicit bridge command under test
-                command,
+                [str(binary), "--kind", kind],
                 input=payload + "\n",
                 env=env,
                 capture_output=True,
@@ -326,39 +325,18 @@ def _run_case(
             daemon.close()
 
 
-def verify_command(command_for: Callable[[BridgeKind], list[str]], env: dict[str, str]) -> None:
-    """Run browser (unset and UUIDv7 agent_id) and computer (unset agent_id) parity cases."""
-    _run_case(command_for("browser"), "browser", base_env=env, agent_id=None)
-    _run_case(command_for("browser"), "browser", base_env=env, agent_id=_AGENT_UUID)
-    _run_case(command_for("computer"), "computer", base_env=env, agent_id=None)
-
-
-def _wrapper_command(kind: BridgeKind, *, python: str) -> list[str]:
-    if kind == "browser":
-        return [python, "-m", "meiva_meta_harness.desktop.browser.mcp_wrapper"]
-    return [python, "-m", "meiva_meta_harness.desktop.computer.mcp_wrapper"]
-
-
 def main(argv: list[str], environ: dict[str, str]) -> int:
-    parser = argparse.ArgumentParser(description="Verify MCP bridge wire parity")
-    target = parser.add_mutually_exclusive_group(required=True)
-    _ = target.add_argument("--binary", type=Path, help="Path to compiled meiva-mcp-bridge binary")
-    _ = target.add_argument(
-        "--python-wrappers",
-        action="store_true",
-        help="Verify against the Python browser/computer mcp_wrapper modules",
+    parser = argparse.ArgumentParser(description="Verify the desktop MCP bridge wire contract")
+    _ = parser.add_argument(
+        "--binary", type=Path, required=True, help="Path to compiled meiva-mcp-bridge binary"
     )
-    ns = vars(parser.parse_args(argv))
-    if ns.get("python_wrappers") is True:
-        python = sys.executable
-        verify_command(lambda kind: _wrapper_command(kind, python=python), environ)
-    else:
-        raw_binary = ns.get("binary")
-        if not isinstance(raw_binary, Path):
-            raise AssertionError("missing --binary path")
-        binary = raw_binary
-        _require(f"bridge binary not found: {binary}", ok=binary.is_file())
-        verify_command(lambda kind: [str(binary), "--kind", kind], environ)
+    binary = vars(parser.parse_args(argv)).get("binary")
+    if not isinstance(binary, Path):
+        raise TypeError("expected a path for --binary")
+    _require(f"bridge binary not found: {binary}", ok=binary.is_file())
+    for kind in ("browser", "computer"):
+        for agent_id in (None, _AGENT_UUID):
+            _run_case(binary, kind, base_env=environ, agent_id=agent_id)
     _ = sys.stdout.write("rust_bridge_parity_check: all browser/computer MCP checks passed\n")
     return 0
 

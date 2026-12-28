@@ -109,3 +109,9 @@ canonical `MEIVA_CHROME_MCP_SOCKET` constant and does not accept an invented ali
   in `AGENTS.md` by inventing an env var nothing in Meiva sets.
 - **Putting `/target/` in root `.gitignore`**: scoped per-crate `.gitignore` files keep the
   change isolated and avoid touching repository-wide ignore rules.
+
+## 2026-12-28 update
+
+The desktop stdio cutover is complete in source. See the
+[cutover record](../../history/2026-12-28/desktop-mcp-bridge-cutover.md) for the
+required executable, the surviving direct connections, and the wire checks.

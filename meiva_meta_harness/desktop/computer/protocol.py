@@ -12,7 +12,7 @@ audit per agent — the bridge stamps it from the calling agent's identity.
             {"id": 2, "ok": false, "error": "message"}
 
 A call_tool result is an MCP CallToolResult dump: the tool's plain dict rides
-as one JSON text block, the contract both the per-agent wrapper and the direct
+as one JSON text block, the contract both the Rust stdio bridge and the direct
 dial validate against.
 """
 

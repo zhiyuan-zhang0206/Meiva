@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 
 import pytest
 
+from meiva.mcps.config import load_mcp_config, server_url
 from meiva.mcps.plan import (
     DirectConnect,
     HttpConnect,
@@ -58,8 +60,18 @@ def test_a_url_wins_over_a_shared_declaration() -> None:
 # meiva:note
 # `"shared": "browser"` / `"computer_use"` need no child: the daemon dials the service.
 def test_a_shared_service_entry_is_dialed_directly() -> None:
-    expected = DirectConnect("browser")
-    assert plan({"command": ".venv/bin/python", "shared": "browser"}) == expected
+    assert plan({"shared": "browser"}) == DirectConnect("browser")
+    assert plan({"shared": "computer_use"}) == DirectConnect("computer_use")
+
+
+def test_builtin_desktop_entries_use_direct_connections(tmp_path: Path) -> None:
+    config = load_mcp_config(home=tmp_path)
+    for name, expected in (
+        ("chrome", DirectConnect("browser")),
+        ("computer_use", DirectConnect("computer_use")),
+    ):
+        spec = config[name]
+        assert plan_connect(name, spec, url=server_url(spec)) == expected
 
 
 # meiva:note
