@@ -20,6 +20,7 @@ from base.api_contracts.harness.arp.events import (
     ToolUse,
     TurnCompleted,
     TurnFaulted,
+    TurnStarted,
     UnsolicitedOutput,
     Usage,
 )
@@ -870,6 +871,32 @@ async def test_legacy_server_falls_back_to_uri_note_for_unsupported_media(
                 "text": "[Unsupported file attachment omitted (application/pdf): file:///ws/spec.pdf]",
             },
         ]
+    finally:
+        await harness.stop()
+
+
+@pytest.mark.parametrize("steer", [False, True])
+async def test_an_input_the_cli_cannot_take_is_rejected_and_the_session_goes_on(
+    tmp_path: Path, steer: bool
+) -> None:
+    harness = await start(tmp_path)
+    session = harness.session
+    refused = HarnessInput("refused", (FileBlock("application/pdf", "ZA=="),))
+    try:
+        pid = session.cli_pid
+        if steer:
+            await session.deliver([HarnessInput.of("first", "hold")])
+            started = await harness.wait_for_type(TurnStarted)
+            command = SteerCommand(refused, started.turn_id, session.generation)
+            assert not await session.steer(command)
+        await session.deliver([refused])
+        rejected = await harness.wait_for_type(InputRejected, lambda e: e.key == "refused")
+        assert "file-only prompt" in rejected.reason
+        await session.deliver([HarnessInput.of("next", "steer" if steer else "next")])
+        harness.release()
+        done = await harness.wait_for_type(TurnCompleted)
+        assert not done.is_error and session.cli_pid == pid
+        assert not any(isinstance(event, SessionFailed) for event in harness.events)
     finally:
         await harness.stop()
 

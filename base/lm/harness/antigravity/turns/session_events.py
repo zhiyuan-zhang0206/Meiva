@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import replace
 from functools import partial
 
@@ -54,6 +54,17 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
     _replay_idle: Callable[[], None]
     _observe_parent_activity: Callable[[PromptTurn, list[dict[str, object]] | None], None]
 
+    # meiva:note
+    # An error that leaves a task of the session cancels every other task, the reader included, and the
+    # task that opened the session. So work on a transport ends the way its reader does: an error
+    # retires the transport, which fails the turn and lets the next input open a new process.
+    async def _attend(self, transport: AgyTransport, work: Coroutine[object, object, None]) -> None:
+        try:
+            await work
+        except Exception as exc:
+            logger.opt(exception=True).warning("agy ACP session work failed: {}", exc)
+            self._retire_transport(transport, exc)
+
     def _handle(self, transport: AgyTransport, payload: dict[str, object]) -> None:
         method = payload.get("method")
         request = payload.get("id")
@@ -65,7 +76,7 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
                 self._handle_update(update)
         elif isinstance(request, (int, str)):
             if method != "session/request_permission" or not is_object_dict(params):
-                transport.acp.respond_error(request)
+                transport.refuse_request(request)
                 return
             if (ticket := self._active) is not None and params.get("sessionId") == self._session_id:
                 if transport.grant_scoped_permission(request, params):
@@ -255,7 +266,9 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
     ) -> None:
         offset = turn.unanswered_from(transcript) if reason == "end_turn" else None
         if offset is not None and self._transport is not None:
-            _ = self._spawn(self._check_stop(self._transport, turn, request, offset))
+            transport = self._transport
+            check = self._check_stop(transport, turn, request, offset)
+            _ = self._spawn(self._attend(transport, check))
         else:
             self._settle_stop(turn, reason, transcript)
 
@@ -340,14 +353,15 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
 
     def _fail_prompt_turn(self, exc: BaseException) -> None:
         turn, self._prompt_turn = self._prompt_turn, None
+        self._fail_active(exc)
         if turn is not None:
             turn.finished.set()
+        if turn is not None and self._transport is not None:
             rows = self.transcript().rows
             self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)
             if self._projection is not None:
                 # agy also streams an error as reply text; the next turn must not take it.
                 turn.close_projection(self._projection, rows)
-        self._fail_active(exc)
         self._recycle_idle_peer()
 
     def _recycle_idle_peer(self) -> None:

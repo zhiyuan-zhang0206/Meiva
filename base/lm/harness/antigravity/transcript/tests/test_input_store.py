@@ -150,6 +150,19 @@ def test_the_ledger_is_appended_before_a_crash_and_read_back(tmp_path: Path) -> 
     assert load_ledger(tmp_path / "absent.jsonl") == Ledger()
 
 
+@pytest.mark.parametrize("kept", [18, -1])
+def test_a_line_cut_off_mid_write_does_not_spoil_the_next_one(tmp_path: Path, kept: int) -> None:
+    path = tmp_path / "meiva-inputs.jsonl"
+    record_sent_input(path, key="a", min_offset=0, text_sha256=text_sha256("x"), image_count=0)
+    whole = path.read_bytes()
+    record_sent_input(path, key="cut", min_offset=0, text_sha256=text_sha256("y"), image_count=0)
+    _ = path.write_bytes(whole + path.read_bytes()[len(whole) :][:kept])
+    record_sent_input(path, key="c", min_offset=0, text_sha256=text_sha256("z"), image_count=0)
+    record_bound_inputs(path, {3: "a"})
+    ledger = load_ledger(path)
+    assert [item.key for item in ledger.sent] == ["a", "c"] and ledger.bound == {3: "a"}
+
+
 def test_a_ledger_line_of_an_unknown_shape_is_an_error(tmp_path: Path) -> None:
     path = tmp_path / "meiva-inputs.jsonl"
     path.write_text('{"kind":"other"}\n')
