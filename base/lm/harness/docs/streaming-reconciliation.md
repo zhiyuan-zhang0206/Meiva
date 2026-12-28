@@ -38,7 +38,8 @@ timing below, and they cannot show that a newer CLI changed its format.
 
 - Claude writes the rows of one message together, shortly after `message_stop` (somewhat later for a message
   ending in `tool_use`), and the tool_use row does not wait for the tool. No row exists between a
-  `content_block_stop` and `message_stop`. The SDK `AssistantMessage` arrives just before `content_block_stop`, so it is not evidence
+  `content_block_stop` and `message_stop`. A message with several calls can differ: the result row of a call that has
+  ended often stands between two tool_use rows of the message (seen in records of 2.1.322 to 2.1.358). The SDK `AssistantMessage` arrives just before `content_block_stop`, so it is not evidence
   of a committed row.
 - Codex: the rollout line appears with `item/completed`.
 - agy: the transcript row appears with the `session/prompt` result.

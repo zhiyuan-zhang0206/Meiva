@@ -311,6 +311,7 @@ def _assistant(
                     tool_use_id=str(block.get("id", "")),
                     name=str(block.get("name", "")),
                     tool_input=_dict(block.get("input")),
+                    block=block_id,
                 )
             )
     return events

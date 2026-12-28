@@ -26,6 +26,8 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     item_of,
 )
 
+from .call_order import message_of_block
+
 _BODY_LIMIT = 32_768
 
 
@@ -68,6 +70,8 @@ class ProviderWorkSteps:
     _turn_seen: bool = field(default=False, init=False)
     _texts: dict[tuple[DraftKind, str], str] = field(default_factory=dict, init=False)
     _tool_keys: dict[str, str] = field(default_factory=dict, init=False)
+    # The model message of each call that names one, by item id.
+    _messages: dict[str, str] = field(default_factory=dict, init=False)
     _proven: set[str] = field(default_factory=set, init=False)
     _confirmed: bool = field(default=False, init=False)
     _superseded: bool = field(default=False, init=False)
@@ -141,6 +145,15 @@ class ProviderWorkSteps:
             input_key=input_key,
             input_keys=input_keys,
             reply_proven=reply_proven,
+        )
+
+    def calls_beside(self, item_id: str) -> frozenset[str]:
+        """The other calls of the model message that made this call, by item id."""
+        message = self._messages.get(item_id)
+        if message is None:
+            return frozenset()
+        return frozenset(
+            call for call, named in self._messages.items() if named == message and call != item_id
         )
 
     async def finish(self) -> None:
@@ -226,6 +239,8 @@ class ProviderWorkSteps:
         proven = event.record_input_key is not None and bool(event.block)
         key = (event.block if proven else None) or event.tool_use_id
         self._tool_keys[event.tool_use_id] = key
+        if (message := message_of_block(event.block)) is not None:
+            self._messages[work_item_id(DraftKind.TOOL_CALL, key)] = message
         await self._save(DraftKind.TOOL_CALL, key, "", tool=event, proven=proven)
         # The call is written now. Its run starts here, and so does what the model writes next.
         written_at = self._thinking_since

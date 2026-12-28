@@ -286,7 +286,7 @@ async def test_summary_burst_reasoning_measures_full_thinking_gap() -> None:
     assert reasoning_items[1].ended_at == (t0 + timedelta(seconds=25, milliseconds=1)).isoformat()
 
 
-async def test_parallel_calls_each_run_in_the_row_after_their_own_call() -> None:
+async def test_parallel_calls_each_run_in_an_output_row_of_their_own() -> None:
     order: list[str] = []
     recorded: dict[str, TimelineItem] = {}
     t0 = datetime(2026, 12, 23, tzinfo=UTC)
