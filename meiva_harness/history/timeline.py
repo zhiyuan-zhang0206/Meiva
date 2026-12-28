@@ -530,26 +530,6 @@ def _content_block_item(
     return _chat_item(ctx, block_idx, block.text), reasoning_attached
 
 
-def _tool_call_code_and_source(
-    tc: ToolCall, sdk_calls: list[SdkCall] | None
-) -> tuple[str, str | None]:
-    args = tc.get("args")
-    code = (
-        raw_code if isinstance(args, dict) and isinstance(raw_code := args.get("code"), str) else ""
-    )
-    tc_name = tc.get("name")
-    tool_source = (
-        tc_name if isinstance(tc_name, str) and tc_name and tc_name != "execute_code" else None
-    )
-    if tool_source is None and sdk_calls:
-        first_method = sdk_calls[0].method
-        if first_method and not first_method.startswith("meiva."):
-            tool_source = first_method
-    if tool_source is not None:
-        code = code.removeprefix(f"# {tool_source}\n")
-    return code, tool_source
-
-
 # meiva:link meiva_meta_harness/agent_host/history/docs/timeline/timeline.md
 def _tool_call_items(
     msg: AIMessage,
@@ -561,18 +541,18 @@ def _tool_call_items(
     out: list[TimelineItem] = []
     tool_calls: list[ToolCall] = getattr(msg, "tool_calls", None) or []
     for ordinal, tc in enumerate(tool_calls):
-        sdk_calls = sdk_by_id.get(tc.get("id") or "")
-        code, tool_source = _tool_call_code_and_source(tc, sdk_calls)
+        code = tc["args"].get("code")
         code_block_idx = len(content_indices) + ordinal
         out.append(
             TimelineItem(
                 item_id=f"{msg_idx}.{code_block_idx}",
                 kind="tool_call",
-                source=tool_source,
-                payload=code,
+                # An `execute_code` block is named by its `sdk_calls`; only another tool has a name.
+                source=None if tc["name"] == "execute_code" else tc["name"],
+                payload=code if isinstance(code, str) else "",
                 created_at=created_at,
                 inbound_id=None,
-                sdk_calls=sdk_calls,
+                sdk_calls=sdk_by_id.get(tc["id"] or ""),
             )
         )
     return out
