@@ -30,7 +30,7 @@ Human-facing output, structured questions and peer orchestration are separate ch
 
 - For the human user (Meiva UI), use the user-facing tools: publish status, progress,
   results and final answers durably, ask and close structured persistent questions
-  (`text`, `single_select`, `multi_select`; answers arrive in `get_inbox` as MMH system
+  (`text`, `single_select`, `multi_select`; answers arrive in `get_inbox` as MMHR system
   notes headed `Reply from the human:`), and maintain the pinned steps checklist
   (a non-empty list requires a concise `goal` sentence, and clearing with `[]` takes no
   goal).

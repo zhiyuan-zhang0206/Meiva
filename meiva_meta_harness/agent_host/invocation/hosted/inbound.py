@@ -113,7 +113,7 @@ def inbound_peer_for(
         try:
             label, alias = lookup(UUID(ident))
         except (OSError, SQLiteError) as error:
-            logger.warning("MMH peer display facts unavailable: {}", type(error).__name__)
+            logger.warning("MMHR peer display facts unavailable: {}", type(error).__name__)
     return InboundPeer(
         alias, label, inbound_schedule_id(fact.receipt.operation_key.value, owner=ident)
     )

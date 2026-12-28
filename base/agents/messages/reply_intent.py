@@ -26,7 +26,7 @@ REPLY_VISIBILITY_RESEND = (
 )
 REPLY_INVISIBLE_RESEND = (
     "You ended the turn that answered the user's message without anything the user can see. "
-    "Text between tool calls can reach MMH only as a rewritten summary, which is never shown as "
+    "Text between tool calls can reach MMHR only as a rewritten summary, which is never shown as "
     "a reply. If the user should get an answer, send it now as your final message, with "
     f"{DISPLAY_TO_USER} on its own first line. If the user asked for no reply, send none."
 )

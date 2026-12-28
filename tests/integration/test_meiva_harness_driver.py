@@ -1,4 +1,4 @@
-"""Exercise the MMH session adapter against real Meiva Harness child processes."""
+"""Exercise the MMHR session adapter against real Meiva Harness child processes."""
 
 from __future__ import annotations
 
@@ -352,7 +352,7 @@ async def test_executed_code_sees_every_sdk_member_that_works(
 # A real session over its checkpoint file. The context is compacted in the second turn's first step,
 # by the Agent or by the harness. The Host then gives the new window its standing context inside the
 # same turn, so the next model call reads the standing head, the summary (with the note naming the
-# history dump) and MMH's note, and nothing of the old history: not the step that compacted, its call
+# history dump) and MMHR's note, and nothing of the old history: not the step that compacted, its call
 # or its result. The next turn adds only what came after.
 @pytest.mark.parametrize("model", [_SELF_COMPACTING, _AUTO_COMPACTED])
 async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model: str) -> None:
@@ -383,7 +383,7 @@ async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model:
 
 
 # meiva:note
-# What MMH says in front of an input reaches Meiva Harness through the same service as every other
+# What MMHR says in front of an input reaches Meiva Harness through the same service as every other
 # harness: standing context, then the handoff, then Recall's note. Neither a later input nor a new
 # process repeats what the window already holds.
 async def test_a_meiva_window_is_told_everything_once(tmp_path: Path) -> None:
@@ -639,7 +639,7 @@ async def test_a_message_queued_behind_a_compact_command_is_answered(tmp_path: P
     assert turn.committed is not None
     assert [item.input_key for item in turn.committed.inputs] == [queued.key]
     items = turn.committed.items
-    assert items[3].payload.startswith("Standing context from Meiva Meta-Harness (MMH):")
+    assert items[3].payload.startswith("Standing context from Meiva Multi-Harness Runtime (MMHR):")
     assert [item.source or item.kind for item in items] == [
         *("exec_timeout", "compact_request", "history_dump", "context"),
         *("user", "assistant_message"),

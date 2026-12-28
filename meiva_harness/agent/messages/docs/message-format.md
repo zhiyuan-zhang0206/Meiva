@@ -8,17 +8,17 @@ Message formats exchanged between agent, LLM, users, and other agents. `meiva_ha
 
 ### System note envelope
 
-The Meiva Meta-Harness (MMH) delivers two kinds of message to Meiva Harness (MH),
+The Meiva Multi-Harness Runtime (MMHR) delivers two kinds of message to Meiva Harness (MH),
 Claude Code, Codex, Antigravity, and standalone MCP clients. A harness receives
 both in the user role. MCP exposes the same text in `get_inbox.messages[].content`.
 
-| MMH message | Source and model-facing text |
+| MMHR message | Source and model-facing text |
 |-------------|------------------------------|
 | Human message | Free chat from the human (`user`), with an optional timestamp on its own line |
-| System note | Structured human replies (`reply`), peer agents (`agent:<alias-or-uuid>` and external callers), schedule fires, lifecycle updates, and MMH platform context blocks |
+| System note | Structured human replies (`reply`), peer agents (`agent:<alias-or-uuid>` and external callers), schedule fires, lifecycle updates, and MMHR platform context blocks |
 | Background task notification | Watcher notices (`watcher:N`) and background shell completions (`shell:N`) |
 
-An MMH system note opens with `<system_note>` and closes with `</system_note>` on
+An MMHR system note opens with `<system_note>` and closes with `</system_note>` on
 separate lines. The first line inside the tags identifies the
 message and sender, followed by the timestamp when enabled. Peer sender details
 use the available UUID, alias, and label. An external caller without an enrolled
@@ -26,7 +26,7 @@ identity is attributed as an unidentified agent.
 
 ### Harness-internal XML envelopes
 
-Non-human envelopes that are NOT MMH `<system_note>` platform messages use
+Non-human envelopes that are NOT MMHR `<system_note>` platform messages use
 semantic XML tags owned by `base/lm/prompt_tags.py`:
 
 | Envelope | Purpose |
@@ -37,7 +37,7 @@ semantic XML tags owned by `base/lm/prompt_tags.py`:
 | `<harness-reminder>` | MH-internal reminders (`compact_reminder`, `reply_visibility`) |
 | `<harness-notice>` | MH-internal notices and compaction instructions (`compact_failed`, `history_dump`, `thinking_dropped`, `new_skills`, `exec_timeout`, `sdk_expand`, `memory`, `agent_memory`, `inherited_memory`, `skill_recall`, `preloaded_skills`, `agent_id`, `timezone`, project context) |
 
-`<system_note>` stays reserved strictly for MMH cross-agent and platform
+`<system_note>` stays reserved strictly for MMHR cross-agent and platform
 events. [Cluster vocabulary](../../../../docs/conventions/architecture/vocabulary.md)
 defines these layers.
 
@@ -71,7 +71,7 @@ their default without a timestamp prefix, as do standalone MCP clients. Chat sta
 body offset includes the complete emitted head in either switch state.
 `system_note_message` owns its prefix, using `created_at` or otherwise `picked_up_at`.
 Callers pass unprefixed content and the policy rather than adding a second timestamp.
-MMH lifecycle, heartbeat, context and reply-visibility notes use this writer.
+MMHR lifecycle, heartbeat, context and reply-visibility notes use this writer.
 
 Compaction uses the same policy. Replacement summaries keep their classifier heading
 first, then the configured timestamp immediately before the summary body. The
@@ -88,8 +88,8 @@ its already stamped ToolMessage; its caption/image pairing is unchanged.
 - canonical definition + `meiva_msg_type` discriminator (`MeivaMsgType`) + typed reading `read_meiva_kwargs()` all in `meiva_harness/messages/kwargs.py` (see [Agent Messages](messages.md))
 
 ### System Messages (`system_note_message`) & Harness Notes (`harness_note_message`)
-- `system_note_message` builds MMH platform notification messages (heartbeats, process-lifecycle transitions, and MMH-originated system notes), wrapped in `<system_note>`.
-- `harness_note_message` builds MH-internal notices and reminders, wrapped in `<harness-notice>` or `<harness-reminder>` without the `from MMH` attribution while preserving `meiva_msg_type="system_note"` and `meiva_note_tag` for timeline compatibility.
+- `system_note_message` builds MMHR platform notification messages (heartbeats, process-lifecycle transitions, and MMHR-originated system notes), wrapped in `<system_note>`.
+- `harness_note_message` builds MH-internal notices and reminders, wrapped in `<harness-notice>` or `<harness-reminder>` without the `from MMHR` attribution while preserving `meiva_msg_type="system_note"` and `meiva_note_tag` for timeline compatibility.
 
 ### Exec Output (`exec_output_message`)
 - Wraps sandbox execution results from `execute_code`

@@ -1,4 +1,4 @@
-"""Expose the installed MMH console through the Host release selector."""
+"""Expose the installed MMHR console through the Host release selector."""
 
 from __future__ import annotations
 

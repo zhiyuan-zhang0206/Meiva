@@ -82,9 +82,9 @@ Its UUID, workspace, current steps, and open questions follow it.
 Write the letter like a compact summary. Include the goal, current state, decisions and
 why, completed work, next steps, and files and IDs that matter. Include what is waiting,
 who will wake the agent, and where to resume. The first input carries the letter verbatim
-(up to 64 KiB of UTF-8), followed by an MMH note with the previous harness and reason,
+(up to 64 KiB of UTF-8), followed by an MMHR note with the previous harness and reason,
 current steps, open questions, recent human-visible excerpts, and pending inbox count.
-For a switch without a letter, the MMH note still arrives.
+For a switch without a letter, the MMHR note still arrives.
 
 The successor uses its own harness conversation. A returning harness continues its
 previous session. Read the agent's cross-harness timeline with `meiva.self.timeline()`

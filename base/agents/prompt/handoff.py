@@ -60,7 +60,7 @@ def handoff_notes(
         notes.append(
             render_note(
                 content=facts.letter,
-                heading="Predecessor letter delivered by MMH",
+                heading="Predecessor letter delivered by MMHR",
                 tag=NoteTag.HARNESS_SWITCH,
                 picked_up_at=now,
                 created_at=now,
@@ -69,7 +69,7 @@ def handoff_notes(
         )
     steps = steps_context_text(facts.steps) or "Current steps: none."
     questions = (
-        reinjection_text(facts.questions, source="read from your MMH records")
+        reinjection_text(facts.questions, source="read from your MMHR records")
         or "Open questions: none."
     )
     exchanges = "\n\n".join(
@@ -91,7 +91,7 @@ def handoff_notes(
                 f"Unprocessed inbox: {facts.pending_inbox}.\n"
                 "Read the full conversation by paging meiva.self.timeline with its returned cursors."
             ),
-            heading="Harness handoff from MMH",
+            heading="Harness handoff from MMHR",
             tag=NoteTag.HARNESS_SWITCH,
             picked_up_at=now,
             created_at=now,

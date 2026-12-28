@@ -100,6 +100,7 @@ def _agy_rows(note: str) -> tuple[dict[str, object], ...]:
     "note",
     [
         context_window_note("Standing context"),
+        wrap_system_note("Standing context from Meiva Meta-Harness (MMH):\n\nStanding context"),
         wrap_system_note("Notice from MMH (context window 1)\n\nStanding context"),
         wrap_system_note("Notice from MMH (turn guidance):\n\nStanding context"),
     ],

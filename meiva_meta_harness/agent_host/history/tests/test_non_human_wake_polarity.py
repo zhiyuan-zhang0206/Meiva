@@ -1,4 +1,4 @@
-"""Verify how the Meta Harness projects harness wake polarity."""
+"""Verify how the Multi-Harness Runtime projects harness wake polarity."""
 
 from base.lm.harness import HarnessCause
 from base.lm.harness.session.transcript.entries import AgentText, Notice, Order

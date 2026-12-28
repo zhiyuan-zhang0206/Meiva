@@ -2,7 +2,7 @@
 
 ## What it is
 
-`base/` is the foundational library layer shared by all subsystems in the Meiva project. It defines cross-process data contracts, a unified abstraction for LLM providers, cluster management primitives, structured logging, and system-level metrics. According to the layering in the root manifest, `base` is the bottom layer—agent, Meta Harness and cli can all import it, but it does not import any upper-layer modules.
+`base/` is the foundational library layer shared by all subsystems in the Meiva project. It defines cross-process data contracts, a unified abstraction for LLM providers, cluster management primitives, structured logging, and system-level metrics. According to the layering in the root manifest, `base` is the bottom layer—agent, the Multi-Harness Runtime and cli can all import it, but it does not import any upper-layer modules.
 
 ## Core responsibilities
 

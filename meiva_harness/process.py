@@ -81,7 +81,7 @@ from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 
 _SQLITE_TIMEOUT_S = 5.0
 _GENERATION = 1
-# After a compaction inside a turn, how long the next claim waits for MMH's standing context. The Host
+# After a compaction inside a turn, how long the next claim waits for MMHR's standing context. The Host
 # only reads local files to build it; a Host that does not answer costs one model call without it.
 STANDING_CONTEXT_WAIT_S = 5.0
 
@@ -123,7 +123,7 @@ class _Command:
         self.changed.set()
 
     async def _standing_context(self) -> None:
-        """Wait for MMH to give a compacted window its standing context again."""
+        """Wait for MMHR to give a compacted window its standing context again."""
         while not self.interrupted and not any(
             has_standing_context(entry.text) for entry in self.frames
         ):
@@ -454,7 +454,7 @@ async def run_harness(
 
 
 def _resumes_standing_context(spec: HarnessLaunchSpec) -> bool:
-    """Whether the window in the last checkpoint still holds what MMH told the Agent."""
+    """Whether the window in the last checkpoint still holds what MMHR told the Agent."""
     database = database_path(spec.meiva_home, spec.agent)
     try:
         messages = checkpoint_messages(database, spec.thread_id)
@@ -486,8 +486,8 @@ def _wrapped(member: InputMember, timestamps: TimestampPolicy) -> str:
 
 
 def _context(text: str, spec: HarnessLaunchSpec) -> ClaimedInbound:
-    """What MMH says in front of an input, or by itself: rendered text with no inbox row."""
-    return ClaimedInbound(0, spec.agent, text, InboundKind.CONTEXT.value, "system:mmh")
+    """What MMHR says in front of an input, or by itself: rendered text with no inbox row."""
+    return ClaimedInbound(0, spec.agent, text, InboundKind.CONTEXT.value, "system:mmhr")
 
 
 def _claimed(

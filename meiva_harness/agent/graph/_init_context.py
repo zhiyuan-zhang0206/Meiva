@@ -108,7 +108,7 @@ async def init_context_node(
             )
         )
 
-        # MMH delivers its standing context with the next input, or into the turn that compacted.
+        # MMHR delivers its standing context with the next input, or into the turn that compacted.
         # An eval has no host and gets neither.
         notes = context_notes(ctx) if standing else []
         logger.info(

@@ -24,7 +24,7 @@ def render_note(
             if tag is NoteTag.REPLY_VISIBILITY
             else tag.value.replace("_", " ").capitalize()
         )
-        heading = f"{topic} from MMH {stamp}".rstrip()
+        heading = f"{topic} from MMHR {stamp}".rstrip()
     else:
         heading = f"{stamp}{heading}"
     return OpeningNote(

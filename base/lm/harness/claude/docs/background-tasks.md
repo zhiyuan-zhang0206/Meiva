@@ -97,8 +97,8 @@ A host that reclaims an idle CLI by closing its stdin therefore counts a pending
 
 ## Outliving a host turn
 
-MMH keeps Claude's session resident while it holds work. Claude can start a turn for a finished task
+MMHR keeps Claude's session resident while it holds work. Claude can start a turn for a finished task
 or a fired timer. The session reports that turn on the same event stream as deliveries and can
-attribute a queued command to it. MMH reads the Claude record from the opening prompt to the
+attribute a queued command to it. MMHR reads the Claude record from the opening prompt to the
 completed assistant message and projects the resulting turn once. A public reply gets its own
 sequence, unread status and notification eligibility. A quiet completion has no publication.

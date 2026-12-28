@@ -152,7 +152,7 @@ def agy_sdk_note(config: HostHarnessConfig) -> str | None:
     )
     if instructions is None:
         return None
-    return wrap_system_note(f"SDK guidance from MMH:\n\n{instructions}")
+    return wrap_system_note(f"SDK guidance from MMHR:\n\n{instructions}")
 
 
 def open_host_claude_session(

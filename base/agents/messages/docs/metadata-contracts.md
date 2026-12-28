@@ -38,7 +38,7 @@ no non-blank body is valid and projects to an empty Details item without
 triggering a correction; a leading incomplete fragment that can still form
 either marker is withheld while streaming (`""`, hidden) but remains invalid if
 finalized. Other missing or malformed markers preserve the raw text in Details.
-An MMH `reply_visibility` system note asks once for a reply that did not reach a human who waits for
+An MMHR `reply_visibility` system note asks once for a reply that did not reach a human who waits for
 it. The Host decides that between two turns, by the same rule for every harness
 (`_stage_correction` in `meiva_meta_harness/agent_host/invocation/host_runtime/serve/delivery_loop/startup.py`):
 either the closing text block has no valid marker, or the whole turn left nothing the user can see

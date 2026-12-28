@@ -1,6 +1,6 @@
-# Meiva Meta Harness
+# Meiva Multi-Harness Runtime
 
-Meiva Meta Harness (MMH) runs one Host per machine. It owns the agent
+Meiva Multi-Harness Runtime (MMHR) runs one Host per machine. It owns the agent
 registry, inbox, projected conversations, schedules, browser HTTP, external
 MCP and peer RPC. It supervises Meiva Harness, Claude Code, Codex and
 Antigravity sessions and projects their events into Host storage. All four

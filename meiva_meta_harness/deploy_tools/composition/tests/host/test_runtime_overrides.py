@@ -423,7 +423,7 @@ while not Path("release-provider").exists():
             assert "claude-hot-override" in args
             raw_input = await _wait_for_launch(entry.workspace / "provider-input")
             assert json.dumps(letter)[1:-1] in raw_input
-            assert "Harness handoff from MMH" in raw_input
+            assert "Harness handoff from MMHR" in raw_input
             database = request.home / "state" / "runtime-overrides.sqlite3"
             with RUNTIME_OVERRIDES_DB.read(database, timeout_s=3) as conn:
                 assert conn.execute(

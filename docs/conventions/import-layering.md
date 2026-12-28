@@ -11,7 +11,7 @@ modules of one package (`base.x` against `base.y`) is the manifest of that packa
 ## Application boundaries
 
 `meiva_meta_harness` and `meiva_harness` are peer applications with separate
-storage owners. The Meta Harness owns Host orchestration, external harness
+storage owners. The Multi-Harness Runtime owns Host orchestration, external harness
 adapters, projections and user surfaces. Meiva Harness owns the built-in
 agent loop, provider bindings and checkpoint storage. The Host launches Meiva
 Harness as a subprocess and exchanges typed JSONL on its pipes.

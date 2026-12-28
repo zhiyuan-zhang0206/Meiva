@@ -35,7 +35,7 @@ immutable payload. Other sources receive no inferred identity.
 
 ## Where it is read
 
-- **Target agent**. MMH places the message inside a system note in the user role.
+- **Target agent**. MMHR places the message inside a system note in the user role.
   The heading identifies it as a peer message from an unidentified
   agent and carries the optional timestamp. Managed agent identities use the
   available UUID, alias, and label. Free chat under `user` carries the bare

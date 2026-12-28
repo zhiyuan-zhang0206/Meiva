@@ -85,7 +85,7 @@ uv sync --frozen              # install both runtime workspace packages and dev 
 uv sync --frozen --dry-run    # "Would make no changes" = in sync; a "Would install" line = stale
 ```
 
-The development workspace is virtual. It installs editable MMH, MH, and SDK
+The development workspace is virtual. It installs editable MMHR, MH, and SDK
 packages into this checkout's venv. Deployment selects one runtime package
 from the same lock with `--package meiva-meta-harness` or `--package meiva-harness`,
 `--no-default-groups`, and `--no-editable`. Build production wheels from a Git

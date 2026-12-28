@@ -111,7 +111,7 @@ class _OpenSession:
 
 
 class HostHarnessAdapter:
-    """External CLI configuration, input composition and durable record access for MMH."""
+    """External CLI configuration, input composition and durable record access for MMHR."""
 
     def __init__(
         self,

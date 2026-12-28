@@ -616,7 +616,7 @@ async def test_an_own_turn_that_compacted_leaves_no_gap(tmp_path: Path, read_ear
         host.release("release-answer-fixture")
         await _wait_until(lambda: host.delivery.running_turn_id(AGENT) is None, "still running")
         await host.delivery.quiesce(AGENT)
-        assert "Standing context from Meiva Meta-Harness (MMH):" in host.record_text()
+        assert "Standing context from Meiva Multi-Harness Runtime (MMHR):" in host.record_text()
         assert _own_turns(host.writes) == [()]
         assert _gap_notes(host.writes) == []
 

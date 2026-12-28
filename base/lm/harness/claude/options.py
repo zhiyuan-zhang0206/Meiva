@@ -94,7 +94,7 @@ def build_child_env(environ: Mapping[str, str], *, cwd: Path | None = None) -> d
     env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
     env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
     # In a long turn the CLI tells the model that the user has not heard from it. That contradicts
-    # MMH's rules on what reaches the user. The variable is not in the CLI's documentation.
+    # MMHR's rules on what reaches the user. The variable is not in the CLI's documentation.
     env["CLAUDE_CODE_SILENT_TURN_REMINDER"] = "0"
     if cwd is not None:
         env["PWD"] = str(cwd)

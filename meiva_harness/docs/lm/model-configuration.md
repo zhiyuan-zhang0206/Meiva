@@ -8,7 +8,7 @@ remains a Settings field only as the per-agent pin (`scope="agent"`, read-only
 in the cluster settings).
 
 Creation, `configure` and self restart check a model and effort against what this host offers
-(`ProviderSettings.check_model` in Meta Harness): the harness can be launched, offers the model,
+(`ProviderSettings.check_model` in the Multi-Harness Runtime): the harness can be launched, offers the model,
 holds its credential and supports the effort. No effort means the model's own default.
 Self restart commits the
 config edit and restart inbound together before raising `AgentRestart`.

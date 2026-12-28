@@ -147,7 +147,7 @@ def harness_note_message(
 ) -> HumanMessage:
     """A Meiva Harness internal notice wrapped in `<harness-notice>`.
 
-    Omits `from MMH` attribution while keeping `meiva_msg_type='system_note'` and
+    Omits `from MMHR` attribution while keeping `meiva_msg_type='system_note'` and
     `meiva_note_tag` unchanged for timeline compatibility.
     """
     head = _harness_heading(tag, inputs, created_at or picked_up_at, heading)
@@ -166,7 +166,7 @@ def harness_reminder_message(
 ) -> HumanMessage:
     """A Meiva Harness internal reminder wrapped in `<harness-reminder>`.
 
-    Omits `from MMH` attribution while keeping `meiva_msg_type='system_note'` and
+    Omits `from MMHR` attribution while keeping `meiva_msg_type='system_note'` and
     `meiva_note_tag` unchanged for timeline compatibility.
     """
     head = _harness_heading(tag, inputs, created_at or picked_up_at, heading)

@@ -1,7 +1,7 @@
 # Standing context in Meiva Harness
 
 A context window opens with what Meiva Harness says about itself, followed by what the
-Meta-Harness (MMH) says about everything else.
+Multi-Harness Runtime (MMHR) says about everything else.
 
 ## Meiva Harness's own head
 
@@ -21,7 +21,7 @@ After a compaction the Agent's unanswered questions follow the summary, read fro
 
 An eval without a Host gets the system prompt alone.
 
-## What MMH adds
+## What MMHR adds
 
 The memory indexes, inherited memory, timezone, Agent id, working rules, preloaded and project skills,
 the handoff after a harness switch, and Recall all arrive with the input
@@ -29,16 +29,16 @@ the handoff after a harness switch, and Recall all arrive with the input
 wire they are the `blocks` of a `HarnessInput`, next to its `prompt`. `claim` turns them into one
 message in front of the chat (`InboundKind.CONTEXT`). They have no inbox row and settle nothing.
 
-**A compaction inside a turn.** The process reports `ContextCompacted` and MMH answers by steering the
+**A compaction inside a turn.** The process reports `ContextCompacted` and MMHR answers by steering the
 standing context into the same turn. The next claim waits for it, at most
 `meiva_harness/process.py:STANDING_CONTEXT_WAIT_S`, so the model does not go on without it. An
 interrupt ends the wait. When nothing arrives, the turn goes on and the next input carries it.
 
 **A note without a message** never starts or extends a turn. One that arrives as the turn ends is
-reported as `InputLost`, and MMH sends it again with the next input.
+reported as `InputLost`, and MMHR sends it again with the next input.
 
 **A reopened session** reports in `SessionStarted.standing_context` whether the window in its last
-checkpoint still holds what MMH said.
+checkpoint still holds what MMHR said.
 
 ## Entry points
 

@@ -1,5 +1,5 @@
 # meiva:note
-# How a Meiva Harness session takes the standing context MMH writes: it reports whether a resumed
+# How a Meiva Harness session takes the standing context MMHR writes: it reports whether a resumed
 # window still holds it, and a window compacted inside a turn waits for it before the next model
 # call. The Host's half is `base`'s delivery record; here it is a script answering events.
 # meiva:link meiva_harness/agent/graph/docs/context-notes/context-notes.md
@@ -141,6 +141,7 @@ def _holds(model: ScriptedHarnessModel, call: int, text: str) -> int:
     [
         _STANDING,
         # What a session that an earlier version opened keeps in its checkpoint.
+        wrap_system_note("Standing context from Meiva Meta-Harness (MMH):\n\nShared index fixture"),
         wrap_system_note("Notice from MMH (turn guidance):\n\nShared index fixture"),
         wrap_system_note("Notice from MMH (context window 1)\n\nShared index fixture"),
     ],
@@ -183,7 +184,7 @@ _COMPACT = CompactFrame(
 
 # meiva:note
 # Nobody waits for an answer to a compact command, so the model writes the summary and is not asked
-# again. The next message opens the new window: the summary, the open questions, what MMH says, then
+# again. The next message opens the new window: the summary, the open questions, what MMHR says, then
 # the message.
 async def test_a_compact_command_asks_the_model_for_the_summary_only(tmp_path: Path) -> None:
     spec = make_launch_spec(tmp_path)

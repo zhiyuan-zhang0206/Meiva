@@ -1,5 +1,5 @@
 # meiva:note
-# MMH model-facing inbounds are user-role messages. This table describes their text framing:
+# MMHR model-facing inbounds are user-role messages. This table describes their text framing:
 #
 # | Source or standalone tag     | Origin                              | Envelope    |
 # |------------------------------|-------------------------------------|-------------|
@@ -7,11 +7,11 @@
 # | reply                        | Human question or report reply      | System note |
 # | agent:<alias or UUID>         | Peer agent                          | System note |
 # | external_agent:<subject>[:I] | Caller without a managed identity   | System note |
-# | schedule:N                   | MMH schedule                        | System note |
+# | schedule:N                   | MMHR schedule                        | System note |
 # | watcher:N                    | Watcher session                     | Background task notification |
 # | shell:N                      | Background shell session            | Background task notification |
-# | system / system:<subtype>     | MMH lifecycle or context notice     | System note |
-# | NoteTag.REPLY_VISIBILITY     | MMH reply-visibility correction     | System note |
+# | system / system:<subtype>     | MMHR lifecycle or context notice     | System note |
+# | NoteTag.REPLY_VISIBILITY     | MMHR reply-visibility correction     | System note |
 #
 # The sender appears on the first line of a note. The optional timestamp goes on that same
 # line; in human chat it occupies a line of its own. Readers cut the body out by offset.
@@ -45,9 +45,9 @@ REPLY_SOURCE = "reply"
 _AGENT_PREFIX = "agent:"
 _SYSTEM_PREFIX = "system:"
 _ID_SOURCE_LABELS = {
-    "watcher": "Watcher notice from MMH watcher",
-    "shell": "Shell notice from MMH shell session",
-    "schedule": "Schedule fire from MMH schedule",
+    "watcher": "Watcher notice from MMHR watcher",
+    "shell": "Shell notice from MMHR shell session",
+    "schedule": "Schedule fire from MMHR schedule",
 }
 _BACKGROUND_TASK_NAMESPACES = frozenset({"watcher", "shell"})
 
@@ -130,7 +130,7 @@ def _note_label(source: str, peer: InboundPeer) -> str:
         return "Peer message from an unidentified agent"
     if namespace in _ID_SOURCE_LABELS:
         return f"{_ID_SOURCE_LABELS[namespace]} #{value}"
-    return f"Notice from MMH ({value.replace('_', ' ')})" if value else "Notice from MMH"
+    return f"Notice from MMHR ({value.replace('_', ' ')})" if value else "Notice from MMHR"
 
 
 def inbound_head(

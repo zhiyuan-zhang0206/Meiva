@@ -90,7 +90,7 @@ class MeivaHarnessSession:
         self._reader = False
         self._closing: str | None = None
         self._write_lock = asyncio.Lock()
-        # The inbox row of each offered input; a note MMH adds by itself has none.
+        # The inbox row of each offered input; a note MMHR adds by itself has none.
         self._offered: dict[str, int | None] = {}
         self._turn_id: str | None = None
         self._context: ContextUsage | None = None
@@ -103,7 +103,7 @@ class MeivaHarnessSession:
 
     @property
     def has_standing_context(self) -> bool:
-        """Whether the window the session resumed still holds MMH's standing context."""
+        """Whether the window the session resumed still holds MMHR's standing context."""
         return self._started is not None and self._started.standing_context is True
 
     async def start(self, *, resume: str | None = None) -> None:

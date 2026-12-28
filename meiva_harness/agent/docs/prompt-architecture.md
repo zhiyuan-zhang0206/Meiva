@@ -21,7 +21,7 @@ This doc answers (2) as a standing principle and records (1) as an inventory.
 ## Two owners
 
 The general working rules (Keep It Simple, memory, replying to the user, tone, reply length, action
-caution, temporal awareness, future signals) hold whichever harness runs an Agent. The Meta-Harness
+caution, temporal awareness, future signals) hold whichever harness runs an Agent. The Multi-Harness Runtime
 writes them (`meiva_meta_harness/agent_host/invocation/composer/guidelines.py`) and
 delivers them to all four harnesses with the
 [standing context](../../../meiva_meta_harness/docs/agents/harness/recall.md). Meiva Harness's system
@@ -286,8 +286,8 @@ using that feature's store, task surface, or hook.
 
 | section | owner | toggle | unique content |
 |---|---|---|---|
-| `# Invest in the future` | Meta-Harness | `prompt_invest_future_enabled` (default on) | The ONE cross-domain future-signal rule: trigger, three closing actions, over-capture bias, and closing presentation. |
-| `# Remembering across sessions` | Meta-Harness | `prompt_memory_behavior_enabled` | Durable-knowledge domain instance: dual stores, fix stale, format, and verification; no generic rule restatement. |
+| `# Invest in the future` | Multi-Harness Runtime | `prompt_invest_future_enabled` (default on) | The ONE cross-domain future-signal rule: trigger, three closing actions, over-capture bias, and closing presentation. |
+| `# Remembering across sessions` | Multi-Harness Runtime | `prompt_memory_behavior_enabled` | Durable-knowledge domain instance: dual stores, fix stale, format, and verification; no generic rule restatement. |
 | Fleet task-interaction instance (PR2) | `meiva_fleet` feature | feature enabled | Lands separately with task-specific interaction guidance. |
 
 Review every section with these questions:
@@ -332,7 +332,7 @@ require neither courtesy replies nor automatic closing summaries. Every message
 must remain self-contained and useful to the user.
 
 Reply routing, language, milestone rules, and `fast_acknowledgement` are general
-behavior, so the Meta-Harness owns them for every harness.
+behavior, so the Multi-Harness Runtime owns them for every harness.
 
 Text alongside `execute_code` follows the configured delivery protocol. Required
 process narration can stay in Details under prefix delivery or unpublished under
@@ -405,7 +405,7 @@ settings), so each can be switched off on its own.
 ### The files an Agent keeps in its workspace
 
 `base/agents/prompt/note_text.py:workspace_files_text` says what `to_user.md` and `to_do_better.md` are
-for. The Meta-Harness puts it in the standing context of every harness, with what `to_user.md` says
+for. The Multi-Harness Runtime puts it in the standing context of every harness, with what `to_user.md` says
 now, and in the instructions of the MCP server a bridged session connects to. After a compaction the
 first line asks the Agent to compare the document with its work.
 

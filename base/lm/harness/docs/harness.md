@@ -1,7 +1,7 @@
 # Provider harness
 
 The [Agent Runtime Protocol (ARP)](../../../api_contracts/harness/arp/events.py)
-carries commands and events between [Meiva Meta Harness (MMH)](../../../../docs/conventions/architecture/vocabulary.md#agent-stack-and-deployment)
+carries commands and events between [Meiva Multi-Harness Runtime (MMHR)](../../../../docs/conventions/architecture/vocabulary.md#agent-stack-and-deployment)
 and all four harnesses. Meiva Harness reads and writes ARP over JSONL. The
 Claude Code, Codex, and Antigravity adapters translate at their native CLI
 boundaries and publish the same event types directly. Temporary drafts and

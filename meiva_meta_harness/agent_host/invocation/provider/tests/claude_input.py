@@ -8,18 +8,18 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 _ADDED_CONTEXT_NOTES = (
-    "Memory from MMH",
-    "Skill recall from MMH",
-    "Harness handoff from MMH",
-    "Predecessor letter delivered by MMH",
-    "Harness switch from MMH",
+    "Memory from MMHR",
+    "Skill recall from MMHR",
+    "Harness handoff from MMHR",
+    "Predecessor letter delivered by MMHR",
+    "Harness switch from MMHR",
 )
 
 
 def fixture_inbox(sent: str, record: Path | None = None) -> tuple[str, bool]:
     lead = "<system_note>\n"
     tail = "\n</system_note>\n\n"
-    guidance = "Standing context from Meiva Meta-Harness (MMH)"
+    guidance = "Standing context from Meiva Multi-Harness Runtime (MMHR)"
     ruled = (
         record is not None and record.is_file() and guidance in record.read_text(encoding="utf-8")
     )
@@ -29,7 +29,7 @@ def fixture_inbox(sent: str, record: Path | None = None) -> tuple[str, bool]:
             break
         ruled |= heading.startswith(guidance)
         sent = sent.partition(tail)[2]
-    if sent.startswith(lead + "Notice from MMH (reply visibility)"):
+    if sent.startswith(lead + "Notice from MMHR (reply visibility)"):
         return "visibility correction", ruled
     return re.sub(
         r"\A<system_note>\n[^\n]+\n\n(.*)\n</system_note>\Z", r"\1", sent, flags=re.S

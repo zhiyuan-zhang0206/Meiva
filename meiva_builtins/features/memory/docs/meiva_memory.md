@@ -3,7 +3,7 @@
 ## What it is
 
 `meiva_memory` is the shared memory pool: the `meiva.memory.*` SDK surface, the pool's template and
-validator, and the memory skills. What an Agent is told about its memory comes from the Meta-Harness on
+validator, and the memory skills. What an Agent is told about its memory comes from the Multi-Harness Runtime on
 every harness: the shared and personal indexes, [inherited memory](memory-inheritance.md), the rules for
 writing notes, and [Memory Recall](memory-recall.md)
 ([Standing context and Recall](../../../../meiva_meta_harness/docs/agents/harness/recall.md)).

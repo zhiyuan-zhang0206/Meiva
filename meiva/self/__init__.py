@@ -114,7 +114,7 @@ def restart(message: str, *, config_overlay: Mapping[str, object]) -> str:
     Pass `harness`, `llm_model` and optionally `reasoning_effort` in
     `config_overlay`. Write `message` like a compact summary for your successor:
     goal, current state, decisions and why, completed work and next steps,
-    and relevant files and IDs. End the turn to apply the switch. MMH delivers
+    and relevant files and IDs. End the turn to apply the switch. MMHR delivers
     the letter verbatim up to 64 KiB of UTF-8, followed by its system note.
     """
     host = host_client()

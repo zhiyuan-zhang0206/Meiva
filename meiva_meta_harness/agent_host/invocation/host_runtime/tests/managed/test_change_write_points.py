@@ -159,7 +159,7 @@ _QUEUED_LETTER = {
         {
             "notes": [
                 {
-                    "text": "<system_note>\nPredecessor letter delivered by MMH:\n\n"
+                    "text": "<system_note>\nPredecessor letter delivered by MMHR:\n\n"
                     "Continue with the task\n</system_note>",
                     "tag": "harness_switch",
                     "picked_up_at": "2026-12-24T16:25:23.332865Z",

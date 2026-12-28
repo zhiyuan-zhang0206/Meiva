@@ -36,18 +36,18 @@ reviewing a design. Revise this document when a principle changes.
 9. **Separate network tooling from the application.** Keep Tailscale, cloudflared,
    Clash, and similar tools outside the repository. Record only addresses, ports,
    and origins here.
-10. **Use shared vocabulary and separate MMH from MH.** Call the human owner and
-    their browser and CLI surfaces the user. Meiva Meta Harness (MMH) provides
+10. **Use shared vocabulary and separate MMHR from MH.** Call the human owner and
+    their browser and CLI surfaces the user. Meiva Multi-Harness Runtime (MMHR) provides
     orchestration, event projection, scheduling, and the Host API above all
-    harnesses. A host is one deployed MMH runtime at `~/.meiva/host/`. Meiva Harness
+    harnesses. A host is one deployed MMHR runtime at `~/.meiva/host/`. Meiva Harness
     (MH) is the built-in agent CLI and a peer of Claude Code, Codex, and Antigravity.
-    Separate MMH (`meiva_meta_harness/`) from MH (`meiva_harness/`) in the repository and
+    Separate MMHR (`meiva_meta_harness/`) from MH (`meiva_harness/`) in the repository and
     deploy MH independently at `~/.meiva/harness/`. Use English in source,
     documentation, and errors.
 11. **Inject test dependencies.** Tests inject what they need to control and never
     patch production code. Contract tests exercise the consumer's real parser,
     route, or schema directly.
-12. **Drive harness lifecycle over one Agent Runtime Protocol.** MMH manages
+12. **Drive harness lifecycle over one Agent Runtime Protocol.** MMHR manages
     `start`, `resume`, `interrupt`, and `close`, submits input commands, and
     projects the shared [ARP events](../../../base/api_contracts/harness/arp/events.py).
     Meiva Harness speaks ARP over JSONL. The Claude Code, Codex, and Antigravity
@@ -74,7 +74,7 @@ reviewing a design. Revise this document when a principle changes.
     reconnect, discard stream state, fetch a fresh snapshot, and reattach SSE
     without cursor replay.
 
-16. **Keep each Host autonomous.** A Host runs MMH with zero enrolled peers. It owns
+16. **Keep each Host autonomous.** A Host runs MMHR with zero enrolled peers. It owns
     its local databases, agent lifecycle, ARP and projections, schedules,
     notifications and activity, balance probes, chat and uploads, sidecars, and
     its local release engine. The [Host Local API](../../../meiva_meta_harness/fleet/README.md)
