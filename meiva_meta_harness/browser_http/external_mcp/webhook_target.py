@@ -116,14 +116,8 @@ def _is_access(scheme: str, *, allow_loopback: bool, is_loopback_name: bool) -> 
     return scheme == "https" or (scheme == "http" and allow_loopback and is_loopback_name)
 
 
-def resolve_webhook_target(
-    url: str,
-    *,
-    allow_loopback: bool = False,
-    allow_fake_ip: bool = False,
-    resolve_host: Callable[[str], Sequence[str]] | None = None,
-) -> WebhookTarget:
-    """Check `url` and every address its host has now; the target keeps those addresses."""
+def _checked_url(url: str, *, allow_loopback: bool) -> tuple[str, str]:
+    """`url` without surrounding space, and its host name, when its text alone allows a webhook."""
     cleaned = url.strip()
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.casefold()
@@ -141,7 +135,18 @@ def resolve_webhook_target(
         _ = httpx.URL(cleaned)
     except httpx.InvalidURL as exc:
         raise ValueError(f"Webhook URL is malformed: {exc}") from exc
+    return cleaned, hostname
 
+
+def resolve_webhook_target(
+    url: str,
+    *,
+    allow_loopback: bool = False,
+    allow_fake_ip: bool = False,
+    resolve_host: Callable[[str], Sequence[str]] | None = None,
+) -> WebhookTarget:
+    """Check `url` and every address its host has now; the target keeps those addresses."""
+    cleaned, hostname = _checked_url(url, allow_loopback=allow_loopback)
     try:
         ip_literal = ipaddress.ip_address(hostname)
     except ValueError:
