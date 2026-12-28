@@ -84,7 +84,7 @@ _HOP_BY_HOP = frozenset(
     }
 )
 _PREBUILT_ENV = "MEIVA_WEB_E2E_PREBUILT"
-LOGIN_PASSWORD = "browser-e2e-password"  # noqa: S105 - fixture credential of a throwaway server
+LOGIN_PASSWORD = "fixture-browser-e2e-password"  # noqa: S105 - fixture credential of a throwaway server
 _KEEPALIVE_SECONDS = 5.0
 _MEDIA_POLL_SECONDS = 0.02
 _STARTUP_TIMEOUT_SECONDS = 45.0
