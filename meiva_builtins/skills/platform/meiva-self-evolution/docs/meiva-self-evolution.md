@@ -46,9 +46,11 @@ private, never committed to the repo):
    advance cursors; `owner_agent` excluded when configured by UUID).
 2. **Analyze:** read `user-messages.jsonl` directly when triggered by user
    messages; when triggered by non-message metrics with few user messages, start
-   from `failed_turn_samples` and `top_agents` in `activity-summary.json`, then
-   confirm root cause in source agent timelines. Check `question_answers` in
-   every batch for repeated approvals of previously authorized actions.
+   from `failed_turn_samples` and `top_agents` in `activity-summary.json`. Confirm
+   findings in source timelines, PRs, and artifacts. In every batch, check
+   `question_answers` for repeated approval requests and
+   [audit elapsed time against the task's time floor](../SKILL.md#2-analyze-see-the-mistake),
+   including successful runs.
 3. **Improve:** classify using `references/rl-bias-heuristics.md`; reversible
    Memory fixes can be proposed directly, while skills, prompts, hard guards,
    and permissions escalate with evidence.
