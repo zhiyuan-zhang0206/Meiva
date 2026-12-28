@@ -2,14 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 
 import pytest
 
 from base.daemon import health
 from base.daemon.health_schema import OK, component
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.host.env.health_ports import DEFAULT_PORTS, health_port
 from base.paths import meiva_home
 from meiva_meta_harness.agent_host.daemon.tests._health_helpers import (
     find_free_port,
@@ -143,12 +141,3 @@ async def test_stop_idempotent() -> None:
     )
     await health.stop_health_server(server)
     await health.stop_health_server(server)
-
-
-def test_health_ports_are_isolated_from_prod_defaults() -> None:
-    for name in DEFAULT_PORTS:
-        override = int(os.environ.get(f"MEIVA_{name.upper()}_HEALTH_PORT", "0"))
-        assert (
-            health_port(name, read_field=lambda _name, raw=override: raw or None)
-            != (DEFAULT_PORTS[name])
-        ), f"{name} health port is not isolated from its prod default"

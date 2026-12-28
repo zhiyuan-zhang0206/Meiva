@@ -90,6 +90,7 @@ from meiva_meta_harness.agent_host.invocation.hosted_memory import (
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
 from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import WAIT_S
 from meiva_meta_harness.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -246,7 +247,7 @@ def _offer(writes: HostLocalWrites, *texts: str, hosted: HostedMemory | None = N
 
 
 async def _wait_for[T](events: AsyncIterator[ArpEvent], kind: type[T]) -> T:
-    async with asyncio.timeout(12):
+    async with asyncio.timeout(WAIT_S):
         async for event in events:
             if isinstance(event, kind):
                 return event

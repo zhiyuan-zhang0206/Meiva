@@ -1,11 +1,10 @@
-exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "health_ports.py", "lifecycle.py", "port_table.py", "process_lifecycle.py", "processes.py", "tests"]
+exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness", "harness_binaries.py", "lifecycle.py", "port_table.py", "process_lifecycle.py", "processes.py", "tests"]
 
 [uses]
 "harness" = ["lifecycle.py", "process_lifecycle.py"]
 "agent_slices.py" = ["agent_env.py"]
 "harness_binaries.py" = ["agent_env.py", "harness_paths.py"]
 "harness_paths.py" = ["agent_env.py"]
-"health_ports.py" = ["port_table.py"]
 "lifecycle.py" = ["process_lifecycle.py", "processes.py"]
 "processes.py" = ["agent_env.py", "credential_contract.py", "harness_paths.py", "process_lifecycle.py", "pty_lifecycle.py"]
 "pty_lifecycle.py" = ["process_lifecycle.py"]
@@ -15,7 +14,6 @@ exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness
 "lifecycle.py" = { kinds = ["clock", "environ", "home", "pid"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline, and inspect the caller's process group and child priority when lowering workload scheduling priority" }
 
 [purity]
-"health_ports.py" = "strict"
 "agent_env.py" = "strict"
 "agent_slices.py" = "strict"
 "credential_contract.py" = "strict"
