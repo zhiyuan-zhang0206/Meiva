@@ -66,7 +66,9 @@ are not waited for. "Nobody has it" is concluded only when every Host answered.
 **A failed `ask_owner`** is one of three: not delivered
 (`PeerUnreachableError`, no connection was made), refused (`PeerRefusedError`,
 the Host says it took nothing) or unconfirmed (`PeerUnconfirmedError`, the
-request may have taken effect). Nothing is retried or sent later.
+request may have taken effect). Nothing is retried or sent later. A route that has
+acted must therefore not answer with a refusing status, also when its reply cannot
+be sent.
 
 **Two claims to one thing** are an anomaly. Lists, rosters and notifications show
 one of them, chosen by freshness and content so every Host picks the same, and

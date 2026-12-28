@@ -18,7 +18,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.conversati
     LocalConversation,
 )
 from meiva_meta_harness.domain.to_user.file_watch import MAX_WATCH_CHARS, WatchTarget
-from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.agents.agent_message_http import (
+    AgentMessagePeerExchange,
+    stream_body,
+)
 from meiva_meta_harness.fleet.listener import StreamPeerRoute
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
 from meiva_meta_harness.host.net.peer_exchange import PeerHTTPStatusError
@@ -80,7 +83,7 @@ class ConversationEndpoint:
             async with AsyncExitStack() as stack:
                 home, response = await self._enter_at_home(stack, exchange, agent, body, hint)
                 _require_responder(response.headers, home, agent)
-                yield response.aiter_bytes()
+                yield stream_body(response)
         except ConversationStreamUnavailableError:
             raise
         except DirectoryUnavailableError as exc:

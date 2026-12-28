@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import ssl
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
@@ -124,6 +124,16 @@ class AgentMessagePeerExchange:
             )
         except PeerReplyTooLargeError as exc:
             raise PeerContractError("peer reply exceeds the limit") from exc
+
+
+async def stream_body(response: httpx.Response) -> AsyncGenerator[bytes]:
+    """The body of a `stream_peer` response for a reader outside its context manager, which hears
+    of a lost peer as `ConnectionError`."""
+    try:
+        async for part in response.aiter_bytes():
+            yield part
+    except httpx.HTTPError as error:
+        raise ConnectionError(f"peer stream ended: {type(error).__name__}") from error
 
 
 def agent_message_peer_route(
