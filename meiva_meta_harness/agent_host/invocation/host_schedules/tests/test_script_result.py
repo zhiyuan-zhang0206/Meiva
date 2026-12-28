@@ -37,8 +37,9 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.script_result impor
     should_trip_circuit_breaker,
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule, RunRow
+from meiva_meta_harness.domain.inbox.host_write import MessageNotDeliveredError
 
-from .engine_rig import OWNER, T0, Rig, make_rig, settled, wait_until
+from .engine_rig import OWNER, T0, Rig, exited, make_rig, settled, wait_until
 
 _OTHER = UUID("0190a000-0000-7000-8000-00000000f002")
 _CREATOR = UUID("0190a000-0000-7000-8000-00000000f003")
@@ -407,6 +408,13 @@ def test_imperative_script_importing_subprocess_run_and_main_guard(rig: Rig) -> 
     assert run.state is RunState.SUCCEEDED and run.error == "from run"
 
 
+def test_a_script_keeps_its_own_future_imports(rig: Rig) -> None:
+    script = "def f(x: int) -> None: ...\nassert f.__annotations__ == {'x': int, 'return': None}"
+    row = rig.engine.create(OWNER, _script(script))
+    run = settled(rig.engine, OWNER, row.id)
+    assert (run.state, run.error) == (RunState.SUCCEEDED, None)
+
+
 def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
     positional_helper = rig.engine.create(
         None,
@@ -591,6 +599,33 @@ def test_agent_script_circuit_breaker_and_node_exemption(rig: Rig) -> None:
         rig.clock.at += timedelta(minutes=5)
         assert settled(rig.engine, None, node_row.id).state is RunState.FAILED
         assert rig.engine.read(None, node_row.id).enabled
+
+
+@pytest.mark.parametrize("why", ["the host stops", "the notice is not taken"])
+def test_the_breaker_opens_only_once_its_owner_is_told(rig: Rig, tmp_path: Path, why: str) -> None:
+    row = rig.engine.create(OWNER, _script("raise SystemExit(1)"))
+    for _ in range(AGENT_FAILURE_BREAKER_THRESHOLD - 1):
+        _fail_next_slot(rig, row.id)
+    if why == "the host stops":
+        upcoming = rig.engine.read(OWNER, row.id).next_fire_at
+        assert upcoming is not None
+        rig.clock.at = upcoming
+        _ = rig.engine.tick()
+        exited(rig.engine, OWNER, row.id)
+        rig.engine.stop()
+        now = rig.clock.at + timedelta(minutes=5)
+        rig = make_rig(tmp_path)
+        rig.clock.at = now
+    else:
+        rig.sink.failing[OWNER] = MessageNotDeliveredError("no answer")
+        _fail_next_slot(rig, row.id)
+        rig.sink.failing.clear()
+    assert rig.engine.read(OWNER, row.id).enabled
+    assert not [key for _, _, key, _ in rig.sink.sent if key.endswith(":circuit_open")]
+
+    _fail_next_slot(rig, row.id)
+    _assert_breaker_tripped(rig, row.id)
+    assert len([key for _, _, key, _ in rig.sink.sent if key.endswith(":circuit_open")]) == 1
 
 
 def test_recover_cleans_orphaned_result_files(rig: Rig) -> None:

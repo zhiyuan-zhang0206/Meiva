@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
 
-from pydantic import TypeAdapter
+from pydantic import AwareDatetime, TypeAdapter
 
 from base.host.boundary.untyped import object_of, object_sequence
 
@@ -30,6 +30,13 @@ _COLUMNS: Final = (
     "target_agent_uuid, message, script_ref, script_text, created_by, "
     "timeout_seconds, enabled, next_fire_at, last_fired_at, last_error, created_at, updated_at"
 )
+
+
+# meiva:note
+# Stored instants are text, and one on a full second has no fraction, so `10:00:00Z` sorts after
+# `10:00:00.5Z`. SQL compares and orders them without the `Z`.
+_BY_NEXT_FIRE: Final = "rtrim(next_fire_at, 'Z')"
+_BY_NOMINAL: Final = "rtrim(nominal_fire_at, 'Z')"
 
 
 def format_instant(value: datetime) -> str:
@@ -86,11 +93,11 @@ class NewSchedule:
 @dataclass(frozen=True, slots=True)
 class RunRow:
     schedule_id: int
-    nominal_fire_at: datetime
+    nominal_fire_at: AwareDatetime
     state: RunState
     pgid: int
-    started_at: datetime
-    finished_at: datetime | None
+    started_at: AwareDatetime
+    finished_at: AwareDatetime | None
     error: str | None
 
 
@@ -188,7 +195,10 @@ def read_schedule(conn: sqlite3.Connection, schedule_id: int) -> ScheduleRow | N
 # The earliest armed fire in this database, or None.
 def next_due(conn: sqlite3.Connection) -> datetime | None:
     row = object_of(
-        conn.execute("SELECT min(next_fire_at) FROM schedules WHERE enabled = 1").fetchone
+        conn.execute(
+            "SELECT next_fire_at FROM schedules WHERE enabled = 1 "  # noqa: S608
+            f"ORDER BY {_BY_NEXT_FIRE} LIMIT 1"
+        ).fetchone
     )
     return None if row is None else _instant(row_values(row)[0])
 
@@ -196,8 +206,8 @@ def next_due(conn: sqlite3.Connection) -> datetime | None:
 def due_schedules(conn: sqlite3.Connection, now: datetime) -> tuple[ScheduleRow, ...]:
     return _rows(
         conn.execute(
-            f"SELECT {_COLUMNS} FROM schedules WHERE enabled = 1 AND next_fire_at <= ? "  # noqa: S608
-            "ORDER BY next_fire_at, id",
+            f"SELECT {_COLUMNS} FROM schedules WHERE enabled = 1 "  # noqa: S608
+            f"AND {_BY_NEXT_FIRE} <= rtrim(?, 'Z') ORDER BY {_BY_NEXT_FIRE}, id",
             (format_instant(now),),
         )
     )
@@ -373,6 +383,9 @@ def _run(values: Sequence[object]) -> RunRow:
     )
 
 
+# meiva:note
+# Older runs than the kept ones are dropped, but never the last success: it names the outage that
+# lasts since then (`failure_notices.outage_of`).
 def start_run(
     conn: sqlite3.Connection, schedule_id: int, nominal: datetime, *, pgid: int, now: datetime
 ) -> None:
@@ -382,10 +395,12 @@ def start_run(
         (schedule_id, format_instant(nominal), pgid, format_instant(now)),
     )
     _ = conn.execute(
-        "DELETE FROM schedule_runs WHERE schedule_id = ? AND state != 'running' AND "
-        "nominal_fire_at NOT IN (SELECT nominal_fire_at FROM schedule_runs WHERE schedule_id = ? "
-        "ORDER BY nominal_fire_at DESC LIMIT ?)",
-        (schedule_id, schedule_id, RUNS_KEPT),
+        "DELETE FROM schedule_runs WHERE schedule_id = ?1 AND state != 'running' AND "  # noqa: S608
+        "nominal_fire_at NOT IN (SELECT nominal_fire_at FROM schedule_runs WHERE schedule_id = ?1 "
+        "ORDER BY nominal_fire_at IS (SELECT nominal_fire_at FROM schedule_runs "
+        f"WHERE schedule_id = ?1 AND state = 'succeeded' ORDER BY {_BY_NOMINAL} DESC LIMIT 1) DESC, "
+        f"{_BY_NOMINAL} DESC LIMIT ?2)",
+        (schedule_id, RUNS_KEPT),
     )
 
 
@@ -442,7 +457,7 @@ def run_states(conn: sqlite3.Connection) -> tuple[tuple[object, ...], ...]:
 def recent_runs(conn: sqlite3.Connection, schedule_id: int, *, limit: int) -> tuple[RunRow, ...]:
     rows = conn.execute(
         f"SELECT {_RUN_COLUMNS} FROM schedule_runs WHERE schedule_id = ? "  # noqa: S608
-        "ORDER BY nominal_fire_at DESC LIMIT ?",
+        f"ORDER BY {_BY_NOMINAL} DESC LIMIT ?",
         (schedule_id, limit),
     ).fetchall()
     return tuple(_run(row_values(row)) for row in object_sequence(rows))

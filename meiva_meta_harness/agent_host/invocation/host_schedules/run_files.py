@@ -89,7 +89,9 @@ def read_history(directory: Path) -> RunHistory:
     return _read(directory / RUNS_FILE, RunHistory) or RunHistory()
 
 
+# A script may have removed its own directory.
 def write_history(directory: Path, history: RunHistory) -> None:
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     write_text_atomic(directory / RUNS_FILE, history.model_dump_json(indent=1), sync_file=False)
 
 

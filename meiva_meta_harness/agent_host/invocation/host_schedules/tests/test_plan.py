@@ -59,6 +59,14 @@ def test_cron_reads_its_own_zone_across_a_dst_change() -> None:
     )
 
 
+def test_a_cron_expression_without_a_further_slot_ends() -> None:
+    once = _cron("0 10 18 12 * 0 2026", zone="UTC")
+    assert first_fire(once, now=_NOW - timedelta(days=1)) == _NOW
+    assert advance(once, nominal=_NOW, now=_NOW) is None
+    with pytest.raises(ValueError, match="never fires again"):
+        _ = first_fire(once, now=_NOW)
+
+
 def test_at_fires_once_and_a_past_at_fires_at_once() -> None:
     trigger = ScheduleTrigger(kind="at", timezone="UTC", run_at=_NOW - timedelta(hours=1))
     assert first_fire(trigger, now=_NOW) == _NOW - timedelta(hours=1)

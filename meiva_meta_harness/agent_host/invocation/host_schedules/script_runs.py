@@ -365,6 +365,8 @@ class ScriptRuns:
     ) -> None:
         if any(end[:2] == slot[:2] for end in self.unrecorded):
             raise OSError("the end of the previous run cannot be recorded")
+        # First: a time that cannot be computed must not leave a script that nothing ends.
+        deadline = now + timedelta(seconds=row.timeout_seconds)
         text = _script_text(host.launch, row)
         workdir = directory_for(host.launch, host.databases, slot.owner, row.id)
         workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -401,7 +403,6 @@ class ScriptRuns:
                 records.withdraw(record)
                 raise
         record = replace(record, pgid=child.pid)
-        deadline = now + timedelta(seconds=row.timeout_seconds)
         run = ScriptRun(record, workdir, child, deadline, result_path=result_path)
         try:
             record_script_claim(workdir, host.launch.node, child.pid)

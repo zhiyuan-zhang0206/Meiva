@@ -14,7 +14,7 @@ from sqlite3 import Connection
 from typing import Protocol
 
 from .plan import RunState
-from .run_files import read_history, schedule_directories, write_history
+from .run_files import RunHistory, read_history, schedule_directories, write_history
 from .store import (
     RUNS_KEPT,
     RunRow,
@@ -98,7 +98,10 @@ class AgentRuns:
 
     def start(self, run: RunRow) -> None:
         directory = self._directory(run.schedule_id)
-        history = read_history(directory)
+        self._add(directory, read_history(directory), run)
+
+    @staticmethod
+    def _add(directory: Path, history: RunHistory, run: RunRow) -> None:
         # The last success stays, since it names the outage that lasts since then.
         success = next((old for old in history.runs if old.state is RunState.SUCCEEDED), None)
         runs = (run, *history.runs)[:RUNS_KEPT]
@@ -112,8 +115,14 @@ class AgentRuns:
     def withdraw(self, run: RunRow) -> None:
         self._replace(run, ())
 
+    # The run may have removed the history it was in; how it ended still counts for the next outage.
     def finish(self, run: RunRow) -> None:
-        self._replace(run, (run,))
+        directory = self._directory(run.schedule_id)
+        history = read_history(directory)
+        if any(known.nominal_fire_at == run.nominal_fire_at for known in history.runs):
+            self._replace(run, (run,))
+        else:
+            self._add(directory, history, run)
 
     def _replace(self, run: RunRow, by: tuple[RunRow, ...]) -> None:
         directory = self._directory(run.schedule_id)
