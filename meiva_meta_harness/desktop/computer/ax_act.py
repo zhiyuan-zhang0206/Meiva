@@ -117,11 +117,11 @@ def _selection_request(sid: int, args: dict[str, object]) -> AxRequest:
 _VISUAL_ID_RE = re.compile(r"^px:(\d+)$")
 
 
-def _press_visual(
-    helper: DesktopHelper, args: dict[str, object], session: AgentAxSession
-) -> dict[str, object]:
-    """`px:N` (a visual-only text from `ax_tree(include_ocr_gap)`): the only
-    thing that can be done with it is a click at its center."""
+def _is_visual(args: dict[str, object]) -> bool:
+    return str(args.get("id", "")).startswith("px:")
+
+
+def _visual_number(args: dict[str, object]) -> int:
     match = _VISUAL_ID_RE.match(str(args["id"]))
     if match is None:
         raise ComputerUseError(f"id must look like 'px:3', got {args['id']!r}")
@@ -130,7 +130,20 @@ def _press_visual(
         for key in ("value", "native_action", "text", "prefix", "suffix", "selection_type")
     ):
         raise ComputerUseError("px: elements only support action=press (a click at the text)")
-    number = int(match.group(1))
+    return int(match.group(1))
+
+
+def check_args(args: dict[str, object]) -> None:
+    """Refuse malformed arguments, without looking the element up or calling the helper."""
+    _ = _visual_number(args) if _is_visual(args) else _args(args)
+
+
+def _press_visual(
+    helper: DesktopHelper, args: dict[str, object], session: AgentAxSession
+) -> dict[str, object]:
+    """`px:N` (a visual-only text from `ax_tree(include_ocr_gap)`): the only
+    thing that can be done with it is a click at its center."""
+    number = _visual_number(args)
     if number not in session.visual:
         raise ComputerUseError(
             f"unknown visual element px:{number}: call ax_tree with include_ocr_gap first"
@@ -180,7 +193,7 @@ def ax_act_tool(
     session: AgentAxSession,
 ) -> dict[str, object]:
     """`ax_act`: an AX action or text selection on an `ax_tree` element."""
-    if str(args.get("id", "")).startswith("px:"):
+    if _is_visual(args):
         return _press_visual(helper, args, session)
     request = _args(args)
     sid, action = request.sid, request.action

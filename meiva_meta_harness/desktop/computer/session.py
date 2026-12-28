@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from math import ceil
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import UUID
 from weakref import WeakValueDictionary
 
-from base.clock import Timers
+from base.clock import Deadline, Timers
 from base.host.boundary.fields import optional_float_field
 from base.host.boundary.json_values import is_object_dict
 from base.log import logger
@@ -24,6 +24,7 @@ from meiva_meta_harness.host.permissions_helper.client import (
 
 from .ax_ids import AgentAxSession, AxSession
 from .ax_tools import frontmost_pid, resolve_tree_pid
+from .batch import MAX_BATCH_S, TIME_UP, Batch, BatchRun, ToolStep, WaitStep, read_steps
 from .config import DEFAULT_LEASE_S, ComputerUseConfig
 from .errors import ComputerUseError
 from .execute import execute_tool, snapshot_options
@@ -31,6 +32,9 @@ from .ocr import OcrCache
 from .screen import DesktopHelper, measured_tool_scale
 
 NOT_HOLDER = "not the holder"
+_RELEASED = "control released during the action"
+# How the error of a call begins when the user, or a forced release, took control back during it.
+CONTROL_LOST = (f"{UserAbortError.__name__}:", f"{ComputerUseError.__name__}: {_RELEASED}")
 # Keep recent full-screen OCR results across turns without retaining the fleet's entire history.
 _OCR_AGENTS = 64
 # The signed helper validates the complete label before displaying it.
@@ -60,12 +64,21 @@ _READS = frozenset(
 )
 
 
+def _batch_access(args: dict[str, object]) -> Access:
+    """The widest access of its steps. All app steps act on the one app the caller last read."""
+    steps = (step for step in read_steps(args) if isinstance(step, ToolStep))
+    needed = {access_for(step.tool, step.args) for step in steps}
+    return next((a for a in (Access.SCREEN, Access.APP) if a in needed), Access.READ)
+
+
 def access_for(tool: str, args: dict[str, object]) -> Access:
     """Classify once on both sides of forwarding. Only known background actions can share."""
     if tool in _READS:
         return Access.READ
     if tool == "release_control":
         return Access.RELEASE
+    if tool == "batch":
+        return _batch_access(args)
     if tool == "ax_act":
         element = args.get("id")
         action = args.get("action")
@@ -183,7 +196,7 @@ class ControlLeases:
 
     def require_pending(self, lease: LeaseHolder) -> None:
         if self._pending.get(lease.pid) is not lease:
-            raise ComputerUseError("control released during the action")
+            raise ComputerUseError(_RELEASED)
 
     def finish(self, lease: LeaseHolder, *, success: bool) -> None:
         # A user stop revokes even an in-flight call. Preserve any native error.
@@ -211,6 +224,49 @@ class ControlLeases:
                 if force or h.caller.agent_id == agent_id:
                     del table[key]
         return list(dict.fromkeys(released))
+
+
+@dataclass
+class Admission:
+    """What a call holds while it runs."""
+
+    lease: LeaseHolder | None = None
+    tree_pid: int | None = None
+    changed: bool = True  # a batch in which no action completed clears it, and keeps no lease
+
+
+# meiva:note
+# One audited action: outcome, error and result.
+Verdict = tuple[str, str | None, dict[str, object] | None]
+
+
+# meiva:note
+# What the audit made of a verdict. Encoding a snapshot's image can still turn it into an error.
+class Recorded(NamedTuple):
+    error: str | None
+    body: dict[str, object] | None
+    image: bytes | None = None
+
+
+# Emits the one audit event of an executed tool. It may call the helper, so it runs in a thread.
+Recorder = Callable[[str, dict[str, object], Verdict], Recorded]
+
+
+# meiva:note
+# What the tools of one call share: who runs them, that caller's observations, and where captures go.
+@dataclass(frozen=True)
+class _ToolContext:
+    helper: DesktopHelper
+    caller: Caller
+    ax: AgentAxSession
+    ocr: OcrCache
+    stamp: str
+    home: Path
+    swiftc: str | None
+
+
+def _error_text(exc: Exception) -> str:
+    return f"{type(exc).__name__}: {exc}"
 
 
 def hide_badge(helper: DesktopHelper) -> None:
@@ -388,17 +444,18 @@ class DesktopState:
         args: dict[str, object],
         access: Access,
         ax: AgentAxSession,
-    ) -> AsyncGenerator[int | None]:
+    ) -> AsyncGenerator[Admission]:
         # A contradictory snapshot is refused here, before the walk's first helper call.
         if tool == "ax_tree" or (tool == "snapshot" and snapshot_options(args).include_ax_tree):
             async with self._tree_walk(helper, caller, tool, args, ax) as pid:
-                yield pid
+                yield Admission(tree_pid=pid)
             return
         if access is Access.READ:
-            yield None
+            yield Admission()
             return
         lease = self.screen.candidate(caller, access, ax)
         self.screen.start(lease)
+        admission = Admission(lease=lease)
         success = False
         try:
             # A walk admitted before this reservation can still replace the
@@ -407,19 +464,64 @@ class DesktopState:
                 for done, pid in tuple(self._walks.items()):
                     if pid is None or pid == lease.pid:
                         await done.wait()
-            # A kick concurrent with mouse_down must see and release the button.
-            mouse = tool == "mouse_down" or self.mouse_holder is not None
-            async with self._mouse_lock if mouse else nullcontext():
-                if self.mouse_holder not in (None, caller.agent_id):
-                    _ = await self.release_held_mouse(
-                        helper, f"screen passed to agent {caller.agent_id}"
-                    )
-                self.screen.require_pending(lease)
-                yield None
-                success = True
+            if tool == "batch":
+                # Each step takes its own turn, so a kick never waits for the whole batch.
+                yield admission
+            else:
+                async with self._mouse_turn(helper, caller, tool, lease):
+                    yield admission
+            success = admission.changed
         finally:
             self.screen.finish(lease, success=success)
-        await self.sync_overlay(helper)
+        if success:
+            await self.sync_overlay(helper)
+
+    @asynccontextmanager
+    async def _mouse_turn(
+        self, helper: DesktopHelper, caller: Caller, tool: str, lease: LeaseHolder | None
+    ) -> AsyncGenerator[None]:
+        # A kick concurrent with mouse_down must see and release the button.
+        mouse = tool == "mouse_down" or self.mouse_holder is not None
+        async with self._mouse_lock if mouse else nullcontext():
+            if self.mouse_holder not in (None, caller.agent_id):
+                _ = await self.release_held_mouse(
+                    helper, f"screen passed to agent {caller.agent_id}"
+                )
+            self._require_control(lease)
+            yield
+
+    def _require_control(self, lease: LeaseHolder | None) -> None:
+        if lease is not None:
+            self.screen.require_pending(lease)
+
+    async def _perform(
+        self, call: _ToolContext, tool: str, args: dict[str, object], *, tree_pid: int | None = None
+    ) -> dict[str, object]:
+        agent_id = call.caller.agent_id
+        result = await asyncio.to_thread(
+            execute_tool,
+            call.helper,
+            tool,
+            args,
+            agent_id,
+            tree_pid=tree_pid,
+            pointer=self.pointer,
+            scale=self.scale,
+            ocr_cache=call.ocr,
+            ax_session=call.ax,
+            stamp=call.stamp,
+            home=call.home,
+            swiftc=call.swiftc,
+        )
+        self.track_effects(tool, args, result, call.ocr, call.ax)
+        self.track_mouse_hold(tool, agent_id, result)
+        return result
+
+    def _context(
+        self, helper: DesktopHelper, caller: Caller, stamp: str, home: Path, swiftc: str | None
+    ) -> _ToolContext:
+        ax = self.ax_session.for_agent(caller.agent_id)
+        return _ToolContext(helper, caller, ax, self._ocr_for(caller.agent_id), stamp, home, swiftc)
 
     async def run_tool(
         self,
@@ -433,34 +535,106 @@ class DesktopState:
         home: Path,
         swiftc: str | None,
     ) -> tuple[dict[str, object] | None, str | None]:
-        agent_id = caller.agent_id
-        ax = self.ax_session.for_agent(agent_id)
-        ocr = self._ocr_for(agent_id)
+        call = self._context(helper, caller, stamp, home, swiftc)
         try:
-            async with self._admit(helper, caller, tool, tool_args, access, ax) as tree_pid:
-                result = await asyncio.to_thread(
-                    execute_tool,
-                    helper,
-                    tool,
-                    tool_args,
-                    agent_id,
-                    tree_pid=tree_pid,
-                    pointer=self.pointer,
-                    scale=self.scale,
-                    ocr_cache=ocr,
-                    ax_session=ax,
-                    stamp=stamp,
-                    home=home,
-                    swiftc=swiftc,
-                )
-                self.track_effects(tool, tool_args, result, ocr, ax)
-                self.track_mouse_hold(tool, agent_id, result)
+            async with self._admit(helper, caller, tool, tool_args, access, call.ax) as admission:
+                result = await self._perform(call, tool, tool_args, tree_pid=admission.tree_pid)
         except UserAbortError as e:
             _ = await self.release_control(None, force=True, helper=helper)
-            return None, f"{type(e).__name__}: {e}"
+            return None, _error_text(e)
         except Exception as e:
-            return None, f"{type(e).__name__}: {e}"
+            return None, _error_text(e)
         return result, None
+
+    async def run_batch(
+        self,
+        helper: DesktopHelper,
+        batch: Batch,
+        caller: Caller,
+        access: Access,
+        record: Recorder,
+        *,
+        stamp: str,
+        home: Path,
+        swiftc: str | None,
+    ) -> BatchRun | str:
+        """Run a batch under one lease. Returns why instead when it was not let in."""
+        call = self._context(helper, caller, stamp, home, swiftc)
+        run: BatchRun | None = None
+        try:
+            async with self._admit(helper, caller, "batch", {}, access, call.ax) as admission:
+                run = BatchRun(batch, Deadline.after(self.screen.timers, MAX_BATCH_S))
+                await self._run_steps(run, call, admission.lease, record)
+                await self._closing_snapshot(run, call, admission.lease, record)
+                admission.changed = run.acted
+        except Exception as e:
+            if isinstance(e, UserAbortError):
+                _ = await self.release_control(None, force=True, helper=helper)
+            if run is None:
+                return _error_text(e)
+            run.halt(_error_text(e))
+        return run
+
+    async def _run_steps(
+        self, run: BatchRun, call: _ToolContext, lease: LeaseHolder | None, record: Recorder
+    ) -> None:
+        """Run the steps until one fails or time is up. Raises when control was lost."""
+        for step in run.batch.steps:
+            self._require_control(lease)
+            left = run.deadline.left()
+            if left is None:
+                run.error = TIME_UP
+                return
+            if isinstance(step, WaitStep):
+                await self.screen.timers.asleep(min(step.wait_ms / 1000, left))
+                run.completed += 1
+                continue
+            result: dict[str, object] | None = None
+            failure: Exception | None = None
+            async with self._mouse_turn(call.helper, call.caller, step.tool, lease):
+                try:
+                    result = await self._perform(call, step.tool, step.args)
+                except Exception as e:
+                    failure = e
+            if result is not None:
+                run.completed += 1
+                run.results.append(result)
+            error = None if failure is None else _error_text(failure)
+            verdict = ("ok" if error is None else "error", error, result)
+            _ = await asyncio.to_thread(record, step.tool, step.args, verdict)
+            if isinstance(failure, UserAbortError):
+                raise failure
+            if error is not None:
+                run.error = error
+                return
+
+    async def _closing_snapshot(
+        self, run: BatchRun, call: _ToolContext, lease: LeaseHolder | None, record: Recorder
+    ) -> None:
+        """Capture as a `snapshot` call would. Its failure does not undo the steps' success.
+
+        Raises when control was lost."""
+        wanted = run.closing_snapshot()
+        if wanted is None:
+            return
+        self._require_control(lease)
+        if run.deadline.left() is None:
+            run.snapshot_skipped = TIME_UP
+            return
+        look = self._admit(call.helper, call.caller, "snapshot", wanted, Access.READ, call.ax)
+        verdict: Verdict
+        stopped: UserAbortError | None = None
+        try:
+            async with look as admission:
+                body = await self._perform(call, "snapshot", wanted, tree_pid=admission.tree_pid)
+            verdict = ("ok", None, body)
+        except Exception as e:
+            verdict = ("error", _error_text(e), None)
+            stopped = e if isinstance(e, UserAbortError) else None
+        taken = await asyncio.to_thread(record, "snapshot", wanted, verdict)
+        if stopped is not None:
+            raise stopped
+        run.snapshot, run.image, run.snapshot_error = taken.body, taken.image, taken.error
 
     async def release_control(
         self,

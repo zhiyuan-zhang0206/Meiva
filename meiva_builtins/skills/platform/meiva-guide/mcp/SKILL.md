@@ -93,6 +93,26 @@ coordinates read from that picture. In `execute_code` the picture is not shown: 
 `meiva.self.attach`. `include_ax_tree=true` adds the front window's controls to a whole-screen
 snapshot; prefer `ax_act` on an `eN` id over a click.
 
+`batch` runs up to 20 actions in one call, without another agent acting in between. Use it for a
+sequence you can plan in full:
+
+```python
+meiva.mcps.computer_use.batch(
+    steps=[
+        {"tool": "key", "args": {"key": "l", "modifiers": ["cmd"]}},
+        {"tool": "type_text", "args": {"text": "example.com"}},
+        {"tool": "key", "args": {"key": "return"}},
+        {"wait_ms": 1500},
+    ],
+    snapshot={},
+)
+```
+
+Coordinates and `eN` ids come from before the call, so look again before you click in a layout that a
+step changed. Nothing waits for the screen: add `wait_ms`. The batch stops at the first failing
+step and undoes nothing. Read `completed_steps` before you repeat anything. In `execute_code` a
+failed batch raises `MCPCallError` with that report in its message.
+
 Control one host at a time. Call `meiva.mcps.computer_use.release_control()`
 when done locally, or `meiva.mcps.computer_use.release_control(host="peer")`
 for the remote host you controlled. Release before switching hosts.

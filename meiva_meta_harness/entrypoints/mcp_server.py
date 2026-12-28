@@ -63,7 +63,7 @@ from base.paths import (
 from base.paths.home import user_home
 from base.paths.private_dir import ensure_private_dir
 from meiva.mcps.browser import BrowserLineSession, connect_browser_direct
-from meiva.mcps.computer import ComputerLineSession, connect_computer_direct
+from meiva.mcps.computer import LINE_LIMIT, ComputerLineSession, connect_computer_direct
 from meiva.mcps.config import (
     MCP_CONNECT_TIMEOUT_SECONDS,
     MCPCallError,
@@ -540,7 +540,9 @@ async def run_daemon(socket_path: str, config: DaemonConfig) -> None:
         finally:
             connections.discard(connection)
 
-    server = await asyncio.start_unix_server(_serve, path=socket_path)
+    # A request may be as long as the computer and browser daemons accept: a long type_text, or a
+    # batch of them, is over asyncio's 64 KiB default.
+    server = await asyncio.start_unix_server(_serve, path=socket_path, limit=LINE_LIMIT)
     # The inode WE bound: an exit cleanup must not unlink a later occupant's
     # socket file.
     self_ino = Path(socket_path).stat().st_ino

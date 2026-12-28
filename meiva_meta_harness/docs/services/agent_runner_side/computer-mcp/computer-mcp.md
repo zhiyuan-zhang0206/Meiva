@@ -3,7 +3,7 @@
 ## What it is
 The executor layer of the computer-use capability. One
 per-machine daemon (the `meiva_meta_harness/desktop/computer` module family: `mcp_daemon.py`,
-`execute.py`, `ocr_text.py`, `screen.py`, and `errors.py`; installed as the
+`execute.py`, `batch.py`, `ocr/text.py`, `screen.py`, and `errors.py`; installed as the
 `computer-mcp` launchd sidecar) sits between agents and the desktop:
 
 - every action executes through the signed permissions helper
@@ -38,7 +38,7 @@ agent execute_code
   -> meiva.mcps.computer_use.<tool>        [meiva/mcps/__init__.py — generic client]
   -> mcp-daemon                          [meiva_meta_harness/entrypoints/mcp_server.py, shared="computer_use"]
   -> meiva/mcps/computer.py (direct dial, per-connection socket)
-  -> meiva_meta_harness/desktop/computer/{mcp_daemon,execute,ocr_text,screen,errors}.py
+  -> meiva_meta_harness/desktop/computer/{mcp_daemon,execute,batch,ocr/text,screen,errors}.py
                                          [route + check leases + execute + audit]
   -> meiva_meta_harness/host/permissions_helper/client  [the TCC grant-holder]
 ```
@@ -59,7 +59,8 @@ before writing remains retryable.
 `type_text` / `key` / `scroll` / `list_apps` / `list_windows` / `focus_app` / `window_info` /
 `session_info` / `frontmost_app` / `release_control`, plus `find_text` /
 `click_text` (OCR), `clipboard_read` / `clipboard_write`,
-`ax_tree` and `ax_act` (accessibility, below). Coordinates are
+`ax_tree` and `ax_act` (accessibility, below), and `batch`, which runs
+[several of them in one call](#several-actions-in-one-call-batch). Coordinates are
 **physical pixels** (the screenshot space); the daemon converts to the
 helper's logical-point space via the backing scale reported by `snapshot`
 (`screen.width/height/scale` + `pixels.width/height`). `snapshot` writes the
@@ -80,6 +81,43 @@ Element-level alternative to screenshot + OCR; the helper walks the window and
 acts on elements, the daemon formats the tree, judges `quality` and keeps ids
 stable across walks: [Computer-mcp — accessibility tools (ax_tree, ax_act)](ax-tree.md).
 
+## Several actions in one call (`batch`)
+`batch(steps, snapshot=None, task_id=None)` runs 1 to 20 steps in order under one lease, for a
+sequence the caller can plan in full. `batch.py` parses the request and builds the report;
+`session.py` runs it.
+
+- **Steps.** A step is `{"tool": ..., "args": {...}}` with that tool's own arguments, or
+  `{"wait_ms": 1..12000}`. The tools are `click`, `move`, `drag`, `scroll`, `type_text`, `key`,
+  `ax_act` and `focus_app`. `mouse_down` and `mouse_up` are left out because a failure between them
+  would leave a button pressed. `host` belongs to the batch, never to a step or `snapshot`.
+- **Checked first.** Every step and the `snapshot` arguments are checked before the first helper
+  call. One invalid step means that nothing runs, no lease is taken, and the call fails with one
+  `batch` audit event.
+- **Nothing waits for the screen.** Coordinates and `eN` ids date from before the call. A step
+  that changes the layout must not share a batch with a click that depends on the new layout, and
+  an app that needs time needs an explicit `wait_ms`.
+- **Failure.** The batch stops at the first failing step. It retries and undoes nothing, and the
+  failing step may have taken partial effect.
+- **Time.** The waits and `duration_ms` holds must add up to less than 12 s. No step and no
+  snapshot starts once the batch has run for 12 s, and a wait ends there. A helper call can take 30 s
+  and a peer host waits 45 s for the whole reply, so a step that starts just in time still answers.
+- **Closing snapshot.** `snapshot` takes the arguments of the `snapshot` tool and captures after the
+  last step or after a failed one, before control is given up. After a failure it leaves out
+  `include_ax_tree` and `include_ocr`. A failed capture is reported as `snapshot_error` and does not
+  turn a successful batch into a failed one. `snapshot_skipped` says why none was taken: the
+  user stopped the batch, control was released, or the 12 s ran out.
+
+The first text block is the report. The closing snapshot follows as the text block and optional
+image block of a `snapshot` reply:
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | Every step completed. When false, the reply has `isError: true`. |
+| `completed_steps` | Steps that completed, waits included. |
+| `results` | One result per completed action, in order. Waits have none. |
+| `failed_step_index`, `error` | Where and why it stopped. The index equals `completed_steps`, also when control was lost after the last step. |
+| `results_omitted` | How many of the earliest results a failure left out. All text of a failed reply is at most 3,500 bytes, because a client may cut a longer error down to its beginning. |
+
 ## Launch
 The `computer-mcp` launchd spec supplies `--machine-name` (it also accepts
 `--meiva-home` and `--socket`, which default from `MEIVA_HOME` and its run directory)
@@ -99,6 +137,11 @@ The computer MCP sidecar takes its environment from the sidecar recipe.
 | Read | `snapshot`, `find_text`, `list_apps`, `list_windows`, `window_info`, `session_info`, `frontmost_app`, `cursor_position`, `clipboard_read`, `ax_tree` | No lease or renewal. A peer's app lease protects its PID against `ax_tree` and `snapshot(include_ax_tree=true)` because a walk can replace live element IDs. |
 | App | `ax_act` on an `eN` with `press`, `set_value`, `select_text` or `perform_action` except `AXRaise` | Exclusive on the caller's observed PID. Different PIDs can have different owners. |
 | Screen | `click`, `click_text`, `drag`, `mouse_down`, `mouse_up`, `move`, `scroll`, `type_text`, `key`, `focus_app`, `clipboard_write`, plus `ax_act` on `px:N` or with `focus`, `show_menu` or `AXRaise` | Exclusive against every other agent's screen and app leases. |
+
+A `batch` needs the widest access of its steps, for all of them: Screen if one step needs the screen,
+App if every action is a background `ax_act`, and no lease if it only waits. It keeps the lease
+afterwards if an action completed, also when a later step failed. A user stop or a forced
+release ends the batch before its next step.
 
 Even background accessibility actions can open dialogs or activate apps. A screen
 owner therefore excludes peer app writes, and any peer app write excludes screen
@@ -125,6 +168,9 @@ local execution or forwarding. Observations can target any host. Use
 `release_control(host="peer")` on the held host before writing elsewhere.
 A successful release or a `not the holder` reply clears that host's record.
 An unreachable host leaves the record in place until release or idle expiry.
+A capture taken by `snapshot` or `batch` is copied to the calling host: `path` names the copy and
+`remote_path` the original. If a `batch` capture cannot be copied, the report still arrives, with
+`remote_path` and `snapshot_error` in the snapshot block.
 
 Writes and normal releases require an agent UUID. `release_control()` frees
 all of that agent's leases and any held button on the chosen host.
@@ -147,7 +193,9 @@ convention, like the rest of the peer model.
 ## Events
 `computer_action` (audit): action / app / outcome /
 error / coords / task_id and a snapshot path when applicable.
-Each identified action emits one event, including failures. An inline image is
+Each identified action emits one event, including failures. A `batch` emits one for
+each action it ran and one for its closing snapshot, and none for waits or steps it did not
+reach; only a batch that was refused as a whole emits an event named `batch`. An inline image is
 never part of the event, and failing to encode one is recorded as an error.
 
 ## Key Dependencies

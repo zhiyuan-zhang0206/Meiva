@@ -28,6 +28,7 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.api_contracts.host.desktop_mcp import (
+    SNAPSHOT_TOOLS,
     DesktopCallerLookupReply,
     DesktopForwardRequest,
     validate_host_arg,
@@ -62,6 +63,8 @@ from meiva_meta_harness.host.permissions_helper.client import helper_client
 
 from . import session
 from .action_telemetry import emit_computer_action
+from .batch import Batch, BatchRun, fit_failure, read_report
+from .batch import parse as parse_batch
 from .config import (
     COMPUTER_USE_CONFIG,
     NO_LOCAL_DESKTOP_ERR,
@@ -71,7 +74,7 @@ from .config import (
     loop_is_silent,
 )
 from .errors import ComputerUseError
-from .execute import TOOLS, DesktopHelper, mcp_result
+from .execute import TOOLS, DesktopHelper, check_action, content_blocks, mcp_result
 from .inline_image import inline_jpeg
 from .protocol import Response, WireRequest, ping_response
 from .screen import snapshot_path, snapshot_stamp
@@ -226,6 +229,7 @@ class _Call:
     args: dict[str, object]
     target: str | None
     access: session.Access
+    batch: Batch | None = None
 
 
 class ComputerMcpDaemon:
@@ -365,7 +369,7 @@ class ComputerMcpDaemon:
                 )
             )
             result = dict(reply.result or {})
-            if tool == "snapshot" and reply.artifact_file is not None:
+            if tool in SNAPSHOT_TOOLS and reply.artifact_file is not None:
                 stamp = reply.artifact_stamp or snapshot_stamp(self._clock.now())
                 local_path = snapshot_path(agent_id, stamp=stamp, home=self._home)
                 result = await asyncio.to_thread(
@@ -375,6 +379,8 @@ class ComputerMcpDaemon:
                     local_path=local_path,
                     remote_path=reply.artifact_remote_path,
                 )
+            if tool == "batch":
+                result = fit_failure(result)
         except (DesktopForwardError, ValueError, OSError) as exc:
             return {"id": req_id, "ok": False, "error": str(exc)}
         return {"id": req_id, "ok": True, "result": result}
@@ -386,10 +392,11 @@ class ComputerMcpDaemon:
             require_no_nested_host(args, source_host=caller.source_host)
             target, clean = split_host_arg(args, local_host=self._local_host)
             _validate_arguments(tool, clean)
-        except (TypeError, ValueError) as exc:
+            batch = parse_batch(clean, _check_step) if tool == "batch" else None
+        except (ComputerUseError, TypeError, ValueError) as exc:
             return self._audit_reply(req_id, caller, tool, args, ("error", str(exc), None))
         access = session.access_for(tool, clean)
-        call = _Call(req_id, caller, tool, clean, target, access)
+        call = _Call(req_id, caller, tool, clean, target, access, batch)
         if access is session.Access.READ and target is not None:
             return await self._forward_remote(req_id, target, tool, clean, caller.agent_id)
         if (
@@ -427,7 +434,7 @@ class ComputerMcpDaemon:
             try:
                 reply = await self._route(call, host)
                 # A local force release can run while the overlay RPC finishes.
-                if reply["ok"] and (
+                if _keeps_control(call, reply) and (
                     call.target is not None
                     or any(h.caller.agent_id == origin for h in self._state.screen.held().values())
                 ):
@@ -473,7 +480,7 @@ class ComputerMcpDaemon:
         if call.access is session.Access.RELEASE:
             if reply["ok"] is True or reply["error"].startswith(session.NOT_HOLDER):
                 self._forget_host(host, agent_id, force=call.args.get("force") is True)
-        elif reply["ok"] is False and reply["error"].startswith("UserAbortError:"):
+        elif (_error_of(call, reply) or "").startswith("UserAbortError:"):
             self._forget_host(host, agent_id, force=True)
         return reply
 
@@ -518,6 +525,8 @@ class ComputerMcpDaemon:
                         call.req_id, caller, tool, args, ("error", str(exc), None)
                     )
                 caller = await self._local_caller(caller.agent_id)
+            if call.batch is not None:
+                return await self._local_batch(call, call.batch, caller, helper)
             result, error = await self._state.run_tool(
                 helper,
                 tool,
@@ -537,16 +546,60 @@ class ComputerMcpDaemon:
             self._audit_reply, call.req_id, caller, tool, args, verdict, helper=helper
         )
 
+    async def _local_batch(
+        self, call: _Call, batch: Batch, caller: session.Caller, helper: DesktopHelper
+    ) -> Response:
+        def record(
+            tool: str, args: dict[str, object], verdict: session.Verdict
+        ) -> session.Recorded:
+            seen_by = None if verdict[2] is None else helper
+            return self._record(caller, tool, args, verdict, helper=seen_by)
+
+        run = await self._state.run_batch(
+            helper,
+            batch,
+            caller,
+            call.access,
+            record,
+            stamp=snapshot_stamp(self._clock.now()),
+            home=self._home,
+            swiftc=self._swiftc,
+        )
+        if isinstance(run, str):
+            return self._audit_reply(
+                call.req_id, caller, call.tool, call.args, ("error", run, None)
+            )
+        return {
+            "id": call.req_id,
+            "ok": True,
+            "result": await asyncio.to_thread(_batch_result, run),
+        }
+
     def _audit_reply(
         self,
         req_id: int,
         caller: session.Caller,
         tool: str,
         args: dict[str, object],
-        verdict: tuple[str, str | None, dict[str, object] | None],
+        verdict: session.Verdict,
         *,
         helper: DesktopHelper | None = None,
     ) -> Response:
+        error, body, image = self._record(caller, tool, args, verdict, helper=helper)
+        if body is None:
+            return {"id": req_id, "ok": False, "error": error or f"{tool} failed"}
+        return {"id": req_id, "ok": True, "result": mcp_result(body, image=image)}
+
+    def _record(
+        self,
+        caller: session.Caller,
+        tool: str,
+        args: dict[str, object],
+        verdict: session.Verdict,
+        *,
+        helper: DesktopHelper | None,
+    ) -> session.Recorded:
+        """Emit one tool's audit event, after encoding the image its snapshot asked for."""
         outcome, error, body = verdict
         image: bytes | None = None
         if tool == "snapshot" and body is not None and "inline_frame" in body:
@@ -566,9 +619,40 @@ class ComputerMcpDaemon:
             helper=helper,
             source_host=caller.source_host,
         )
-        if body is None:
-            return {"id": req_id, "ok": False, "error": error or f"{tool} failed"}
-        return {"id": req_id, "ok": True, "result": mcp_result(body, image=image)}
+        return session.Recorded(error, body, image)
+
+
+def _batch_result(run: BatchRun) -> dict[str, object]:
+    """The report, then the closing snapshot as the same blocks a `snapshot` reply has."""
+    content = content_blocks(run.report())
+    if run.snapshot is not None:
+        content += content_blocks(run.snapshot, image=run.image)
+    return fit_failure({"content": content, "isError": run.error is not None})
+
+
+def _batch_report(call: _Call, reply: Response) -> dict[str, object]:
+    """What a batch that started reported; empty for every other reply."""
+    if call.batch is None or reply["ok"] is False or not is_object_dict(reply["result"]):
+        return {}
+    return read_report(reply["result"])
+
+
+def _error_of(call: _Call, reply: Response) -> str | None:
+    """Why a call failed, if it did. A started batch reports its failure inside an ok reply."""
+    if reply["ok"] is False:
+        return reply["error"]
+    error = _batch_report(call, reply).get("error")
+    return error if isinstance(error, str) else None
+
+
+def _keeps_control(call: _Call, reply: Response) -> bool:
+    """Whether the call took or renewed control: it succeeded, or a batch failed after an action."""
+    error = _error_of(call, reply)
+    if error is None:
+        return True
+    report = _batch_report(call, reply)
+    acted = bool(report.get("results") or report.get("results_omitted"))
+    return acted and not error.startswith(session.CONTROL_LOST)
 
 
 def _inline_image(snapshot: dict[str, object]) -> bytes:
@@ -589,6 +673,11 @@ def _validate_arguments(tool: str, args: dict[str, object]) -> None:
         raise ValueError(f"computer tool {tool!r} got unknown argument(s): {', '.join(unknown)}")
     if tool == "release_control" and not isinstance(args.get("force", False), bool):
         raise ValueError("force must be a boolean")
+
+
+def _check_step(tool: str, args: dict[str, object]) -> None:
+    _validate_arguments(tool, args)
+    check_action(tool, args)
 
 
 async def socket_in_use(path: Path) -> bool:

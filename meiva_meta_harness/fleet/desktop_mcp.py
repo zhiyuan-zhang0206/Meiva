@@ -26,6 +26,7 @@ from base.api_contracts.host.desktop_mcp import (
     DESKTOP_MCP_PEER_TIMEOUT_S,
     DESKTOP_MCP_SIDECAR_TIMEOUT_S,
     DESKTOP_MCP_STAGE_DIR_NAME,
+    SNAPSHOT_TOOLS,
     DesktopCallerLookupReply,
     DesktopCallerLookupRequest,
     DesktopFilePayload,
@@ -153,8 +154,7 @@ def _is_within_dir(candidate: Path, root: Path) -> bool:
 def _collect_snapshot_artifact(
     home: Path, result: Mapping[str, object]
 ) -> tuple[DesktopFilePayload | None, str | None, str | None]:
-    if result.get("isError") is True:
-        return None, None, None
+    # A failed batch still carries the capture it took. A failed snapshot names no path.
     remote_path = _extract_snapshot_path(result)
     if remote_path is None:
         return None, None, None
@@ -167,6 +167,19 @@ def _collect_snapshot_artifact(
     stamp_match = _SNAPSHOT_STAMP_RE.fullmatch(resolved.name)
     stamp = stamp_match.group(1) if stamp_match is not None else None
     return encode_file_payload(resolved.name, data), str(resolved), stamp
+
+
+def _untransferred_snapshot(result: Mapping[str, object], error: str) -> dict[str, object]:
+    """The reply of a tool that saved a capture which stays on this host."""
+
+    def rewrite(text: str) -> str:
+        parsed = object_of(json.loads, text)
+        if not is_object_dict(parsed) or "path" not in parsed:
+            return text
+        body = {"remote_path" if key == "path" else key: value for key, value in parsed.items()}
+        return json.dumps({**body, "snapshot_error": error}, ensure_ascii=False)
+
+    return _rewrite_text_blocks(result, rewrite)
 
 
 def _matches_target_screenshot_path(
@@ -353,7 +366,7 @@ def _collect_reply_artifact(
     *,
     target_home: Path | None,
 ) -> tuple[DesktopFilePayload | None, str | None, str | None]:
-    if req.service == "computer" and req.tool == "snapshot":
+    if req.service == "computer" and req.tool in SNAPSHOT_TOOLS:
         return _collect_snapshot_artifact(home, result)
     if req.service == "chrome" and req.tool == "take_screenshot":
         artifact, remote_path = _collect_screenshot_artifact(
@@ -543,7 +556,11 @@ class DesktopMcpPeer:
                     target_home=self._user_home_dir,
                 )
             except ValueError as exc:
-                return DesktopPeerReply(ok=False, error=str(exc))
+                if req.tool != "batch":
+                    return DesktopPeerReply(ok=False, error=str(exc))
+                # The steps already ran: a bare error would invite the caller to repeat them.
+                result = _untransferred_snapshot(result, str(exc))
+                return DesktopPeerReply(ok=True, result=result)
             return DesktopPeerReply(
                 ok=True,
                 result=result,

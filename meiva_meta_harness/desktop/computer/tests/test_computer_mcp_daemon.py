@@ -41,10 +41,10 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     WindowInfo,
 )
 
-from .. import ocr_text as ocr_text_mod
 from ..mcp_daemon import ComputerMcpDaemon
 from ..mcp_wrapper import ReconnectingSocketLink
 from ..ocr import OcrItem
+from ..ocr import text as ocr_text_mod
 from ..protocol import Response, WireRequest
 from ..screen import DesktopHelper
 from .slices import AuditLog, FakeDesktopHelper, FakeOcr, computer_use_config, short_sock_dir
@@ -241,7 +241,7 @@ class FakeHelper(FakeDesktopHelper):
         modifiers: list[str] | None = None,
         duration_ms: float | None = None,
     ) -> KeyResult:
-        # Mirrors main.swift's real echo shape {"key": code, "cmd": ...} — the
+        # Mirrors Input.swift's real echo shape {"key": code, "cmd": ...} — the
         # daemon maps it to the MCP "pressed" contract.
         record: dict[str, object] = {"code": code, "cmd": cmd}
         if modifiers is not None:
