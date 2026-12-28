@@ -64,16 +64,9 @@ def _is_child_frame(method: str, params: JsonObject) -> bool:
 
 
 def validated_reasoning_effort(raw: object) -> str | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, str):
-        raise TypeError(f"Invalid Codex reasoning effort: {raw!r}")
-    effort = raw.strip()
-    if not effort:
-        return None
-    if effort not in EFFORT_VOCAB:
-        raise ValueError(f"Unknown Codex reasoning effort: {effort!r}")
-    return effort
+    """The level when Meiva knows it. Codex takes any level a model advertises, so a new one is None."""
+    effort = raw.strip() if isinstance(raw, str) else None
+    return effort if effort in EFFORT_VOCAB else None
 
 
 class DesktopTurn(BaseModel):

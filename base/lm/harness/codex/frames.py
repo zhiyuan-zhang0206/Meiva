@@ -140,13 +140,13 @@ class Notification:
 
 
 # meiva:note
-# What one line of the server's stdout is. A line that is not a JSON object says nothing and is
-# dropped; a frame with an `id` and a `method` is a request of the server's, one with a `method`
-# alone is a notification, and one with an integer `id` alone answers a request of ours.
+# What one line of the server's stdout is. A line that is not a JSON object, or not even text, says
+# nothing and is dropped; a frame with an `id` and a `method` is a request of the server's, one with
+# a `method` alone is a notification, and one with an integer `id` alone answers a request of ours.
 def classify(line: bytes) -> ServerRequest | Reply | Notification | None:
     try:
         decoded = object_of(json.loads, line)
-    except json.JSONDecodeError:
+    except (ValueError, RecursionError):
         return None
     message = as_object(decoded)
     if not message:

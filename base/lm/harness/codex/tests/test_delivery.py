@@ -31,6 +31,7 @@ from base.lm.harness.codex.frames import (
     JsonRpcError,
     as_object,
 )
+from base.lm.harness.codex.session import SessionClosedError
 from base.lm.harness.codex.tests.support import Harness, replay, start
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
 from base.lm.harness.delivery.tests.sent import send
@@ -283,3 +284,22 @@ async def test_steer_addresses_a_provider_owned_turn_and_reports_native_refusal_
         assert [event.key for event in await seen(harness, InputRejected)] == ["refused-steer"]
     finally:
         await harness.stop()
+
+
+async def test_closing_releases_the_deliveries_that_wait_for_a_turn_to_start(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    harness.server.turn_start_gate = asyncio.get_running_loop().create_future()
+    session = harness.session
+    starting = asyncio.create_task(session.deliver((HarnessInput("a", (TextBlock("one"),)),)))
+    queued = asyncio.create_task(session.deliver((HarnessInput("b", (TextBlock("two"),)),)))
+    await harness.wait_until(lambda: "turn/start" in harness.server.methods())
+    await harness.stop()
+    done, waiting = await asyncio.wait({starting, queued}, timeout=1)
+    for task in waiting:
+        _ = task.cancel()
+    assert done == {starting, queued}
+    assert starting.exception() is None
+    assert isinstance(queued.exception(), SessionClosedError)
+    assert harness.server.methods().count("turn/start") == 1

@@ -292,13 +292,20 @@ def _compaction_item(item: Obj) -> Obj:
     return {"type": "contextCompaction", "id": text(item, "id")}
 
 
+def _file_path(item: Obj, field: str) -> str:
+    try:
+        return unquote(urlparse(text(item, field)).path)
+    except ValueError:
+        raise MissingFieldError(field) from None
+
+
 def _command_item(item: Obj) -> Obj:
     spent = obj(item.get("duration"), "duration")
     return {
         "type": "commandExecution",
         "id": text(item, "id"),
         "command": shlex.join(strings(item, "command")),
-        "cwd": unquote(urlparse(text(item, "cwd")).path),
+        "cwd": _file_path(item, "cwd"),
         "status": text(item, "status"),
         "aggregatedOutput": item.get("aggregated_output"),
         "exitCode": item.get("exit_code"),
@@ -354,7 +361,7 @@ def _image_view_item(item: Obj) -> Obj:
     return {
         "type": "imageView",
         "id": text(item, "id"),
-        "path": unquote(urlparse(text(item, "path")).path),
+        "path": _file_path(item, "path"),
     }
 
 

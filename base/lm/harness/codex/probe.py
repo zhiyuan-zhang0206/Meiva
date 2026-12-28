@@ -10,7 +10,7 @@ from base.host.env.process_lifecycle import ProcessKind, stop_plan
 from base.lm.harness.codex.app_server.config import CodexConfig
 from base.lm.harness.codex.app_server.requests import INITIALIZED, initialize_request
 from base.lm.harness.codex.app_server.transport import StdioAppServer
-from base.lm.harness.codex.frames import JsonObject, JsonRpcError
+from base.lm.harness.codex.frames import JsonObject, JsonRpcError, TransportClosedError
 
 _PROBE_STDERR_LIMIT_BYTES = 64 * 1024
 
@@ -91,6 +91,7 @@ async def probe_account_and_models(
     account_error: str | None = None
     account_error_code: int | None = None
     stderr_text = ""
+    failure: Exception | None = None
     try:
         async with asyncio.timeout(timeout):
             await server.start()
@@ -117,11 +118,16 @@ async def probe_account_and_models(
                         account_error is None or account_error_code == -32601
                     ):
                         models_page = await server.request("model/list", {})
+                except (OSError, JsonRpcError, TransportClosedError) as exc:
+                    # Raised below: the task group would wrap it in an `ExceptionGroup`.
+                    failure = exc
                 finally:
                     await server.close()
             stderr_text = stderr_task.result()
     finally:
         await server.close()
+    if failure is not None:
+        raise failure
     return CodexAppServerProbe(
         models_page=models_page,
         account_result=account_result,
