@@ -26,8 +26,5 @@ exports = ["agents", "boot.py", "files.py", "mcps", "memory.py", "schedules", "s
 "files.py" = { kinds = ["home", "random"], why = "workspace_base() reads Path.home() as the documented pre-bootstrap fallback for relative paths when no agent identity is bound, and _new_file_mode() generates a random UUID suffix for its temporary umask probe file" }
 "ui.py" = { kinds = ["random"], why = "For a detached host SDK caller the public ask doorway gives a new call its operation identity before using its private Host socket." }
 
-[debt.any-collaborator]
-"__init__.py#any __getattr__.return" = { count = 1, owner = "meiva", until = "waits for the lazily served SDK surfaces to have module types: this function answers meiva.context and the plugin-installed namespaces that have no module file, so a call on one of them is only typeable through a stub per installed surface, not through a narrower return here" }
-
 [debt.restricted-python]
 "memory.py#module __getattr__" = { count = 1, owner = "meiva", until = "waits for SHARED_PATH and PERSONAL_PATH to become explicit functions (breaking SDK surface change): they resolve per-context/per-process roots on read and raise AttributeError when unbound, so they cannot be evaluated at import time" }

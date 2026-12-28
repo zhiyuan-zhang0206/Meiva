@@ -15,6 +15,7 @@ exports = ["agent_env.py", "agent_slices.py", "credential_contract.py", "harness
 "lifecycle.py" = { kinds = ["clock", "environ", "home", "pid"], why = "local command boundaries snapshot the account environment and home for process recipes, stop real children using a monotonic deadline, and inspect the caller's process group and child priority when lowering workload scheduling priority" }
 
 [purity]
+"health_ports.py" = "strict"
 "agent_env.py" = "strict"
 "agent_slices.py" = "strict"
 "credential_contract.py" = "strict"

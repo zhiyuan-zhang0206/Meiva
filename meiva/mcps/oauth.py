@@ -34,7 +34,7 @@ from pathlib import Path
 import httpx2
 from loguru import logger
 from mcp.client.auth import AuthorizationCodeResult
-from mcp.client.auth.oauth2 import OAuthContext
+from mcp.client.auth.oauth2 import OAuthClientProvider, OAuthContext
 from mcp.client.auth.utils import issuers_match
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 from pydantic import AnyUrl
@@ -212,7 +212,7 @@ async def _open_browser(auth_url: str, *, open_browser: Callable[[str], object])
 
 # meiva:note
 # Google's protected-resource path reaches the SDK's strict issuer validator instead of its
-# root-origin tolerance. Keep the two bound copies patched, but use the SDK's own issuers_match:
+# root-origin tolerance. The flow's bound copy is patched to use the SDK's own issuers_match:
 # only an origin with and without one trailing slash may differ; path issuers stay exact. No
 # SDK seam reaches this check (the flow calls the module-level validator it bound at import, and
 # the provider's `_expected_issuer` cannot know the form the metadata will declare), so the patch
@@ -220,14 +220,10 @@ async def _open_browser(auth_url: str, *, open_browser: Callable[[str], object])
 # as `__wrapped__`, which is how the test guard puts the SDK back between tests.
 def install_issuer_normalization() -> None:
     import mcp.client.auth.oauth2 as _oauth2
-    import mcp.client.auth.utils as _utils
 
-    original_utils = _utils.validate_metadata_issuer
-    if not hasattr(original_utils, "__wrapped__"):
-        _utils.validate_metadata_issuer = _tolerant_validator(original_utils)  # pyright: ignore[reportAttributeAccessIssue]
-    original_oauth2 = _oauth2.validate_metadata_issuer  # pyright: ignore[reportPrivateImportUsage]
-    if not hasattr(original_oauth2, "__wrapped__"):
-        _oauth2.validate_metadata_issuer = _tolerant_validator(original_oauth2)  # pyright: ignore[reportAttributeAccessIssue, reportPrivateImportUsage]
+    original = _oauth2.validate_metadata_issuer  # pyright: ignore[reportPrivateImportUsage]
+    if not hasattr(original, "__wrapped__"):
+        _oauth2.validate_metadata_issuer = _tolerant_validator(original)  # pyright: ignore[reportAttributeAccessIssue, reportPrivateImportUsage]
 
 
 def _tolerant_validator(
@@ -251,44 +247,43 @@ def normalized_validate_issuer(oauth_metadata: OAuthMetadata, expected_issuer: s
 
 
 # meiva:note
-# Drop the duplicate body ``client_id`` on client_secret_basic requests.
+# The SDK's flow context, without the duplicate body ``client_id`` on client_secret_basic requests.
 #
-# The SDK's ``OAuthContext.prepare_token_auth`` leaves the form body's
-# ``client_id`` in place when the registered auth method is
-# ``client_secret_basic`` (only ``client_secret`` is stripped; both the
-# authorization-code exchange and the refresh request seed ``client_id``
-# into the body). RFC 6749 §2.3.1 puts the client identity entirely in the
-# Basic header for that method, and Notion's token endpoint rejects the
-# duplicate outright (HTTP 400). Notion's /register endpoint returns
-# ``client_secret_basic`` + a real secret no matter what was requested, so
-# every Meiva->Notion flow reaches this path. Tracked upstream:
-# modelcontextprotocol/python-sdk (prepare_token_auth — still
-# unfixed on main as of 2026-08-30). Round-2 of the same class of fix as
-# ``install_issuer_normalization``. Installing twice does not stack a second
-# wrapper; the SDK's own function stays reachable as ``__wrapped__``, which is
-# how the test guard puts the SDK back between tests.
-def install_token_auth_basic_shim() -> None:
-    import mcp.client.auth.oauth2 as _oauth2
-
-    original = _oauth2.OAuthContext.prepare_token_auth
-    if hasattr(original, "__wrapped__"):
-        return
-
-    @functools.wraps(original)
-    def _patched(
-        self: OAuthContext, data: dict[str, str], headers: dict[str, str] | None = None
+# The SDK's ``prepare_token_auth`` leaves the form body's ``client_id`` in place when the
+# registered auth method is ``client_secret_basic`` (only ``client_secret`` is stripped; both the
+# authorization-code exchange and the refresh request seed ``client_id`` into the body).
+# RFC 6749 §2.3.1 puts the client identity entirely in the Basic header for that method, and
+# Notion's token endpoint rejects the duplicate outright (HTTP 400). Notion's /register endpoint
+# returns ``client_secret_basic`` + a real secret no matter what was requested, so every
+# Meiva->Notion flow reaches this path.
+class BasicHeaderOAuthContext(OAuthContext):
+    def prepare_token_auth(
+        self, data: dict[str, str], headers: dict[str, str] | None = None
     ) -> tuple[dict[str, str], dict[str, str]]:
-        data, headers = original(self, data, headers)
+        data, headers = super().prepare_token_auth(data, headers)
         info = self.client_info
         if (
             info is not None
-            and getattr(info, "token_endpoint_auth_method", None) == "client_secret_basic"
+            and info.token_endpoint_auth_method == "client_secret_basic"  # noqa: S105 — an RFC 6749 method name
             and info.client_secret
         ):
             data.pop("client_id", None)
         return data, headers
 
-    _oauth2.OAuthContext.prepare_token_auth = _patched
+
+# meiva:note
+# The SDK provider over a context its caller built; the SDK's constructor always builds its own.
+class ContextOAuthProvider(OAuthClientProvider):
+    def __init__(self, context: OAuthContext) -> None:
+        super().__init__(
+            server_url=context.server_url,
+            client_metadata=context.client_metadata,
+            storage=context.storage,
+            redirect_handler=context.redirect_handler,
+            callback_handler=context.callback_handler,
+            client_metadata_url=context.client_metadata_url,
+        )
+        self.context = context
 
 
 async def oauth_http_client(
@@ -311,14 +306,12 @@ async def oauth_http_client(
         OAuthFlowError / OAuthTokenError: the flow failed (user denied,
             endpoint misbehaved, token exchange failed).
     """
-    from mcp.client.auth import OAuthClientProvider
     from mcp.client.streamable_http import (
         create_mcp_http_client,  # pyright: ignore[reportPrivateImportUsage] — re-exported from mcp.shared._httpx_utils
     )
     from mcp.shared.auth import OAuthClientMetadata
 
     install_issuer_normalization()
-    install_token_auth_basic_shim()
     lock = locks.setdefault(server, asyncio.Lock())
     async with lock:
         storage = FileTokenStorage(server, home=home)
@@ -330,7 +323,7 @@ async def oauth_http_client(
         async def _callback_handler() -> AuthorizationCodeResult:
             return await callback.wait_for_callback()
 
-        provider = OAuthClientProvider(
+        context = BasicHeaderOAuthContext(
             server_url=url,
             client_metadata=OAuthClientMetadata(
                 client_name=_CLIENT_NAME,
@@ -342,4 +335,4 @@ async def oauth_http_client(
             redirect_handler=_redirect_handler,
             callback_handler=_callback_handler,
         )
-        return create_mcp_http_client(auth=provider)
+        return create_mcp_http_client(auth=ContextOAuthProvider(context))

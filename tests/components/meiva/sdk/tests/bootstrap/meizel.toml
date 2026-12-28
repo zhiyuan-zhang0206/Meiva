@@ -1,6 +1,7 @@
 exports = ["child_sdk_probes.py", "probe_runner.py"]
 
 [uses]
+"test_boot_shells.py" = ["child_default_fields.py"]
 "probe_runner.py" = ["child_sdk_probes.py"]
 "test_sdk_disable.py" = ["child_sdk_disable.py"]
 "test_sdk_import_initialization.py" = ["child_sdk_probes.py"]

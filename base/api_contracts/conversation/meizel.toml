@@ -4,6 +4,9 @@ exports = ["ask.py", "inbox_delivery.py", "inbox_kind.py", "live_chat.py", "open
 "timeline_v4.py" = ["inbox_delivery.py", "quote.py", "timeline_note_registry.py"]
 
 [purity]
+"__init__.py" = "strict"
+"quote.py" = "strict"
+"user_delivery.py" = "strict"
 "ask.py" = "strict"
 "inbox_delivery.py" = "strict"
 "inbox_kind.py" = "strict"

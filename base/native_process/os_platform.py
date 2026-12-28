@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import os
-import platform
 import sys
 import time
 from collections.abc import Callable, Generator, Iterable
@@ -22,34 +21,28 @@ class Platform:
 
     # `sys.platform` reduced to the two supported systems.
     system: Literal["linux", "darwin"]
-    # The hardware name as the OS reports it (`platform.machine()`): "arm64", "x86_64", "aarch64".
-    machine: str
     # The running interpreter's absolute path (`sys.executable`).
     executable: str
 
     def __post_init__(self) -> None:
         if self.system not in ("linux", "darwin"):
             raise ValueError(f"unsupported platform system {self.system!r}: linux or darwin")
-        if not self.machine:
-            raise ValueError("platform machine is empty")
         if not self.executable:
             raise ValueError("platform executable is empty")
 
     @classmethod
-    def from_sys_platform(cls, sys_platform: str, *, machine: str, executable: str) -> Platform:
+    def from_sys_platform(cls, sys_platform: str, *, executable: str) -> Platform:
         """Build from a `sys.platform` value; anything but macOS and Linux is refused."""
         if sys_platform == "darwin":
-            return cls("darwin", machine, executable)
+            return cls("darwin", executable)
         if sys_platform.startswith("linux"):
-            return cls("linux", machine, executable)
+            return cls("linux", executable)
         raise ValueError(f"unsupported platform {sys_platform!r}: Meiva runs on macOS and Linux")
 
     @classmethod
     def current(cls) -> Platform:
         """The platform of this process."""
-        return cls.from_sys_platform(
-            sys.platform, machine=platform.machine(), executable=sys.executable
-        )
+        return cls.from_sys_platform(sys.platform, executable=sys.executable)
 
 
 # meiva:note
@@ -114,17 +107,13 @@ def _take_nonblocking(fd: int) -> bool:
     return True
 
 
-def _monotonic() -> float:
-    return time.monotonic()
-
-
 @contextlib.contextmanager
 def bounded_file_lock(path: Path, *, timeout_s: float) -> Generator[Callable[[], float]]:
     """Hold an exclusive lock and yield the remaining seconds on its wait budget."""
-    deadline = _monotonic() + timeout_s
+    deadline = time.monotonic() + timeout_s
 
     def time_left() -> float:
-        return max(0.0, deadline - _monotonic())
+        return max(0.0, deadline - time.monotonic())
 
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)

@@ -70,14 +70,15 @@ class PtyReaper:
     ``psutil.Process`` objects, which refuse to signal a recycled pid.
     """
 
-    def __init__(self, tmp_path: pathlib.Path) -> None:
+    def __init__(self, home: pathlib.Path, tmp_path: pathlib.Path) -> None:
+        self._socket = service_socket(home)
         self._tmp = str(tmp_path)
         self._names: list[str] = []
         self._pinned: list[psutil.Process] = []
 
     def track_session(self, name: str) -> OwnedProcess:
         """Pin a just-created session's shell; return its identity."""
-        (info,) = [s for s in client.list_sessions(socket_path=service_socket()) if s.name == name]
+        (info,) = [s for s in client.list_sessions(socket_path=self._socket) if s.name == name]
         shell = OwnedProcess(info.pid, info.create_time, info.starttime)
         self._names.append(name)
         # Construct first, then verify: a pid recycled in between fails the check.
@@ -118,12 +119,10 @@ class PtyReaper:
         # drops a session once it sees its shell's end.
         names = set(self._names)
         listing_deadline = time.monotonic() + 5
-        listed = {info.name for info in client.list_sessions(socket_path=service_socket())} & names
+        listed = {info.name for info in client.list_sessions(socket_path=self._socket)} & names
         while listed and time.monotonic() < listing_deadline:
             time.sleep(0.05)
-            listed = {
-                info.name for info in client.list_sessions(socket_path=service_socket())
-            } & names
+            listed = {info.name for info in client.list_sessions(socket_path=self._socket)} & names
         survivors = {process.pid for process in frozen if _running(process)}
         survivors |= {process.pid for process in self._strays()}
         if survivors or listed:
@@ -133,13 +132,8 @@ class PtyReaper:
 
 
 @pytest.fixture
-def pty_reaper(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[PtyReaper]:
-    """Real PTY sessions die with their test; see ``PtyReaper``.
-
-    Depends on ``monkeypatch`` only for teardown order: the reap must run
-    while the test's home patches still point the service client at its home.
-    """
-    del monkeypatch
-    reaper = PtyReaper(tmp_path)
+def pty_reaper(unit_home: pathlib.Path, tmp_path: pathlib.Path) -> Iterator[PtyReaper]:
+    """Real PTY sessions die with their test; see ``PtyReaper``."""
+    reaper = PtyReaper(unit_home, tmp_path)
     yield reaper
     reaper.reap()

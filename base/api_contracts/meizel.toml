@@ -10,6 +10,9 @@ exports = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with
 "web" = ["conversation"]
 
 [purity]
+"agent_contract.py" = "strict"
+"ended_with.py" = "strict"
+"operation_ids.py" = "strict"
 "." = "ratchet"
 "__init__.py" = "strict"
 "agent_liveness.py" = "strict"

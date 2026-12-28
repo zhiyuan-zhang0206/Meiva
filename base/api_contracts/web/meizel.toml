@@ -1,1 +1,4 @@
 exports = ["statistics.py", "submissions.py"]
+
+[purity]
+"." = "strict"

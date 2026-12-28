@@ -11,7 +11,7 @@ from meiva.sdk_surface.tests.context_home import context_over_unit_home as conte
 
 @pytest.fixture
 def fake_config(unit_home: Path) -> Path:
-    """Point meiva_home() to tmpdir; the machine config lives there."""
+    """The machine config of the home the context is bound over."""
     return unit_home / "mcp.json"
 
 

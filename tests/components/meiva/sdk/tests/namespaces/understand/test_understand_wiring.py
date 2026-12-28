@@ -17,7 +17,7 @@ def test_understand_request_uses_the_bound_identitys_workspace(
     tmp_path: Path, unit_home: Path, sdk_model_owner: Installation
 ) -> None:
     context_home = tmp_path / "context-home"
-    pin_agent(7)
+    pin_agent(7, meiva_home=unit_home)
     bound = process_context.current_context()
     process_context.unbind_context()
     identity = bound.require_identity()

@@ -1,6 +1,5 @@
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.host.env.tests.configuration import setting_values as setting_values
-from base.paths.tests.homes import default_home as default_home
 from base.paths.tests.homes import unit_home as unit_home
 from meiva.tests.fixtures.scripted_chat_model import scripted_models as scripted_models
 from meiva.tests.fixtures.sdk import sdk_call_counting as sdk_call_counting

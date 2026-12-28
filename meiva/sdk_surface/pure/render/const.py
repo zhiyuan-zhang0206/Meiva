@@ -55,9 +55,9 @@ def format_docstring(doc: str, *, indent: str) -> str:
 # subclassable benefit — built-ins like `int`, `str`, `tuple`, `frozenset`, `Path`, `float` all
 # work; `bool` and `NoneType` cannot be subclassed and will raise `TypeError`.
 #
-# For constants that mutate at runtime (e.g. `meiva.self.AGENT_ID`), prefer PEP 224 attribute
-# docstrings instead — `help(meiva)` lists them via AST scan and docs survive in-place
-# reassignment.
+# For constants that mutate at runtime (e.g. `meiva.self.AGENT_ID`), prefer an
+# `Annotated[type, "text"]` declaration instead — `help(meiva)` reads the type and the text off the
+# module's annotations, whatever the name is bound to.
 #
 # Args: value: the constant value. doc: short natural-language description, surfaced as the H1
 # body when `help(wrapped)` is called.

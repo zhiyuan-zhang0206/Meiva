@@ -46,7 +46,7 @@ def test_pty_child_virtual_env_projection(
     )
     service.start()
     backend = PtySessionBackend(
-        config=PtyClientConfig(socket_path=service_socket()), home=unit_home
+        config=PtyClientConfig(socket_path=service_socket(unit_home)), home=unit_home
     )
     name = "meiva-test-venv-projection"
     report = unit_home / "child-env.json"

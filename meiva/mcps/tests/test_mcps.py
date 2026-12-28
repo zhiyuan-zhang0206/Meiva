@@ -91,14 +91,14 @@ def test_a_proxy_runs_against_the_bound_contexts_values(
     clients = ClientSet(
         factories={McpClients: lambda: McpClients(Path("unused.sock"), 7.5, timers=SYSTEM_TIMERS)}
     )
-    bound_agent(3, clients=clients, clock_factory=_clock)
+    bound_agent(3, clients=clients, clock_factory=_clock, home=unit_home)
     write_servers(machine_config, {"fs": {"command": "x"}})
     source = mcps_mod.fs._source
     assert source.now == _clock().now().timestamp()
     assert source.remote is clients.get(McpClients)
     assert source.timeout_seconds == 7.5
     assert source.cache == DiskCache(unit_home / "mcp_cache")
-    assert source.identity == fixture_identity(3)
+    assert source.identity == fixture_identity(3, home=unit_home)
 
 
 def test_module_getattr_raises_for_missing_server(machine_config: Path) -> None:

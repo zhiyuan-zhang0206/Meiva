@@ -27,7 +27,6 @@ from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
-from base.paths import meiva_home
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context import MeivaContext
 from meiva.support.packages.skills.tests.homes import start_without_builtins
@@ -53,20 +52,21 @@ def _slices(pins: Mapping[str, object] | None = None) -> AgentSlices:
 
 # meiva:link meiva_harness/agent/graph/docs/system-prompt/capability-index-freshness.md
 def _runtime(
+    home: Path,
     *,
     hosted: bool,
     pins: Mapping[str, object] | None = None,
     catalog: ModelCatalog | None = None,
 ) -> Runtime[MeivaContext]:
     ctx = MeivaContext(
-        meiva_home=meiva_home(),
+        meiva_home=home,
         agent=_slices(pins),
-        catalog=catalog or build_model_catalog(home=meiva_home()),
+        catalog=catalog or build_model_catalog(home=home),
         clock_factory=system_clock,
         environ=ENVIRON,
-        user_home=meiva_home(),
+        user_home=home,
     )
-    return Runtime(context=as_meiva_harness_host(ctx, meiva_home()) if hosted else ctx)
+    return Runtime(context=as_meiva_harness_host(ctx, home) if hosted else ctx)
 
 
 @pytest.fixture
@@ -96,13 +96,14 @@ def _snapshot(update: Mapping[str, object]) -> CapabilitiesState:
 
 
 async def _run_hook(
+    home: Path,
     indexed: set[str] | None,
     *,
     pins: Mapping[str, object] | None = None,
 ) -> dict[str, object] | None:
     return await newly_installed_skills(
         _state(indexed),
-        _runtime(hosted=True, pins=pins),
+        _runtime(home, hosted=True, pins=pins),
         _CONFIG,
     )  # type: ignore[arg-type]
 
@@ -110,16 +111,18 @@ async def _run_hook(
 # ── the note ──
 
 
-async def test_hook_names_the_new_skill_in_the_index_line_shape(skills_dir: Path) -> None:
+async def test_hook_names_the_new_skill_in_the_index_line_shape(
+    unit_home: Path, skills_dir: Path
+) -> None:
     """The note has to read as more of the `# Capabilities` listing, so it uses
     the same `- \\`meiva.skills.<path>\\` — description` line the index does."""
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
-        skill_view(_slices().prompt, home=meiva_home(), user_home=meiva_home())
+        skill_view(_slices().prompt, home=unit_home, user_home=unit_home)
     )
     _install(skills_dir, "beta", "Beta desc")
 
-    update = await _run_hook(snapshot)
+    update = await _run_hook(unit_home, snapshot)
 
     assert update is not None
     (note,) = _notes(update)
@@ -128,30 +131,34 @@ async def test_hook_names_the_new_skill_in_the_index_line_shape(skills_dir: Path
     assert "alpha" not in note.content
 
 
-async def test_hook_advances_the_snapshot_so_one_install_is_named_once(skills_dir: Path) -> None:
+async def test_hook_advances_the_snapshot_so_one_install_is_named_once(
+    unit_home: Path, skills_dir: Path
+) -> None:
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
-        skill_view(_slices().prompt, home=meiva_home(), user_home=meiva_home())
+        skill_view(_slices().prompt, home=unit_home, user_home=unit_home)
     )
     _install(skills_dir, "beta", "Beta desc")
 
-    update = await _run_hook(snapshot)
+    update = await _run_hook(unit_home, snapshot)
     assert update is not None
     advanced = _snapshot(update).indexed
     assert advanced is not None
     assert advanced == {"alpha", "beta"}
 
-    assert await _run_hook(advanced) is None
+    assert await _run_hook(unit_home, advanced) is None
 
 
-async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(skills_dir: Path) -> None:
+async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(
+    unit_home: Path, skills_dir: Path
+) -> None:
     """A checkpoint written before the snapshot field existed. What that agent's
     standing SystemMessage lists is unknowable here, so the whole catalog must
     not be announced as newly installed."""
     _install(skills_dir, "alpha", "Alpha desc")
     _install(skills_dir, "beta", "Beta desc")
 
-    update = await _run_hook(None)
+    update = await _run_hook(unit_home, None)
 
     assert update is not None
     assert "messages" not in update
@@ -161,7 +168,9 @@ async def test_no_snapshot_adopts_the_live_catalog_without_announcing_it(skills_
 # ── the two turns that write nothing ──
 
 
-async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir: Path) -> None:
+async def test_hook_defers_when_a_compaction_will_replace_the_window(
+    unit_home: Path, skills_dir: Path
+) -> None:
     """Real drift, but a compaction fires the same before_llm pass — so nothing
     may be written at all.
 
@@ -173,7 +182,7 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir:
     """
     _install(skills_dir, "alpha", "Alpha desc")
     snapshot = indexed_skill_identifiers(
-        skill_view(_slices().prompt, home=meiva_home(), user_home=meiva_home())
+        skill_view(_slices().prompt, home=unit_home, user_home=unit_home)
     )
     _install(skills_dir, "beta", "Beta desc")
     over_the_ceiling: list[AnyMessage] = [
@@ -186,8 +195,9 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir:
         await newly_installed_skills(
             state,
             _runtime(
+                unit_home,
                 hosted=True,
-                catalog=with_compact_tuning(build_model_catalog(home=meiva_home()), ceiling=1),
+                catalog=with_compact_tuning(build_model_catalog(home=unit_home), ceiling=1),
             ),
             _CONFIG,
         )
@@ -196,6 +206,6 @@ async def test_hook_defers_when_a_compaction_will_replace_the_window(skills_dir:
 
     # Deferring is not silencing: the same state with no compaction predicted
     # still names beta, so the guard is the only thing suppressing it.
-    update = await newly_installed_skills(state, _runtime(hosted=True), _CONFIG)  # type: ignore[arg-type]
+    update = await newly_installed_skills(state, _runtime(unit_home, hosted=True), _CONFIG)  # type: ignore[arg-type]
     assert update is not None
     assert "meiva.skills.beta" in _notes(update)[0].content

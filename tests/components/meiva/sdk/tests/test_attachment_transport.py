@@ -49,7 +49,6 @@ def test_register_reads_the_process_and_records_into_the_turn(
     tmp_path: Path,
     model_catalog: ModelCatalog,
     exec_turn: dict[str, object],
-    unit_home: Path,
 ) -> None:
     _pin_exec_model(_MEDIA_MODEL)
     authority = SettingValues()
@@ -69,7 +68,6 @@ def test_register_gates_on_the_model_its_settings_configure(
     tmp_path: Path,
     model_catalog: ModelCatalog,
     exec_turn: dict[str, object],
-    unit_home: Path,
 ) -> None:
     _pin_exec_model(_TEXT_ONLY_MODEL)
     authority = SettingValues()
@@ -102,8 +100,8 @@ def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
     authority = SettingValues()
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
-    pin_agent(7)
-    image = fixture_workspace(7) / "result.png"
+    pin_agent(7, meiva_home=unit_home)
+    image = fixture_workspace(7, unit_home) / "result.png"
     image.write_bytes(b"png")
     bound = process_context.current_context()
     process_context.unbind_context()
@@ -126,7 +124,6 @@ def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
 def test_register_in_a_turn_it_does_not_run_is_refused(
     tmp_path: Path,
     model_catalog: ModelCatalog,
-    unit_home: Path,
 ) -> None:
     from meiva.tests.fixtures.pin_agent import pin_agent
 

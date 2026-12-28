@@ -3,3 +3,7 @@ exports = ["commit_signal.py", "schema.py", "write.py"]
 [uses]
 "schema.py" = ["commit_signal.py", "write.py"]
 "tests" = ["commit_signal.py", "schema.py", "write.py"]
+
+[purity]
+"commit_signal.py" = "strict"
+"write.py" = "strict"

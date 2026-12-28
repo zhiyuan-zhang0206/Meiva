@@ -210,7 +210,6 @@ check-typed-exception = true
 # justified in the PR description before joining this list.
 "meiva/support/turn_resources.py" = ["TID251"]
 "meiva/sdk_surface/help.py" = ["TID251"]
-"meiva/sdk_surface/discovery.py" = ["TID251"]
 # A user CLI: its report on stdout is the contract.
 # tests may import contextvars to exercise the propagation contracts
 "meiva/tests/test_turn_identity_meiva.py" = ["TID251"]
@@ -302,7 +301,7 @@ filterwarnings = [
 # scripts/codegen/pyright_tests_owing_any.txt is empty: 0 prefixes). They stay at "warning" at the
 # top level solely because pyright executionEnvironments match directories rather than single files,
 # and meiva/__init__.py carries documented intentional Any on its dynamic module slots (`state`,
-# `state_update`) and PEP 562 `__getattr__ -> Any` (meiva/meizel.toml [debt.any-collaborator]).
+# `state_update`).
 #   reportUnusedCallResult         18291 (3212 outside tests dirs; base 726, scripts 595,
 #                                   services 573, cli 474, meiva_builtins 299, gateway 171)
 # reportUnusedCallResult stays at "warning" globally.

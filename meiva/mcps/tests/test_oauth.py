@@ -18,7 +18,6 @@ from mcp.client.auth.oauth2 import OAuthContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 
 import meiva.mcps.oauth as oauth_mod
-from base.host.boundary.untyped import object_mapping
 
 # ─── FileTokenStorage ─────────────────────────────────────────────────────
 
@@ -107,25 +106,19 @@ def _google_metadata() -> OAuthMetadata:
 # meiva:note
 # Polluter first, victim second: the test below installs the patch, the one after it expects the SDK's
 # strict validator back (the autouse guard unwraps between tests). Installing twice keeps one layer.
-def test_issuer_normalization_installs_on_both_bound_copies_without_stacking() -> None:
+def test_issuer_normalization_installs_on_the_flows_copy_without_stacking() -> None:
     import mcp.client.auth.oauth2 as sdk_oauth2
-    import mcp.client.auth.utils as sdk_utils
 
-    sdk_original = sdk_utils.validate_metadata_issuer
-    flow_copy = object_mapping(vars(sdk_oauth2))["validate_metadata_issuer"]
-    assert flow_copy is sdk_original
+    sdk_original = sdk_oauth2.validate_metadata_issuer  # pyright: ignore[reportPrivateImportUsage]
     with pytest.raises(OAuthFlowError, match="issuer mismatch"):
         sdk_original(_google_metadata(), "https://accounts.google.com")
 
     oauth_mod.install_issuer_normalization()
     oauth_mod.install_issuer_normalization()
 
-    for patched in (
-        sdk_utils.validate_metadata_issuer,
-        vars(sdk_oauth2)["validate_metadata_issuer"],
-    ):
-        assert vars(patched)["__wrapped__"] is sdk_original
-        patched(_google_metadata(), "https://accounts.google.com")
+    patched = sdk_oauth2.validate_metadata_issuer  # pyright: ignore[reportPrivateImportUsage]
+    assert vars(patched)["__wrapped__"] is sdk_original
+    patched(_google_metadata(), "https://accounts.google.com")
 
 
 @pytest.mark.parametrize(
@@ -152,17 +145,17 @@ def test_issuer_paths_and_multiple_slashes_are_not_normalized(
         oauth_mod.normalized_validate_issuer(metadata, expected)
 
 
-# ─── token-auth basic shim ─────────────────────────────────────────────────
+# ─── client identity in token requests ─────────────────────────────────────────────────
 
 _CLIENT_SECRET = "sec"  # noqa: S105 — test fixture, never a real secret
 
 
-def _make_oauth_context(home: Path) -> OAuthContext:
-    """A minimal live OAuthContext (dataclass: server_url, metadata, storage)."""
+def _make_oauth_context[C: OAuthContext](kind: type[C], home: Path) -> C:
+    """A minimal live context of `kind` (dataclass: server_url, metadata, storage)."""
     from mcp.shared.auth import OAuthClientMetadata
     from pydantic import AnyUrl
 
-    return OAuthContext(
+    return kind(
         server_url="https://mcp.notion.com/mcp",
         client_metadata=OAuthClientMetadata(
             client_name="t",
@@ -183,17 +176,13 @@ def _client_info(method: str, secret: str | None) -> OAuthClientInformationFull:
     )
 
 
-def test_token_auth_basic_shim_strips_body_client_id(unit_home: Path) -> None:
+def test_a_basic_header_request_carries_no_body_client_id(unit_home: Path) -> None:
     """Notion: /register returns client_secret_basic + a real secret; the SDK
     still puts client_id in the token-request body, and the endpoint rejects
-    the duplicate with the Basic header (HTTP 400). The shim must drop it.
+    the duplicate with the Basic header (HTTP 400). Our context drops it.
 
-    Regression (patch evidence:
-    skill-trigger-bench/notion-sdk-patch-5229.py). The first assertion pins
-    the SDK's own shape (mcp==2.0.0) so the shim's necessity stays visible —
-    if an upstream SDK upgrade makes it fail, the shim can be removed."""
-    ctx = _make_oauth_context(unit_home)
-    ctx.client_info = _client_info("client_secret_basic", _CLIENT_SECRET)
+    The first assertion pins the SDK's own shape, so the subclass's necessity
+    stays visible: when an SDK upgrade makes it fail, the subclass can go."""
     base_data = {
         "grant_type": "authorization_code",
         "code": "the-code",
@@ -201,13 +190,15 @@ def test_token_auth_basic_shim_strips_body_client_id(unit_home: Path) -> None:
         "code_verifier": "cv",
     }
     base_headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    info = _client_info("client_secret_basic", _CLIENT_SECRET)
 
-    # SDK behavior before the shim: client_id stays in the body next to the
-    # Basic header — Notion answers HTTP 400.
-    data, _ = ctx.prepare_token_auth(dict(base_data), dict(base_headers))
+    sdk = _make_oauth_context(OAuthContext, unit_home)
+    sdk.client_info = info
+    data, _ = sdk.prepare_token_auth(dict(base_data), dict(base_headers))
     assert "client_id" in data
 
-    oauth_mod.install_token_auth_basic_shim()
+    ctx = _make_oauth_context(oauth_mod.BasicHeaderOAuthContext, unit_home)
+    ctx.client_info = info
     data, headers = ctx.prepare_token_auth(dict(base_data), dict(base_headers))
     # the client identity rides only in the Basic header (RFC 6749 §2.3.1)
     assert "client_id" not in data
@@ -218,13 +209,11 @@ def test_token_auth_basic_shim_strips_body_client_id(unit_home: Path) -> None:
     assert data["code_verifier"] == "cv"
 
 
-def test_token_auth_basic_shim_keeps_client_secret_post_body(unit_home: Path) -> None:
-    """client_secret_post is the RFC path where the body carries the client
-    identity — the shim must not touch it."""
-    ctx = _make_oauth_context(unit_home)
+def test_a_client_secret_post_body_keeps_the_client_identity(unit_home: Path) -> None:
+    """client_secret_post is the RFC path where the body carries the client identity."""
+    ctx = _make_oauth_context(oauth_mod.BasicHeaderOAuthContext, unit_home)
     ctx.client_info = _client_info("client_secret_post", _CLIENT_SECRET)
 
-    oauth_mod.install_token_auth_basic_shim()
     data, headers = ctx.prepare_token_auth(
         {"grant_type": "authorization_code", "code": "c", "client_id": "cid"},
         {"Content-Type": "application/x-www-form-urlencoded"},
@@ -255,6 +244,7 @@ async def test_oauth_http_client_wires_injected_open_browser(unit_home: Path) ->
     )
     try:
         assert isinstance(client.auth, OAuthClientProvider)
+        assert isinstance(client.auth.context, oauth_mod.BasicHeaderOAuthContext)
         handler = client.auth.context.redirect_handler
         assert handler is not None
         await handler("https://issuer.test/auth")

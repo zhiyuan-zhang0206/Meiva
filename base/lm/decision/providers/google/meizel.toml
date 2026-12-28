@@ -2,3 +2,6 @@ exports = ["provider.py"]
 
 [uses]
 "provider.py" = ["protocol.py"]
+
+[purity]
+"protocol.py" = "strict"

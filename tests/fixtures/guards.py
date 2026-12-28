@@ -21,7 +21,7 @@ from collections.abc import Callable, Generator, Iterator, Sequence
 from functools import wraps
 from pathlib import Path
 from types import ModuleType
-from typing import NoReturn, Protocol, cast
+from typing import NoReturn, cast
 from weakref import WeakSet
 
 import pytest
@@ -34,10 +34,6 @@ __all__ = [
     "HelperDoorGuard",
     "refuse_external_network",
 ]
-
-
-class _OAuthContext(Protocol):
-    prepare_token_auth: object
 
 
 # meiva:note
@@ -64,37 +60,22 @@ def no_pinned_sdk_context_leaks() -> Iterator[None]:
 
 
 # meiva:note
-# No test sees the MCP SDK's OAuth client already patched. `install_token_auth_basic_shim` replaces
-# `OAuthContext.prepare_token_auth`, and `install_issuer_normalization` replaces the two bound
-# copies of `validate_metadata_issuer`, on the SDK's modules for the whole process; a test that
-# installs one (or runs a flow that does) left it in place for every later test on the worker. A test
-# that pins the SDK's own behaviour then failed only under an order that ran an installer first.
-# Each installer keeps the SDK's function as `__wrapped__`, so the
-# guard unwraps before and after each test; it only looks at a module when something has already
-# imported it.
+# No test sees the MCP SDK's OAuth flow already patched. `install_issuer_normalization` replaces the
+# flow module's `validate_metadata_issuer` for the whole process; a test that installs it (or runs a
+# flow that does) left it in place for every later test on the worker. A test that pins the SDK's own
+# behaviour then failed only under an order that ran the installer first. The installer keeps the
+# SDK's function as `__wrapped__`, so the guard unwraps before and after each test; it only looks at
+# the module when something has already imported it.
 @pytest.fixture(autouse=True)
 def mcp_oauth_sdk_is_unpatched() -> Iterator[None]:
-    def unwrapped(patched: object) -> object:
-        while hasattr(patched, "__wrapped__"):
-            patched = object_of(getattr, patched, "__wrapped__")
-        return patched
-
     def unwrap() -> None:
         oauth2 = sys.modules.get("mcp.client.auth.oauth2")
-        context = object_of(getattr, oauth2, "OAuthContext", None)
-        if oauth2 is not None and context is not None:
-            prepare = object_of(getattr, context, "prepare_token_auth")
-            cast("_OAuthContext", context).prepare_token_auth = unwrapped(prepare)
-            oauth2_vars = object_mapping(vars(oauth2))
-            vars(oauth2).update(
-                validate_metadata_issuer=unwrapped(oauth2_vars["validate_metadata_issuer"])
-            )
-        utils = sys.modules.get("mcp.client.auth.utils")
-        if utils is not None and hasattr(utils, "validate_metadata_issuer"):
-            utils_vars = object_mapping(vars(utils))
-            vars(utils).update(
-                validate_metadata_issuer=unwrapped(utils_vars["validate_metadata_issuer"])
-            )
+        if oauth2 is None or not hasattr(oauth2, "validate_metadata_issuer"):
+            return
+        validator = object_mapping(vars(oauth2))["validate_metadata_issuer"]
+        while hasattr(validator, "__wrapped__"):
+            validator = object_of(getattr, validator, "__wrapped__")
+        vars(oauth2).update(validate_metadata_issuer=validator)
 
     unwrap()
     yield

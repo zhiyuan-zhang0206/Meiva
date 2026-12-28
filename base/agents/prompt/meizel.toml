@@ -1,6 +1,8 @@
 exports = ["capabilities.py", "compose.py", "handoff.py", "memory_chunking.py", "note.py", "note_text.py", "profile.py", "question_render.py", "recall", "sdk_scope.py", "skill_selection.py"]
 
 [purity]
+"handoff.py" = "strict"
+"memory_chunking.py" = "strict"
 "capabilities.py" = "strict"
 "compose.py" = "strict"
 "note.py" = "strict"

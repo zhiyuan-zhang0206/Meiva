@@ -237,15 +237,12 @@ def _exec_prefix_through(path: Path, target: str, namespace: dict[str, object]) 
 @pytest.fixture
 def agent_home(sdk_environment: object, unit_home: Path) -> UUID:
     """The SDK root of a test home, with this process pinned as agent 1: the reference scripts
-    do a top-level `import meiva` and read only `meiva.self.AGENT_ID`. The context is repinned over
-    the test's home, so the Meiva home it carries is `unit_home`."""
-    pin_agent(1)
+    do a top-level `import meiva` and read only `meiva.self.AGENT_ID`."""
+    pin_agent(1, meiva_home=unit_home)
     return meiva.self.AGENT_ID
 
 
-def test_lite_script_handoff_dir_uses_workspace_dir(
-    agent_home: UUID,
-) -> None:
+def test_lite_script_handoff_dir_uses_workspace_dir(agent_home: UUID, unit_home: Path) -> None:
     suffix = "codebase_sweep_lite"
     target = "HD"
     filename = "codebase_sweep_lite.py"
@@ -258,12 +255,14 @@ def test_lite_script_handoff_dir_uses_workspace_dir(
         ),
         namespace,
     )
-    assert namespace[target] == fixture_workspace(1) / suffix
+    assert namespace[target] == fixture_workspace(1, unit_home) / suffix
 
 
-def test_orchestrator_template_handoff_dir_uses_workspace_dir(agent_home: UUID) -> None:
+def test_orchestrator_template_handoff_dir_uses_workspace_dir(
+    agent_home: UUID, unit_home: Path
+) -> None:
     namespace: dict[str, object] = {"__name__": "orchestrator_template_under_test"}
     _exec_prefix_through(
         _DYNAMIC_WORKFLOW_REFERENCES / "orchestrator_template.py", "handoff", namespace
     )
-    assert namespace["handoff"] == fixture_workspace(1) / "task_handoff"
+    assert namespace["handoff"] == fixture_workspace(1, unit_home) / "task_handoff"

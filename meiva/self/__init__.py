@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import NamedTuple, NoReturn
+from typing import Annotated, NamedTuple, NoReturn
 from uuid import UUID
 
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
@@ -36,10 +36,11 @@ __all_for_meiva__ = [
 #
 # Annotation-only (no value binding) keeps the name out of the module dict so
 # every `meiva.self.AGENT_ID` access routes to `__getattr__`.
-AGENT_ID: UUID
-"""Your agent id, a UUID."""
-ALIAS: int | None
-"""Your alias, the small number people use to name you, or `None`. Never an identifier."""
+AGENT_ID: Annotated[UUID, "Your agent id, a UUID."]
+ALIAS: Annotated[
+    int | None,
+    "Your alias, the small number people use to name you, or `None`. Never an identifier.",
+]
 
 
 class MachineSpec(NamedTuple):
@@ -54,8 +55,7 @@ class MachineSpec(NamedTuple):
     description: str
 
 
-MACHINE_SPEC: MachineSpec
-"""Name and description of the machine you are running on."""
+MACHINE_SPEC: Annotated[MachineSpec, "Name and description of the machine you are running on."]
 
 
 def __getattr__(name: str) -> object:

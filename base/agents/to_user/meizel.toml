@@ -1,6 +1,8 @@
 exports = ["errors.py", "limits.py", "models.py", "resources.py", "steps"]
 
 [purity]
+"errors.py" = "strict"
+"limits.py" = "strict"
 "models.py" = "strict"
 
 [uses]

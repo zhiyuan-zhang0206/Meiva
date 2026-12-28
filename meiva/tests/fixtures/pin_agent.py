@@ -61,7 +61,7 @@ def pin_agent(
     process_context.bind_context(
         MeivaContext(
             meiva_home=resolve_meiva_home() if meiva_home is None else meiva_home,
-            identity=fixture_identity(agent_id, owns_loop=owns_loop, actor=actor),
+            identity=fixture_identity(agent_id, owns_loop=owns_loop, actor=actor, home=meiva_home),
             harness=harness,
             host_identity=host_identity
             if host_identity is not None

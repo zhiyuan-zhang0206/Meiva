@@ -33,13 +33,14 @@ from meiva_meta_harness.pty_sessions.tests.pty_service import PtyServiceProcess,
 from meiva_meta_harness.pty_sessions.tests.pty_service import pty_service as pty_service
 
 
-def _shell_env_report(name: str) -> str:
+def _shell_env_report(home: Path, name: str) -> str:
     """What a secret-name lookup in the session's shell prints (empty: none is set)."""
     type_line(
+        home,
         name,
         "printenv MEIVA_CLUSTER_SECRET DEEPSEEK_API_KEY; echo ENVCHECK_DONE",
     )
-    return output_until(name, "ENVCHECK_DONE")
+    return output_until(home, name, "ENVCHECK_DONE")
 
 
 def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) -> None:
@@ -56,7 +57,7 @@ def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) ->
     cwd = workspaces_root(home=unit_home) / "1"
     cwd.mkdir(parents=True, exist_ok=True)
     host = session_host(SECRET_ENV)
-    backend = PtySessionBackend(PtyClientConfig(socket_path=service_socket()), unit_home)
+    backend = PtySessionBackend(PtyClientConfig(socket_path=service_socket(unit_home)), unit_home)
     assert backend.new_session(
         name,
         "",
@@ -65,7 +66,7 @@ def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) ->
     )
     assert get_shell_backend(home=unit_home).has_session(name)
 
-    report = _shell_env_report(name)
+    report = _shell_env_report(unit_home, name)
     for secret in SECRET_VALUES:
         assert secret not in report, f"{secret!r} leaked into the shell's environment"
     assert_service_tree_clean(pty_service, label="meiva.shell.sessions.create_session")

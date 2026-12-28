@@ -8,12 +8,11 @@ framework imports (`meiva_harness/agent/graph/prompt/system_prompt.py`, `meiva/s
 entry re-exports the names tests and framework code reach as `meiva.<name>`.
 """
 
-import ast as _ast
 import inspect
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import ModuleType, SimpleNamespace
-from typing import ForwardRef, TypeAliasType
+from typing import Annotated, ForwardRef, TypeAliasType, get_args, get_origin
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
@@ -34,12 +33,10 @@ from .pure.render.const import (
 
 @dataclass(frozen=True)
 class Constant:
-    """Module-level constant exposed via PEP 224 attribute docstring.
+    """Module-level constant or declared class field, as the renderer shows it.
 
-    `module_attribute_docs` AST-parses the module source for
-    `AnnAssign(target=Name) [Expr(Constant(str))]` patterns and wraps each hit
-    in this. Renderer treats `Constant` instances as a separate child kind:
-    header carries the annotation, body the docstring."""
+    Renderer treats `Constant` instances as a separate child kind: header
+    carries the annotation, body the docstring."""
 
     type_str: str
     doc: str
@@ -144,13 +141,12 @@ def module_children(
     mod: ModuleType, *, hidden_members: frozenset[str] = frozenset()
 ) -> list[tuple[str, object]]:
     """The children named by `mod`'s `__all_for_meiva__` (via `agent_visible_names`, which raises
-    when there is none). PEP 224 attribute docstrings are discovered alongside via AST; any
-    non-callable/non-class/non-module attr is wrapped as `Constant` so the renderer can show
-    `## NAME: type` instead of falling back to the underlying class's docstring.
+    when there is none). Any non-callable/non-class/non-module attr is wrapped as `Constant` so the
+    renderer can show `## NAME: type` instead of falling back to the underlying class's docstring;
+    one the module annotates carries the type and text it declares (`declared_constants`).
     `hidden_members` is the render caller's filter (dotted paths, e.g. ``meiva.self.attach``)."""
-    annotations = module_attribute_annotations(mod)
-    docs = module_attribute_docs(mod)
     surface = agent_visible_names(mod)
+    declared = declared_constants(mod, surface)
     if hidden_members:
         # Dotted member paths (``meiva.self.attach``) passed by the render
         # caller - the member stays in the surface list (plugin members,
@@ -160,8 +156,28 @@ def module_children(
     return [
         (name, child)
         for name in surface
-        if (child := resolve_child(mod, name, annotations, docs)) is not None
+        if (child := _resolve_child(mod, name, declared)) is not None
     ]
+
+
+def declared_constants(mod: ModuleType, surface: Sequence[str]) -> dict[str, Constant]:
+    """The constants of `surface` that `mod` annotates, `NAME: Annotated[type, "text"]`.
+
+    The text is the annotation's first string; a plain `NAME: type` has none."""
+    annotations: dict[str, object] = inspect.get_annotations(mod)
+    if not any(name in annotations for name in surface):
+        return {}
+    evaluated: dict[str, object] = inspect.get_annotations(mod, eval_str=True)
+    return {name: _declared_constant(evaluated[name]) for name in surface if name in evaluated}
+
+
+def _declared_constant(annotation: object) -> Constant:
+    parts: list[object] = [annotation]
+    if get_origin(annotation) is Annotated:
+        parts = list(get_args(annotation))
+    declared, *texts = parts
+    doc = next((text for text in texts if isinstance(text, str)), "")
+    return Constant(type_str=_type_text(declared), doc=inspect.cleandoc(doc))
 
 
 def _is_routine_or_class(attr: object) -> bool:
@@ -169,106 +185,21 @@ def _is_routine_or_class(attr: object) -> bool:
     return inspect.isfunction(attr) or inspect.isclass(attr)
 
 
-def resolve_child(
-    mod: object,
-    name: str,
-    annotations: dict[str, str],
-    docs: dict[str, str],
-) -> object:
+def _resolve_child(mod: ModuleType, name: str, declared: Mapping[str, Constant]) -> object:
     """Build a child entry for `name` from `mod`'s `__all_for_meiva__`.
 
     Functions / classes / modules and `meiva.const()`-wrapped values pass
-    through; remaining non-callable attrs wrap in `Constant` so the
-    renderer emits `## NAME: type` with the PEP 224 docstring (if any) as
-    body. Type comes from the source-level annotation when available,
-    falling back to the runtime value's class name. Annotation-only module
-    constants are documented without triggering their runtime lookup."""
-    if isinstance(mod, ModuleType) and name in annotations and name not in vars(mod):
-        return Constant(type_str=annotations[name], doc=docs.get(name, ""))
+    through; a remaining non-callable attr is the `Constant` the module
+    declares, or one of its value's type. A declared constant the module binds
+    no value to is served by its `__getattr__`, and renders without that lookup."""
+    if name in declared and name not in vars(mod):
+        return declared[name]
     attr = object_of(getattr, mod, name, None)
-    if attr is None:
-        # Names declared via AnnAssign without a value land here — module dict
-        # has no entry. Annotation + PEP 224 doc still describe the contract
-        # (e.g. `MACHINE` in `meiva/self.py` served via `__getattr__`).
-        if name in docs or name in annotations:
-            return Constant(type_str=annotations.get(name, ""), doc=docs.get(name, ""))
-        return None
     if is_container(attr) or inspect.isroutine(attr) or is_documented_const(attr):
         return attr
-    return Constant(
-        type_str=annotations.get(name, type(attr).__name__),
-        doc=docs.get(name, ""),
-    )
-
-
-def _module_ast(mod: ModuleType) -> _ast.Module | None:
-    """Parse current source: a plugin reload can preserve the module identity."""
-    try:
-        src = inspect.getsource(mod)
-    except (OSError, TypeError):
-        return None
-    try:
-        return _ast.parse(src)
-    except SyntaxError:
-        return None
-
-
-def module_attribute_annotations(mod: ModuleType) -> dict[str, str]:
-    """Extract type annotation strings for `AnnAssign` targets in `mod`."""
-    tree = _module_ast(mod)
-    if tree is None:
-        return {}
-    annots: dict[str, str] = {}
-    for node in tree.body:
-        if isinstance(node, _ast.AnnAssign) and isinstance(node.target, _ast.Name):
-            annots[node.target.id] = _ast.unparse(node.annotation)
-    return annots
-
-
-def module_attribute_docs(mod: ModuleType) -> dict[str, str]:
-    """Extract PEP 224 attribute docstrings: `{name: docstring}`.
-
-    Matches both `AnnAssign` (typed declaration) and plain `Assign`, when
-    immediately followed by an expression statement that is a string literal.
-    The literal is treated as the attribute's docstring."""
-    tree = _module_ast(mod)
-    if tree is None:
-        return {}
-    body = tree.body
-    return {
-        name: inspect.cleandoc(literal)
-        for i, node in enumerate(body)
-        if (name := _named_assignment_target(node)) is not None
-        and not name.startswith("_")
-        and i + 1 < len(body)
-        and (literal := _string_literal_value(body[i + 1])) is not None
-    }
-
-
-def _named_assignment_target(node: _ast.stmt) -> str | None:
-    """The name a module-level statement assigns, or None when it is not a
-    simple named assignment (an `AnnAssign` or a single-target `Assign`)."""
-    if isinstance(node, _ast.AnnAssign) and isinstance(node.target, _ast.Name):
-        return node.target.id
-    if (
-        isinstance(node, _ast.Assign)
-        and len(node.targets) == 1
-        and isinstance(node.targets[0], _ast.Name)
-    ):
-        return node.targets[0].id
-    return None
-
-
-def _string_literal_value(node: _ast.stmt) -> str | None:
-    """The string value of a bare string-literal expression statement, or
-    None when `node` is not one."""
-    if (
-        isinstance(node, _ast.Expr)
-        and isinstance(node.value, _ast.Constant)
-        and isinstance(node.value.value, str)
-    ):
-        return node.value.value
-    return None
+    if name in declared:
+        return declared[name]
+    return None if attr is None else Constant(type_str=type(attr).__name__, doc="")
 
 
 def _class_children(cls: type) -> list[tuple[str, object]]:
@@ -303,13 +234,16 @@ def _annotation_field(name: str, ann: object) -> tuple[str, Constant]:
     `from __future__ import annotations` they are strings; otherwise real
     types — take the display name either way. A `NamedTuple` turns its string
     annotations into `ForwardRef`s, so unwrap those to the source text."""
+    return (name, Constant(type_str=_type_text(ann), doc=""))
+
+
+def _type_text(ann: object) -> str:
+    """The display name of an annotation, whether source text or a real type."""
     if isinstance(ann, ForwardRef):
-        type_str = ann.__forward_arg__
-    elif isinstance(ann, str):
-        type_str = ann
-    else:
-        type_str = getattr(ann, "__name__", str(ann))
-    return (name, Constant(type_str=type_str, doc=""))
+        return ann.__forward_arg__
+    if isinstance(ann, str):
+        return ann
+    return ann.__name__ if isinstance(ann, type) else str(ann)
 
 
 def _method_children(cls: type) -> list[tuple[str, object]]:
