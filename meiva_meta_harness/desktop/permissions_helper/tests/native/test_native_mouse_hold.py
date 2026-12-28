@@ -61,6 +61,100 @@ let corner = CGPoint(x: 0, y: 0)
 """
 
 
+_OTHER_INPUT = {
+    "other input keeps the held modifiers": r"""
+clean()
+_ = try mouseDown(["x": 1, "y": 2, "modifiers": ["shift"]])
+var broken: [String] = []
+for (what, act) in [
+    ("move with alt", { try mouseMove(["x": 3, "y": 4, "modifiers": ["alt"]]) }),
+    ("scroll with ctrl", { try scroll(["x": 3, "y": 4, "dy": 1, "modifiers": ["ctrl"]]) }),
+    ("key with cmd", { try key(["code": 0, "modifiers": ["cmd"]]) }),
+    ("key with shift", { try key(["code": 0, "modifiers": ["shift"]]) }),
+    ("the alt key", { try key(["code": 58]) }),
+] as [(String, () throws -> Any)] {
+    posted = []
+    _ = try act()
+    // Each change of the modifiers states all of them, so one without Shift lets go of it.
+    let changes = posted.filter { $0.type == .flagsChanged }
+    if !changes.allSatisfy({ $0.flags.contains(.maskShift) }) || changes.contains(where: { $0.code == 56 }) {
+        broken.append(what)
+    }
+}
+precondition(broken.isEmpty, "\(broken)")
+posted = []
+_ = try mouseUp([:])
+precondition(kinds() == [.leftMouseUp, .flagsChanged] && posted[1].code == 56 && posted[1].flags.isEmpty)
+""",
+    "a key press carries the held modifiers": r"""
+clean()
+_ = try mouseDown(["x": 1, "y": 2, "modifiers": ["shift"]])
+for (request, expected) in [
+    (["code": 0], [.maskShift]),
+    (["code": 0, "modifiers": ["shift"]], [.maskShift]),
+    (["code": 0, "modifiers": ["alt"]], [.maskShift, .maskAlternate]),
+    (["code": 0, "cmd": true], [.maskShift, .maskCommand]),
+] as [([String: Any], CGEventFlags)] {
+    posted = []
+    _ = try key(request)
+    let press = posted.filter { $0.type != .flagsChanged }
+    precondition(press.map { $0.type } == [.keyDown, .keyUp])
+    precondition(press.allSatisfy { $0.flags == expected }, "\(request): \(press.map { $0.flags })")
+}
+// After the hold a key carries its own modifiers only.
+_ = try mouseUp([:]); posted = []
+_ = try key(["code": 0])
+precondition(kinds() == [.keyDown, .keyUp] && posted.allSatisfy { $0.flags.isEmpty })
+""",
+    "a modifier key does not let go of the held one": r"""
+for (name, codes) in [("shift", [56, 60]), ("ctrl", [59, 62]), ("alt", [58, 61]), ("cmd", [54, 55])] {
+    clean()
+    _ = try mouseDown(["x": 1, "y": 2, "modifiers": [name]])
+    posted = []
+    for code in codes {
+        let refusal = fails { try key(["code": code]) }
+        precondition(refusal.contains("mouse_up") && posted.isEmpty, "\(name) \(code): \(refusal)")
+    }
+    _ = try mouseUp([:])
+    precondition(kinds() == [.leftMouseUp, .flagsChanged] && posted[1].flags.isEmpty)
+    posted = []
+    for code in codes { _ = try key(["code": code]) }
+    precondition(posted.count == 2 * codes.count, "\(name) works again after the hold")
+}
+""",
+    "a hold does not end inside a key press": r"""
+clean()
+_ = try mouseDown(["x": 1, "y": 2, "modifiers": ["shift"]])
+posted = []
+// The monitor tries to end the hold while the key is down.
+let tick = DispatchGroup()
+var asked = false
+Thread.during = {
+    if !asked {
+        asked = true
+        DispatchQueue.global().async(group: tick) {
+            heldMouseTick(now: Date().addingTimeInterval(heldIdleTimeoutSeconds + 1))
+        }
+    }
+    _ = tick.wait(timeout: .now() + 0.2)
+}
+_ = try key(["code": 0, "modifiers": ["cmd"], "duration_ms": 20])
+precondition(tick.wait(timeout: .now() + 5) == .success)
+precondition(posted.last!.type == .flagsChanged && posted.last!.flags.isEmpty, "a modifier stayed down")
+precondition(kinds().filter { $0 == .leftMouseUp }.count == 1)
+""",
+    "a hold ends anywhere": r"""
+clean()
+_ = try mouseDown(["x": 1e30, "y": -1e30])
+cursorReadFails = true
+heldMouseTick(now: Date().addingTimeInterval(heldIdleTimeoutSeconds + 1))
+let notices = takeHeldNotices()
+precondition(kinds().last == .leftMouseUp && notices.count == 1)
+precondition(notices[0]["x"] as? Double == 1e30)
+""",
+}
+
+
 def _run(tmp_path: Path, name: str, checks: str) -> str:
     source = helper_source("Input.swift")
     program = (
@@ -335,3 +429,9 @@ precondition((dispatch(["id": 1, "method": "ping"])["result"] as! [String: Any])
 print("held release passed")
 """
     assert _run(tmp_path, "mouse_hold_release", checks) == "held release passed"
+
+
+@pytest.mark.requires_host("darwin")
+@pytest.mark.parametrize("checks", _OTHER_INPUT.values(), ids=_OTHER_INPUT.keys())
+def test_native_hold_beside_other_input(tmp_path: Path, checks: str) -> None:
+    assert _run(tmp_path, "mouse_hold_other", checks + 'print("passed")\n') == "passed"

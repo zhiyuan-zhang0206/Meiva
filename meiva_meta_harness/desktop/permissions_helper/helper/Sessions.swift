@@ -39,11 +39,14 @@ func withChildOwnership<T>(_ body: () throws -> T) rethrows -> T {
     return try body()
 }
 
+///
+/// The kernel answers for an exited process that nobody has reaped yet only when asked to (the 1): a
+/// child that finished right after its spawn is still the one that was spawned.
 func processBirth(_ pid: pid_t) -> ProcessBirth? {
     guard pid > 0 else { return nil }
     var info = proc_bsdinfo()
     let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-    let count = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size)
+    let count = proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, size)
     guard count == size, info.pbi_pid == UInt32(pid), info.pbi_uid == geteuid() else { return nil }
     return ProcessBirth(
         startSec: Int64(info.pbi_start_tvsec),
@@ -76,15 +79,11 @@ enum ChildTable {
     }
 
     private static func abandon(_ path: String, _ reason: String) -> [String: Child] {
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: \(reason); starting with an empty child table\n".utf8)
-        )
+        logLine("\(reason); starting with an empty child table")
         let corruptPath = path + ".corrupt"
         if rename(path, corruptPath) != 0 {
             let renameError = errno
-            FileHandle.standardError.write(
-                Data("MeivaPermissionsHelper: cannot rename invalid child table to \(corruptPath): \(String(cString: strerror(renameError)))\n".utf8)
-            )
+            logLine("cannot rename invalid child table to \(corruptPath): \(String(cString: strerror(renameError)))")
         }
         return [:]
     }
@@ -180,9 +179,7 @@ func persistChildTableOrThrow(_ context: String) throws {
         try persistChildTableLocked()
     } catch {
         let reason = errorText(error)
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: \(context): \(reason)\n".utf8)
-        )
+        logLine("\(context): \(reason)")
         throw OpError.bad(reason)
     }
 }
@@ -191,9 +188,7 @@ func persistChildTableChangeOrLog(_ context: String) {
     do {
         try persistChildTableLocked()
     } catch {
-        FileHandle.standardError.write(
-            Data("MeivaPermissionsHelper: \(context): \(errorText(error))\n".utf8)
-        )
+        logLine("\(context): \(errorText(error))")
     }
 }
 
@@ -326,7 +321,7 @@ func spawnProcess(_ req: [String: Any]) throws -> [String: Any] {
     }
 }
 
-/// The low-level spawn of the session table:
+/// The low-level spawn of the session table and of the system capture tool:
 /// one detached child (SETSID | CLOEXEC_DEFAULT, stdio redirected to
 /// append-only files, cwd set) with no bookkeeping. `environment` must be the
 /// child's full environment; `MEIVA_PERMISSIONS_HELPER_PID` is stamped here.

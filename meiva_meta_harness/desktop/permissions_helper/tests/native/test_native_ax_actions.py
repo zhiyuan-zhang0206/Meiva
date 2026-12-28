@@ -12,7 +12,9 @@ from base.host.proc import run_bounded
 from ..support import between, helper_source, request_fields
 
 
-def ax_program() -> str:
+# meiva:note
+# The accessibility walk and actions, with `more` slices of the same file, over inert elements.
+def ax_program(*more: str) -> str:
     source = helper_source("Accessibility.swift")
     actual = "\n".join(
         [
@@ -27,6 +29,7 @@ def ax_program() -> str:
             between(source, "private func fnv1a(", "func axFrameworkHint("),
             between(source, "private func axPickWindow(", "// NSString ranges"),
             between(source, "private func axSelectionRange("),
+            *more,
         ]
     )
     replacements = {
@@ -100,9 +103,21 @@ func inertGetPid(_ element: AXUIElement, _ pid: inout pid_t) -> AXError {
     pid = pidValue
     return .success
 }
-func inertTimeout(_ element: AXUIElement, _ timeout: Float) -> AXError { .success }
+/// macOS keeps a timeout on the reference it was set on, not on the element behind it.
+var bounded: [AXUIElement] = []
+/// Each question that would have waited for the system default instead.
+var unbounded: [String] = []
+func asked(_ element: AXUIElement, _ question: String) {
+    if !bounded.contains(where: { $0 === element }) { unbounded.append(question) }
+}
+func inertTimeout(_ element: AXUIElement, _ timeout: Float) -> AXError {
+    bounded.append(element)
+    return .success
+}
+var focusedWindow: CFTypeRef?
 func inertAttribute(_ element: AXUIElement, _ attribute: CFString,
                     _ result: inout CFTypeRef?) -> AXError {
+    asked(element, attribute as String)
     if (CFEqual(element, appRef) || CFEqual(element, otherAppRef)) && attribute as String == kAXWindowsAttribute {
         result = windows as CFArray
         return .success
@@ -113,18 +128,30 @@ func inertAttribute(_ element: AXUIElement, _ attribute: CFString,
         result = window
         return .success
     }
+    if attribute as String == kAXFocusedWindowAttribute, let window = focusedWindow {
+        result = window
+        return .success
+    }
     if attribute as String == kAXFocusedWindowAttribute || attribute as String == kAXMainWindowAttribute {
         return .noValue
+    }
+    if let index = [kAXPositionAttribute, kAXSizeAttribute].firstIndex(of: attribute as String) {
+        guard !(freshValues[6 + index] is NSNull) else { return .noValue }
+        result = freshValues[6 + index]
+        return .success
     }
     preconditionFailure("unexpected attribute query")
 }
 func inertBatch(_ element: AXUIElement, _ attributes: CFArray,
                 _ options: AXCopyMultipleAttributeOptions, _ result: inout CFArray?) -> AXError {
+    asked(element, "attributes")
     batchReads += 1
-    result = freshValues as CFArray
+    result = ((attributes as! [String]) == [kAXPositionAttribute, kAXSizeAttribute]
+        ? Array(freshValues[6...7]) : freshValues) as CFArray
     return .success
 }
 func inertActions(_ element: AXUIElement, _ result: inout CFArray?) -> AXError {
+    asked(element, "actions")
     result = offered as CFArray
     return .success
 }
@@ -153,6 +180,7 @@ func reset() {
     offered = []; canSetRange = true; pidValue = 9001
     mutationStatus = .success; mutations = []; selectedRange = nil
     batchReads = 0; elementWindowReads = 0; axHolds = []
+    bounded = []; unbounded = []; focusedWindow = nil
     freshValues = ["AXTextField" as NSString, "AXSearchField" as NSString,
                    "Editor" as NSString, NSNull(), "text" as NSString,
                    "field-id" as NSString, NSNull(), NSNull(), NSNull(), NSNull(),

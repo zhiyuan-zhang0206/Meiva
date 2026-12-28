@@ -1,2 +1,3 @@
 [uses]
+"test_native_ax_bounds.py" = ["test_native_ax_actions.py"]
 "test_native_ax_pid_tables.py" = ["test_native_ax_actions.py"]
