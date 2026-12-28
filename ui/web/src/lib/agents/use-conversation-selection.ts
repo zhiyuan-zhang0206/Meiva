@@ -69,6 +69,7 @@ export function useConversationSelection(liveAgents: readonly LiveConversationLi
   const creatingAgent = useStore((state) => state.creatingAgent);
   const setActiveId = useStore((state) => state.setActiveId);
   const openNewAgent = useStore((state) => state.openNewAgent);
+  const setMobileSidebarOpen = useStore((state) => state.setMobileSidebarOpen);
   const hydrated = useRef(false);
   const previousView = useRef<ViewKey>(null);
   const traversal = useRef(false);
@@ -132,6 +133,7 @@ export function useConversationSelection(liveAgents: readonly LiveConversationLi
         invalidAddress.current = false;
         if (current.creatingAgent) return;
         traversal.current = true;
+        setMobileSidebarOpen(false);
         openNewAgent();
         return;
       }
@@ -139,10 +141,11 @@ export function useConversationSelection(liveAgents: readonly LiveConversationLi
       invalidAddress.current = new URLSearchParams(search).has("agent_id") && next === null;
       if (!current.creatingAgent && next === current.activeId) return;
       traversal.current = true;
+      setMobileSidebarOpen(false);
       setActiveId(next);
     };
     return navigation.onTraverse(restore);
-  }, [navigation, setActiveId, openNewAgent]);
+  }, [navigation, setActiveId, openNewAgent, setMobileSidebarOpen]);
 
   useEffect(() => {
     if (invalidAddress.current || useStore.getState().activeId != null || useStore.getState().creatingAgent) return;

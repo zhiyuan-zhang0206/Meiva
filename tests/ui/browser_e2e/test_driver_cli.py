@@ -108,7 +108,13 @@ def test_attachment_and_media_routes(tmp_path: Path) -> None:
     home = write_fixture_home(tmp_path / "home")
     state = MockClusterState(workspace=workspace, home=home)
     app = create_proxy_app(state, "http://127.0.0.1:1", 12345)
-    with TestClient(app, base_url="http://127.0.0.1:12345", client=("127.0.0.1", 50000)) as client:
+    origin = "http://127.0.0.1:12345"
+    with TestClient(
+        app,
+        base_url=origin,
+        client=("127.0.0.1", 50000),
+        headers={"X-Meiva-Browser-Origin": origin},
+    ) as client:
         resp = client.get(f"/api/agents/{IDLE_AGENT_ID}/attachments/{SAMPLE_ATTACHMENT_ID}")
         assert resp.status_code == 200
         body = TypeAdapter(dict[str, object]).validate_json(resp.content)

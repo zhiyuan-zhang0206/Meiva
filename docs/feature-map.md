@@ -26,7 +26,7 @@ nonce-based CSP (`src/proxy.ts`).
     - `.venv/bin/python -m tests.ui.browser_e2e list`
     - `.venv/bin/python -m tests.ui.browser_e2e capture --scenario all --out tmp/web-verify`
     - `.venv/bin/python -m tests.ui.browser_e2e serve --seed-media`
-    - `.venv/bin/pytest -q tests/ui/browser_e2e/test_driver_cli.py tests/ui/browser_e2e/test_web_browser_e2e.py`
+    - `.venv/bin/pytest -q tests/ui/browser_e2e`
 
 ## 2. Native Host Shell (`ui/app`, Tauri 2 — macOS & Android)
 
