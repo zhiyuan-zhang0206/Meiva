@@ -22,7 +22,6 @@ from meiva_meta_harness.host_root.install import (
     install_root,
     render_root_plist,
     render_root_systemd_unit,
-    require_restartable_root,
     root_unit_status,
     staged_rust_root_binary,
     uninstall_root,
@@ -82,18 +81,14 @@ _ENV_DICT = TypeAdapter(dict[str, str])
 
 def test_render_root_plist_pins_aqua_session_and_excludes_credentials(tmp_path: Path) -> None:
     cfg = _config(tmp_path)
-    raw = render_root_plist(cfg, python_bin=Path("/opt/root/bin/python3.12"))
+    raw = render_root_plist(cfg, root_bin=Path("/opt/root/bin/meiva-host-root"))
     parsed = _PLIST_DICT.validate_python(plistlib.loads(raw))
     assert parsed["Label"] == "meiva.root.mini"
     assert parsed["LimitLoadToSessionType"] == "Aqua"
     assert parsed["KeepAlive"] is True
     assert parsed["RunAtLoad"] is True
     assert parsed["ProgramArguments"] == [
-        "/opt/root/bin/python3.12",
-        "-I",
-        "-B",
-        "-m",
-        "meiva_meta_harness.host_root",
+        "/opt/root/bin/meiva-host-root",
         "--host-home",
         str(cfg.host_home),
     ]
@@ -150,7 +145,7 @@ def test_install_status_and_uninstall_root_macos(tmp_path: Path) -> None:
             environ={"SSH_CONNECTION": "1 2 3 4"},
             run_subprocess=_manager_runner(0, "Aqua\n"),
             supervisor=supervisor,
-            python_bin=Path("/opt/root/bin/python3.12"),
+            root_bin=Path("/opt/root/bin/meiva-host-root"),
             uid=501,
         )
     assert supervisor.calls == []
@@ -161,7 +156,7 @@ def test_install_status_and_uninstall_root_macos(tmp_path: Path) -> None:
         environ={},
         run_subprocess=_manager_runner(0, "Aqua\n"),
         supervisor=supervisor,
-        python_bin=Path("/opt/root/bin/python3.12"),
+        root_bin=Path("/opt/root/bin/meiva-host-root"),
         uid=501,
     )
     assert unit_path == cfg.agents_dir / f"{root_plist_label('mini')}.plist"
@@ -225,30 +220,12 @@ def test_reinstall_over_a_running_root_waits_for_the_old_process(tmp_path: Path)
         environ={},
         run_subprocess=_manager_runner(0, "Aqua\n"),
         supervisor=LaunchdSupervisor(launchd, waits.append, lambda: sum(waits)),
-        python_bin=Path("/opt/root/bin/python3.12"),
+        root_bin=Path("/opt/root/bin/meiva-host-root"),
         uid=501,
     )
 
     assert launchd.bootstrapped
     assert waits
-
-
-def test_render_root_plist_preserves_symlinked_parent_and_rejects_relative(tmp_path: Path) -> None:
-    cfg = _config(tmp_path)
-    rel_dir = cfg.host_home / "releases" / "rel-1" / ".venv" / "bin"
-    rel_dir.mkdir(parents=True)
-    real_py = rel_dir / "python"
-    _ = real_py.write_text("", encoding="utf-8")
-    current = cfg.host_home / "current"
-    current.symlink_to(cfg.host_home / "releases" / "rel-1")
-
-    raw = render_root_plist(cfg, python_bin=current / ".venv" / "bin" / "python")
-    parsed = _PLIST_DICT.validate_python(plistlib.loads(raw))
-    prog_args = TypeAdapter(list[str]).validate_python(parsed["ProgramArguments"])
-    assert prog_args[0] == str(current / ".venv" / "bin" / "python")
-
-    with pytest.raises(ValueError, match="absolute path"):
-        _ = render_root_plist(cfg, python_bin=Path("relative/python"))
 
 
 def test_render_root_units_support_rust_binary_and_validate_args(tmp_path: Path) -> None:
@@ -275,32 +252,12 @@ def test_render_root_units_support_rust_binary_and_validate_args(tmp_path: Path)
 
     systemd_unit = render_root_systemd_unit(cfg, root_bin=expected)
     assert f"ExecStart={expected} --host-home {cfg.host_home}" in systemd_unit
-    assert "-m meiva_meta_harness.host_root" not in systemd_unit
 
     real_bin.chmod(0o644)
     assert staged_rust_root_binary(cfg.host_home) is None
 
-    with pytest.raises(ValueError, match="not both"):
-        _ = render_root_plist(cfg, python_bin=Path("/opt/py"), root_bin=expected)
-    with pytest.raises(ValueError, match="must be provided"):
-        _ = render_root_plist(cfg)
     with pytest.raises(ValueError, match="absolute path"):
         _ = render_root_plist(cfg, root_bin=Path("rust-bin/meiva-host-root"))
-
-
-@pytest.mark.parametrize("package", ["meiva_meta_harness", "mmhr"])
-def test_a_python_root_is_installed_under_the_package_of_its_release(
-    tmp_path: Path, package: str
-) -> None:
-    cfg = _config(tmp_path)
-    venv = cfg.host_home / "releases" / "rel-1" / ".venv"
-    (venv / "lib/python3.12/site-packages" / package).mkdir(parents=True)
-    current = cfg.host_home / "current"
-    current.symlink_to(cfg.host_home / "releases" / "rel-1")
-
-    unit = render_root_systemd_unit(cfg, python_bin=current / ".venv/bin/python")
-
-    assert f"/current/.venv/bin/python -I -B -m {package}.host_root --host-home " in unit
 
 
 def test_a_proxy_url_reaches_the_systemd_root_as_it_is_in_host_json(tmp_path: Path) -> None:
@@ -311,26 +268,3 @@ def test_a_proxy_url_reaches_the_systemd_root_as_it_is_in_host_json(tmp_path: Pa
     # In a quoted assignment, systemd reads `%%` as `%` and takes the character after a backslash.
     escaped = 'http://user:p%%40ss\\"\\\\@proxy.invalid:8080'
     assert f'Environment="HTTPS_PROXY={escaped}"' in unit.splitlines()
-
-
-def _install_root_unit(cfg: RootConfig, arguments: list[str]) -> None:
-    cfg.agents_dir.mkdir(parents=True, exist_ok=True)
-    unit = cfg.agents_dir / f"{root_plist_label(cfg.node)}.plist"
-    _ = unit.write_bytes(plistlib.dumps({"ProgramArguments": arguments}))
-
-
-def test_a_root_that_the_release_could_not_start_again_refuses_it(tmp_path: Path) -> None:
-    cfg = _config(tmp_path)
-    old, new = tmp_path / "old", tmp_path / "new"
-    (old / "meiva_meta_harness").mkdir(parents=True)
-    (new / "mmhr").mkdir(parents=True)
-    require_restartable_root(cfg, new)
-
-    _install_root_unit(cfg, ["/py", "-I", "-B", "-m", "meiva_meta_harness.host_root"])
-    require_restartable_root(cfg, old)
-    with pytest.raises(RuntimeError, match="Run `meiva root install`"):
-        require_restartable_root(cfg, new)
-
-    _install_root_unit(cfg, ["/current/rust-bin/meiva-host-root", "--host-home", "/host"])
-    require_restartable_root(cfg, new)
-    require_restartable_root(cfg, old)

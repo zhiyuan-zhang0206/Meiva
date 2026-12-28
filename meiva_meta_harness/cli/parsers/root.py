@@ -10,11 +10,11 @@ def _h_root_install(args: argparse.Namespace) -> int:
     from meiva_meta_harness.cli.commands.root import cmd_root_install
     from meiva_meta_harness.cli.database.runtime import runtime_of
 
-    python_bin: Path | None = getattr(args, "python", None)
+    root_bin: Path | None = getattr(args, "root_bin", None)
     allow_non_aqua = bool(getattr(args, "allow_non_aqua", False))
     return cmd_root_install(
         runtime_of(args),
-        python_bin=python_bin,
+        root_bin=root_bin,
         allow_non_aqua=allow_non_aqua,
     )
 
@@ -42,15 +42,15 @@ def add_root_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
     install_p = root_sub.add_parser(
         "install",
-        help="install and start meiva-root (Aqua GUI session on macOS, systemd --user on Linux)",
+        help="install and start the resident Rust supervisor (macOS Aqua GUI session)",
     )
     _ = install_p.add_argument(
-        "--python",
+        "--root-bin",
         type=Path,
         default=None,
         help=(
-            "Python interpreter for meiva-root "
-            "(overrides staged <host_home>/current/rust-bin/meiva-host-root)"
+            "Absolute path to the meiva-host-root executable "
+            "(defaults to <host_home>/current/rust-bin/meiva-host-root)"
         ),
     )
     _ = install_p.add_argument(

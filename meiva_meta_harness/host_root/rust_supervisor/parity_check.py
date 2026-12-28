@@ -1,4 +1,7 @@
-"""Cross-language `/root/v1/*` wire parity runner against the compiled `meiva-host-root` binary.
+"""Check compiled `meiva-host-root` over HTTP against the canonical Pydantic wire contract.
+
+The checks exercise all five routes through `RootControlClient` and inspect raw HTTP
+responses for wire details the client normalizes.
 
 Run explicitly where `cargo` is installed (developer machines and Rust CI):
 
@@ -13,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import plistlib
 import re
 import shutil
 import socket
@@ -52,19 +56,14 @@ from meiva_meta_harness.host_deploy import (
     RENAMED_PACKAGE,
     HostLayout,
     atomic_symlink,
-    parse_definition,
-    read_deploy_status,
-    read_last_stop,
-    read_stage_timings,
 )
 from meiva_meta_harness.host_root.bridges import (
     bridge_releases_dir,
-    discover_bridges,
-    retarget_bridge_plist,
 )
 from meiva_meta_harness.host_root.client import RootControlClient
 from meiva_meta_harness.host_root.targets import RootTarget
 
+_JSON_OBJECT = TypeAdapter(dict[str, object])
 _CRATE_DIR = Path(__file__).resolve().parent
 _RELEASE_BIN = _CRATE_DIR / "target" / "release" / "meiva-host-root"
 _SHA_A = "a" * 40
@@ -328,6 +327,10 @@ def _check_auth_and_schema(http: httpx.Client, base_url: str, auth: dict[str, st
     _ = RootErrorReply.model_validate_json(removed_rb.content)
 
 
+def _read_deploy_run(layout: HostLayout, release: str) -> dict[str, object]:
+    return _JSON_OBJECT.validate_json((layout.deploy_runs_dir / f"{release}.json").read_bytes())
+
+
 def _check_status_and_lifecycle(
     http: httpx.Client,
     client: RootControlClient,
@@ -351,11 +354,10 @@ def _check_status_and_lifecycle(
     _require("empty degraded must be omitted on stop", ok="degraded" not in raw_stop.json())
     stop_reply = RootLifecycleReply.model_validate_json(raw_stop.content)
     _require("unexpected stop reply", ok=stop_reply.ok and stop_reply.action == "stop")
-    last_stop = read_last_stop(layout)
-    _require("last-stop.json missing or invalid", ok=last_stop is not None)
+    last_stop = _JSON_OBJECT.validate_json((layout.deploy_runs_dir / "last-stop.json").read_bytes())
     _require(
         "last-stop.json previous_release mismatch",
-        ok=last_stop is not None and last_stop.previous_release == _REL_A,
+        ok=last_stop["previous_release"] == _REL_A,
     )
 
     _check_start(http, client, target, base_url, auth, layout)
@@ -377,9 +379,17 @@ def _check_start(
     _require("start did not return 200", ok=raw_start.status_code == 200)
     start_reply = RootLifecycleReply.model_validate_json(raw_start.content)
     _require("unexpected start reply", ok=start_reply.ok and start_reply.action == "start")
-    _require("last-stop.json should be deleted after start", ok=not layout.last_stop_path.exists())
-    _require("last-start.json should be written after start", ok=layout.last_start_path.is_file())
+    _require(
+        "last-stop.json should be deleted after start",
+        ok=not (layout.deploy_runs_dir / "last-stop.json").exists(),
+    )
+    _require(
+        "last-start.json should be written after start",
+        ok=(layout.deploy_runs_dir / "last-start.json").is_file(),
+    )
     _require("idempotent second start failed", ok=client.start(target, RootLifecycleRequest()).ok)
+    _require("RootControlClient stop failed", ok=client.stop(target, RootLifecycleRequest()).ok)
+    _require("RootControlClient restart failed", ok=client.start(target, RootLifecycleRequest()).ok)
 
 
 def _check_stage_activate_rollback(
@@ -412,8 +422,9 @@ def _check_stage_activate_rollback(
     stage_reply = client.stage(target, good_archive, release_sha=_SHA_B, release_id=_REL_B)
     _require("stage failed", ok=stage_reply.ok and stage_reply.release_id == _REL_B)
     _require("staged_bridges mismatch", ok=stage_reply.staged_bridges == (_BRIDGE_LABEL,))
-    stage_timings = read_stage_timings(layout.deploy_runs_dir / f"{_REL_B}.json")
-    _require("missing stage_timings", ok=stage_timings is not None and "extract_s" in stage_timings)
+    stage_doc = _read_deploy_run(layout, _REL_B)
+    stage_timings = _JSON_OBJECT.validate_python(stage_doc["stage_timings"])
+    _require("missing extract_s", ok="extract_s" in stage_timings)
 
     miss = http.post(
         f"{base_url}{ROOT_ACTIVATE_PATH}", headers=auth, json={"release_id": "rel-missing"}
@@ -449,35 +460,34 @@ def _check_activate_and_rollback(
     bridge_py.parent.mkdir(parents=True, exist_ok=True)
     _ = bridge_py.write_text("#!/bin/sh\n", encoding="utf-8")
     bridge_py.chmod(0o755)
-    # The staged release has the new package name, so both roots must rename the module as well.
+    # The staged release has the new package name, so the retargeted plist must name its module.
     renamed = bridge_py.parents[1] / "lib" / "python3.12" / "site-packages" / RENAMED_PACKAGE
     renamed.mkdir(parents=True)
-    by_python = parse_definition(
-        retarget_bridge_plist(discover_bridges(agents_dir).units[0], python_bin=bridge_py)
-    )
+    bridge_path = agents_dir / f"{_BRIDGE_LABEL}.plist"
+    plist_fields = TypeAdapter(dict[str, object])
+    before = plist_fields.validate_python(plistlib.loads(bridge_path.read_bytes()))
 
     act_reply = client.activate(target, RootActivateRequest(release_id=_REL_B))
     _require("activate failed", ok=act_reply.ok and act_reply.current_release == _REL_B)
     _require("previous_release mismatch after activate", ok=act_reply.previous_release == _REL_A)
     _require("bridge restart mismatch", ok=act_reply.restarted_bridges == (_BRIDGE_LABEL,))
+    after = plist_fields.validate_python(plistlib.loads(bridge_path.read_bytes()))
     _require(
         "bridge plist not retargeted",
-        ok=discover_bridges(agents_dir).units[0].program_arguments
-        == (
+        ok=after.pop("ProgramArguments")
+        == [
             *_HELPER_PREFIX,
             str(bridge_py),
             "-m",
             f"{RENAMED_PACKAGE}.external_bridge",
             "--unit",
             "1",
-        ),
+        ],
     )
-    _require(
-        "Rust and Python retarget the bridge plist differently",
-        ok=parse_definition((agents_dir / f"{_BRIDGE_LABEL}.plist").read_bytes()) == by_python,
-    )
-    run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
-    _require("deploy run not active", ok=run_doc is not None and run_doc.get("status") == "active")
+    _ = before.pop("ProgramArguments")
+    _require("bridge plist fields changed during retargeting", ok=after == before)
+    run_doc = _read_deploy_run(layout, _REL_B)
+    _require("deploy run not active", ok=run_doc.get("status") == "active")
 
     # Activating a different commit must trigger graceful self-exit (rc=0) after replying.
     _require("daemon did not exit 0 after new-commit activate", ok=proc.wait(timeout=5) == 0)
@@ -650,9 +660,7 @@ def _check_subprocess_online_prune(binary: Path) -> None:
                 "subprocess staged_bridges mismatch",
                 ok=reply.staged_bridges == (_BRIDGE_LABEL,),
             )
-            doc = read_deploy_status(layout.deploy_runs_dir / f"{rel_new}.json")
-            if doc is None:
-                raise AssertionError("missing deploy run status")
+            doc = _read_deploy_run(layout, rel_new)
             _require("prune_pending must be False", ok=doc.get("prune_pending") is False)
             prune = TypeAdapter(dict[str, object]).validate_python(doc.get("prune"))
             _require("prune status not ok", ok=prune.get("status") == "ok")
@@ -664,8 +672,8 @@ def _check_subprocess_online_prune(binary: Path) -> None:
                 "stale staging not pruned",
                 ok=set(removed.get("staging", [])) == {"root-stage-stale", "upload-stale.tar.gz"},
             )
-            timings = read_stage_timings(layout.deploy_runs_dir / f"{rel_new}.json")
-            _require("missing prune_s", ok=timings is not None and "prune_s" in timings)
+            timings = _JSON_OBJECT.validate_python(doc["stage_timings"])
+            _require("missing prune_s", ok="prune_s" in timings)
             _require("rel-old still exists", ok=not (layout.releases_dir / "rel-old").exists())
             _require("rel-prev was pruned", ok=(layout.releases_dir / "rel-prev").is_dir())
             _require("current release was pruned", ok=(layout.releases_dir / _REL_A).is_dir())

@@ -1,3 +1,3 @@
-"""Resident `meiva-root` host supervisor daemon (Aqua GUI session on macOS, systemd on Linux)."""
+"""Installation, orchestration and one-shot staging for the resident Rust host supervisor."""
 
 __all__: list[str] = []

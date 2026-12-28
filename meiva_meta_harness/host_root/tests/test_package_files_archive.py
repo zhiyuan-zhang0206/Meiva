@@ -5,12 +5,12 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
 from base.native_process.loaded_commit import RELEASE_RECORD
 from meiva_meta_harness.host_root.archive import build_release_archive
-from meiva_meta_harness.host_root.staging import extract_release_archive
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _HOOK_SOURCE = _REPO_ROOT / "packaging" / "package_files.py"
@@ -76,7 +76,9 @@ def _write_minimal_mh_source(root: Path) -> None:
 def test_release_archive_builds_identical_wheels_without_git(tmp_path: Path) -> None:
     archive_path = tmp_path / "release.tar.gz"
     _ = build_release_archive(_REPO_ROOT, "HEAD", archive_path)
-    source_root = extract_release_archive(archive_path, tmp_path / "extracted")
+    source_root = tmp_path / "extracted"
+    with tarfile.open(archive_path, "r:gz") as archive:
+        archive.extractall(source_root, filter="data")
     assert not (source_root / ".git").exists()
     assert (source_root / RELEASE_RECORD).is_file()
 
@@ -197,7 +199,9 @@ def test_cargo_toml_excluded_while_runtime_toml_is_included(tmp_path: Path) -> N
 def test_packaging_pycache_does_not_break_uv_workspace(tmp_path: Path) -> None:
     archive_path = tmp_path / "release.tar.gz"
     _ = build_release_archive(_REPO_ROOT, "HEAD", archive_path)
-    source_root = extract_release_archive(archive_path, tmp_path / "extracted")
+    source_root = tmp_path / "extracted"
+    with tarfile.open(archive_path, "r:gz") as archive:
+        archive.extractall(source_root, filter="data")
     # Copy the working-tree manifest so pre-merge runs exercise the fix on HEAD's archive.
     _ = shutil.copy2(_REPO_ROOT / "pyproject.toml", source_root / "pyproject.toml")
 

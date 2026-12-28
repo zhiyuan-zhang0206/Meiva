@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 
 from meiva_meta_harness.host_deploy import (
-    module_in_release,
     release_distribution,
     release_package,
 )
@@ -28,11 +27,6 @@ def test_the_package_is_the_one_in_the_source_or_the_installed_release(
     for package in packages:
         (tmp_path / tree / package).mkdir(parents=True)
     assert release_package(tmp_path) == expected
-    assert module_in_release("meiva_meta_harness.external_bridge", tmp_path) == (
-        f"{expected}.external_bridge"
-    )
-    assert module_in_release("mmhr.external_bridge", tmp_path) == f"{expected}.external_bridge"
-    assert module_in_release("mmhrx.run", tmp_path) == "mmhrx.run"
 
 
 def _member(source: Path, directory: str, name: str, scripts: str) -> None:

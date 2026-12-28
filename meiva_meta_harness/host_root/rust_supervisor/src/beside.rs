@@ -1,7 +1,7 @@
 //! The steps of a start or an activation that are beside the Host's core.
 //!
-//! Mirrors `meiva_meta_harness/host_deploy/beside_core.py`: only a Host whose core does not serve
-//! fails such an operation. Whatever else goes wrong is collected here, one line each.
+//! A Host whose core fails to serve fails the operation. Problems with services beside the core
+//! are collected here, one line each.
 
 use std::path::Path;
 

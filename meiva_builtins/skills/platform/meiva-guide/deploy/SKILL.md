@@ -82,11 +82,13 @@ repository has no rollback code or command; to return a Host to `previous`, foll
 manual recovery in the runbook (outside the repository). `meiva fleet status` shows each
 Host's health and release.
 
-A new Host has no `meiva-root` release to run yet. Install the root from the checkout with
-`meiva root install --python <checkout>/.venv/bin/python`, run `meiva update`, then run
-`meiva root install` again so the root follows releases. No deploy command writes
-`state/host.db`: the host reads its seeded Agent registry from host.db, and a fresh node seeds
-it with the registry seed or offline birth command.
+To bootstrap a new Host, build `meiva-host-root` with Cargo as shown in
+[`QUICKSTART.md`, Step 4](../../../../../QUICKSTART.md#step-4-deploy-the-host-as-a-service).
+From the checkout's CLI, run `meiva root install --root-bin <absolute-binary-path>` and
+`meiva update`. Run `meiva root install` again after the first update so the root unit runs
+the binary under `current`. The first stage runs in the installer's Python environment. Later
+stages use the selected release's environment. The host reads the Agent registry from
+`state/host.db`. Seed a fresh Host with the registry seed or offline birth command.
 
 Explicit user instructions and user-authorized maintenance or hotfix windows take
 precedence over generic cautions; a one-off operation the user authorized needs no PR or

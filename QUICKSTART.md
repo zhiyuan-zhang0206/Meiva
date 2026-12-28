@@ -147,20 +147,22 @@ running under your own supervisor, such as a systemd unit or a container.
 Hosts that run for good are deployed through `meiva-root`, the resident supervisor. The node
 home needs the `deploy` section of `host.json` (Step 2) and the private `meiva.token` file
 (mode `0600`).
-On macOS run these from a Terminal inside the logged-in GUI session, from the checkout:
+On macOS install the Rust toolchain, then run these commands from the checkout in a Terminal
+inside the logged-in GUI session:
 
 ```bash
 export MEIVA_NODE_HOME="$NODE_HOME"
-.venv/bin/meiva root install --python "$PWD/.venv/bin/python"  # first install only
-.venv/bin/meiva update --repo "$PWD" --ref HEAD                 # stage and activate HEAD
-.venv/bin/meiva root install                                   # run the root from the release
+root_crate=meiva_meta_harness/host_root/rust_supervisor
+cargo build --locked --release --manifest-path "$root_crate/Cargo.toml"
+.venv/bin/meiva root install --root-bin "$PWD/$root_crate/target/release/meiva-host-root"
+.venv/bin/meiva update --repo "$PWD" --ref HEAD
+.venv/bin/meiva root install
 .venv/bin/meiva root status
 ```
 
 `meiva update` stages a release from the named commit (`HEAD` here), points `current` at it, starts the
 Host services and waits for their health checks. If a check fails the Host stays where it
-stopped and the command exits nonzero. The last `meiva root install` moves `meiva-root` off the
-checkout's interpreter, so later updates also update the root.
+stopped and the command exits nonzero. The last `meiva root install` points the unit at the binary under `current` so it follows later releases.
 
 ---
 

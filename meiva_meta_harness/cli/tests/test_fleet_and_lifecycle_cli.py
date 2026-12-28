@@ -26,7 +26,7 @@ from base.api_contracts.host.root import (
     RootStageReply,
     RootStatusReply,
 )
-from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.cli.commands.fleet import cmd_fleet_status
 from meiva_meta_harness.cli.commands.host_lifecycle import (
@@ -436,8 +436,9 @@ def test_update_activate_only_skips_pack_and_stage(
     assert seen_git == [["git", "rev-parse", "--verify", "HEAD^{commit}"]]
 
 
-def test_root_install_defaults_to_the_selected_release_interpreter(
-    command_runtime: CommandRuntime, tmp_path: Path
+@pytest.mark.parametrize("explicit", [False, True])
+def test_root_install_selects_the_rust_binary(
+    command_runtime: CommandRuntime, tmp_path: Path, explicit: bool
 ) -> None:
     rt, host_home = _setup_runtime(command_runtime, tmp_path)
     commands = FakeCommands()
@@ -451,51 +452,31 @@ def test_root_install_defaults_to_the_selected_release_interpreter(
     )
 
     assert cmd_root_install(rt, allow_non_aqua=True) == 1
-
-    release_python = host_home / "releases" / "rel-a" / ".venv" / "bin" / "python"
-    release_python.parent.mkdir(parents=True)
-    _ = release_python.write_text("", encoding="utf-8")
-    (host_home / "current").symlink_to(host_home / "releases" / "rel-a")
-
-    assert cmd_root_install(rt, allow_non_aqua=True) == 0
+    assert isinstance(rt.terminal.stderr, StringIO)
+    assert "--root-bin PATH" in rt.terminal.stderr.getvalue()
     unit = rt.session.user_home / "Library/LaunchAgents/meiva.root.mini.plist"
-    plist = object_of(plistlib.loads, unit.read_bytes())
-    assert is_object_dict(plist)
-    program_args = plist["ProgramArguments"]
-    assert is_object_list(program_args)
-    assert program_args == [
-        str(host_home / "current" / ".venv" / "bin" / "python"),
-        "-I",
-        "-B",
-        "-m",
-        "meiva_meta_harness.host_root",
-        "--host-home",
-        str(host_home),
-    ]
+    assert not unit.exists()
 
-    rust_bin = host_home / "releases" / "rel-a" / "rust-bin" / "meiva-host-root"
-    rust_bin.parent.mkdir(parents=True)
-    _ = rust_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    rust_bin.chmod(0o755)
-    assert cmd_root_install(rt, allow_non_aqua=True) == 0
-    plist = object_of(plistlib.loads, unit.read_bytes())
-    assert is_object_dict(plist)
-    assert plist["ProgramArguments"] == [
-        str(host_home / "current" / "rust-bin" / "meiva-host-root"),
-        "--host-home",
-        str(host_home),
-    ]
+    if explicit:
+        binary = executable = tmp_path / "meiva-host-root"
+    else:
+        release = host_home / "releases" / "rel-a"
+        release.mkdir(parents=True)
+        (host_home / "current").symlink_to(release)
+        executable = release / "rust-bin" / "meiva-host-root"
+        executable.parent.mkdir()
+        binary = host_home / "current" / "rust-bin" / "meiva-host-root"
+    _ = executable.write_text("#!/bin/sh\n", encoding="utf-8")
+    root_bin = binary if explicit else None
+    assert cmd_root_install(rt, root_bin=root_bin, allow_non_aqua=True) == 1
+    assert not unit.exists()
 
-    override_py = tmp_path / "custom-python"
-    assert cmd_root_install(rt, python_bin=override_py, allow_non_aqua=True) == 0
+    executable.chmod(0o755)
+    assert cmd_root_install(rt, root_bin=root_bin, allow_non_aqua=True) == 0
     plist = object_of(plistlib.loads, unit.read_bytes())
     assert is_object_dict(plist)
-    assert plist["ProgramArguments"] == [
-        str(override_py),
-        "-I",
-        "-B",
-        "-m",
-        "meiva_meta_harness.host_root",
-        "--host-home",
-        str(host_home),
-    ]
+    expected = [str(binary), "--host-home", str(host_home)]
+    if explicit:
+        expected.extend(("--bootstrap-python", rt.host.platform.executable))
+    assert plist["ProgramArguments"] == expected
+    assert (host_home / "current").is_symlink() is (not explicit)

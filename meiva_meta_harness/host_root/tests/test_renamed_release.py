@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import plistlib
-import tarfile
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -13,13 +12,8 @@ import pytest
 from base.host.env.process_lifecycle import DeployOperation
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host_deploy import RenderedUnit
-from meiva_meta_harness.host_root.bridges import (
-    bridge_release_python,
-    discover_bridges,
-    retarget_bridge_plist,
-)
-from meiva_meta_harness.host_root.config import RootConfig, load_root_config, root_plist_label
-from meiva_meta_harness.host_root.staging import default_stage_steps, stage_release
+from meiva_meta_harness.host_root.config import RootConfig, load_root_config
+from meiva_meta_harness.host_root.staging import default_stage_steps
 
 _SHA = "a" * 40
 _OLD = ("meiva_meta_harness", "meiva-meta-harness")
@@ -126,71 +120,3 @@ def test_a_release_is_installed_and_checked_under_its_own_names(
     other = {"meiva_meta_harness", "mmhr"} - {package}
     assert f"import {package}.deploy_tools.composition.host_runtime" in preflight
     assert not any(name in preflight for name in other)
-
-
-def test_staging_refuses_a_renamed_release_that_the_installed_python_root_cannot_start(
-    tmp_path: Path,
-) -> None:
-    config = _config(tmp_path)
-    source = _source(tmp_path, *_NEW)
-    record = ReleaseRecord(_SHA, 1, "2026-12-20T00:00:00Z")
-    _ = (source / RELEASE_RECORD).write_text(record.to_json())
-    archive = tmp_path / "release.tar.gz"
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(source, arcname=".")
-    config.agents_dir.mkdir(parents=True)
-    arguments = ["/local/interpreter", "-m", "meiva_meta_harness.host_root"]
-    _ = (config.agents_dir / f"{root_plist_label(config.node)}.plist").write_bytes(
-        plistlib.dumps({"ProgramArguments": arguments})
-    )
-    release = _Release(config, "mmhr")
-
-    with pytest.raises(RuntimeError, match="Run `meiva root install`"):
-        _ = stage_release(
-            archive_path=archive,
-            release_id="rel-new",
-            sha=_SHA,
-            include_bridges=True,
-            config=config,
-            run_subprocess=release,
-            disk_free_bytes=lambda _: 1 << 60,
-        )
-
-    assert release.synced == []
-    assert not (config.host_home / "releases").exists()
-
-
-def _site(config: RootConfig, release_id: str, package: str) -> Path:
-    python = bridge_release_python(config.meiva_home, release_id)
-    (python.parents[1] / "lib/python3.12/site-packages" / package).mkdir(parents=True)
-    return python
-
-
-def test_a_bridge_runs_its_module_under_the_package_of_each_release(tmp_path: Path) -> None:
-    config = _config(tmp_path)
-    config.agents_dir.mkdir(parents=True)
-    plist = config.agents_dir / "meiva.bridge.local.plist"
-    flags = ["-I", "-B", "-u", "-X", "utf8", "-m"]
-    rest = ["--state-dir", "/state", "-m", "meiva_meta_harness.kept"]
-
-    def write(*arguments: str) -> None:
-        content = {"Label": "meiva.bridge.local", "ProgramArguments": list(arguments)}
-        _ = plist.write_bytes(plistlib.dumps(content))
-
-    def retargeted(python: Path) -> list[str]:
-        [unit] = discover_bridges(config.agents_dir).units
-        _ = plist.write_bytes(retarget_bridge_plist(unit, python_bin=python))
-        [unit] = discover_bridges(config.agents_dir).units
-        return list(unit.program_arguments)
-
-    old = _site(config, "rel-old", "meiva_meta_harness")
-    new = _site(config, "rel-new", "mmhr")
-    write("/old/python", *flags, "meiva_meta_harness.external_bridge", *rest)
-    assert retargeted(new) == [str(new), *flags, "mmhr.external_bridge", *rest]
-    assert retargeted(old) == [str(old), *flags, "meiva_meta_harness.external_bridge", *rest]
-    assert retargeted(old) == [str(old), *flags, "meiva_meta_harness.external_bridge", *rest]
-
-    write("/old/python", "-m", "other.bridge")
-    assert retargeted(new) == [str(new), "-m", "other.bridge"]
-    write("/old/python", "-m")
-    assert retargeted(new) == [str(new), "-m"]

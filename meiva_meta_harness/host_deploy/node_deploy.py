@@ -1,27 +1,19 @@
 from __future__ import annotations
 
-import json
 import os
-import sys
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, Protocol
+from typing import Final
 
-import httpx
 from pydantic import ValidationError
 
-from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import DeployOperation, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
-from meiva_meta_harness.host.host_bootstrap import meiva_token_file
-from meiva_meta_harness.host.system.process_supervisor import ProcessSupervisor
 
 from .config import LocalDeployConfig, refused_fields
 from .contracts import HostLayout, SubprocessRunner
 from .host_units import HostUnits
-from .launchd import LaunchdSupervisor
 from .release_package import release_package
 
 
@@ -40,104 +32,6 @@ _NO_UNITS: Final[str] = (
     "{release} does not say which services it runs ({why}). A release older than the meiva-root "
     "that would start it cannot: see 'Manual recovery' in docs/conventions/runbook.md"
 )
-
-
-_HELPER_SUCCESS: Final = (
-    "current",
-    "rebuilt",
-    "reloaded",
-    "not_applicable",
-    "skipped_unprovisioned",
-)
-
-
-class ConvergeHelper(Protocol):
-    def __call__(
-        self,
-        release_dir: Path,
-        /,
-        *,
-        homes: ProcessHomes,
-        agents_dir: Path,
-        supervisor: ProcessSupervisor,
-        path_env: str,
-        network: Mapping[str, str],
-        run_subprocess: SubprocessRunner,
-    ) -> dict[str, object] | str | None: ...
-
-
-def converge_permissions_helper(
-    release_dir: Path,
-    *,
-    homes: ProcessHomes,
-    agents_dir: Path,
-    supervisor: ProcessSupervisor,
-    path_env: str,
-    network: Mapping[str, str],
-    run_subprocess: SubprocessRunner,
-    platform: str | None = None,
-) -> dict[str, object] | str | None:
-    """Return the release response, a failure reason, or None for an ineligible host."""
-    if platform is None:
-        platform = sys.platform
-    if platform != "darwin" or not isinstance(supervisor, LaunchdSupervisor):
-        return None
-    try:
-        if agents_dir.resolve() != (homes.user_home / "Library" / "LaunchAgents").resolve():
-            return None
-        release = release_dir.resolve()
-        staging = HostLayout(homes.host_home).deploy_staging_dir
-        staging.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".helper-", dir=staging) as scratch:
-            out = Path(scratch) / "helper.json"
-            code, output = run_subprocess(
-                [
-                    str(release / ".venv" / "bin" / "python"),
-                    "-I",
-                    "-B",
-                    "-X",
-                    "utf8",
-                    "-m",
-                    f"{release_package(release)}.desktop.permissions_helper",
-                    "converge",
-                    "--home",
-                    str(homes.meiva_home),
-                    "--host-home",
-                    str(homes.host_home),
-                    "--out",
-                    str(out),
-                ],
-                process_environment(
-                    ProcessKind.DEPLOY_CHILD,
-                    environ={**os.environ, **network, "PATH": path_env},
-                    homes=homes,
-                ),
-                cwd=release,
-                # Use the native build ceiling shared with Cargo so signing and recovery can finish.
-                operation=DeployOperation.UV_PNPM,
-            )
-            return _helper_status(out, code, output)
-    except Exception as error:
-        return str(error) or type(error).__name__
-
-
-def _helper_status(out: Path, code: int, output: str) -> dict[str, object] | str:
-    try:
-        # The subprocess runner combines stdout and stderr, including tool warnings.
-        reply = object_of(json.loads, out.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        reply = None
-    if is_object_dict(reply):
-        status = reply.get("status")
-        if code == 0 and isinstance(status, str) and status in _HELPER_SUCCESS:
-            return reply
-        error = reply.get("error")
-        if status == "error" and isinstance(error, str) and error.strip():
-            return error
-    if code:
-        lines = output.strip().splitlines()
-        return f"exit={code}: {lines[-1] if lines else 'no output'}"
-    return "invalid helper response"
 
 
 def run_backend_preflight(
@@ -251,35 +145,3 @@ def run_harness_preflight(
     )
     if code or output.strip() != f"Meiva Harness ARP 2 ({sha})":
         raise ValueError(f"MH version preflight failed: {output.strip()}")
-
-
-HttpPost = Callable[[str, Mapping[str, object], str | None, float], tuple[int, dict[str, object]]]
-
-
-def default_http_post(
-    url: str, body: Mapping[str, object], token: str | None, timeout_s: float
-) -> tuple[int, dict[str, object]]:
-    """POST JSON to a Host on this computer; HTTP error statuses are returned, connection failures
-    raise OSError. A proxy of the environment is not used: it would be sent the Host's token."""
-    headers: dict[str, str] = {}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    try:
-        response = httpx.post(
-            url, json=dict(body), headers=headers, timeout=timeout_s, trust_env=False
-        )
-    except httpx.HTTPError as exc:
-        raise ConnectionError(str(exc)) from exc
-    try:
-        parsed = object_of(json.loads, response.content)
-    except ValueError:
-        return response.status_code, {}
-    return response.status_code, parsed if is_object_dict(parsed) else {}
-
-
-def read_local_token(config_path: Path) -> str | None:
-    """Read `<host_home>/meiva.token` for the host configured at `config_path`."""
-    try:
-        return meiva_token_file(config_path.parent).read_text(encoding="utf-8").strip() or None
-    except OSError:
-        return None

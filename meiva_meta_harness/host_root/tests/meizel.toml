@@ -1,3 +1,0 @@
-[uses]
-"test_root_app.py" = ["root_fixture.py"]
-"test_root_lifecycle.py" = ["root_fixture.py"]

@@ -6,11 +6,7 @@ import sys
 from pathlib import Path
 
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
-from meiva_meta_harness.host_deploy.meiva_entry import (
-    path_entry_link,
-    point_path_entry,
-    write_release_entry,
-)
+from meiva_meta_harness.host_deploy.meiva_entry import write_release_entry
 
 
 def _release(root: Path, name: str, marker: str) -> Path:
@@ -23,15 +19,18 @@ def _release(root: Path, name: str, marker: str) -> Path:
     return release
 
 
+def _path_entry(user: Path, current: Path) -> Path:
+    link = user / ".local/bin/meiva"
+    atomic_symlink(link, current / "bin/meiva")
+    return link
+
+
 def test_the_entry_runs_its_own_release_through_the_path_link_and_follows_current(
     tmp_path: Path,
 ) -> None:
     host, user = tmp_path / "host", tmp_path / "user"
     first, second = _release(host, "rel-a", "release-a"), _release(host, "rel-b", "release-b")
     current = host / "current"
-    link = path_entry_link(user)
-    link.parent.mkdir(parents=True)
-    link.write_text("#!/old/source/.venv/bin/python\n")  # the retired entry being replaced
 
     def run() -> str:
         env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
@@ -40,7 +39,7 @@ def test_the_entry_runs_its_own_release_through_the_path_link_and_follows_curren
         ).stdout.strip()
 
     atomic_symlink(current, first)
-    assert point_path_entry(user, current) == link
+    link = _path_entry(user, current)
     assert link.is_symlink() and run() == "release-a"
 
     atomic_symlink(current, second)
@@ -64,7 +63,7 @@ def test_the_launcher_leaves_the_callers_working_directory_alone(tmp_path: Path)
     )
     work.mkdir()
     atomic_symlink(host / "current", release)
-    link = point_path_entry(user, host / "current")
+    link = _path_entry(user, host / "current")
     out = subprocess.run(  # noqa: S603
         [str(link)], capture_output=True, text=True, check=True, cwd=work
     ).stdout.strip()
@@ -85,7 +84,7 @@ def test_a_cli_package_in_the_working_directory_does_not_shadow_the_release(
         "def entry():\n    print('checkout')\n    return 0\n"
     )
     atomic_symlink(host / "current", release)
-    link = point_path_entry(user, host / "current")
+    link = _path_entry(user, host / "current")
     env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
     out = subprocess.run(  # noqa: S603
         [str(link)], capture_output=True, text=True, check=True, cwd=checkout, env=env

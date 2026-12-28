@@ -20,7 +20,7 @@ from meiva_meta_harness.host_deploy.config import (
     SidecarsConfig,
 )
 from meiva_meta_harness.host_deploy.internal import shared_pools
-from meiva_meta_harness.host_deploy.internal.installed import find_installed, service_kind
+from meiva_meta_harness.host_deploy.internal.installed import service_kind
 from meiva_meta_harness.host_deploy.plist import (
     SIDECAR_MODULES,
     UnitSpecContext,
@@ -439,18 +439,8 @@ def test_every_unit_is_found_again_by_what_it_says(tmp_path: Path) -> None:
     deploy = _deploy(tmp_path).model_copy(update={"sidecars": SidecarsConfig()})
     units = units_of(deploy, home=home, user_home=tmp_path / "user", agents=agents)
     for unit in units.units:
-        _ = (agents / f"{unit.label}.plist").write_text(unit.plist)
-    _ = (agents / "meiva.bridge.local.plist").write_bytes(
-        plistlib.dumps({"Label": "meiva.bridge.local", "ProgramArguments": ["/py", "--home", "x"]})
-    )
-    _ = (agents / "com.example.broken.plist").write_text("<plist>")
-    found = find_installed(agents, home, uid=501)
-    assert {one.kind: one.service.label for one in found.services} == {
-        unit.kind: unit.label for unit in units.units
-    }
-    assert [one.kind for one in found.services[:2]] == ["host", "web"]
-    assert [one.label for one in found.unreadable] == ["com.example.broken"]
-    assert find_installed(agents, tmp_path / "other", uid=501).services == ()
+        assert service_kind(unit.definition(), home) == unit.kind
+        assert service_kind(unit.definition(), tmp_path / "other") is None
 
 
 def test_a_definition_is_ours_only_if_both_its_script_and_its_home_are(tmp_path: Path) -> None:

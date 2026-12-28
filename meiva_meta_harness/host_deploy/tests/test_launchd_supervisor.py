@@ -16,9 +16,7 @@ from meiva_meta_harness.host.system.process_supervisor import (
 )
 from meiva_meta_harness.host_deploy.launchd import (
     LaunchdSupervisor,
-    loopback_ports,
     parse_launchctl_pid,
-    process_release,
 )
 
 _SERVICE = ServiceRef("meiva.host.mini", 501)
@@ -296,20 +294,6 @@ def test_launchd_supervisor_remove_unlinks_unit_before_bootout(tmp_path: Path) -
     )
     assert remove_cmds.calls == [["launchctl", "bootout", _TARGET]]
     assert not unit_path.exists()
-
-
-def test_a_process_tells_its_release_and_its_ports(tmp_path: Path) -> None:
-    releases = tmp_path.resolve() / "releases"
-    sidecar = _Commands((0, f"{releases}/rel-1/.venv/bin/python -m x\n"), (0, "n/home\n"))
-    assert process_release(7, releases, sidecar) == "rel-1"
-    web = _Commands((0, "next-server\n"), (0, f"p7\nfcwd\nn{releases}/rel-2/ui/web\n"))
-    assert process_release(7, releases, web) == "rel-2"
-    launching = _Commands((0, "/toolchain/python /home/bin/node_entry.py\n"), (0, "n/home\n"))
-    assert process_release(7, releases, launching) is None
-
-    listening = "p7\nf10\nn127.0.0.1:8280\nf11\nn127.0.0.1:18281\nf15\nn192.0.2.1:18282\n"
-    assert loopback_ports(7, _Commands((0, listening))) == (8280, 18281)
-    assert loopback_ports(7, _Commands((1, ""))) == ()
 
 
 def test_status_tells_a_job_without_a_process_from_an_unreadable_answer() -> None:

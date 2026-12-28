@@ -13,20 +13,9 @@ from typing import Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from meiva_meta_harness.host.system.process_supervisor import (
-    ProcessSupervisor,
-    ServiceRef,
-    UnitSpec,
-)
-
-from .beside_core import BesideCore
 from .config import rule
-from .contracts import HostLayout
-from .fs_ops import write_bytes_atomic
 from .internal.installed import (
     Definition,
-    InstalledService,
-    InstalledServices,
     parse_definition,
     service_kind,
 )
@@ -80,47 +69,3 @@ class HostUnits(BaseModel):
 
     def problem_lines(self) -> tuple[str, ...]:
         return tuple(f"{kind}: {reason}" for kind, reason in self.problems.items())
-
-    def specs(self, agents_dir: Path, *, uid: int) -> dict[str, UnitSpec]:
-        return {
-            unit.kind: UnitSpec(
-                ServiceRef(unit.label, uid),
-                agents_dir / f"{unit.label}.plist",
-                unit.plist.encode(),
-            )
-            for unit in self.units
-        }
-
-    def install_launchers(self, layout: HostLayout) -> None:
-        for name, text in self.launchers.items():
-            path, data = layout.bin_dir / name, text.encode()
-            if not path.is_file() or path.read_bytes() != data:
-                write_bytes_atomic(path, data, mode=0o755)
-
-
-def remove_replaced(
-    installed: InstalledServices,
-    units: HostUnits,
-    *,
-    supervisor: ProcessSupervisor,
-    beside: BesideCore,
-) -> list[str]:
-    """Stop and remove every installed service that `units` no longer has. One whose unit could not
-    be made stays. A Host that does not go raises: two must never run beside each other."""
-    labels = {unit.label for unit in units.units}
-    removed: list[str] = []
-
-    def remove(one: InstalledService) -> None:
-        supervisor.stop(one.service)
-        supervisor.remove(one.service, unit_path=one.path)
-        removed.append(one.kind)
-
-    for one in installed.services:
-        if one.service.label in labels or one.kind in units.problems:
-            continue
-        if one.kind == "host":
-            remove(one)
-            continue
-        with beside.step(f"removing {one.kind}"):
-            remove(one)
-    return removed

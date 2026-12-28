@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Sequence
 from pathlib import Path
 from subprocess import TimeoutExpired
@@ -13,7 +14,7 @@ from base.api_contracts.host.root import ROOT_STATUS_PATH, RootStatusReply
 from base.host.env.process_lifecycle import DeployOperation, deploy_timeout_s
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.host_deploy import HostLayout, SubprocessRunner, select_deployment
-from meiva_meta_harness.host_root.config import RootConfig, load_root_config, read_bearer_token
+from meiva_meta_harness.host_root.config import load_root_config, read_bearer_token
 from meiva_meta_harness.host_root.install import (
     install_root,
     root_unit_status,
@@ -44,18 +45,23 @@ def deploy_runner(runtime: CommandRuntime) -> SubprocessRunner:
     return run
 
 
-def _current_release_python(config: RootConfig) -> Path:
-    """The selected release's interpreter, so a restart of the root loads the active release."""
-    python = HostLayout(config.host_home).current_link / ".venv" / "bin" / "python"
-    if not python.is_file():
-        raise ValueError(f"no release is selected ({python} is missing); pass --python")
-    return python
+def _select_root_binary(host_home: Path, explicit: Path | None) -> Path:
+    if explicit is None:
+        staged = staged_rust_root_binary(host_home)
+        if staged is None:
+            raise ValueError("no staged meiva-host-root binary; pass --root-bin PATH")
+        return staged
+    if not explicit.is_absolute():
+        raise ValueError("--root-bin must be an absolute path")
+    if not explicit.is_file() or not os.access(explicit, os.X_OK):
+        raise ValueError(f"meiva-host-root binary is missing or not executable: {explicit}")
+    return explicit
 
 
 def cmd_root_install(
     runtime: CommandRuntime,
     *,
-    python_bin: Path | None = None,
+    root_bin: Path | None = None,
     allow_non_aqua: bool = False,
 ) -> int:
     run = deploy_runner(runtime)
@@ -67,11 +73,12 @@ def cmd_root_install(
             sleep=runtime.timers.sleep,
             monotonic=runtime.timers.monotonic,
         )
-        chosen_root = None if python_bin is not None else staged_rust_root_binary(config.host_home)
-        chosen_python = (
-            None
-            if chosen_root is not None
-            else (_current_release_python(config) if python_bin is None else python_bin)
+        chosen_root = _select_root_binary(config.host_home, root_bin)
+        current_python = HostLayout(config.host_home).current_link / ".venv" / "bin" / "python"
+        bootstrap_python = (
+            Path(runtime.host.platform.executable)
+            if root_bin is not None and not current_python.is_file()
+            else None
         )
         unit_path = install_root(
             config,
@@ -79,7 +86,7 @@ def cmd_root_install(
             environ=runtime.host.environ,
             run_subprocess=run,
             supervisor=supervisor,
-            python_bin=chosen_python,
+            bootstrap_python=bootstrap_python,
             root_bin=chosen_root,
             uid=runtime.host.uid,
             allow_non_aqua=allow_non_aqua,

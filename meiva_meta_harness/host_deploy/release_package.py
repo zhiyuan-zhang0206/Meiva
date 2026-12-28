@@ -51,18 +51,9 @@ def release_distribution(source: Path) -> str:
     raise ValueError(f"no distribution under packaging/ installs the meiva command of {package}")
 
 
-def module_in_release(module: str, root: Path) -> str:
-    """`module` under the package name that `root` has; a module of another package is unchanged."""
-    package, dot, rest = module.partition(".")
-    if package not in {RENAMED_PACKAGE, LEGACY_PACKAGE}:
-        return module
-    return f"{release_package(root)}{dot}{rest}"
-
-
 __all__ = [
     "LEGACY_PACKAGE",
     "RENAMED_PACKAGE",
-    "module_in_release",
     "release_distribution",
     "release_package",
 ]

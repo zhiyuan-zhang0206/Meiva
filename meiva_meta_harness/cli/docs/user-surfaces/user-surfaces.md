@@ -110,12 +110,12 @@ meiva agents send 42 "Check in" --source user --client-message-id check-in-01
 
 ## Local and package operations
 
-- `meiva root install [--python PATH] [--allow-non-aqua]` / `status [--json]` / `uninstall`:
-  install, inspect, or remove the resident `meiva-root` supervisor (`LimitLoadToSessionType = Aqua`
-  on macOS; `systemd --user` on Linux). Run `meiva root install` locally inside a logged-in macOS
-  Aqua GUI Terminal session (refused over SSH). The unit runs the selected release's
-  `<host_home>/current/.venv/bin/python` unless `--python` names another interpreter with Meiva
-  installed.
+- `meiva root install [--root-bin PATH] [--allow-non-aqua]` / `status [--json]` / `uninstall`:
+  manage the resident Rust supervisor from a logged-in macOS Aqua GUI Terminal session.
+  The unit runs `<host_home>/current/rust-bin/meiva-host-root` by default. To install before the
+  first release, pass the absolute path to a built `meiva-host-root` executable from a checkout
+  with Meiva installed. After the first update, reinstall from the selected release so the unit
+  follows later releases.
 - `meiva start [--hosts ...|--all] [--timeout-s FLOAT] [--skip-bridges] [--json]`,
   `meiva stop [--hosts ...|--all] [--timeout-s FLOAT] [--force] [--skip-bridges] [--json]`, and
   `meiva update [--hosts ...|--all] [--repo PATH] --ref REF [--stage-only | --activate-only] [--force] [--skip-bridges] [--timeout-s FLOAT] [--json]`:
