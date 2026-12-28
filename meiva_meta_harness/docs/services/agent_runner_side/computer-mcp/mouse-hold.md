@@ -15,7 +15,7 @@ The client calls are in `meiva_meta_harness/host/permissions_helper/client_state
   ([Computer-mcp — native input contracts](native-input.md)) and need `ping.mouse_hold_v1`, otherwise the client
   refuses. `mouse_down` requests the capture badge for the window it lands on
   ([Computer-mcp — explicit observation frames](observation-frames.md)); `mouse_up` does not.
-- One button at a time (`HeldMouse` in `helper/main.swift`, guarded by one lock). A
+- One button at a time (`HeldMouse` in `helper/Input.swift`, guarded by one lock). A
   second `mouse_down`, or a `mouse_up` of a button that is not held, is an error with no
   event posted; the latter names the button actually held, or why the helper released it.
   While held: `move` and `scroll` post that button's dragged events (left, right or

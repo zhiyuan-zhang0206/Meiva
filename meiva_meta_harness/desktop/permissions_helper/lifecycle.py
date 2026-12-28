@@ -51,7 +51,7 @@ from meiva_meta_harness.desktop.permissions_helper.launchd_job import (
 from meiva_meta_harness.host.permissions_helper.client import HelperFactory
 
 _SERVICE_DIR = Path(__file__).resolve().parent
-SOURCE = _SERVICE_DIR / "helper" / "main.swift"
+SWIFT_DIR = _SERVICE_DIR / "helper"
 INFO_PLIST = _SERVICE_DIR / "helper" / "Info.plist"
 # The AppleEvents entitlement: what lets tccd build an attribution chain for
 # helper-spawned `osascript`/AE children; without it the request dies as
@@ -66,7 +66,7 @@ _DESIGNATED_REQUIREMENT_RE = re.compile(r"^(?:# )?designated => (.+)$", re.MULTI
 #
 # `security` is here for the keychain unlock, import and identity reads of the signing identity -- local IPC; `openssl` generates one 2048-bit key and one PKCS#12 archive, once per host.
 TIMEOUTS_S = {
-    "swiftc": 300.0,  # one small file; the ceiling only catches a wedged toolchain
+    "swiftc": 300.0,  # one small module; the ceiling only catches a wedged toolchain
     "codesign": 60.0,  # signs a few-MB bundle in well under a second
     "launchctl": 30.0,  # local IPC with launchd
     "security": 30.0,
@@ -90,9 +90,18 @@ class PermissionsHelperTimeoutError(PermissionsHelperBuildError): ...
 
 @dataclass(frozen=True, slots=True)
 class HelperSources:
-    source: Path = SOURCE
+    swift_dir: Path = SWIFT_DIR
     info_plist: Path = INFO_PLIST
     entitlements: Path = ENTITLEMENTS
+
+    # meiva:note
+    # Every Swift file of the one executable module, in name order. A directory without any is a
+    # broken checkout, reported like the missing file it is rather than hashed as an empty module.
+    def swift_files(self) -> tuple[Path, ...]:
+        files = tuple(sorted(self.swift_dir.glob("*.swift"), key=lambda path: path.name))
+        if not files:
+            raise FileNotFoundError(f"no Swift source in {self.swift_dir}")
+        return files
 
 
 _DEFAULT_SOURCES = HelperSources()
@@ -172,11 +181,11 @@ def run_readonly_query(cmd: list[str], *, run: BoundedRunner) -> subprocess.Comp
 
 
 def source_content_hash(sources: HelperSources = _DEFAULT_SOURCES) -> str:
-    """Hash every input that determines the built helper bundle."""
+    """Hash every input that determines the built helper bundle, each file with its name."""
     digest = hashlib.sha256()
-    digest.update(sources.source.read_bytes())
-    digest.update(sources.info_plist.read_bytes())
-    digest.update(sources.entitlements.read_bytes())
+    for path in (*sources.swift_files(), sources.info_plist, sources.entitlements):
+        digest.update(path.name.encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
     # A signing-policy change is a new artifact, never an in-place re-sign.
     digest.update(" ".join(hardened_runtime.SIGNING_OPTIONS).encode())
     digest.update(signing_identity.policy().encode())
@@ -308,7 +317,7 @@ def _compile_and_sign(app: Path, source_hash: str, *, replacing: bool, env: Buil
     build_dir.mkdir(parents=True, exist_ok=True)
     binary = build_dir / "MeivaPermissionsHelper"
     run_tool(
-        ["swiftc", "-O", str(env.sources.source), "-o", str(binary)],
+        ["swiftc", "-O", *map(str, env.sources.swift_files()), "-o", str(binary)],
         run=env.run,
     )
 

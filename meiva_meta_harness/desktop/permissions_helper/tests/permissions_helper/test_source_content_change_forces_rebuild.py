@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import plistlib
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
@@ -31,21 +31,61 @@ from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper
 from meiva_meta_harness.host.permissions_helper.client import helper_client
 
 
+def _edit_entry(swift: Path) -> None:
+    (swift / "main.swift").write_text("// changed swift")
+
+
+def _edit_sibling(swift: Path) -> None:
+    (swift / "Input.swift").write_text("// changed swift")
+
+
+def _rename(swift: Path) -> None:
+    (swift / "Input.swift").rename(swift / "Inputs.swift")
+
+
+def _add(swift: Path) -> None:
+    (swift / "Extra.swift").write_text("")
+
+
+def _remove(swift: Path) -> None:
+    (swift / "Input.swift").unlink()
+
+
+@pytest.mark.parametrize("change", [_edit_entry, _edit_sibling, _rename, _add, _remove])
 def test_source_content_change_forces_rebuild(
-    tmp_path: Path,
+    tmp_path: Path, change: Callable[[Path], None]
 ) -> None:
     from meiva_meta_harness.desktop.permissions_helper import lifecycle
 
     bundle = stage_bundle(tmp_path, exe_present=True)
     recorded, env = fake_tools(bundle)
     write_current_build_state(bundle.app, bundle.source_hash())
-    bundle.sources.source.write_text("// changed swift")
+    change(bundle.sources.swift_dir)
 
     before = (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes()
     with pytest.raises(RuntimeError, match="still in use"):
         lifecycle.build_and_sign(destination=None, env=env)
     assert (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes() == before
     assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
+
+
+def test_build_compiles_every_swift_file_in_name_order(tmp_path: Path) -> None:
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=False)
+    recorded, env = fake_tools(bundle)
+
+    assert lifecycle.build_and_sign(destination=None, env=env) == (bundle.app, True)
+    swift = bundle.sources.swift_dir
+    compiled = next(argv for argv in recorded_argvs(recorded) if argv[0] == "swiftc")
+    assert compiled[2:-2] == [str(swift / "Input.swift"), str(swift / "main.swift")]
+
+
+def test_a_checkout_without_swift_source_has_no_hash(tmp_path: Path) -> None:
+    from meiva_meta_harness.desktop.permissions_helper import lifecycle
+
+    with pytest.raises(FileNotFoundError, match="no Swift source"):
+        lifecycle.source_content_hash(lifecycle.HelperSources(swift_dir=tmp_path))
 
 
 def test_current_build_is_neither_rebuilt_nor_re_signed(

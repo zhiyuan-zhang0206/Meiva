@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-from pathlib import Path
-
+from meiva_meta_harness.desktop.permissions_helper.tests.support import helper_source
 from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper import (
     HelperStarter,
 )
@@ -10,7 +9,8 @@ from meiva_meta_harness.desktop.permissions_helper.tests.test_permissions_helper
 )
 from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
 
-_SWIFT = (Path(__file__).parents[1] / "helper" / "main.swift").read_text()
+_AX = helper_source("Accessibility.swift")
+_SERVER = helper_source("Server.swift")
 
 
 def _recording_client(
@@ -45,7 +45,7 @@ def test_ax_tree_request_carries_the_bounds_and_omits_an_absent_scope(
 
 
 def test_swift_walk_is_bounded_and_never_echoes_secure_fields() -> None:
-    walk = _SWIFT.split("func axTree(", 1)[1].split("func axAct(", 1)[0]
+    walk = _AX.split("func axTree(", 1)[1].split("func axAct(", 1)[0]
     assert "AXUIElementSetMessagingTimeout" in walk
     assert "timeIntervalSince(started) > budget" in walk
     assert "nodes.count >= maxNodes" in walk
@@ -54,11 +54,11 @@ def test_swift_walk_is_bounded_and_never_echoes_secure_fields() -> None:
 
 
 def test_swift_ax_act_gates_validates_and_never_echoes_the_value() -> None:
-    gated = _SWIFT.split("let axGatedMethods: Set<String> = [", 1)[1].split("]", 1)[0]
+    gated = _SERVER.split("let axGatedMethods: Set<String> = [", 1)[1].split("]", 1)[0]
     assert '"ax_act"' in gated
-    assert 'case "ax_act": result = try axAct(req)' in _SWIFT
-    assert '"ax_act_v1": true' in _SWIFT
-    act = _SWIFT.split("func axAct(", 1)[1].split("// MARK: - Capture indicator", 1)[0]
+    assert 'case "ax_act": result = try axAct(req)' in _SERVER
+    assert '"ax_act_v1": true' in _SERVER
+    act = _AX.split("func axAct(", 1)[1]
     assert "axSignature(role: role, values: values) == entry.sig" in act
     assert "AXUIElementIsAttributeSettable" in act
     assert "AXUIElementSetMessagingTimeout" in act

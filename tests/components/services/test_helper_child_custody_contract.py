@@ -31,10 +31,11 @@ pytestmark = pytest.mark.skipif(
 
 
 def test_helper_native_reaping_cannot_race_owned_signal_delivery(tmp_path: Path) -> None:
-    source = lifecycle.SOURCE.read_text()
     # Compile the actual spawn/session implementation without the GUI server.
     # Test barriers widen the old race, without runtime hooks.
-    children = source.split("/// Capture a screen region", 1)[0]
+    children = "".join(
+        (lifecycle.SWIFT_DIR / name).read_text() for name in ("Wire.swift", "Sessions.swift")
+    )
     implementation = children.replace("waitpid(", "observedWaitpid(").replace(
         "killpg(child.pid, signalValue)", "pausedSessionSignal(child.pid, signalValue)"
     )
@@ -103,13 +104,16 @@ def _start_daemon(executable: Path, env: dict[str, str], sock: Path) -> subproce
 @pytest.fixture(scope="module")
 def restart_daemon(tmp_path_factory: pytest.TempPathFactory) -> Path:
     work = tmp_path_factory.mktemp("helper-restart")
-    source = lifecycle.SOURCE.read_text()
+    for path in lifecycle.HelperSources().swift_files():
+        shutil.copy(path, work)
+    server, executable = work / "Server.swift", work / "helper"
+    source = server.read_text()
     for hook in ("    reportResponsiblePID()\n", "    registerPermissions()\n"):
+        assert hook in source, hook
         source = source.replace(hook, "")
-    program, executable = work / "main.swift", work / "helper"
-    program.write_text(source)
+    server.write_text(source)
     compiled = subprocess.run(  # noqa: S603 — private native fixture, no signing or scheduler
-        ["swiftc", str(program), "-o", str(executable)],
+        ["swiftc", *map(str, sorted(work.glob("*.swift"))), "-o", str(executable)],
         capture_output=True,
         timeout=120,
         check=False,

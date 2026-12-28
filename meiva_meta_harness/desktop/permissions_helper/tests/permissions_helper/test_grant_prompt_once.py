@@ -12,27 +12,22 @@ from pathlib import Path
 import pytest
 
 from base.host.proc import run_bounded
+from meiva_meta_harness.desktop.permissions_helper.lifecycle import HelperSources
+from meiva_meta_harness.desktop.permissions_helper.tests.support import between, helper_source
 
-_SWIFT = (Path(__file__).parents[2] / "helper" / "main.swift").read_text()
 _START = "// MARK: - Desktop grant prompts\n"
 _END = "// MARK: - Desktop grant prompts (end)"
 
 
 def _gate_source() -> str:
-    assert _START in _SWIFT and _END in _SWIFT
-    return _START + _SWIFT.split(_START, 1)[1].split(_END, 1)[0]
-
-
-def _body(name: str) -> str:
-    head = f"func {name}("
-    assert head in _SWIFT
-    return _SWIFT.split(head, 1)[1].split("\n}\n", 1)[0]
+    return between(helper_source("Permissions.swift"), _START, _END)
 
 
 def test_each_prompt_call_site_is_reached_only_through_a_gate() -> None:
     gate = _gate_source()
-    assert _SWIFT.count("AXIsProcessTrustedWithOptions(") == 1
-    assert _SWIFT.count("CGRequestScreenCaptureAccess(") == 1
+    module = "".join(path.read_text() for path in HelperSources().swift_files())
+    assert module.count("AXIsProcessTrustedWithOptions(") == 1
+    assert module.count("CGRequestScreenCaptureAccess(") == 1
     assert "AXIsProcessTrustedWithOptions(" in gate
     assert "CGRequestScreenCaptureAccess(" in gate
 

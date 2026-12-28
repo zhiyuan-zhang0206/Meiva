@@ -45,7 +45,7 @@ unknown. This repository change does not restart or deploy the helper.
 
 To stop Meiva, the user moves the mouse to the top-left corner of the main display and
 keep it there until Meiva stops. This is a best-effort sampled check in the helper
-(`cornerFailsafe` in `helper/main.swift`), not a keyboard listener, cancellation
+(`cornerFailsafe` in `helper/Input.swift`), not a keyboard listener, cancellation
 token or resident poller; it runs only while a desktop action is executing, or
 while Meiva holds a mouse button across calls.
 

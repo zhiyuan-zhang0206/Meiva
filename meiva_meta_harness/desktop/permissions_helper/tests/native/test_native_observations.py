@@ -8,31 +8,20 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ... import lifecycle
+from ..support import between, helper_source, request_fields
 
 
 @pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
 )
 def test_native_inventory_and_window_capture_identity(tmp_path: Path) -> None:
-    source = lifecycle.SOURCE.read_text()
-    inventory = (
-        "private func refreshAppKit("
-        + source.split("private func refreshAppKit(", 1)[1].split(
-            "/// Explicit foreground activation", 1
-        )[0]
-    )
-    capture = (
-        "private func captureCallback"
-        + source.split("private func captureCallback", 1)[1].split("/// Coerce a JSON number", 1)[0]
-    )
-    region = (
-        "func screencaptureRegion("
-        + source.split("func screencaptureRegion(", 1)[1].split("/// Let AppKit", 1)[0]
-    )
-    numbers = (
-        "func inputNumber(" + source.split("func inputNumber(", 1)[1].split("func inputBool(", 1)[0]
-    )
+    desktop, screenshots = helper_source("Desktop.swift"), helper_source("Capture.swift")
+    inventory = between(desktop, "func refreshAppKit(", "/// Explicit foreground activation")
+    window = between(desktop, "func ownedWindow(", "// MARK: - Session, display")
+    capture = between(
+        screenshots, "private func captureCallback", "// MARK: - Region capture"
+    ) + between(screenshots, "// MARK: - Window capture")
+    region = between(screenshots, "func screencaptureRegion(", "// MARK: - Window capture")
     harness = r"""
 import Foundation
 import CoreGraphics
@@ -192,7 +181,7 @@ precondition(captureCalls == 0)
 print("native observations contract passed")
 """
     program = tmp_path / "observations.swift"
-    program.write_text(harness + numbers + region + inventory + capture + checks)
+    program.write_text(harness + request_fields() + region + inventory + window + capture + checks)
     result = run_bounded(
         ["swift", str(program), str(tmp_path / "inert.png")],
         timeout=60,

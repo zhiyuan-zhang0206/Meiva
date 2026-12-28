@@ -96,7 +96,7 @@ stream on the window an input lands on. The helper
 decides the window from facts it can read at the moment of the input, and shows
 nothing when it cannot establish one.
 
-- Window decision (`indicatorWindow` in `helper/main.swift`), from
+- Window decision (`indicatorWindow` in `helper/Indicator.swift`), from
   `CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements])`
   in its front-to-back order, in the same global coordinates as input:
   - `click`, `move`, `scroll`: the first window whose bounds contain the point;

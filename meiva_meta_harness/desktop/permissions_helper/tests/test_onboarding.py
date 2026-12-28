@@ -265,9 +265,10 @@ def test_trigger_timeout_signals_the_named_child(tmp_path: Path) -> None:
 def test_check_compares_installed_build_to_injected_sources_without_updating(
     tmp_path: Path,
 ) -> None:
-    source = tmp_path / "main.swift"
+    source = tmp_path / "swift" / "main.swift"
+    source.parent.mkdir()
     _ = source.write_text("original")
-    sources = lifecycle.HelperSources(source=source)
+    sources = lifecycle.HelperSources(swift_dir=source.parent)
     installed = lifecycle.source_content_hash(sources)
     app_dir = tmp_path / "helper"
     app_dir.mkdir()

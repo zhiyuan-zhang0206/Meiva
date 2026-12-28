@@ -6,7 +6,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ..support import between, helper_source
+from ..support import between, helper_source, request_fields
 
 
 def _swift(tmp_path: Path, source: str) -> None:
@@ -19,7 +19,6 @@ def _swift(tmp_path: Path, source: str) -> None:
 
 @pytest.mark.requires_host("darwin")
 def test_overlay_panel_validation_renewal_and_expiry(tmp_path: Path) -> None:
-    source = helper_source()
     checks = r"""
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
@@ -73,9 +72,12 @@ print("passed")
     _swift(
         tmp_path,
         "import AppKit\nenum OpError: Error { case bad(String) }\n"
-        + between(source, "func inputNumber(", "func inputInteger(")
-        + between(source, "func rejectUnknownFields(", "func logIndicator(")
-        + between(source, "// MARK: - Control overlay", "/// Strict JSON input primitives")
+        + request_fields()
+        + between(
+            helper_source("Indicator.swift"),
+            "// MARK: - Control overlay",
+            "// MARK: - Capture indicator",
+        )
         + checks,
     )
 
@@ -84,7 +86,6 @@ print("passed")
 def test_automation_pumps_main_callbacks_without_dispatching_a_second_request(
     tmp_path: Path,
 ) -> None:
-    source = helper_source()
     checks = r"""
 var active = false
 let app = NSApplication.shared
@@ -110,15 +111,21 @@ app.run()
     _swift(
         tmp_path,
         "import AppKit\nenum OpError: Error { case bad(String) }\n"
-        + between(source, "private func captureCallback", "/// The shareable window")
-        + between(source, "final class AutomationQueue", "func dispatchRouted(")
+        + between(
+            helper_source("Capture.swift"),
+            "private func captureCallback",
+            "// MARK: - Region capture",
+        )
+        + between(
+            helper_source("Server.swift"), "final class AutomationQueue", "func dispatchRouted("
+        )
         + checks,
     )
 
 
 @pytest.mark.requires_host("darwin")
 def test_filtered_capture_tiles_and_mixed_scale_png(tmp_path: Path) -> None:
-    source = helper_source()
+    source = helper_source("Capture.swift")
     harness = r"""
 import AppKit
 enum OpError: Error { case bad(String) }
@@ -213,7 +220,6 @@ print("passed")
     _swift(
         tmp_path,
         harness
-        + between(source, "private func captureCallback", "/// The shareable window")
-        + between(source, "// MARK: - Region capture", "/// Let AppKit")
+        + between(source, "private func captureCallback", "// MARK: - Window capture")
         + checks,
     )

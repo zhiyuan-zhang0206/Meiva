@@ -9,31 +9,24 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ... import lifecycle
-
-
-def section(source: str, start: str, end: str) -> str:
-    assert start in source, start
-    assert end in source, end
-    return start + source.split(start, 1)[1].split(end, 1)[0]
+from ..support import between, helper_source, request_fields
 
 
 def ax_program() -> str:
-    source = lifecycle.SOURCE.read_text()
+    source = helper_source("Accessibility.swift")
     actual = "\n".join(
         [
-            section(source, "func numericDouble(", "// MARK: - Desktop grant prompts"),
-            section(source, "func inputNumber(", "func inputBool("),
-            section(source, "private func selectedRunningApp(", "func listApps("),
-            section(source, "private let axTreeAttributes:", "private let axVisibleChildrenRoles:"),
-            section(source, "private let axVisibleChildrenRoles:", "private let axMaxStringLength"),
-            section(
+            request_fields(),
+            between(helper_source("Desktop.swift"), "func selectedRunningApp(", "func listApps("),
+            between(source, "private let axTreeAttributes:", "private let axVisibleChildrenRoles:"),
+            between(source, "private let axVisibleChildrenRoles:", "private let axMaxStringLength"),
+            between(
                 source, "private let axMaxStringLength =", "private let axTreeFrameworkMarkers:"
             ),
-            section(source, "private var axEnabledPids:", "private func fnv1a("),
-            section(source, "private func fnv1a(", "private func axFrameworkHint("),
-            section(source, "private func axPickWindow(", "// NSString ranges"),
-            section(source, "private func axSelectionRange(", "// MARK: - Capture indicator"),
+            between(source, "private var axEnabledPids:", "private func fnv1a("),
+            between(source, "private func fnv1a(", "private func axFrameworkHint("),
+            between(source, "private func axPickWindow(", "// NSString ranges"),
+            between(source, "private func axSelectionRange("),
         ]
     )
     replacements = {

@@ -8,19 +8,17 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ... import lifecycle
+from ..support import between, helper_source
 
 
 @pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
 )
 def test_native_selection_literal_utf16_ranges(tmp_path: Path) -> None:
-    source = lifecycle.SOURCE.read_text()
-    body = (
-        "private func axSelectionRange("
-        + source.split("private func axSelectionRange(", 1)[1].split(
-            "private let axActionTable:", 1
-        )[0]
+    body = between(
+        helper_source("Accessibility.swift"),
+        "private func axSelectionRange(",
+        "private let axActionTable:",
     )
     cases = (Path(__file__).parent.parent / "fixtures" / "ax_selection_cases.swift").read_text()
     program = tmp_path / "selection.swift"

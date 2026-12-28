@@ -16,11 +16,12 @@ _NEEDS_SWIFT = pytest.mark.skipif(
 
 
 def _run(tmp_path: Path, name: str, checks: str) -> str:
-    source = helper_source()
     program = (
         INPUT_HARNESS
-        + input_bodies(source)
-        + between(source, "/// A bounded straight-line", "/// Post a single key")
+        + input_bodies()
+        + between(
+            helper_source("Input.swift"), "/// A bounded straight-line", "/// Post a single key"
+        )
         + checks
     )
     path = tmp_path / f"{name}.swift"

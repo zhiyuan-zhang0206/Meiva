@@ -8,7 +8,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ... import lifecycle
+from ..support import between, helper_source, request_fields
 
 _HARNESS = r"""
 import Foundation
@@ -383,22 +383,12 @@ print("capture indicator contract passed")
     sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
 )
 def test_capture_indicator_window_decisions_and_lease(tmp_path: Path) -> None:
-    source = lifecycle.SOURCE.read_text()
-    numbers = (
-        "func inputNumber(" + source.split("func inputNumber(", 1)[1].split("func inputBool(", 1)[0]
+    window = between(
+        helper_source("Desktop.swift"), "func ownedWindow(", "// MARK: - Session, display"
     )
-    capture = (
-        "private func captureCallback"
-        + source.split("private func captureCallback", 1)[1].split(
-            "@available(macOS 14.0, *)\nprivate func capturedWindow", 1
-        )[0]
-    )
-    indicator = (
-        "// MARK: - Capture indicator"
-        + source.split("// MARK: - Capture indicator", 1)[1].split("// MARK: - Dispatch", 1)[0]
-    )
+    indicator = between(helper_source("Indicator.swift"), "// MARK: - Capture indicator")
     program = tmp_path / "indicator.swift"
-    program.write_text(_HARNESS + numbers + capture + indicator + _CHECKS)
+    program.write_text(_HARNESS + request_fields() + window + indicator + _CHECKS)
     result = run_bounded(["swift", str(program)], timeout=120, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "capture indicator contract passed"

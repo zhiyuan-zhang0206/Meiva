@@ -244,7 +244,7 @@ async def test_drag_permission_refusal_and_busy_screen_do_not_change_pointer(
 
 
 def test_native_dispatch_requires_accessibility_before_drag() -> None:
-    source = (Path(__file__).parents[1] / "permissions_helper/helper/main.swift").read_text()
+    source = (Path(__file__).parents[1] / "permissions_helper/helper/Server.swift").read_text()
     gated = source.split("let axGatedMethods: Set<String> = [", 1)[1].split("]", 1)[0]
     assert '"drag"' in gated
     assert 'case "drag": result = try drag(req)' in source

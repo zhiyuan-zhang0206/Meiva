@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import NotRequired, TypedDict
 
-# Per-method `result` shapes. Each mirrors the object the Swift daemon's matching
-# handler returns (`meiva_meta_harness/desktop/permissions_helper/helper/main.swift`); they are the typed face
-# of `_call`'s dynamic JSON so callers index fields, not a bare dict.
+# Per-method `result` shapes. Each mirrors the object the Swift daemon's matching handler returns
+# (`dispatch` in `meiva_meta_harness/desktop/permissions_helper/helper/Server.swift` names it); they
+# are the typed face of `_call`'s dynamic JSON so callers index fields, not a bare dict.
 
 
 class PingResult(TypedDict):
