@@ -52,6 +52,7 @@ from meiva_meta_harness.fleet.ask import ask_owner
 from meiva_meta_harness.fleet.listener import PeerRoute
 from meiva_meta_harness.host.net.peer_exchange import (
     PeerErrorReply,
+    PeerHTTPStatusError,
     PeerRefusedError,
     PeerTimeoutError,
     PeerUnconfirmedError,
@@ -296,17 +297,16 @@ async def _call_local_sidecar(
 
 
 def _stage_upload_file(
-    req: DesktopPeerRequest, stage_root: Path, seq_iter: itertools.count[int]
-) -> tuple[dict[str, object], Path | None, Path | None]:
+    req: DesktopPeerRequest, upload_dir: Path | None
+) -> tuple[dict[str, object], Path | None]:
     args = dict(req.args)
-    if req.upload_file is None:
-        return args, None, None
-    upload_dir = _allocate_stage_dir(stage_root, seq_iter, "upload")
+    if req.upload_file is None or upload_dir is None:
+        return args, None
     staged_path = upload_dir / req.upload_file.name
     _ = staged_path.write_bytes(decode_file_payload(req.upload_file))
     staged_path.chmod(0o600)
     args["filePath"] = str(staged_path)
-    return args, upload_dir, staged_path
+    return args, staged_path
 
 
 def _mask_staged_text(text: str, staged_path: Path, upload_name: str) -> str:
@@ -489,11 +489,6 @@ class DesktopMcpPeer:
             )
         except PeerUnreachableError as exc:
             return DesktopPeerReply(ok=False, error=f"host {target} is unreachable: {exc}")
-        except (PeerTimeoutError, TimeoutError):
-            return DesktopPeerReply(
-                ok=False,
-                error=f"host {target} is unreachable (timed out after {self._timeout_s:g}s)",
-            )
         except PeerRefusedError as exc:
             return DesktopPeerReply(
                 ok=False,
@@ -502,7 +497,7 @@ class DesktopMcpPeer:
         except PeerUnconfirmedError as exc:
             return DesktopPeerReply(
                 ok=False,
-                error=f"host {target} is unreachable or disconnected mid-call: {exc}",
+                error=f"host {target} {self._no_result(exc.error)}; the call may have run there",
             )
         try:
             return DesktopPeerReply.model_validate_json(reply_bytes)
@@ -511,6 +506,14 @@ class DesktopMcpPeer:
                 ok=False,
                 error=f"invalid desktop MCP reply from host {target}: {exc}",
             )
+
+    def _no_result(self, error: Exception) -> str:
+        """What became of a call that reached the peer and has no result."""
+        if isinstance(error, (PeerTimeoutError, TimeoutError)):
+            return f"timed out after {self._timeout_s:g}s"
+        if isinstance(error, PeerHTTPStatusError):
+            return f"failed: {error.reason or error}"
+        return f"gave no answer ({error})"
 
     def _admit(self, req: DesktopPeerRequest) -> bool:
         return (
@@ -526,11 +529,13 @@ class DesktopMcpPeer:
             return DesktopPeerReply(ok=False, error=str(exc))
 
         stage_root = run_dir(self._home) / DESKTOP_MCP_STAGE_DIR_NAME
-        upload_dir: Path | None = None
+        upload_dir = (
+            None
+            if req.upload_file is None
+            else _allocate_stage_dir(stage_root, self._stage_seq, "upload")
+        )
         try:
-            args, upload_dir, staged_path = await asyncio.to_thread(
-                _stage_upload_file, req, stage_root, self._stage_seq
-            )
+            args, staged_path = await asyncio.to_thread(_stage_upload_file, req, upload_dir)
             ok, result, err = await _call_local_sidecar(
                 socket_path,
                 _sidecar_request_payload(req, args),
@@ -594,7 +599,13 @@ class DesktopMcpPeer:
                 return _http_error(500, f"desktop MCP execution failed: {exc}")
             body = reply.model_dump_json().encode("utf-8")
             if len(body) > DESKTOP_MCP_PEER_BODY_LIMIT:
-                return _http_error(413, "desktop MCP reply exceeds the peer body limit")
+                # The tool already ran, and a 413 would say that this Host took nothing.
+                large = DesktopPeerReply(
+                    ok=False,
+                    error=f"the call ran on {self._local_host}, but its reply is over the "
+                    f"{DESKTOP_MCP_PEER_BODY_LIMIT} byte limit",
+                )
+                body = large.model_dump_json().encode("utf-8")
             return 200, body, _JSON
 
         return PeerRoute(DESKTOP_MCP_PEER_PATH, receive, DESKTOP_MCP_PEER_BODY_LIMIT)

@@ -1,12 +1,11 @@
 """Send an Agent's file to the browser, from this Host or from the Host that runs the Agent."""
 
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from base.daemon.http_transport import IteratorBody, RouteAnswer
@@ -22,7 +21,10 @@ from meiva_meta_harness.domain.to_user.file_stream import (
     fixed_stream,
 )
 from meiva_meta_harness.domain.to_user.host_workspace import FileMediaQuery, HostFileMediaRead
-from meiva_meta_harness.fleet.agents.agent_message_http import AgentMessagePeerExchange
+from meiva_meta_harness.fleet.agents.agent_message_http import (
+    AgentMessagePeerExchange,
+    stream_body,
+)
 from meiva_meta_harness.fleet.ask import find_owner
 from meiva_meta_harness.fleet.listener import StreamPeerRoute
 from meiva_meta_harness.fleet.user.user_relay import UserRelay, file_peer_failure
@@ -58,14 +60,6 @@ class _Request(BaseModel):
 
 class _Reason(BaseModel):
     code: str
-
-
-async def _body(response: httpx.Response) -> AsyncIterator[bytes]:
-    try:
-        async for part in response.aiter_bytes():
-            yield part
-    except httpx.HTTPError as error:
-        raise ConnectionError(f"peer file stream ended: {type(error).__name__}") from error
 
 
 def _reason(error: PeerHTTPStatusError) -> str | None:
@@ -228,7 +222,7 @@ class FileEndpoint:
             response.status_code,
             response.headers["content-type"],
             int(response.headers[_LENGTH]),
-            _body(response),
+            stream_body(response),
             {name: response.headers[name] for name in _FORWARDED if name in response.headers},
         )
 
