@@ -113,21 +113,13 @@ def load_ledger(path: Path, *, max_bytes: int | None = None) -> Ledger:
         text = _ledger_text(path, max_bytes)
     except FileNotFoundError:
         return Ledger()
-    lines = text.split("\n")
-    unterminated = len(lines) if text and not text.endswith("\n") else None
     sent: list[SentInput] = []
     bound: dict[tuple[str, int], BoundInput] = {}
     dropped: list[str] = []
-    for number, line in enumerate(lines, start=1):
-        if not line.strip():
-            continue
-        try:
-            row = object_of(json.loads, line)
-        except json.JSONDecodeError:
-            if number == unterminated:
-                continue
-            raise
-        _read_line(path, number, row, sent, bound, dropped)
+    # A line without its newline is a write that did not finish, so it is not an entry.
+    for number, line in enumerate(text.split("\n")[:-1], start=1):
+        if line.strip():
+            _read_line(path, number, object_of(json.loads, line), sent, bound, dropped)
     entries = tuple(bound.values())
     return Ledger(
         tuple(sent),
@@ -229,6 +221,8 @@ def _append(path: Path, build: Callable[[Ledger], Sequence[Mapping[str, object]]
             return
         data = "".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines)
         with path.open("ab") as handle:
+            # A crash or a full disk can cut a write off. The next entry must not join what is left.
+            _ = handle.truncate(RecordFile(path).complete_end())
             _ = handle.write(data.encode())
             handle.flush()
             os.fsync(handle.fileno())

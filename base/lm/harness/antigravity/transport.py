@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -24,6 +25,7 @@ from base.lm.harness.antigravity.config import (
     require_fork_support,
     require_steering_version,
 )
+from base.lm.harness.antigravity.mcp_mounts import unmounted_servers
 from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
@@ -33,9 +35,9 @@ from base.lm.harness.antigravity.rpc import (
     read_trajectory_steps,
 )
 from base.lm.harness.antigravity.trajectory import DescendantSnapshot, Trajectory
-from base.lm.harness.antigravity.wire.acp import PromptCapabilities
+from base.lm.harness.antigravity.wire.acp import PromptCapabilities, prompt_blocks
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
-from base.lm.harness.delivery import HarnessInput, InputBlock
+from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.process import ChildProbe, WaitClock, wait_gone
 from base.lm.harness.session.acp.transport import (
     MAX_FRAME_BYTES,
@@ -197,15 +199,22 @@ class AgyTransport:
     def close_isolated(self) -> bool | None:
         return self.acp.close_isolated
 
-    def stream_failure(self, error: BaseException, *, generation: int) -> SessionFailed:
-        end = (
-            error.stream_end
-            if isinstance(error, StreamEndError)
-            else StreamEnd(StreamEndReason.PROTOCOL_ERROR)
-        )
-        return SessionFailed(
-            str(error), replace(end, generation=generation, exit_code=self.returncode)
-        )
+    def stream_error(self, error: BaseException) -> StreamEndError:
+        """`error`, with the exit code and the last stderr lines when the CLI is gone."""
+        code = self.returncode
+        detail = str(error) or type(error).__name__
+        if isinstance(error, StreamEndError):
+            end = error.stream_end
+        elif code is None:
+            end = StreamEnd(StreamEndReason.PROTOCOL_ERROR)
+        else:
+            end = StreamEnd(StreamEndReason.PROCESS_ERROR)
+            detail = f"{detail} (process exit code: {code})"
+        stderr = self.acp.stderr_tail if code is not None else ()
+        return StreamEndError(replace(end, exit_code=code), "\n".join((detail, *stderr)))
+
+    def stream_failure(self, error: StreamEndError, *, generation: int) -> SessionFailed:
+        return SessionFailed(str(error), replace(error.stream_end, generation=generation))
 
     async def start(self, *, agent_id: int | None = None) -> None:
         started = self._clock.monotonic()
@@ -218,25 +227,21 @@ class AgyTransport:
         self._spawn_ms = (self._clock.monotonic() - started) * 1000
 
     def _log_stderr(self, text: str) -> None:
-        if self._agent_id is not None:
-            logger.info(
-                "antigravity stderr: {}", text, agent_id=self._agent_id, harness="antigravity"
-            )
+        logger.info("antigravity stderr: {}", text, agent_id=self._log_agent, harness="antigravity")
 
     @property
-    def prompt_capabilities(self) -> PromptCapabilities:
-        return self._prompt_capabilities
+    def _log_agent(self) -> int | str:
+        return self._agent_id if self._agent_id is not None else "-"
 
-    def prompt_input(self, item: HarnessInput) -> tuple[InputBlock, ...]:
-        return self._prompt_capabilities.negotiate(item.blocks)
+    def prompt_input(self, item: HarnessInput) -> list[dict[str, object]]:
+        """The input as the CLI takes it; a `ValueError` when it cannot take it at all."""
+        capabilities = self._prompt_capabilities
+        return prompt_blocks(capabilities.negotiate(item.blocks), capabilities=capabilities)
 
     async def initialize(self) -> dict[str, object]:
         if self._initialized is not None:
             return self._initialized
-        try:
-            initialized = await self.acp.initialize()
-        except (TransportClosedError, OSError) as exc:
-            raise await self._startup_error(exc) from exc
+        initialized = await self._setup("initialize", self.acp.initialize())
         require_steering_version(initialized)
         self._prompt_capabilities = PromptCapabilities.from_initialize(initialized)
         self._initialized = initialized
@@ -264,7 +269,7 @@ class AgyTransport:
         logger.info(
             "Antigravity ACP startup completed",
             event="agy_acp_startup",
-            agent_id=self._agent_id if self._agent_id is not None else "-",
+            agent_id=self._log_agent,
             harness="antigravity",
             resumed=resumed,
             spawn_ms=self._spawn_ms,
@@ -287,17 +292,21 @@ class AgyTransport:
         initialized_at = self._clock.monotonic()
         mcp_servers = self._session_setup(mcp_servers)
         try:
-            session_id = await self.acp.open_session(resume=resume, mcp_servers=mcp_servers)
+            session_id = await self._setup(
+                "session/load" if resume else "session/new",
+                self.acp.open_session(resume=resume, mcp_servers=mcp_servers),
+            )
         except AcpRequestError as exc:
             if resume is None or exc.code != _ACP_RESOURCE_NOT_FOUND:
                 raise
             raise HarnessConfigurationError(f"agy cannot resume the session: {exc}") from exc
         opened_at = self._clock.monotonic()
-        _ = await self._set_model(session_id)
+        await self._set_model(session_id)
         configured_at = self._clock.monotonic()
         self._log_startup(
             opening, initialized_at, opened_at, configured_at, resumed=resume is not None
         )
+        await self._warn_unmounted(session_id, mcp_servers)
         return session_id
 
     async def fork_session(
@@ -309,21 +318,27 @@ class AgyTransport:
         initialized_at = self._clock.monotonic()
         mcp_servers = self._session_setup(mcp_servers)
         try:
-            session_id = await self.acp.fork_session(source=source, mcp_servers=mcp_servers)
+            session_id = await self._setup(
+                "session/fork", self.acp.fork_session(source=source, mcp_servers=mcp_servers)
+            )
         except AcpRequestError as exc:
             if exc.code != _ACP_RESOURCE_NOT_FOUND:
                 raise
             raise HarnessConfigurationError(f"agy cannot fork the session: {exc}") from exc
         opened_at = self._clock.monotonic()
-        _ = await self._set_model(session_id)
+        await self._set_model(session_id)
         configured_at = self._clock.monotonic()
         self._log_startup(opening, initialized_at, opened_at, configured_at, resumed=True)
+        await self._warn_unmounted(session_id, mcp_servers)
         return session_id
 
     async def _set_model(self, session_id: str) -> None:
         try:
-            _ = await self.acp.request(
-                "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
+            _ = await self._setup(
+                "session/set_model",
+                self.acp.request(
+                    "session/set_model", {"sessionId": session_id, "modelId": self._config.model}
+                ),
             )
         except AcpRequestError as exc:
             if exc.code != _JSONRPC_INVALID_PARAMS:
@@ -332,14 +347,34 @@ class AgyTransport:
                 f"agy refused model {self._config.model!r}: {exc}"
             ) from exc
 
-    async def _startup_error(self, error: BaseException) -> TransportClosedError:
-        await self.acp.wait_for_exit()
+    async def _setup[T](self, method: str, request: Awaitable[T]) -> T:
+        """The answer to a setup request, or an error that says why the CLI gave none."""
+        try:
+            return await request
+        except TimeoutError as exc:
+            detail = f"no answer in {self._config.startup_request_seconds:g} s"
+            raise self._startup_error(method, detail) from exc
+        except (TransportClosedError, OSError) as exc:
+            await self.acp.wait_for_exit()
+            raise self._startup_error(method, str(exc)) from exc
+
+    def _startup_error(self, method: str, detail: str) -> TransportClosedError:
         minimum = ".".join(map(str, MINIMUM_ACP_VERSION))
-        stderr = "\n".join(self.acp.stderr_tail)
-        return TransportClosedError(
-            f"agy ACP startup failed (requires agy {minimum} or later, exit={self.returncode}): "
-            f"{error}\n{stderr}"
-        )
+        cause = f"agy ACP {method} failed (requires agy {minimum} or later, exit={self.returncode})"
+        return TransportClosedError("\n".join((f"{cause}: {detail}", *self.acp.stderr_tail)))
+
+    async def _warn_unmounted(self, session_id: str, servers: tuple[StdioMcpServer, ...]) -> None:
+        if not servers or (pid := self.pid) is None:
+            return
+        for name in await asyncio.to_thread(unmounted_servers, pid, servers):
+            logger.warning(
+                "Antigravity CLI did not mount the configured MCP server {}",
+                name,
+                event="agy_mcp_server_unmounted",
+                server=name,
+                agent_id=self._log_agent,
+                session_id=session_id,
+            )
 
     def cancel(self) -> None:
         self.acp.cancel()
@@ -385,8 +420,19 @@ class AgyTransport:
             ),
         )
 
+    # meiva:note
+    # The CLI can end before a request it sent is answered. Its stream end says why it ended, so an
+    # answer that finds nobody is dropped instead of being reported in place of that reason.
+    def _answer(self, request_id: int | str, result: dict[str, object]) -> None:
+        with contextlib.suppress(TransportClosedError):
+            self.acp.respond(request_id, result)
+
+    def refuse_request(self, request_id: int | str) -> None:
+        with contextlib.suppress(TransportClosedError):
+            self.acp.respond_error(request_id)
+
     def reject_permission(self, request_id: int | str, params: dict[str, object]) -> None:
-        self.acp.respond(request_id, _permission_outcome(params))
+        self._answer(request_id, _permission_outcome(params))
 
     def grant_scoped_permission(self, request_id: int | str, params: dict[str, object]) -> bool:
         session, pid = self.conversation_id, self.pid
@@ -395,9 +441,7 @@ class AgyTransport:
         for scope in self._mcp_scopes:
             option = scope.option(params, session)
             if option is not None and scope.authorize(pid, session):
-                self.acp.respond(
-                    request_id, {"outcome": {"outcome": "selected", "optionId": option}}
-                )
+                self._answer(request_id, {"outcome": {"outcome": "selected", "optionId": option}})
                 return True
         return False
 
@@ -508,4 +552,8 @@ class AgyTransport:
         return self.acp.events()
 
     async def stream_end(self) -> StreamEndError:
-        return await self.acp.stream_end()
+        error = await self.acp.stream_end()
+        if self.stdout_ended and not self.alive:
+            # What the CLI wrote to stderr before it ended is part of the reason.
+            await self.acp.wait_for_exit()
+        return error

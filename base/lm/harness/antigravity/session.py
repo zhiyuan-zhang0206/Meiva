@@ -53,7 +53,6 @@ from base.lm.harness.antigravity.transport import (
 )
 from base.lm.harness.antigravity.turns.foreground import PromptTurn, unwritten
 from base.lm.harness.antigravity.turns.subagent_files import IdleReplies, SubagentReader
-from base.lm.harness.antigravity.wire.acp import prompt_blocks
 from base.lm.harness.base_session import (
     EVENT_STREAM_END,
     ActiveTurn,
@@ -232,7 +231,7 @@ class AgySession(SessionOperations):
         for frame in transport.acp.buffered_events():
             self._handle(transport, frame)
         self._reader = self._spawn(self._read_loop(transport, generation))
-        _ = self._spawn(self._watch(transport, generation))
+        _ = self._spawn(self._attend(transport, self._watch(transport, generation)))
 
     async def close(self, *, reason: str = "closed") -> None:
         self._closed = True
@@ -287,9 +286,13 @@ class AgySession(SessionOperations):
             or turn.ticket.interrupt_requested
         ):
             return False
+        try:
+            blocks = transport.prompt_input(command.input)
+        except ValueError:
+            return False
         self._ledger = self._ledger.sent(command.input.key)
         try:
-            self._send_prompt(transport, turn, command.input)
+            self._send_prompt(transport, turn, command.input, blocks)
         except (TransportClosedError, OSError) as exc:
             self._retire_transport(transport, exc)
         else:
@@ -340,7 +343,11 @@ class AgySession(SessionOperations):
             self._apply(self._ledger.rejected(entry.key, "agy is not accepting input"))
             return None
         try:
-            self._send_prompt(transport, turn, prepare(entry) if prepare is not None else entry)
+            prepared = prepare(entry) if prepare is not None else entry
+            self._send_prompt(transport, turn, prepared, transport.prompt_input(prepared))
+        except ValueError as exc:
+            self._apply(self._ledger.rejected(entry.key, str(exc)))
+            return None
         except (TransportClosedError, OSError) as exc:
             self._retire_transport(transport, exc)
         return transport
@@ -383,6 +390,9 @@ class AgySession(SessionOperations):
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
             transcript = await asyncio.to_thread(self.transcript)
             self._observe_idle_activity(transcript)
+            # An input the CLI cannot take fails here, before the turn holds anything of it.
+            entry = ticket.prepare_input()
+            blocks = transport.prompt_input(entry)
             turn = PromptTurn(
                 ticket,
                 len(transcript.rows),
@@ -397,13 +407,13 @@ class AgySession(SessionOperations):
             self._resume_projection = False
             self._prompt_turn = turn
             ticket.started_at = self._monotonic()
-            self._send_prompt(transport, turn, ticket.prepare_input(), starts_turn=True)
-        except (OSError, RuntimeError, TimeoutError) as exc:
+            self._send_prompt(transport, turn, entry, blocks, starts_turn=True)
+        except Exception as exc:
             if self._active is ticket:
                 if transport is not None and self._prompt_turn is not None:
                     self._retire_transport(transport, exc)
                 else:
-                    msg = f"agy ACP startup failed: {exc}"
+                    msg = f"agy ACP turn could not start: {exc}"
                     self._apply(self._ledger.rejected(ticket.input_key, msg))
                     self._fail_turn(ticket, exc)
         finally:
@@ -414,6 +424,7 @@ class AgySession(SessionOperations):
         transport: AgyTransport,
         turn: PromptTurn,
         entry: HarnessInput,
+        blocks: list[dict[str, object]],
         *,
         starts_turn: bool = False,
     ) -> None:
@@ -426,10 +437,6 @@ class AgySession(SessionOperations):
         )
         if self._projection is not None:
             self._projection.keys.append(entry.key)
-        blocks = prompt_blocks(
-            transport.prompt_input(entry),
-            capabilities=transport.prompt_capabilities,
-        )
 
         def writing() -> None:
             log_prompt(self._home, self._session_id, entry.key, blocks)
@@ -493,7 +500,10 @@ class AgySession(SessionOperations):
     ) -> None:
         if self._transport is not transport or self._closed:
             return
-        self._fail_compact(f"agy ACP transport exited during compaction: {error or 'stream ended'}")
+        failure = None if error is None else transport.stream_error(error)
+        self._fail_compact(
+            f"agy ACP transport exited during compaction: {failure or 'stream ended'}"
+        )
         self._transport = None
         self._transport_failed, self._recycle_when_idle = error is not None, False
         self.on_change()
@@ -503,10 +513,10 @@ class AgySession(SessionOperations):
         self._projection = None
         self._subagents.reset_transcript()
         self._idle_replies = IdleReplies(0, self.config.max_buffered_events)
-        if error is not None:
-            self._emit(transport.stream_failure(error, generation=self.generation))
-            self._fail_prompt_turn(error)
         self._retirement = self._spawn(self._close_retired(transport, broken=error is not None))
+        if failure is not None:
+            self._emit(transport.stream_failure(failure, generation=self.generation))
+            self._fail_prompt_turn(failure)
 
     async def _close_retired(self, transport: AgyTransport, *, broken: bool) -> None:
         try:
@@ -654,11 +664,10 @@ class AgySession(SessionOperations):
             return
         expected_last_step, schedule_steps = candidate
         request = turn.latest
-        self._detach_task = self._spawn(
-            self._check_schedule_detach(
-                transport, turn, request, expected_last_step, schedule_steps
-            )
+        check = self._check_schedule_detach(
+            transport, turn, request, expected_last_step, schedule_steps
         )
+        self._detach_task = self._spawn(self._attend(transport, check))
 
     async def _check_schedule_detach(
         self,

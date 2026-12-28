@@ -52,7 +52,9 @@ with JSON-RPC `-32602` (`"media exceeds 20MB limit"`). Capability negotiation (`
 `embeddedContext` as strict opt-in (`is True`). When a server lacks the required capability or a
 media block exceeds `MAX_ACP_MEDIA_BYTES`, blocks carrying a `uri` fall back to a `TextBlock` warning
 naming the URI and MIME type (keeping `meiva-inputs.jsonl` hashing aligned with what `agy` records),
-while media-only prompts without a fallback `uri` fail fast with `ValueError`.
+while media-only prompts without a fallback `uri` fail fast with `ValueError`. The input is
+encoded before the turn holds anything of it, so such an input is rejected with the reason (a
+steer is declined) and the CLI and its running turn go on.
 In the Agent Host (`host_input.py`), Antigravity uses the existing conservative inline upload budget
 (`MAX_IMAGE_BYTES` per file = 5 MiB; per-input total capped at `min(MAX_INPUT_IMAGE_BYTES,
 MAX_BLOCK_BYTES * 3 // 8, MAX_SCAN_BYTES // 2)` = 2 MiB) and appends a workspace-path fallback note
@@ -93,7 +95,8 @@ transcript's last complete line boundary (`min_offset`), the SHA-256 of the
 prompt's text blocks joined with no separator and stripped, the `image_count`,
 and the total `media_count` (`image`, `audio`, and `resource` blocks; legacy ledger
 rows carrying only `image_count` remain valid and fall back to `image_count`); a host
-that dies right after the write has still recorded it. The CLI
+that dies right after the write has still recorded it. An entry ends with a newline: a last line
+without one was cut off by a crash or a full disk, so readers skip it and the next write replaces it. The CLI
 writes a `USER_INPUT` row whose request holds the same joined text, so the earliest row at or after `min_offset` that
 no other input has taken and whose whole request text hashes to the same digest
 (a media-only input also compares its `media` count) is a projection candidate
@@ -389,7 +392,11 @@ that floor from older timers while preserving their background work; the session
 exposes the floor through `silence_floor_monotonic()`.
 
 After draining frames queued before stdout EOF, a naturally observed exit code
-of zero is reported as a clean EOF and other exits as a process error. Invalid
+of zero is reported as a clean EOF and other exits as a process error. Once the CLI is gone,
+the failed session and its failed turn name the exit code and the last stderr lines, and an answer to a
+request the CLI left behind is dropped instead of being reported as the failure. An error
+in the work beside the reader (transcript watch, stop check, schedule check) retires the transport
+in the same way. Invalid
 JSON-RPC envelopes produce a protocol error in the shared
 [ACP transport](../../session/acp/README.md). Notifications with a valid
 envelope and an unknown method retain the existing compatibility behavior.
@@ -447,6 +454,16 @@ the fence, including when the CLI moves the same prefix into `transcript_full.js
 Concurrent session closes join the same cleanup, which waits for the startup read and
 transport retirement. A cleanup that fails, for example because a process survived, is not
 kept: the next close, or the next open after a failed retirement, stops what is left. This local read is outside ACP startup timing.
+
+A setup request (`initialize`, `session/new`, `session/load`, `session/fork`, `session/set_model`)
+that ends without an answer fails the open with the method, the exit code, the wait if it ran out, and the last stderr lines.
+
+`agy` starts the MCP servers of a session before it answers the setup request and keeps the mounted
+ones as its children. It waits for them for at most 10 s and reports nowhere that one is
+absent, exited or failed its handshake (checked on 1.6.4 without a prompt; `GetMcpServerStates` lists none of them).
+After each open the adapter therefore compares the configured servers with the
+CLI's child processes and logs a warning `agy_mcp_server_unmounted` for each one that does not run.
+A server that hangs in its handshake still runs, so it is not reported.
 
 ## Bounds
 

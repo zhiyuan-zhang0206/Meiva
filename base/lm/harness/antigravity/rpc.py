@@ -222,19 +222,25 @@ def discover_antigravity_server(
     )
 
 
+# meiva:note
+# The CLI's own ports come first: a server that a tool started can listen on a lower one and answer
+# any request.
 def _listening_ports_for_process_tree(pid: int) -> list[int]:
     try:
         root = psutil.Process(pid)
         procs = [root, *root.children(recursive=True)]
     except psutil.Error:
         return []
-    ports: set[int] = set()
+    ports: dict[int, None] = {}
     for proc in procs:
         with contextlib.suppress(psutil.Error, OSError, ValueError):
-            for conn in proc.net_connections(kind="inet"):
-                if conn.status == psutil.CONN_LISTEN and conn.laddr:
-                    ports.add(int(conn.laddr.port))
-    return sorted(ports)
+            listening = {
+                int(conn.laddr.port)
+                for conn in proc.net_connections(kind="inet")
+                if conn.status == psutil.CONN_LISTEN and conn.laddr
+            }
+            ports.update(dict.fromkeys(sorted(listening)))
+    return list(ports)
 
 
 async def find_process_rpc_server(pid: int, csrf_token: str) -> AntigravityServer | None:

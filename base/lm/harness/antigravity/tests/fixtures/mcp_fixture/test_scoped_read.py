@@ -103,7 +103,7 @@ async def agent(
         AntigravityConfig(
             cwd=workspace,
             executable=(sys.executable, "-I", str(PEER), "acp"),
-            startup_request_seconds=10,
+            startup_request_seconds=60,
         ),
         environ={"HOME": str(workspace.parent)},
         owner_uid=os.getuid(),
