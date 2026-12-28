@@ -92,9 +92,8 @@ def test_a_name_that_is_not_text_does_not_hide_the_others(workspace: Path) -> No
         # Linux lets a file have such a name, for example from an old archive.
         os.close(os.open(os.fsencode(workspace) + b"/bad\xff.txt", os.O_CREAT | os.O_WRONLY, 0o600))
     except OSError as error:
-        if error.errno != errno.EILSEQ:
-            raise
-        pytest.skip("this filesystem keeps only names that are text")
+        # macOS refuses the name itself, so no listing there meets one.
+        assert error.errno == errno.EILSEQ
     listing = _list(workspace)
     assert [entry.name for entry in listing.entries] == ["good.txt"]
     assert "good.txt" in listing.model_dump_json()
