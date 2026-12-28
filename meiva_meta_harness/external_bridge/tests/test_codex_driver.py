@@ -7,8 +7,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-import pytest
-
 from base.api_contracts.external_bridge.wire import BridgeStatus
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
@@ -256,8 +254,9 @@ def test_codex_driver_tracks_model_effort_and_reroute(tmp_path: Path) -> None:
             "threadSettings": {"model": "gpt-5.6-nova", "effort": "bogus-effort"},
         },
     )
-    with pytest.raises(ValueError, match="Unknown Codex reasoning effort"):
-        driver.drain()
+    driver.drain()
+    driver.publish_status()
+    assert (driver.model, driver.reasoning_effort) == ("gpt-5.6-nova", None)
 
 
 def test_codex_driver_takes_the_model_from_the_rollout_until_the_server_names_one(
@@ -452,12 +451,12 @@ def test_codex_rollout_settings_streams_oversized_rows_and_preserves_offset_sema
     assert (tracker.model, tracker.effort) == ("gpt-5.6-terra", "low")
     assert tracker._offset == len(fresh.encode())
 
-    # An invalid effort row fails closed without advancing _offset past the offending row.
+    # A row with an effort that Meiva does not know is read like any other, and names no effort.
     bad_rollout = tmp_path / "bad-effort.jsonl"
     good = applied("gpt-5.6-nova", "high") + "\n"
     bad = applied("gpt-5.6-nova", "unknown-effort") + "\n"
     _ = bad_rollout.write_text(good + bad, encoding="utf-8")
     bad_tracker = CodexRolloutSettings(bad_rollout)
     bad_tracker.refresh()
-    assert (bad_tracker.model, bad_tracker.effort) == ("gpt-5.6-nova", "high")
-    assert bad_tracker._offset == len(good.encode())
+    assert (bad_tracker.model, bad_tracker.effort) == ("gpt-5.6-nova", None)
+    assert bad_tracker._offset == len((good + bad).encode())

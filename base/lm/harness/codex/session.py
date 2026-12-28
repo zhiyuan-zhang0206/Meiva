@@ -198,6 +198,9 @@ class CodexSession(CodexSessionEvents):
             return
         self._closed = True
         self._commands = OpenCommands()
+        if self._active is not None:
+            # The turn's start is about to be cancelled, and a delivery may be waiting for it.
+            self._active.interrupt_ready.set()
         if self._compact is not None:
             self._compact.fail("Codex session closed during compaction")
         try:
@@ -372,6 +375,8 @@ class CodexSession(CodexSessionEvents):
         ticket = self._active
         if ticket is not None:
             _ = await ticket.interrupt_ready.wait()
+        if self._closed:
+            raise SessionClosedError("session is closed")
         target = self._steer_target()
         if target is not None:
             return await self._steer_input(item, *target)
