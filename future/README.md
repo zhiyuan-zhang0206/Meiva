@@ -28,6 +28,6 @@ documentation beside the code describes it, and a choice worth remembering is in
 
 | File | What is left |
 |------|------|
-| [Typing and purity rollout](typing-and-purity-rollout.md) | More `strict` packages, a TypeScript scanner |
+| [Typing and purity rollout](typing-and-purity-rollout.md) | More `strict` packages |
 | [App distribution](ui-app.md) | Apple signing and notarization, closed-app push, a stronger network boundary on Android |
 | [Tech-debt ledger](tech-debt/ledger.md) | The one register of open debt |
