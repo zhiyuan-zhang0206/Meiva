@@ -9,7 +9,14 @@ from enum import StrEnum
 from pathlib import PurePosixPath
 from typing import Annotated, Final, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    ValidationInfo,
+)
 
 HEADER_MEMBER: Final = "header.json"
 DIGESTS_MEMBER: Final = "digests.json"
@@ -33,6 +40,21 @@ def _inside(path: str) -> str:
     return path
 
 
+def _escaped(name: str) -> str:
+    return name.encode("unicode_escape").decode("ascii")
+
+
+def _unescaped(name: str, info: ValidationInfo) -> str:
+    return name.encode("ascii").decode("unicode_escape") if info.mode == "json" else name
+
+
+# A name in a file system may hold bytes that are not UTF-8. Python keeps them as surrogates,
+# which JSON cannot hold, so there the name is escaped.
+type _FileName = Annotated[
+    str, PlainSerializer(_escaped, when_used="json"), AfterValidator(_unescaped)
+]
+
+
 class _Part(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
@@ -50,17 +72,17 @@ class Header(_Part):
 class Entry(_Part):
     """One directory, file or symlink of an item; the item itself has the empty path."""
 
-    path: str
+    path: _FileName
     kind: Literal["directory", "file", "link"]
     size: int = 0
     sha256: str = ""
-    target: str = ""
+    target: _FileName = ""
 
 
 class Digests(_Part):
     """The content hash of every file member, by member name; it ends a complete bundle."""
 
-    sha256: dict[str, str]
+    sha256: dict[_FileName, str]
 
 
 type ItemEntries = Annotated[tuple[Entry, ...], Field(strict=False)]

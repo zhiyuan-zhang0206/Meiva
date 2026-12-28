@@ -34,6 +34,7 @@ from meiva_meta_harness.agent_host.transfer.pack import (
     measure,
     pack,
 )
+from meiva_meta_harness.agent_host.transfer.staging import outgoing_path
 from meiva_meta_harness.agent_host.transfer.tree import Tree, walk
 
 from .contracts import (
@@ -45,7 +46,7 @@ from .contracts import (
 )
 from .decide import moved_notice, source_refusal
 from .host_task import run_to_end
-from .records import Roots, archive, originals, pack_items, used_sessions
+from .records import Roots, archive, originals, pack_items, transfers_dir, used_sessions
 
 _log = logging.getLogger(__name__)
 _PROGRESS_STEP = 64 << 20
@@ -258,9 +259,9 @@ class SourceHost:
             message=message,
         )
         report(f"moving {size.files} files, {_megabytes(size.bytes)}, to {target_node}")
-        staging = self.roots[Root.HOST_HOME] / "state" / "transfer" / f"out-{move.transfer_id}"
+        staging = outgoing_path(transfers_dir(self.roots), move.transfer_id)
         ran = agent in workers.active
-        closed = True
+        closed, sent = True, False
         try:
             closed = await workers.release(agent)
             _require_closed(closed=closed)
@@ -281,16 +282,29 @@ class SourceHost:
                 self._items, entry, sessions, theirs, move, staging, notice
             )
             chunks = _counted(pack(move.transfer_id, items), size.bytes, report)
+            sent = True
             await _deliver(target, move.transfer_id, chunks)
             await asyncio.to_thread(self.registry.set_moving, agent, move)
         # Not on a cancel: only the Host stopping cancels, a thread may still be writing the
         # registry row, and the next start reads it.
         except Exception:
             await self._keep(agent, run=ran, closed=closed)
+            if sent:
+                await self._take_back(agent, move, target)
             raise
         finally:
             await asyncio.to_thread(shutil.rmtree, staging, ignore_errors=True)
         return move
+
+    async def _take_back(self, agent: UUID, move: Move, target: Target) -> None:
+        """Have the target remove what it received of a move that did not happen: it may have all
+        of it, when only its reply was lost."""
+        try:
+            _ = await target.abandon(AbandonRequest(agent=agent, transfer_id=move.transfer_id))
+        except Exception as error:
+            _log.warning(
+                "Files of transfer %s may be left on %s: %s", move.transfer_id, move.target, error
+            )
 
     async def _keep(self, agent: UUID, *, run: bool, closed: bool = True) -> None:
         """Run the Agent here again after a move that did not happen."""
@@ -330,8 +344,11 @@ class SourceHost:
         )
 
     def _size(self, entry: AgentConfig, sessions: frozenset[tuple[str, str]]) -> Size:
-        found = originals(self.roots, entry.agent, entry.workspace, sessions)
-        return measure((path for _, path in found), tree=self.tree)
+        paths = [path for _, path in originals(self.roots, entry.agent, entry.workspace, sessions)]
+        for path in paths:
+            if path.is_symlink():
+                raise MoveRefusedError(f"{path} is a symlink, and what it leads to would not move")
+        return measure(paths, tree=self.tree)
 
     def _items(
         self,

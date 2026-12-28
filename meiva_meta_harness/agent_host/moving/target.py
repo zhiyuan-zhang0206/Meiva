@@ -32,7 +32,12 @@ from meiva_meta_harness.agent_host.transfer.place import (
     withdraw,
 )
 from meiva_meta_harness.agent_host.transfer.receive import receive
-from meiva_meta_harness.agent_host.transfer.staging import MANIFEST_FILE, discard, read_manifest
+from meiva_meta_harness.agent_host.transfer.staging import (
+    MANIFEST_FILE,
+    discard,
+    discard_interrupted,
+    read_manifest,
+)
 
 from .contracts import (
     AbandonReply,
@@ -45,7 +50,7 @@ from .contracts import (
 )
 from .decide import target_refusal
 from .host_task import run_to_end
-from .records import Roots
+from .records import Roots, transfers_dir
 
 _log = logging.getLogger(__name__)
 
@@ -74,10 +79,14 @@ class _Chunks(io.RawIOBase):
         return size
 
 
+def _require_wanted(given_up: threading.Event) -> None:
+    if given_up.is_set():
+        raise ConnectionAbortedError("the transfer was given up")
+
+
 def _until(given_up: threading.Event, chunks: Iterator[bytes]) -> Iterator[bytes]:
     for chunk in chunks:
-        if given_up.is_set():
-            raise ConnectionAbortedError("the transfer was given up")
+        _require_wanted(given_up)
         yield chunk
 
 
@@ -91,9 +100,15 @@ class TargetHost:
     config: NodeConfig
     aliases: FleetAliasStore
     _activating: dict[UUID, asyncio.Lock] = field(default_factory=dict[UUID, asyncio.Lock])
+    # The transfers being received, each with what tells it to stop.
+    _receiving: dict[str, threading.Event] = field(default_factory=dict[str, threading.Event])
 
     def _record(self, transfer_id: str) -> Path:
-        return self.roots[Root.HOST_HOME] / "state" / "transfer" / transfer_id
+        return transfers_dir(self.roots) / transfer_id
+
+    def clear_interrupted(self) -> None:
+        """Before any move starts: remove what a killed Host left half sent or half received."""
+        discard_interrupted(transfers_dir(self.roots), self.roots)
 
     async def check(self, request: CheckRequest) -> CheckReply:
         present = await asyncio.to_thread(self.registry.entry, request.agent) is not None
@@ -124,10 +139,20 @@ class TargetHost:
         return CheckReply(present=present, refusal=refusal, roots=roots)
 
     async def receive(self, transfer_id: str, bundle: Iterator[bytes]) -> None:
+        given_up = threading.Event()
+        if self._receiving.setdefault(transfer_id, given_up) is not given_up:
+            raise ValueError("this transfer is already being received")
+        try:
+            await self._receive(transfer_id, bundle, given_up)
+        finally:
+            del self._receiving[transfer_id]
+
+    async def _receive(
+        self, transfer_id: str, bundle: Iterator[bytes], given_up: threading.Event
+    ) -> None:
         if await asyncio.to_thread(self.registry.transfer_verdict, transfer_id) is not None:
             raise ValueError("this transfer is already decided here")
         record = self._record(transfer_id)
-        given_up = threading.Event()
         reading = asyncio.ensure_future(
             asyncio.to_thread(
                 receive,
@@ -139,6 +164,7 @@ class TargetHost:
         )
         try:
             _ = await asyncio.shield(reading)
+            _require_wanted(given_up)
         except BaseException:
             # The thread cannot be cancelled: it stops at its next chunk, and only then is
             # what it wrote removed.
@@ -175,6 +201,10 @@ class TargetHost:
                 self.registry.give_up_move, request.agent, request.transfer_id
             ):
                 return AbandonReply(accepted=True)
+            if (receiving := self._receiving.get(request.transfer_id)) is not None:
+                # It removes what it wrote once it has stopped, and nothing is placed yet.
+                receiving.set()
+                return AbandonReply(accepted=False)
             left = await asyncio.to_thread(self._undo, request.agent, request.transfer_id)
             return AbandonReply(accepted=False, left=left)
 
@@ -224,7 +254,7 @@ class TargetHost:
             return ActivateReply(outcome=Activation.REFUSED, reason=f"{error}{stays}")
         # It may have lived here before, and what was read then is of its old database.
         self.workers.writes.database_placed(request.entry.agent)
-        await asyncio.to_thread(self.workers.writes.sync_roster_flags, request.entry.agent)
+        # Until the row exists nothing opens the placed files: a retry must find them as sent.
         await asyncio.to_thread(self._register, request)
         return None
 
@@ -238,6 +268,9 @@ class TargetHost:
 
     async def _run(self, agent: UUID) -> None:
         entry = await asyncio.to_thread(self.registry.entry, agent)
+        if entry is None:
+            return
+        await asyncio.to_thread(self.workers.writes.sync_roster_flags, agent)
         # One that is already moving on from here runs no more.
-        if entry is not None and entry.moving is None and entry.activate:
+        if entry.moving is None and entry.activate:
             await self.workers.register(entry)

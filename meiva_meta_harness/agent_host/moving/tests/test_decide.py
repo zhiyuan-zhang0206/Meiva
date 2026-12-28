@@ -48,6 +48,8 @@ def test_an_agent_this_host_runs_in_its_own_workspace_can_move() -> None:
         (_refusal(others={_OTHER: _HOME / "ws" / "a"}), str(_OTHER)),
         (_refusal(others={_OTHER: _HOME / "ws"}), str(_OTHER)),
         (_refusal(others={_OTHER: _HOME / "ws" / "a" / "b"}), str(_OTHER)),
+        # Claude Code keeps the sessions of both in `projects/…-ws-a-b`.
+        (_refusal(workspace=_HOME / "ws" / "a_b", others={_OTHER: _HOME / "ws" / "a-b"}), "Claude"),
     ],
 )
 def test_what_keeps_an_agent_here(refusal: str | None, said: str) -> None:

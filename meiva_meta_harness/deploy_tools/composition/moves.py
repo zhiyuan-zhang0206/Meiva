@@ -53,4 +53,5 @@ async def compose_moves(
     target = TargetHost(
         workers, registry, shells, roots, process.image.sha, process.config, aliases
     )
+    await asyncio.to_thread(target.clear_interrupted)
     return HostMoves(source, target, None if peer is None else peer.exchange, lookup_alias)

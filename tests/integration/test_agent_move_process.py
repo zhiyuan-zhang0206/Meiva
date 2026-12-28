@@ -279,8 +279,12 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
         await target.kill()
         _release(target)
         _store_schedule(source.home, 18, datetime.now(UTC), "came due while held")
+        # What a Host killed while it was sending another Agent leaves.
+        unsent = target.home / "state" / "transfer" / f"out-{'c' * 32}"
+        (unsent / "agent").mkdir(parents=True)
         await source.start()
         await target.start()
+        assert not unsent.exists()
 
         _ = await _row(source, lambda row: (row["node"], row.get("moving_to")) == (_FROM, _TO))
         assert (await _send(source, "while held")).status_code != 200
@@ -333,8 +337,12 @@ async def test_an_agent_moved_in_the_middle_of_a_turn_goes_on_working(
             ),
         )
 
+        # Neither Host has read this one, and by itself reads schedules every five minutes.
+        _store_schedule(source.home, 18, datetime.now(UTC), "came due in the move")
+
         await _moved(source, "--to", _TO, "--message", "more room")
 
         _ = await _row(source, lambda row: row["node"] == _TO)
         # Nobody sends anything: the Agent is told it moved and takes a turn over it.
         _ = await get_when(target.client, _TIMELINE, _answered(""))
+        _ = await get_when(target.client, _TIMELINE, _answered("came due in the move"))

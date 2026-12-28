@@ -173,6 +173,19 @@ def _schedules(machine: Machine, now: datetime) -> HostScheduleEngine:
     return engine
 
 
+def _script(now: datetime, text: str) -> NewSchedule:
+    return NewSchedule(
+        name="poll",
+        description=None,
+        trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300),
+        action="script",
+        timeout_seconds=600,
+        next_fire_at=now,
+        created_by=f"agent:{AGENT}",
+        script_text=text,
+    )
+
+
 async def test_a_script_schedule_goes_on_where_its_agent_moved(tmp_path: Path) -> None:
     now = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
     script = """
@@ -190,16 +203,7 @@ time.sleep(0 if rounds else 60)
         row = await asyncio.to_thread(
             here.create,
             AGENT,
-            NewSchedule(
-                name="poll",
-                description=None,
-                trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300),
-                action="script",
-                timeout_seconds=600,
-                next_fire_at=now,
-                created_by=f"agent:{AGENT}",
-                script_text=script,
-            ),
+            _script(now, script),
         )
         _ = await asyncio.to_thread(here.tick)
         [run] = here.runs(AGENT, row.id, limit=9)
@@ -232,16 +236,7 @@ async def test_a_schedule_fires_on_time_after_a_move_that_failed(tmp_path: Path)
         row = await asyncio.to_thread(
             engine.create,
             AGENT,
-            NewSchedule(
-                name="poll",
-                description=None,
-                trigger=ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300),
-                action="script",
-                timeout_seconds=600,
-                next_fire_at=now,
-                created_by=f"agent:{AGENT}",
-                script_text="pass",
-            ),
+            _script(now, "pass"),
         )
         with pytest.raises(ConnectionError):
             await alpha.source.move(
@@ -251,6 +246,22 @@ async def test_a_schedule_fires_on_time_after_a_move_that_failed(tmp_path: Path)
         _ = await asyncio.to_thread(engine.tick)
         assert len(engine.runs(AGENT, row.id, limit=9)) == 1
         await asyncio.to_thread(engine.stop)
+
+
+async def test_a_schedule_fires_on_time_where_its_agent_moved(tmp_path: Path) -> None:
+    now = datetime(2026, 12, 24, 10, 0, tzinfo=UTC)
+    async with two_hosts(tmp_path) as (alpha, beta):
+        here = await asyncio.to_thread(_schedules, alpha, now)
+        there = await asyncio.to_thread(_schedules, beta, now)
+        # The target has read its schedules, and by itself reads them again in five minutes.
+        _ = await asyncio.to_thread(there.tick)
+        row = await asyncio.to_thread(here.create, AGENT, _script(now, "pass"))
+
+        await alpha.source.move(AGENT, "beta", "why", Direct(beta.target), lambda _: None)
+
+        _ = await asyncio.to_thread(there.tick)
+        assert len(there.runs(AGENT, row.id, limit=9)) == 1
+        await asyncio.to_thread(there.stop)
 
 
 class _NestedWhileAsked(Direct):

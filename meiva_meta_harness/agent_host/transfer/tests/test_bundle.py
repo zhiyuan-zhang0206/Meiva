@@ -295,3 +295,45 @@ def test_a_snapshot_holds_what_is_still_in_the_wal(tmp_path: Path) -> None:
         assert copy.execute("SELECT v FROM t").fetchall() == [("in the wal",)]
     finally:
         copy.close()
+
+
+def test_a_symlink_to_a_name_that_is_not_utf8_arrives(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    old = Path(os.fsdecode(b"old-\xff"))
+    (source / "link").symlink_to(old)
+    item = PackItem(source, Destination(root=Root.HOST_HOME, path="w"))
+    roots, record = _roots(tmp_path / "target"), tmp_path / "record"
+    _ = receive(_stream(pack(TRANSFER, [item])), transfer_id=TRANSFER, roots=roots, record=record)
+    manifest = read_manifest(record)
+    assert manifest is not None
+    place(manifest, roots)
+    # Placed already, and known as what was sent.
+    place(manifest, roots)
+    assert (roots[Root.HOST_HOME] / "w" / "link").readlink() == old
+
+
+def test_a_dangling_symlink_at_a_destination_is_foreign(tmp_path: Path) -> None:
+    items = _source(tmp_path / "source")
+    roots = _roots(tmp_path / "target")
+    manifest = receive(
+        _stream(pack(TRANSFER, items)),
+        transfer_id=TRANSFER,
+        roots=roots,
+        record=tmp_path / "record",
+    )
+    link = roots[Root.HOST_HOME] / "workspaces" / "agent"
+    link.symlink_to("/nowhere/at/all")
+    with pytest.raises(ForeignDestinationError):
+        place(manifest, roots)
+    assert withdraw(manifest, roots) == []
+    assert link.is_symlink()
+
+
+def test_a_snapshot_leaves_sockets_and_pipes_behind(tmp_path: Path) -> None:
+    source = tmp_path / "state"
+    source.mkdir()
+    os.mkfifo(source / "pipe")
+    _ = (source / "kept.json").write_text("{}")
+    snapshot(source, tmp_path / "copy")
+    assert [path.name for path in (tmp_path / "copy").iterdir()] == ["kept.json"]
