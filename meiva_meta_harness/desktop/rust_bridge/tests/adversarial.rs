@@ -125,3 +125,58 @@ fn sigterm_unblocks_and_exits_promptly() {
     let _ = std::fs::remove_file(&sock);
     let _ = std::fs::remove_dir(&sock_dir);
 }
+
+#[test]
+fn sigterm_ends_a_reply_that_nobody_reads() {
+    let sock_dir = std::env::temp_dir().join(format!("meiva-rb-unread-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&sock_dir);
+    let sock = sock_dir.join("d.sock");
+    let _ = std::fs::remove_file(&sock);
+    let listener = UnixListener::bind(&sock).unwrap();
+    let daemon = thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 4096];
+        assert!(conn.read(&mut buf).unwrap() > 0);
+        // Like a screenshot, far more than a pipe holds.
+        let data = "A".repeat(1024 * 1024);
+        writeln!(conn, r#"{{"id":1,"ok":true,"result":{{"data":"{data}"}}}}"#).unwrap();
+    });
+
+    let mut child = Command::new(bridge_bin())
+        .args(["--kind", "browser", "--socket"])
+        .arg(&sock)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    writeln!(
+        stdin,
+        r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"shot"}}}}"#
+    )
+    .unwrap();
+    daemon.join().unwrap();
+    // The first byte says that the reply is being written.
+    stdout.read_exact(&mut [0u8; 1]).unwrap();
+    thread::sleep(Duration::from_millis(200));
+
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let start = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if start.elapsed() > Duration::from_secs(5) {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let _ = std::fs::remove_dir_all(&sock_dir);
+    let status = status.expect("bridge did not exit on SIGTERM");
+    assert_eq!(status.code(), Some(0));
+}

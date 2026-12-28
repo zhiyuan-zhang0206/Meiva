@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::fs_ops::{resolve_path, write_bytes_atomic};
 use crate::plist::launcher_prefix_length;
+use crate::subprocess::{run_bounded, Ended};
 use crate::wire::STOP_UNIT_GRACE_S;
 
 const DEFAULT_POLL: Duration = Duration::from_millis(250);
@@ -85,27 +86,41 @@ pub trait ServiceSupervisor: Send + Sync {
     fn loopback_ports(&self, pid: u32) -> Vec<u16>;
 }
 
+/// Matches `DEPLOY_PREFLIGHT_TIMEOUT_S`, by which the Python root bounds the same commands.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// `systemctl` waits for the unit itself; systemd ends a stop and a start after 90 s each.
+const SYSTEMD_JOB_TIMEOUT: Duration = Duration::from_secs(180);
+const TIMED_OUT_CODE: i32 = 124;
+/// Far above what any of these commands says about one service or process.
+const MAX_COMMAND_OUTPUT_BYTES: usize = 1024 * 1024;
+
 fn run_cmd(program: &str, args: &[&str]) -> Result<(i32, String), String> {
-    let output = Command::new(program)
-        .args(args)
-        .output()
-        .map_err(|err| format!("failed spawning {program}: {err}"))?;
-    let mut combined = String::from_utf8_lossy(&output.stdout).into_owned();
-    combined.push_str(&String::from_utf8_lossy(&output.stderr));
-    let code = output.status.code().unwrap_or(-1);
-    Ok((code, combined))
+    run_cmd_within(program, args, COMMAND_TIMEOUT)
+}
+
+fn run_cmd_within(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<(i32, String), String> {
+    let run = run_bounded(
+        Command::new(program).args(args),
+        timeout,
+        MAX_COMMAND_OUTPUT_BYTES,
+    )?;
+    let mut combined = String::from_utf8_lossy(&run.stdout).into_owned();
+    combined.push_str(&String::from_utf8_lossy(&run.stderr));
+    Ok(match run.ended {
+        Ended::Exited(code) => (code, combined),
+        Ended::Signaled(_) => (-1, combined),
+        ended @ Ended::TimedOut(_) => (TIMED_OUT_CODE, format!("{combined}\n{program} {ended}")),
+    })
 }
 
 /// Parse `pid = <N>` from `launchctl print` output unless state is `not running`.
 pub fn parse_launchctl_pid(output: &str) -> Option<u32> {
-    for line in output.lines() {
-        let trimmed = line.trim();
-        if let Some(rest) = trimmed.strip_prefix("state") {
-            let rhs = rest.trim_start().strip_prefix('=')?.trim();
-            if rhs == "not running" || rhs.starts_with("not running ") {
-                return None;
-            }
-        }
+    if is_launchctl_not_running(output) {
+        return None;
     }
     for line in output.lines() {
         let trimmed = line.trim();
@@ -420,7 +435,11 @@ impl SystemdSupervisor {
 impl ServiceSupervisor for SystemdSupervisor {
     fn start(&self, service: &ServiceRef, _unit_path: Option<&Path>) -> Result<(), String> {
         let unit = Self::unit_name(service);
-        let (code, out) = run_cmd("systemctl", &["--user", "start", &unit])?;
+        let (code, out) = run_cmd_within(
+            "systemctl",
+            &["--user", "start", &unit],
+            SYSTEMD_JOB_TIMEOUT,
+        )?;
         if code != 0 {
             return Err(format!(
                 "systemctl --user start failed for {unit}: {}",
@@ -432,7 +451,8 @@ impl ServiceSupervisor for SystemdSupervisor {
 
     fn stop(&self, service: &ServiceRef) -> Result<(), String> {
         let unit = Self::unit_name(service);
-        let (code, out) = run_cmd("systemctl", &["--user", "stop", &unit])?;
+        let (code, out) =
+            run_cmd_within("systemctl", &["--user", "stop", &unit], SYSTEMD_JOB_TIMEOUT)?;
         if code != 0 {
             return Err(format!(
                 "systemctl --user stop failed for {unit}: {}",
@@ -454,7 +474,11 @@ impl ServiceSupervisor for SystemdSupervisor {
             ));
         }
         let unit_name = Self::unit_name(&unit.service);
-        let (rs_code, rs_out) = run_cmd("systemctl", &["--user", "restart", &unit_name])?;
+        let (rs_code, rs_out) = run_cmd_within(
+            "systemctl",
+            &["--user", "restart", &unit_name],
+            SYSTEMD_JOB_TIMEOUT,
+        )?;
         if rs_code != 0 {
             return Err(format!(
                 "systemctl --user restart failed for {unit_name}: {}",
@@ -505,7 +529,11 @@ impl ServiceSupervisor for SystemdSupervisor {
 
     fn remove(&self, service: &ServiceRef, unit_path: Option<&Path>) -> Result<(), String> {
         let unit = Self::unit_name(service);
-        let _ = run_cmd("systemctl", &["--user", "disable", "--now", &unit]);
+        let _ = run_cmd_within(
+            "systemctl",
+            &["--user", "disable", "--now", &unit],
+            SYSTEMD_JOB_TIMEOUT,
+        );
         if let Some(path) = unit_path {
             let _ = fs::remove_file(path);
         }
@@ -734,9 +762,27 @@ mod tests {
         let stopped = "gui/501/meiva.host.demo = {\n  state = not running\n  pid = 4242\n}\n";
         assert_eq!(parse_launchctl_pid(stopped), None);
         assert!(is_launchctl_not_running(stopped));
+        // The dump also prints the environment and arguments of the service, whatever they are.
+        let named_state =
+            "gui/501/meiva.host.demo = {\n  environment = {\n    state_dir => /srv\n  }\n  state = running\n  pid = 4242\n}\n";
+        assert_eq!(parse_launchctl_pid(named_state), Some(4242));
 
         let lsof = "p4242\nn127.0.0.1:18281\nn*:8290\nn127.0.0.1:18281\n";
         assert_eq!(parse_loopback_ports_from_lsof(lsof), vec![18281, 8290]);
+    }
+
+    #[test]
+    fn a_command_that_hangs_ends_with_the_timeout_code() {
+        let started = Instant::now();
+        let (code, output) = run_cmd_within(
+            "/bin/sh",
+            &["-c", "echo asked; sleep 30"],
+            Duration::from_millis(200),
+        )
+        .expect("sh runs");
+        assert_eq!(code, TIMED_OUT_CODE);
+        assert_eq!(output, "asked\n\n/bin/sh timed out after 0.2s");
+        assert!(started.elapsed() < Duration::from_secs(10));
     }
 
     #[test]

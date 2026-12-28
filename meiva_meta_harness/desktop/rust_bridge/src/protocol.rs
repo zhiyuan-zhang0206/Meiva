@@ -1,5 +1,5 @@
 //! Pure newline-delimited MCP JSON-RPC 2.0 handler and camelCase wire normalization.
-//! Mirrors `meiva_meta_harness/desktop/mcp_socket_bridge.py` verbatim.
+//! Mirrors `meiva_meta_harness/desktop/mcp_socket_bridge.py`.
 
 use serde_json::{json, Map, Value};
 
@@ -194,6 +194,49 @@ fn handle_tools_call(
     jsonrpc_result(req_id, normalize_tool_result(result_map))
 }
 
+/// The `id` of a request that is unreadable only for `\\uD83D`-like escapes without their other half.
+///
+/// JavaScript clients write these when they cut a string inside an emoji. Without the id the client
+/// would never learn that its request failed. `Some(None)` is a notification, which gets no answer.
+fn id_beside_lone_surrogates(raw_line: &[u8]) -> Option<Option<Value>> {
+    let text = std::str::from_utf8(raw_line).ok()?;
+    let mut readable = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        readable.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let len = match (utf16_escape(rest), rest.get(6..).and_then(utf16_escape)) {
+            (Some(0xD800..=0xDBFF), Some(0xDC00..=0xDFFF)) => 12,
+            (Some(0xD800..=0xDFFF), _) => {
+                readable.push('\u{FFFD}');
+                rest = &rest[6..];
+                continue;
+            }
+            (Some(_), _) => 6,
+            (None, _) => 1 + rest[1..].chars().next()?.len_utf8(),
+        };
+        readable.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    readable.push_str(rest);
+    let Ok(Value::Object(mut obj)) = serde_json::from_str(&readable) else {
+        return None;
+    };
+    Some(
+        obj.remove("id")
+            .map(|id| if is_valid_id(&id) { id } else { Value::Null }),
+    )
+}
+
+/// The code unit of the `\\uXXXX` escape that `text` begins with.
+fn utf16_escape(text: &str) -> Option<u16> {
+    let digits = text.strip_prefix("\\u")?.get(..4)?;
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u16::from_str_radix(digits, 16).ok()
+}
+
 /// Handle one newline-delimited MCP JSON-RPC message; returns `None` for notifications.
 pub fn handle_jsonrpc_line(
     raw_line: &[u8],
@@ -203,8 +246,12 @@ pub fn handle_jsonrpc_line(
     let parsed: Value = match serde_json::from_slice(raw_line) {
         Ok(val) => val,
         Err(err) => {
+            let req_id = match id_beside_lone_surrogates(raw_line) {
+                Some(found) => found?,
+                None => Value::Null,
+            };
             return Some(jsonrpc_error(
-                Value::Null,
+                req_id,
                 JSONRPC_PARSE_ERROR,
                 format!("Parse error: {err}"),
             ));
@@ -365,6 +412,44 @@ mod tests {
     }
 
     #[test]
+    fn a_request_cut_inside_an_emoji_fails_under_its_own_id() {
+        let mut caller = FakeCaller {
+            replies: vec![Ok(json!({"content": []}))],
+            seen: vec![],
+        };
+        let mut handle = |text: &str| {
+            let line = format!(
+                r#"{{"id":"a\\u\ud83d\ude00","method":"tools/call","params":{{"name":"type","arguments":{{"text":"{text}"}}}}}}"#
+            );
+            handle_jsonrpc_line(line.as_bytes(), "chrome", &mut caller).unwrap()
+        };
+        for cut in [
+            r"cut \ud83d",
+            r"\ude00 cut",
+            r"\ud83d\ud83d\ude00",
+            r"\ud83d\n",
+        ] {
+            let reply = handle(cut);
+            assert_eq!(reply["error"]["code"], JSONRPC_PARSE_ERROR, "{cut}");
+            assert_eq!(reply["id"], "a\\u\u{1f600}", "{cut}");
+        }
+        assert_eq!(
+            handle(r"\\ud83d whole \ud83d\ude00")["result"]["content"],
+            json!([])
+        );
+
+        let mut refuse = |line: &str| handle_jsonrpc_line(line.as_bytes(), "chrome", &mut caller);
+        assert!(refuse(r#"{"method":"notifications/x","params":"\ud83d"}"#).is_none());
+        for broken in [
+            r#"{"id":1,"x":"\ud83d"#,
+            r#"{"id":1,"x":"\ud83d\"#,
+            r#"{"id":[],"x":"\ud83d"}"#,
+        ] {
+            assert_eq!(refuse(broken).unwrap()["id"], Value::Null, "{broken}");
+        }
+    }
+
+    #[test]
     fn error_codes_match_python_bridge() {
         let mut caller = FakeCaller {
             replies: vec![Err("daemon refused".to_string())],
@@ -372,6 +457,7 @@ mod tests {
         };
         let parse_err = handle_jsonrpc_line(b"{bad", "chrome", &mut caller).unwrap();
         assert_eq!(parse_err["error"]["code"], JSONRPC_PARSE_ERROR);
+        assert_eq!(parse_err["id"], Value::Null);
 
         let non_obj = handle_jsonrpc_line(b"[1,2]", "chrome", &mut caller).unwrap();
         assert_eq!(non_obj["error"]["code"], JSONRPC_INVALID_REQUEST);

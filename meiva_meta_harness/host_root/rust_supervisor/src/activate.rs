@@ -5,6 +5,7 @@ use std::time::SystemTime;
 
 use serde_json::{Map, Value};
 
+use crate::beside::BesideCore;
 use crate::config::{read_release_record, RootConfig};
 use crate::fs_ops::{
     atomic_symlink, elapsed_seconds, read_symlink_target, resolve_path, FileLock, HostLayout,
@@ -14,7 +15,7 @@ use crate::host_units::{
 };
 use crate::lifecycle::{
     answering_host, drain_host_if_running, link_name, maybe_delay, maybe_switch_harness_current,
-    require_release_serving, wait_until, web_serves_release, RootRuntime,
+    require_release_serving, wait_until, RootRuntime,
 };
 use crate::metrics::{
     base_status_extra, build_cross_step_downtime, clear_last_stop, read_last_stop,
@@ -24,7 +25,7 @@ use crate::plist::{
     bridge_release_python, discover_bridges, retarget_bridge_plist, InstalledService,
 };
 use crate::supervisor::{ServiceRef, ServiceState, UnitSpec};
-use crate::wire::{validate_release_id, RootActivateReply, RootActivateRequest};
+use crate::wire::{validate_release_id, HostHealth, RootActivateReply, RootActivateRequest};
 
 struct ActivationState {
     release_id: String,
@@ -32,7 +33,6 @@ struct ActivationState {
     restarted_bridges: Vec<String>,
     removed_services: Vec<String>,
     degraded: Vec<String>,
-    failed_service: Option<&'static str>,
     host_state: &'static str,
     timings: Map<String, Value>,
     quiesce_info: Option<Map<String, Value>>,
@@ -55,7 +55,6 @@ impl ActivationState {
             restarted_bridges: Vec::new(),
             removed_services: Vec::new(),
             degraded: Vec::new(),
-            failed_service: None,
             host_state: "untouched",
             timings: Map::new(),
             quiesce_info: None,
@@ -199,8 +198,10 @@ fn stop_and_quiesce_hosts(
     prepared.require_unedited()?;
     let t_stop = rt.clock.monotonic_s();
     state.t_stop_start = Some(t_stop);
-    for h in hosts {
+    if !running_hosts.is_empty() {
         state.host_state = "asked to stop";
+    }
+    for h in hosts {
         rt.supervisor.stop(&h.service)?;
     }
     state.timings.insert(
@@ -241,6 +242,23 @@ fn swap_release_symlinks(
     Ok(())
 }
 
+/// A Host that serves `commit_sha` and opens the database of an Agent, if any Agent has one. An
+/// activation asks for this after its restarts and once more at its very end.
+fn require_updated(
+    rt: &RootRuntime,
+    host_svc: &ServiceRef,
+    commit_sha: &str,
+) -> Result<HostHealth, String> {
+    let serving = require_release_serving(rt, host_svc, commit_sha)?;
+    if serving.no_agent_database_opens {
+        return Err(format!(
+            "this release opens the database of no Agent here: {}",
+            serving.agents_left_out().join("; ")
+        ));
+    }
+    Ok(serving)
+}
+
 fn reload_and_verify_host(
     rt: &RootRuntime,
     layout: &HostLayout,
@@ -264,19 +282,11 @@ fn reload_and_verify_host(
         answering_host(rt, &host_svc).is_some_and(|(_, h)| h.sha.as_deref() == Some(commit_sha))
     });
     if !healthy {
-        state.failed_service = Some("host");
         return Err("host health probe failed".to_owned());
     }
     let ans = answering_host(rt, &host_svc);
     prepared.require_used_by(ans.as_ref().map(|(p, h)| (*p, h)))?;
-    let serving = require_release_serving(rt, &host_svc, commit_sha)?;
-    if serving.no_agent_database_opens {
-        state.failed_service = Some("host");
-        return Err(format!(
-            "this release opens the database of no Agent here: {}",
-            serving.agents_left_out().join("; ")
-        ));
-    }
+    let _ = require_updated(rt, &host_svc, commit_sha)?;
     let host_ready_m = rt.clock.monotonic_s();
     state.t_host_ready = Some(host_ready_m);
     state.wall_host_ready = Some(rt.clock.now_utc());
@@ -284,8 +294,6 @@ fn reload_and_verify_host(
         "start_host_s".to_owned(),
         Value::from(elapsed_seconds(t_start_host, host_ready_m)),
     );
-    state.degraded.extend(serving.services_down());
-    state.degraded.extend(serving.agents_left_out());
     Ok(host_svc)
 }
 
@@ -294,58 +302,37 @@ fn reload_beside_services(
     req: &RootActivateRequest,
     prepared: &PreparedRelease,
     release_dir: &Path,
+    host_svc: &ServiceRef,
+    commit_sha: &str,
     state: &mut ActivationState,
-) {
+) -> Result<(), String> {
     let t_beside = rt.clock.monotonic_s();
+    let mut beside = BesideCore::new(rt);
+    beside.expect_host_services(host_svc);
     if !prepared.units.host_uses_permissions_launcher() {
-        if let Err(err) = rt.helper_converger.converge(release_dir, &prepared.config) {
-            state.degraded.push(format!("permissions-helper: {err}"));
-        }
+        let _ = beside.step(
+            "permissions-helper",
+            rt.helper_converger.converge(release_dir, &prepared.config),
+        );
     }
     let specs = prepared
         .units
         .specs(&rt.config.agents_dir, rt.uid, default_unit_mode());
-    let web_port = prepared.config.web_port;
-    for (kind, unit) in &specs {
-        if kind == "host" {
-            continue;
-        }
-        if let Err(err) = rt.supervisor.reload(unit) {
-            state.degraded.push(format!("{kind}: {err}"));
+    for (kind, unit) in specs {
+        if kind == "host" || !beside.step(&kind, rt.supervisor.reload(&unit)) {
             continue;
         }
         state.restarted_services.push(kind.clone());
-    }
-    let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
-        specs.iter().all(|(kind, unit)| {
-            if kind == "host" {
-                true
-            } else if kind == "web" {
-                web_serves_release(rt, &unit.service, web_port, release_dir)
-            } else {
-                rt.supervisor.status(&unit.service).state == ServiceState::Running
-            }
-        })
-    });
-    if !settled {
-        for (kind, unit) in &specs {
-            if kind == "web" {
-                if !web_serves_release(rt, &unit.service, web_port, release_dir) {
-                    state.degraded.push(format!(
-                        "web: it does not serve /login from {} with HTTP 200",
-                        state.release_id
-                    ));
-                }
-            } else if kind != "host"
-                && rt.supervisor.status(&unit.service).state != ServiceState::Running
-            {
-                state
-                    .degraded
-                    .push(format!("{kind}: it is not running after its restart"));
-            }
+        if kind == "web" {
+            beside.expect_web(unit.service, prepared.config.web_port, release_dir);
+        } else {
+            beside.expect_running(kind, unit.service);
         }
     }
     state.degraded.extend(prepared.units.problem_lines());
+    state
+        .degraded
+        .extend(beside.settle(req.web_health_timeout_s));
     let services_ready_m = rt.clock.monotonic_s();
     state.t_services_ready = Some(services_ready_m);
     state.wall_services_ready = Some(rt.clock.now_utc());
@@ -353,6 +340,9 @@ fn reload_beside_services(
         "start_beside_s".to_owned(),
         Value::from(elapsed_seconds(t_beside, services_ready_m)),
     );
+    let serving = require_updated(rt, host_svc, commit_sha)?;
+    state.degraded.extend(serving.agents_left_out());
+    Ok(())
 }
 
 fn reload_bridges(
@@ -375,38 +365,36 @@ fn reload_bridges(
     }
     let t_bridges = rt.clock.monotonic_s();
     let py_bin = bridge_release_python(&config.meiva_home, &state.release_id)?;
-    for bridge in &found_bridges.units {
-        if !py_bin.is_file() {
-            state.degraded.push(format!(
-                "{}: Staged bridge venv not found: {}",
-                bridge.label,
-                py_bin.display()
-            ));
-            continue;
-        }
-        let updated = match retarget_bridge_plist(bridge, &py_bin) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                state.degraded.push(format!("{}: {err}", bridge.label));
-                continue;
-            }
-        };
-        let ref_svc = ServiceRef {
+    let mut beside = BesideCore::new(rt);
+    for bridge in found_bridges.units {
+        let service = ServiceRef {
             label: bridge.label.clone(),
             uid: rt.uid,
         };
-        if let Err(err) = rt.supervisor.reload(&UnitSpec {
-            service: ref_svc,
-            path: bridge.plist_path.clone(),
-            content: updated,
-            mode: bridge.mode,
-        }) {
-            state.degraded.push(format!("{}: {err}", bridge.label));
-            continue;
+        let reload = if py_bin.is_file() {
+            retarget_bridge_plist(&bridge, &py_bin).and_then(|content| {
+                rt.supervisor.reload(&UnitSpec {
+                    service: service.clone(),
+                    path: bridge.plist_path.clone(),
+                    content,
+                    mode: bridge.mode,
+                })
+            })
+        } else {
+            Err(format!(
+                "Staged bridge venv not found: {}",
+                py_bin.display()
+            ))
+        };
+        if beside.step(&bridge.label, reload) {
+            state.restarted_bridges.push(bridge.label.clone());
+            beside.expect_running(bridge.label, service);
         }
-        state.restarted_bridges.push(bridge.label.clone());
     }
-    let _ = require_release_serving(rt, host_svc, commit_sha)?;
+    state
+        .degraded
+        .extend(beside.settle(req.web_health_timeout_s));
+    let _ = require_updated(rt, host_svc, commit_sha)?;
     let t_bridges_end = rt.clock.monotonic_s();
     let bridges_s = elapsed_seconds(t_bridges, t_bridges_end);
     let total_s = elapsed_seconds(state.t_act_start, t_bridges_end);
@@ -425,6 +413,20 @@ fn reload_bridges(
         rt.clock.now_utc(),
     );
     Ok(())
+}
+
+/// What the user finds after a failed activation, and how to go on.
+fn where_it_stopped(layout: &HostLayout, host_state: &str) -> String {
+    let current = link_name(&layout.current_link()).unwrap_or_else(|| "no release".to_owned());
+    match host_state {
+        "asked to stop" => format!(
+            "{current} is active and its Host was asked to stop; run `meiva stop`, then `meiva start`"
+        ),
+        "stopped" => {
+            format!("{current} is active and the Host is stopped; `meiva start` starts it")
+        }
+        _ => format!("{current} is active"),
+    }
 }
 
 fn finalize_activation(
@@ -515,10 +517,15 @@ fn finalize_activation(
             extra.insert("ok".to_owned(), Value::from(false));
             extra.insert(
                 "failed_service".to_owned(),
-                state.failed_service.map_or(Value::Null, Value::from),
+                // Of the services restarted, only the Host's core can make an activation fail.
+                if state.restarted_services.is_empty() {
+                    Value::Null
+                } else {
+                    Value::from("host")
+                },
             );
             extra.insert("host_state".to_owned(), Value::from(state.host_state));
-            let msg = format!("{err}. host_state={}", state.host_state);
+            let msg = format!("{err}. {}", where_it_stopped(layout, state.host_state));
             write_deploy_status(
                 status_path,
                 &DeployStatusRecord {
@@ -538,7 +545,7 @@ fn finalize_activation(
                 state.release_id,
                 state.restarted_services,
                 state.restarted_bridges,
-                err,
+                msg,
             )
         }
     }
@@ -622,7 +629,15 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
         }
         let host_svc =
             reload_and_verify_host(rt, &layout, req, &prepared, &commit_sha, &mut state)?;
-        reload_beside_services(rt, req, &prepared, &release_dir, &mut state);
+        reload_beside_services(
+            rt,
+            req,
+            &prepared,
+            &release_dir,
+            &host_svc,
+            &commit_sha,
+            &mut state,
+        )?;
         reload_bridges(
             rt,
             req,

@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -88,7 +89,14 @@ impl RootServer {
                 .name(format!("root-http-{idx}"))
                 .spawn(move || {
                     for request in srv.incoming_requests() {
-                        handle_request(request, &rt, &op_busy, &exit_flag, max_archive_bytes);
+                        // A worker that unwinds is gone for good, and without workers this
+                        // process lives on but serves nobody. The dropped request answers 500.
+                        let handled = panic::catch_unwind(AssertUnwindSafe(|| {
+                            handle_request(request, &rt, &op_busy, &exit_flag, max_archive_bytes);
+                        }));
+                        if handled.is_err() {
+                            eprintln!("meiva-host-root: a request handler panicked");
+                        }
                     }
                 })
                 .map_err(|err| format!("failed spawning worker thread: {err}"))?;
