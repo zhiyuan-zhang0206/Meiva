@@ -1,7 +1,7 @@
 exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.py", "protocol.py", "tests"]
 
 [uses]
-"action_telemetry.py" = ["screen.py"]
+"action_telemetry.py" = ["errors.py", "input.py", "screen.py", "targets.py"]
 "ax_act.py" = ["ax_ids.py", "ax_tools.py", "errors.py", "screen.py"]
 "ax_gap.py" = ["ocr", "screen.py"]
 "ax_ids.py" = ["errors.py"]
@@ -13,7 +13,7 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 "mcp_daemon.py" = ["action_telemetry.py", "batch.py", "config.py", "errors.py", "execute.py", "inline_image.py", "protocol.py", "screen.py", "session.py", "targets.py"]
 "ocr" = ["errors.py", "screen.py"]
 "screen.py" = ["errors.py", "targets.py"]
-"session.py" = ["ax_ids.py", "ax_tools.py", "batch.py", "config.py", "errors.py", "execute.py", "ocr", "screen.py"]
+"session.py" = ["ax_ids.py", "ax_tools.py", "batch.py", "config.py", "errors.py", "execute.py", "input.py", "ocr", "screen.py"]
 "targets.py" = ["errors.py"]
 "tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "batch.py", "config.py", "errors.py", "execute.py", "inline_image.py", "mcp_daemon.py", "mcp_wrapper.py", "ocr", "protocol.py", "screen.py", "session.py", "targets.py"]
 

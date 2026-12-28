@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 from base64 import b64encode
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import NamedTuple
 from uuid import UUID
 
 from base.api_contracts.host.desktop_mcp import with_host_property
 from base.host.boundary.json_values import is_object_dict
+from meiva_meta_harness.host.permissions_helper.client import BackgroundRefusedError
 
 from . import ax_act, ax_tools
 from . import ocr as ocr_mod
@@ -19,6 +20,7 @@ from .batch import BATCH_TOOL_DECLARATION
 from .errors import ComputerUseError
 from .inline_image import DEFAULT_EDGE, MAX_EDGE, MIN_EDGE, inline_frame
 from .input import (
+    BACKGROUND_TEXT_MAX_CHARS,
     COORDINATION_PROPERTIES,
     ClickInput,
     ClipboardWriteInput,
@@ -28,7 +30,7 @@ from .input import (
     MouseUpInput,
     MoveInput,
     ScrollInput,
-    keycode_for,
+    TypeTextInput,
     tool_schema,
     validate_input,
 )
@@ -266,10 +268,34 @@ def _logical_point(
     return to_logical(x, scale), to_logical(y, scale)
 
 
+def _in_background(send: Callable[[], Mapping[str, object]]) -> dict[str, object]:
+    """Make one background call, and never another in its place.
+
+    A refusal means that nothing was pressed or sent, and its message says so. Any other error
+    may have come after a part was done, and is left as it is."""
+    try:
+        return dict(send())
+    except BackgroundRefusedError as exc:
+        raise ComputerUseError(str(exc)) from exc
+
+
 def _click_tool(
     helper: DesktopHelper, args: dict[str, object], scale: float | None
 ) -> dict[str, object]:
     request = validate_input(ClickInput, args)
+    at = request.window_point()
+    if at is not None:
+        return _in_background(
+            lambda: helper.bg_click(
+                at.target.pid,
+                at.target.window_id,
+                at.x,
+                at.y,
+                expected_width=at.width,
+                expected_height=at.height,
+                size_tolerance=at.size_tolerance,
+            )
+        )
     lx, ly = _logical_point(helper, request.x, request.y, request.frame, scale)
     given = request.model_fields_set
     options: ClickOptions = {"double": request.double}
@@ -284,16 +310,14 @@ def _click_tool(
     return dict(helper.click(lx, ly, **options))
 
 
-def _keycode(request: KeyInput) -> int:
-    code = request.keycode if request.keycode is not None else keycode_for(request.key or "")
-    if code is None:
-        raise ComputerUseError("unknown key name; use a supported name or integer keycode")
-    return code
-
-
 def _key_tool(helper: DesktopHelper, args: dict[str, object]) -> dict[str, object]:
     request = validate_input(KeyInput, args)
-    code = _keycode(request)
+    code, window = request.code(), request.target
+    if window is not None:
+        modifiers = list[str](request.modifiers)
+        return _in_background(
+            lambda: helper.bg_key(window.pid, window.window_id, code, modifiers=modifiers)
+        )
     given = request.model_fields_set
     options: KeyOptions = {"cmd": request.cmd}
     if "modifiers" in given:
@@ -304,6 +328,14 @@ def _key_tool(helper: DesktopHelper, args: dict[str, object]) -> dict[str, objec
         options["duration_ms"] = request.duration_ms
     echoed = helper.key(code, **options)
     return {"pressed": echoed["key"], "cmd": echoed["cmd"]}
+
+
+def _type_text_tool(helper: DesktopHelper, args: dict[str, object]) -> dict[str, object]:
+    request = validate_input(TypeTextInput, args)
+    window = request.target
+    if window is not None:
+        return _in_background(lambda: helper.bg_type(window.pid, window.window_id, request.text))
+    return {"typed": helper.type_text(request.text)["typed"]}
 
 
 def _drag_tool(
@@ -431,6 +463,7 @@ _SCALED_TOOLS: dict[
 # Tools that depend on nothing but their own arguments.
 _ARGS_ONLY_TOOLS: dict[str, Callable[[DesktopHelper, dict[str, object]], dict[str, object]]] = {
     "key": _key_tool,
+    "type_text": _type_text_tool,
     "clipboard_read": _clipboard_read_tool,
     "clipboard_write": _clipboard_write_tool,
 }
@@ -471,8 +504,6 @@ def _execute(
         return click_text_tool(
             helper, args, agent_id, ocr_cache, stamp=stamp, home=home, swiftc=swiftc
         )
-    if tool == "type_text":
-        return {"typed": helper.type_text(str(args["text"]))["typed"]}
     if tool == "cursor_position":
         position = helper.cursor_position()
         current = current_scale(helper, scale)
@@ -509,19 +540,21 @@ def check_action(tool: str, args: dict[str, object]) -> None:
     Covers what a `batch` runs: its step tools and its closing `snapshot`."""
     _require(tool, args)
     match tool:
-        case "click" | "move" | "scroll":
-            model = {"click": ClickInput, "move": MoveInput, "scroll": ScrollInput}[tool]
-            at = validate_input(model, args)
+        case "click":
+            click = validate_input(ClickInput, args)
+            if click.window_point() is None:
+                _check_point(click.frame, click.x, click.y)
+        case "move" | "scroll":
+            at = validate_input({"move": MoveInput, "scroll": ScrollInput}[tool], args)
             _check_point(at.frame, at.x, at.y)
         case "drag":
             drag = validate_input(DragInput, args)
             _check_point(drag.frame, drag.start_x, drag.start_y)
             _check_point(drag.frame, drag.end_x, drag.end_y)
         case "key":
-            _ = _keycode(validate_input(KeyInput, args))
+            _ = validate_input(KeyInput, args).code()
         case "type_text":
-            if not isinstance(args["text"], str):
-                raise ComputerUseError("text must be a string")
+            _ = validate_input(TypeTextInput, args)
         case "focus_app":
             _ = AppTarget.parse(args.get("target"))
         case "ax_act":
@@ -598,6 +631,18 @@ def _with_host_schema(declaration: dict[str, object]) -> dict[str, object]:
     return {**declaration, "input_schema": schema}
 
 
+_REFUSED_NOTE = (
+    "An error with background_refused/<reason> means nothing was pressed or sent, so another way "
+    "is safe to try; after any other error look at the window first."
+)
+_KEYBOARD_NOTE = (
+    "target={pid,window_id} (from list_windows) sends it to that window in the background, "
+    "without bringing the app forward and never falling back to the foreground. The window must "
+    "be its app's focused window and the app native AppKit; in Chromium, Electron and Catalyst "
+    "apps, and for menus, use ax_act (set_value, press). The reply counts what was posted, "
+    "without a receipt: confirm with snapshot(target=...). " + _REFUSED_NOTE
+)
+
 # MCP tool declarations (list_tools shape: name / description / input_schema).
 _BASE_TOOLS: list[dict[str, object]] = [
     {
@@ -625,8 +670,10 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "or target={pid,window_id}. Full-screen PNG coordinates go directly to "
             "click/drag/move; the daemon converts their physical pixels to logical points. "
             "Region captures return a frame: pass it unchanged with screenshot-local "
-            "pointer coordinates. Window frames refuse global pointer input; explicitly "
-            "focus_app and capture again. include_ax is available only for whole-screen "
+            "pointer coordinates. target captures one window even while others cover it, and "
+            "its frame works only with click, as a single left click that leaves the window in "
+            "the background; for other pointer input call focus_app and capture the screen or a "
+            "region. include_ax is available only for whole-screen "
             "geometry; include_ocr returns boxes in this capture's pixel space. "
             "OCR failure returns ocr:[] and ocr_error without failing the capture. "
             "The PNG is saved at the returned path; open it with your own image-reading tool to look at it (a Meiva Harness agent: meiva.self.attach). "
@@ -660,15 +707,7 @@ _BASE_TOOLS: list[dict[str, object]] = [
                     "required": ["x", "y", "w", "h"],
                     "additionalProperties": False,
                 },
-                "target": {
-                    "type": "object",
-                    "properties": {
-                        "pid": {"type": "integer", "minimum": 1},
-                        "window_id": {"type": "integer", "minimum": 1},
-                    },
-                    "required": ["pid", "window_id"],
-                    "additionalProperties": False,
-                },
+                "target": WindowTarget.schema(),
                 "include_ax": {"type": "boolean", "default": False},
                 "include_ocr": {"type": "boolean", "default": False},
                 "inline_image": {"type": "boolean", "default": False},
@@ -706,7 +745,15 @@ _BASE_TOOLS: list[dict[str, object]] = [
         "description": (
             "Click a mouse button at physical-pixel screen coordinates "
             "(the daemon converts with the measured scale, falling back to the "
-            "helper's live report). button selects left/right/middle; click_count selects one to three presses. modifiers holds shift/ctrl/alt/cmd flags throughout; duration_ms holds each press up to 5000 ms. double=True remains supported. Pass a region snapshot frame to use screenshot-local pixel coordinates."
+            "helper's live report). button selects left/right/middle; click_count selects one to three presses. modifiers holds shift/ctrl/alt/cmd flags throughout; duration_ms holds each press up to 5000 ms. double=True remains supported. Pass a region snapshot frame to use screenshot-local pixel coordinates. "
+            "With the frame or inline_frame of snapshot(target=...), the click presses the "
+            "control at that point while its window stays in the background: the pointer does "
+            "not move, no app is brought forward, and it never falls back to a foreground "
+            "click. Only a single left click works there, without modifiers or duration_ms. "
+            "Check role and label in the reply to see what was pressed. unanswered=true means "
+            "the app did not answer in time and the press may have run: capture the window "
+            "again before you click again. " + _REFUSED_NOTE + " For a text field or canvas "
+            "(no_press_action) use ax_act set_value, or focus_app and a normal click."
         ),
         "input_schema": tool_schema(ClickInput),
     },
@@ -778,15 +825,12 @@ _BASE_TOOLS: list[dict[str, object]] = [
     },
     {
         "name": "type_text",
-        "description": "Type a UTF-8 string into the focused field (handles CJK).",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "text": {"type": "string"},
-                "task_id": {"type": "integer"},
-            },
-            "required": ["text"],
-        },
+        "description": (
+            "Type a UTF-8 string into the focused field (handles CJK). " + _KEYBOARD_NOTE + " Such "
+            f"text has 1 to {BACKGROUND_TEXT_MAX_CHARS} code points and no control characters "
+            "but line breaks and tabs, which press Return and Tab; send longer text in parts."
+        ),
+        "input_schema": tool_schema(TypeTextInput),
     },
     {
         "name": "key",
@@ -795,7 +839,9 @@ _BASE_TOOLS: list[dict[str, object]] = [
             "('return', 'escape', 'tab', 'space', 'up', 'down', 'left', 'right', "
             "'home', 'end', 'pageup', 'pagedown', 'backspace', 'delete', "
             "'F1'-'F12') or a single character ('a'-'z', '0'-'9'); or pass "
-            "`keycode` for a raw macOS virtual keycode."
+            "`keycode` for a raw macOS virtual keycode. " + _KEYBOARD_NOTE + " There a key takes "
+            "only the shift and alt modifiers and no hold; for a menu shortcut use ax_act on "
+            "the menu item."
         ),
         "input_schema": tool_schema(KeyInput),
     },

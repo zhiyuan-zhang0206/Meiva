@@ -23,6 +23,9 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     AxActResult,
     AxTreeResult,
     AxWindowInfo,
+    BgClickResult,
+    BgKeyResult,
+    BgTypeResult,
     ClickPoint,
     ClickResult,
     ClipboardReadResult,
@@ -301,6 +304,39 @@ class FakeDesktopHelper:
     ) -> KeyResult:
         del modifiers, duration_ms
         return {"key": code, "cmd": cmd}
+
+    def bg_click(
+        self,
+        pid: int,
+        window_id: int,
+        x: float,
+        y: float,
+        *,
+        expected_width: float | None = None,
+        expected_height: float | None = None,
+        size_tolerance: float | None = None,
+    ) -> BgClickResult:
+        del x, y, expected_width, expected_height, size_tolerance
+        return {"pressed": True, "frontmost_changed": False, "pid": pid, "window_id": window_id}
+
+    def bg_type(self, pid: int, window_id: int, text: str) -> BgTypeResult:
+        return {
+            "posted": len(text),
+            "frontmost_changed": False,
+            "pid": pid,
+            "window_id": window_id,
+        }
+
+    def bg_key(
+        self, pid: int, window_id: int, key: int, *, modifiers: list[str] | None = None
+    ) -> BgKeyResult:
+        return {
+            "posted_key": key,
+            "modifiers": list(modifiers or []),
+            "frontmost_changed": False,
+            "pid": pid,
+            "window_id": window_id,
+        }
 
     def scroll(
         self,

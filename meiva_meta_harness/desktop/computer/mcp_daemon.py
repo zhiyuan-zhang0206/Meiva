@@ -63,7 +63,7 @@ from meiva_meta_harness.host.permissions_helper.client import helper_client
 
 from . import session
 from .action_telemetry import emit_computer_action
-from .batch import Batch, BatchRun, fit_failure, read_report
+from .batch import STEP_TOOLS, Batch, BatchRun, fit_failure, read_report
 from .batch import parse as parse_batch
 from .config import (
     COMPUTER_USE_CONFIG,
@@ -392,6 +392,9 @@ class ComputerMcpDaemon:
             require_no_nested_host(args, source_host=caller.source_host)
             target, clean = split_host_arg(args, local_host=self._local_host)
             _validate_arguments(tool, clean)
+            if tool in STEP_TOOLS:
+                # As in a batch: what an action cannot do is refused before it takes control.
+                check_action(tool, clean)
             batch = parse_batch(clean, _check_step) if tool == "batch" else None
         except (ComputerUseError, TypeError, ValueError) as exc:
             return self._audit_reply(req_id, caller, tool, args, ("error", str(exc), None))
@@ -509,30 +512,29 @@ class ComputerMcpDaemon:
         elif helper is None:
             verdict = ("error", NO_LOCAL_DESKTOP_ERR, None)
         else:
-            if (
-                access is not session.Access.READ
-                and caller.source_host is None
-                and caller.agent_id is not None
-            ):
+            app: session.AppProcess | None = None
+            if access is not session.Access.READ:
                 # A conflict needs only the existing holders' metadata. Do not wait
-                # for a local identity lookup to reject an incompatible request.
+                # for an app or identity lookup to reject an incompatible request.
                 try:
-                    _ = self._state.screen.candidate(
-                        caller, access, self._state.ax_session.for_agent(caller.agent_id)
-                    )
+                    ax = self._state.ax_session.for_agent(caller.agent_id)
+                    app = session.app_for(tool, args, access, ax)
+                    _ = self._state.screen.candidate(caller, app)
                 except ComputerUseError as exc:
                     return self._audit_reply(
                         call.req_id, caller, tool, args, ("error", str(exc), None)
                     )
-                caller = await self._local_caller(caller.agent_id)
+                if caller.source_host is None and caller.agent_id is not None:
+                    caller = await self._local_caller(caller.agent_id)
             if call.batch is not None:
-                return await self._local_batch(call, call.batch, caller, helper)
+                return await self._local_batch(call, call.batch, caller, app, helper)
             result, error = await self._state.run_tool(
                 helper,
                 tool,
                 args,
                 caller,
                 access,
+                app,
                 stamp=snapshot_stamp(self._clock.now()),
                 home=self._home,
                 swiftc=self._swiftc,
@@ -547,7 +549,12 @@ class ComputerMcpDaemon:
         )
 
     async def _local_batch(
-        self, call: _Call, batch: Batch, caller: session.Caller, helper: DesktopHelper
+        self,
+        call: _Call,
+        batch: Batch,
+        caller: session.Caller,
+        app: session.AppProcess | None,
+        helper: DesktopHelper,
     ) -> Response:
         def record(
             tool: str, args: dict[str, object], verdict: session.Verdict
@@ -560,6 +567,7 @@ class ComputerMcpDaemon:
             batch,
             caller,
             call.access,
+            app,
             record,
             stamp=snapshot_stamp(self._clock.now()),
             home=self._home,

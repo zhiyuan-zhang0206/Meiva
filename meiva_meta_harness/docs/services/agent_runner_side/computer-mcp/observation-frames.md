@@ -15,10 +15,13 @@ particular window; callers must capture a fresh observation after activation.
 `window_pixels` additionally requires a `target` containing the owning `pid`
 and `window_id`; `region_pixels` has no window identity. Callers can return
 this frame intact with pointer coordinates. The region mapping adds the
-logical origin after dividing the local pixels by the measured scale, and
-rejects points outside the image. Window-frame pointer input is explicitly
-unsupported: a window screenshot does not establish a target-scoped input
-backend. Neither frame selects an app persistently or implicitly focuses it.
+logical origin after dividing the local pixels by the measured scale. The window
+mapping gives a point of that window instead, wherever the window is now. Both
+reject points outside the image. A window frame supports one operation, a single
+left `click` that leaves the window
+[in the background](native-input.md#background-input); every other pointer tool
+refuses it, because the window may be covered or off the screen. Neither frame
+selects an app persistently or implicitly focuses it.
 
 `screen.capture_region` accepts an integer logical rectangle (`x/y/w/h`) wholly
 within the current main display. It preserves negative global origins and
@@ -71,7 +74,8 @@ semaphore. Closed, recycled or moving targets fail explicitly. No title or
 geometry matching selects an AX window. A caller can explicitly raise a real
 AX window root through ax_act perform_action/native_action="AXRaise" only when
 that element reports the action, then activate its app and capture again.
-Neither operation implies background input support.
+[Background input](native-input.md#background-input) needs neither step: it names
+its window by the same `pid` and `window_id` as the capture.
 
 ## An image in the reply
 
@@ -83,7 +87,7 @@ the same as without it.
 - `inline_frame` is a `CaptureFrame` in the JPEG's pixels. Pass it unchanged as `frame` with
   coordinates read from the attached image. Without `frame`, coordinates mean full-resolution
   screen pixels. A whole-screen capture gets a `region_pixels` frame at origin 0,0. A window
-  capture keeps `window_pixels` and its target, which pointer tools refuse as before.
+  capture keeps `window_pixels` and its target, which only `click` accepts.
 - A whole-screen reply still has no top-level `frame`. Its absence is how the daemon
   recognizes a capture that may set the whole-screen scale and OCR cache.
 - The size is the largest one within `max_edge` (256 to 2576, default 1568) that Claude reads
