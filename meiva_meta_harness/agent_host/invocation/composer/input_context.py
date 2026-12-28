@@ -31,6 +31,7 @@ from ..host_local import HarnessTurn, HostLocalWrites
 from ..provider.context_window import ContextWindow, ReadCompaction, Steer
 from ..provider.prompt_settings import AgentProfile
 from .recall import InputRecall
+from .recall_breaker import RecallBreaker
 from .recall_record import NOTHING_OFFERED, RecallOffer, RecallRecords
 from .standing import window_note
 
@@ -66,6 +67,7 @@ class InputContext:
         self._clock = clock
         self._timestamps = timestamps
         self._recall = recall
+        self._breaker = RecallBreaker(clock.timers)
         self._records = RecallRecords()
         self._early: dict[UUID, _EarlyRecall] = {}
 
@@ -90,7 +92,12 @@ class InputContext:
         self, turn: HarnessTurn, profile: AgentProfile, seen: RecallOffer
     ) -> RecallOffer:
         return await self._recall.offer(
-            turn, profile, seen, now=self._clock.now(), inputs=self._inputs()
+            turn,
+            profile,
+            seen,
+            now=self._clock.now(),
+            inputs=self._inputs(),
+            breaker=self._breaker,
         )
 
     async def _offer(

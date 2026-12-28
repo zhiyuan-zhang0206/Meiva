@@ -393,12 +393,16 @@ async def get_schedule_mcp(
 async def search_memory_sdk(
     service: HostCapabilityService, _caller: AgentCaller, request: SearchMemory
 ) -> HostSDKResult | HostSDKRefusal:
-    rows = await service.memory_search(
-        request.query,
-        k=request.k,
-        purpose=request.purpose,
-        deadline_s=request.deadline_seconds,
-    )
+    try:
+        rows = await service.memory_search(
+            request.query,
+            k=request.k,
+            purpose=request.purpose,
+            deadline_s=request.deadline_seconds,
+        )
+    except TimeoutError:
+        # The search logged it; to the SDK an unanswered search is one without hits.
+        rows = []
     return MemorySearchRead(hits=memory_hits(rows, k=request.k))
 
 

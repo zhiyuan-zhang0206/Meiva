@@ -22,6 +22,7 @@ from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import InputInContext
 from base.api_contracts.host.host_capability_wire import MemoryHit
 from base.api_contracts.memory_search import MemoryContextBlock
+from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.boundary.untyped import object_of
@@ -29,6 +30,7 @@ from base.log.tests.log_records import LogRecords
 from base.log.tests.log_records import loguru_records as loguru_records
 from meiva_meta_harness.agent_host.invocation.composer.input_context import SessionContext
 from meiva_meta_harness.agent_host.invocation.composer.recall import InputRecall
+from meiva_meta_harness.agent_host.invocation.composer.recall_breaker import RecallBreaker
 from meiva_meta_harness.agent_host.invocation.composer.recall_record import (
     NOTHING_OFFERED,
     RecallOffer,
@@ -179,7 +181,12 @@ class _Host:
     ) -> RecallOffer:
         config = self.profile(harness, credentials=credentials, **pins)
         return await InputRecall(self.writes, seeded_rng(), server.transport).offer(
-            turn, config, seen, now=_NOW, inputs=TimestampPolicy.off()
+            turn,
+            config,
+            seen,
+            now=_NOW,
+            inputs=TimestampPolicy.off(),
+            breaker=RecallBreaker(SYSTEM_TIMERS),
         )
 
     def booked(self) -> object:

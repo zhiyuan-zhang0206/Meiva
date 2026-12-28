@@ -82,6 +82,7 @@ async def search_memory_with_deadline(
     context_blocks: Sequence[MemoryContextBlock] = (),
     deadline_s: float | None = None,
 ) -> list[dict[str, object]]:
+    """Search shared memory; raises `TimeoutError` when `deadline_s` passes first."""
     search = search_memory(
         memory.root,
         memory.search_uri,
@@ -100,7 +101,7 @@ async def search_memory_with_deadline(
             rows = await search
     except TimeoutError:
         _skip_warning("deadline_timeout")
-        return []
+        raise
     return [row for row in rows if row.get("path") not in exclude][:k]
 
 

@@ -12,7 +12,10 @@ from base.api_contracts.memory_search import MemoryContextBlock
 
 
 class RecallSearch(Protocol):
-    """A recall-purpose search of shared memory. Unavailable search answers with no hits."""
+    """A recall-purpose search of shared memory.
+
+    Unavailable search answers with no hits. One that reaches `deadline_s` raises `TimeoutError`.
+    """
 
     async def __call__(
         self,
