@@ -1,4 +1,4 @@
-exports = ["history", "messages", "model", "prompt", "to_user"]
+exports = ["messages", "model", "prompt", "to_user"]
 
 [uses]
 "prompt" = ["messages", "to_user"]
