@@ -17,4 +17,6 @@ The adapter provides the process environment, generation marker, timeouts
 and stderr logging. The reader accepts tool output larger than asyncio's
 separator limit, up to a 256 MiB frame ceiling that bounds retained memory on
 an unterminated line. Stdout separates malformed protocol data from process
-exit, while the adapter decides how either affects its own turn state.
+exit, while the adapter decides how either affects its own turn state. When a process
+fails while it writes a frame, the exit is reported and not the incomplete frame. A setup request
+without an answer in time names its method and the limit.

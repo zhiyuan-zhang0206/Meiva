@@ -67,10 +67,13 @@ async def test_an_exit_during_setup_reports_its_code_and_stderr(
 
 @pytest.mark.parametrize("method", ["initialize", "session/new", "session/set_model"])
 async def test_a_setup_request_that_is_never_answered_is_named(tmp_path: Path, method: str) -> None:
-    config = _config(tmp_path, "--at", method, "--then", "stall", request_seconds=1.0)
+    config = _config(tmp_path, "--at", method, "--then", "stall", request_seconds=2.0)
     transport = _transport(config)
     await transport.start()
     try:
+        async with asyncio.timeout(60):
+            while not transport.acp.stderr_tail:
+                await asyncio.sleep(0.01)
         with pytest.raises(RuntimeError, match=rf"(?s){method}.*no answer.*{PANIC}"):
             _ = await _open(transport, method)
     finally:

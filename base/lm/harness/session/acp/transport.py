@@ -178,6 +178,7 @@ class AcpTransport:
         self._session_ready = False
         self._stdout_ended = asyncio.Event()
         self._stream_end: tuple[StreamEndReason, str] | None = None
+        self._cut_off = False
 
     @property
     def pid(self) -> int | None:
@@ -328,6 +329,10 @@ class AcpTransport:
                 self._write({"id": request_id, "method": method, "params": params})
                 await self.flush()
                 response = await future
+        except TimeoutError as exc:
+            raise TimeoutError(
+                f"{self._label} ACP {method}: no answer in {self._request_seconds:g} s"
+            ) from exc
         finally:
             del self._setup[request_id]
         result = response.get("result")
@@ -508,13 +513,14 @@ class AcpTransport:
             StreamEndReason.PROCESS_ERROR,
             f"{self._label} ACP stream closed without EOF",
         )
-        if reason is not StreamEndReason.CLEAN_EOF:
+        if reason is not StreamEndReason.CLEAN_EOF and not self._cut_off:
             return StreamEndError(StreamEnd(reason), detail)
         process = self._require_process()
         if process.returncode is None:
             with contextlib.suppress(TimeoutError):
                 _ = await asyncio.wait_for(process.wait(), self._settle_seconds)
-        if (code := process.returncode) == 0:
+        code = process.returncode
+        if code == 0 or (code is None and self._cut_off):
             return StreamEndError(StreamEnd(reason), detail)
         return StreamEndError(
             StreamEnd(StreamEndReason.PROCESS_ERROR), f"{detail} (process exit code: {code})"
@@ -527,8 +533,10 @@ class AcpTransport:
                     continue
                 event = object_of(json.loads, line)
                 self._route(event)
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             detail = f"invalid ACP frame: {exc}"
+            # A process that dies while it writes leaves such a frame last; its exit is the reason.
+            self._cut_off = stream.at_eof()
             self._stderr.append(detail)
             self._stream_end = (StreamEndReason.PROTOCOL_ERROR, detail)
         except (TransportClosedError, OSError) as exc:
@@ -567,7 +575,9 @@ class AcpTransport:
         if self._session_ready:
             self._queue.put_nowait(event)
         elif method is not None and isinstance(request_id, (int, str)):
-            self.respond_error(request_id)
+            # The peer can be gone by now, and the frames it wrote after this one still count.
+            with contextlib.suppress(TransportClosedError):
+                self.respond_error(request_id)
 
     async def _pump_stderr(
         self, stream: asyncio.StreamReader, secrets: Sequence[str], on_stderr: Callable[[str], None]
