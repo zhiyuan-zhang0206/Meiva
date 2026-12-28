@@ -2,6 +2,7 @@
 # A foreground command as a real process group: what ends it and what it leaves behind.
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import subprocess
@@ -23,10 +24,14 @@ def _start(cmd: str, tmp_path: Path) -> ForegroundCommand:
     return ForegroundCommand.start(cmd, cwd=str(tmp_path), env=_ENV, scratch=FakeScratch(tmp_path))
 
 
+# meiva:note
+# Whether the group is gone. macOS answers EPERM for a group whose last members have exited and
+# wait to be reaped: nothing in it runs, but it is not gone yet, so the poll goes on.
 def _group_ends(pgid: int, *, seconds: float = 10.0) -> bool:
     for _ in range(int(seconds / 0.05)):
         try:
-            os.killpg(pgid, 0)
+            with contextlib.suppress(PermissionError):
+                os.killpg(pgid, 0)
         except ProcessLookupError:
             return True
         time.sleep(0.05)
