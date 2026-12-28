@@ -1,0 +1,9 @@
+exports = ["collect_agent_history.py"]
+
+[purity]
+"credential_screen.py" = "strict"
+"history_digest.py" = "strict"
+"history_report.py" = "strict"
+
+[roots]
+"collect_agent_history.py" = { kinds = ["argv", "home"], why = "Skill script entry: reads its command line and the user's home directory once and hands both to main()" }

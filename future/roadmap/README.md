@@ -52,10 +52,9 @@ is how the system gets good enough to reach it:
 | 1 | **Task capture for evaluation** — keep a scoped task together with its success criterion | the intake half ships in the `meiva-workflow` skill (`align`, `define-goal`, `evaluate`); left: storing the result as a replayable case | [`evaluation.md`](evaluation.md) |
 | 2 | **Docker isolation** — a disposable containerized Host | nothing in the repository starts one today; build it, use it for evaluation and self-evolution, promote on pass | [`docker-sandbox.md`](docker-sandbox.md) |
 | 3 | **Controls over many agents** — stop a subtree, message a group, a Ctrl+K palette | the `/fleet` board these were planned for was removed on 2026-12-03; they need a new place, such as the agent list | [`large-scale-orchestration.md`](large-scale-orchestration.md) |
-| 4 | **Import an arriving user's agent history** — a one-command demo that distills their Claude Code / Codex history into memory, so Meiva starts knowing their setup | demo script over the existing SDK (no framework code); its gate, a public repository, is met | [`../agent/import-existing-agent-history.md`](../agent/import-existing-agent-history.md) |
-| 5 | **Autonomous learning loop (gen 1 of self_evolution)** — a weekly pass over what agents noticed, sorted into skills, memory, issues and PRs | the prompt section, trace mining and memory consolidation ship; left: the pass that joins them on a schedule, and pruning of skills. **Not** sandbox-gated | [`autonomous-learning-loop.md`](autonomous-learning-loop.md) |
+| 4 | **Autonomous learning loop (gen 1 of self_evolution)** — a weekly pass over what agents noticed, sorted into skills, memory, issues and PRs | the prompt section, trace mining and memory consolidation ship; left: the pass that joins them on a schedule, and pruning of skills. **Not** sandbox-gated | [`autonomous-learning-loop.md`](autonomous-learning-loop.md) |
 
-#5 uses #1's success criterion as its grading rubric and adds captured tasks to the
+#4 uses #1's success criterion as its grading rubric and adds captured tasks to the
 replayable set. The orchestration *leader skill* is intentionally **not** here: it
 emerges from real work, see its doc.
 
@@ -64,7 +63,7 @@ emerges from real work, see its doc.
 | Item | Why gated |
 |---|---|
 | Permissions / approval model | Token-auth + approval routing gain real defensive power only once code is confined. Before a boundary, any in-process check is bypassable, so it is pure cost. Builds *with* the sandbox, not before. Likely shape: **container-level capability boundaries, not per-tool allow/deny prompts** (the latter is the banned framework-babysit pattern). |
-| Autonomous self-code-evolution (north star, **gen 2**) | Gated on the sandbox *and* the eval harness — an agent rewriting its own framework needs both a blast-radius boundary and an objective scorecard before the loop is safe to close. (Gen 1, the skill/memory-text learning loop, is **not** gated — it is "Now" #5; the fuse here is the *code* target only.) |
+| Autonomous self-code-evolution (north star, **gen 2**) | Gated on the sandbox *and* the eval harness — an agent rewriting its own framework needs both a blast-radius boundary and an objective scorecard before the loop is safe to close. (Gen 1, the skill/memory-text learning loop, is **not** gated — it is "Now" #4; the fuse here is the *code* target only.) |
 
 ## Open-source / scale-out prerequisites (gate partly met, not scheduled)
 

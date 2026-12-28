@@ -14,7 +14,6 @@ documentation beside the code describes it, and a choice worth remembering is in
 
 | File | What is left |
 |------|------|
-| [Import an existing agent's history](agent/import-existing-agent-history.md) | All of it: distill a new user's Claude Code or Codex history into memory |
 | [Narrower default skill list](prompt-default-skill-selection.md) | The trial that would justify hiding specialist skills from general agents |
 | [Prompt architecture](../meiva_harness/agent/docs/prompt-architecture.md) | A current document with one open question: a stance on malicious code |
 
