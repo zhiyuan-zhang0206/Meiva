@@ -20,6 +20,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import LiveOperations
+from base.clock import SYSTEM_TIMERS, Deadline
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
@@ -158,11 +159,7 @@ async def _pty_service(home: Path) -> AsyncGenerator[PtySessionBackend]:
         env=env,
     )
     try:
-        for _ in range(150):
-            if sock.exists():
-                break
-            await asyncio.sleep(0.05)
-        assert sock.exists(), f"pty-sessions socket did not bind at {sock}"
+        assert await _until(sock.exists), f"pty-sessions socket did not bind at {sock}"
         yield PtySessionBackend(PtyClientConfig(socket_path=sock), home)
     finally:
         proc.terminate()
@@ -362,7 +359,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
     writes = _host(home, waker)
     shells = _make_shells(writes, home, clock)
 
-    async with _pty_service(home), AsyncExitStack() as stack:
+    async with _pty_service(home) as backend, AsyncExitStack() as stack:
         sdk = HostSDKServer(
             host_sdk_socket_path(home, stack),
             Path(sys.executable),
@@ -379,12 +376,11 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         log_path = Path(str(res["log"]))
         assert log_path.parent == workspace / ".shell_logs"
 
-        for _ in range(60):
-            if _read_system_inbox(writes):
-                break
-            await asyncio.sleep(0.1)
+        _ = await _until(lambda: bool(_read_system_inbox(writes)))
         messages = _read_system_inbox(writes)
-        assert len(messages) == 1, log_path.read_text()
+        assert len(messages) == 1, await asyncio.to_thread(
+            _completion_diagnostic, log_path, backend
+        )
         principal, kind, content = messages[0]
         assert principal == "system"
         assert kind == "background_task"
@@ -393,6 +389,21 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         assert "LINE_TWO" in content
         assert str(log_path) in content
         assert AGENT in waker.woken
+
+
+def _completion_diagnostic(log_path: Path, backend: PtySessionBackend) -> str:
+    try:
+        log = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        log = str(exc)
+    output = [f"Background log {log_path}\n{log}"]
+    for name in backend.list_sessions():
+        try:
+            capture = backend.capture_pane(name, lines=50)
+        except RuntimeError as exc:
+            capture = str(exc)
+        output.append(f"PTY {name}\n{capture}")
+    return "\n".join(output)
 
 
 @asynccontextmanager
@@ -426,11 +437,16 @@ class _Moved:
 _MOVED = TypeAdapter(_Moved)
 
 
-async def _until(condition: Callable[[], bool], *, seconds: float = 15.0) -> bool:
-    for _ in range(int(seconds / 0.1)):
+# A hang limit for integration tests that spin up real processes on CI.
+_SHELL_WAIT_S = 60.0
+
+
+async def _until(condition: Callable[[], bool]) -> bool:
+    deadline = Deadline.after(SYSTEM_TIMERS, _SHELL_WAIT_S)
+    while (left := deadline.left()) is not None:
         if condition():
             return True
-        await asyncio.sleep(0.1)
+        await deadline.timers.asleep(min(left, 0.1))
     return condition()
 
 
