@@ -13,6 +13,12 @@ import httpx
 import pytest
 from pydantic import BaseModel, ValidationError
 
+from base.api_contracts.harness.values import (
+    QuestionAnswer,
+    QuestionSpec,
+    answer_reply,
+    parse_question,
+)
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
 from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
 from schedules.jobs.self_evolution import self_evolution as job
@@ -410,6 +416,10 @@ def test_non_message_trigger_writes_three_private_files_and_holds_offline_cursor
     assert len(summary.top_agents) == 1
     assert len(summary.failed_turn_samples) == 1
     assert summary.unavailable_hosts == ["node-b"]
+    assert summary.question_answers.model_dump() == {
+        "overall": {"total_answers": 0, "direct_approvals": 0, "direct_approval_rate": None},
+        "by_category": {},
+    }
 
     manifest = BatchManifest.model_validate_json(manifest_file.read_bytes())
     assert manifest.message_count == 0
@@ -425,6 +435,142 @@ def test_non_message_trigger_writes_three_private_files_and_holds_offline_cursor
         "node-a": "2026-12-26T08:00:00+00:00",
         "node-b": "2026-12-25T00:00:00+00:00",
     }
+
+
+def _question_block(
+    question_id: int, title: str, spec: QuestionSpec, answer: QuestionAnswer | None
+) -> str:
+    reply = "Skipped by the user." if answer is None else answer_reply(spec, answer)
+    return f'Re: question #{question_id} "{title}"\n\n{reply}'
+
+
+def test_batch_writes_direct_approval_counts_per_answered_card(tmp_path: Path) -> None:
+    _write_config(tmp_path, thresholds=SelfEvolutionThresholds(min_user_messages=1))
+    choice = parse_question(
+        {
+            "type": "single_select",
+            "options": [
+                {"id": "hold", "label": "Wait"},
+                {
+                    "id": "proceed",
+                    "label": "Proceed (rEcOmMeNdEd)",
+                    "description": "Use the current build.\nComment: in the option description.",
+                },
+            ],
+        }
+    )
+    multi_choice = parse_question(
+        {
+            "type": "multi_select",
+            "options": [
+                {"id": "one", "label": "First (\u63a8\u8350)"},
+                {"id": "two", "label": "Second (Recommended)"},
+                {"id": "three", "label": "Third"},
+            ],
+        }
+    )
+    text = parse_question({"type": "text"})
+    selected = QuestionAnswer(option_ids=["proceed"])
+    single = _question_block(1, 'Restart the "staging" service?', choice, selected)
+    multiple = "\n\n".join(
+        (
+            _question_block(
+                2,
+                "\u6e05\u7406\u4e34\u65f6\u6587\u4ef6?",
+                multi_choice,
+                QuestionAnswer(option_ids=["one"]),
+            ),
+            _question_block(
+                3,
+                "Inspect the UI screenshot?\nUse the latest build.",
+                choice,
+                QuestionAnswer(
+                    option_ids=["proceed"], comment="Check mobile too.\n\nKeep the old screenshot."
+                ),
+            ),
+            _question_block(4, "Which name?", choice, QuestionAnswer(option_ids=["hold"])),
+            _question_block(
+                5, "Start the rollout?", choice, QuestionAnswer(comment="Check first.")
+            ),
+            _question_block(6, "Delete the old files?", choice, None),
+            _question_block(
+                7, "Cleanup scope?", multi_choice, QuestionAnswer(option_ids=["one", "three"])
+            ),
+            _question_block(
+                8,
+                "Which release preview views?",
+                multi_choice,
+                QuestionAnswer(option_ids=["two", "one"]),
+            ),
+            _question_block(9, "Pick a label", text, QuestionAnswer(text="Recommended")),
+        )
+    )
+    snapshot = FleetActivitySnapshot(
+        observed_at="2026-12-26T08:00:00+00:00",
+        messages=(
+            _row(1, kind="question_answer", text=single),
+            _row(2, kind="question_answer", text=multiple),
+            _row(3, text=single),
+            _row(4, kind="question_answer", text=single, operation_key="probe-question"),
+        ),
+    )
+
+    assert (
+        job.run_round(
+            home=tmp_path, fetch=lambda _req: snapshot, wake=lambda _owner, _prompt, _key: None
+        )
+        == "triggered"
+    )
+
+    target = job.batch_dir(tmp_path, "20261226T080000Z-r0001")
+    raw = (target / job.ACTIVITY_SUMMARY_FILENAME).read_bytes()
+    summary = ActivitySummary.model_validate_json(raw)
+    assert summary.question_answers.model_dump() == {
+        "overall": {"total_answers": 8, "direct_approvals": 3, "direct_approval_rate": 0.375},
+        "by_category": {
+            "rollout_release_restart": {
+                "total_answers": 2,
+                "direct_approvals": 1,
+                "direct_approval_rate": 0.5,
+            },
+            "delete_cleanup": {
+                "total_answers": 2,
+                "direct_approvals": 1,
+                "direct_approval_rate": 0.5,
+            },
+            "ui_screenshot_preview": {
+                "total_answers": 2,
+                "direct_approvals": 1,
+                "direct_approval_rate": 0.5,
+            },
+            "other": {
+                "total_answers": 2,
+                "direct_approvals": 0,
+                "direct_approval_rate": 0.0,
+            },
+        },
+    }
+
+
+def test_blank_comment_does_not_prevent_direct_approval() -> None:
+    choice = parse_question(
+        {
+            "type": "single_select",
+            "options": [{"id": "proceed", "label": "Proceed (Recommended)"}],
+        }
+    )
+    block = _question_block(1, "Continue?", choice, QuestionAnswer(option_ids=["proceed"]))
+    snapshot = FleetActivitySnapshot(
+        observed_at="2026-12-26T08:00:00+00:00",
+        messages=(_row(1, kind="question_answer", text=f"{block}\nComment: \n  "),),
+    )
+
+    decision = plan_round(
+        SelfEvolutionConfig(owner_agent=_OWNER_UUID), SelfEvolutionState(), snapshot, force=True
+    )
+
+    assert isinstance(decision, TriggerDecision)
+    assert decision.activity_summary.question_answers.overall.direct_approval_rate == 1.0
 
 
 def test_run_round_missing_config_exits_cleanly(tmp_path: Path) -> None:

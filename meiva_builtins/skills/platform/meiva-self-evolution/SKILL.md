@@ -29,7 +29,7 @@ silent while no threshold is met. On threshold it writes three `0600` files:
   real `user` and `question_answer` rows
 - `$MEIVA_HOME/self_evolution/batches/<batch_id>/activity-summary.json` —
   `triggered_by` reasons, `thresholds`, `totals`, `metrics_by_host`,
-  `top_agents`, `failed_turn_samples`, and `unavailable_hosts`
+  `top_agents`, `failed_turn_samples`, `question_answers`, and `unavailable_hosts`
 - `$MEIVA_HOME/self_evolution/batches/<batch_id>/manifest.json` — batch
   metadata, paths, `triggered_by`, `host_watermarks`, and post-round cursors
 
@@ -51,6 +51,11 @@ Pick your entry point based on `triggered_by` in `activity-summary.json`:
   `activity-summary.json`, then inspect timelines for the highest-cost and
   highest-failure agents to diagnose autonomous spinning, retry loops, tool
   breakage, or wasted spawning.
+
+Every round, check `question_answers` in `activity-summary.json` for the overall
+and per-category recommended-without-comment rate and answer counts. Use a high
+rate to find repeated requests for approval and confirm prior authorization in
+the source timelines.
 
 ### 3. Improve (fix the system)
 

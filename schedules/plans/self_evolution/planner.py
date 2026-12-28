@@ -14,6 +14,10 @@ from schedules.plans.self_evolution.config import (
     SelfEvolutionState,
     SelfEvolutionThresholds,
 )
+from schedules.plans.self_evolution.question_answers import (
+    QuestionAnswerSummary,
+    summarize_question_answers,
+)
 
 REAL_MESSAGE_KINDS: Final[frozenset[str]] = frozenset({"user", "question_answer"})
 SYNTHETIC_LABEL_PREFIX: Final[str] = "TEST-"
@@ -139,6 +143,7 @@ class ActivitySummary(BaseModel):
     metrics_by_host: dict[str, HostActivityMetrics]
     top_agents: tuple[AgentActivitySummary, ...]
     failed_turn_samples: tuple[FailedTurnSample, ...]
+    question_answers: QuestionAnswerSummary
     unavailable_hosts: list[str]
 
 
@@ -418,6 +423,9 @@ def plan_round(
         metrics_by_host=dict(sorted(snapshot.metrics_by_host.items())),
         top_agents=snapshot.top_agents,
         failed_turn_samples=snapshot.failed_turn_samples,
+        question_answers=summarize_question_answers(
+            row.text for row in filtered if row.kind == "question_answer"
+        ),
         unavailable_hosts=unavailable,
     )
     manifest = BatchManifest(
