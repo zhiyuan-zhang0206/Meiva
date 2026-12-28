@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -46,7 +46,7 @@ def test_init_keep_local_provisions_the_local_pool(
 ) -> None:
     args = _parsers.parse_args(["memory", "init", "--keep-local"])
     assert options(args, _HandlerOptions).func is _mcp.h_memory_init
-    args.runtime = command_runtime
+    args.runtime = replace(command_runtime, home=unit_home)
 
     assert _mcp.h_memory_init(args) == 0
 
@@ -61,7 +61,7 @@ def test_init_without_a_remote_or_keep_local_exits_1_and_says_why(
     unit_home: Path, command_runtime: CommandRuntime, capsys: pytest.CaptureFixture[str]
 ) -> None:
     args = _parsers.parse_args(["memory", "init"])
-    args.runtime = command_runtime
+    args.runtime = replace(command_runtime, home=unit_home)
 
     assert _mcp.h_memory_init(args) == 1
 

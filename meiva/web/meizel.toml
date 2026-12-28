@@ -13,6 +13,7 @@ exports = ["configs.py", "deepseek.py", "deepseek_wire.py", "deps.py", "errors.p
 "wiring.py" = ["configs.py", "deps.py"]
 
 [purity]
+"deps.py" = "strict"
 "configs.py" = "strict"
 "deepseek_wire.py" = "strict"
 "errors.py" = "strict"

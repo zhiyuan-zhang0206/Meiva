@@ -1,4 +1,4 @@
-"""Isolated bare and default-home fixtures, declared beside their consumers."""
+"""Directories a test uses as a Meiva home or as an OS user's home, passed on as values."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -8,23 +8,12 @@ import pytest
 from base.paths.scratch import SYSTEM_SCRATCH
 
 
-# meiva:note
-# Make `home` this process's home (`MEIVA_HOME`) for the rest of the test; return it.
-#
-# For a test of a door that still resolves its home from the process environment (a CLI
-# command, an ops handler). A test of code that takes its home as a value passes the path to
-# that code instead. This is the one place a test sets `MEIVA_HOME`.
-def point_home(monkeypatch: pytest.MonkeyPatch, home: Path) -> Path:
-    monkeypatch.setenv("MEIVA_HOME", str(home))
-    return home
-
-
 @pytest.fixture
-def unit_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point this unit's home at a fresh per-test tmp dir. Machine caches belong
-    to explicit consumer roots; this fixture only owns the home environment.
+def unit_home(tmp_path: Path) -> Path:
+    """A fresh per-test directory to hand to the code under test as its Meiva home. The process's
+    own home stays the suite's: code that still resolves it there does not see this directory.
 
-    The dir it yields is BARE — no `machine_name`, no `role`, no `.env`. That is
+    The directory is BARE — no `machine_name`, no `role`, no `.env`. That is
     not an oversight to fix: this fixture legitimately models two different
     homes, and an empty dir is the only state both of them start from.
 
@@ -48,7 +37,7 @@ def unit_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     `meiva_meta_harness/cli/database/tests/cli_tests.py` — a module takes it with one line:
     `pytestmark = pytest.mark.usefixtures("installed_machine_identity")`.
     """
-    return point_home(monkeypatch, tmp_path)
+    return tmp_path
 
 
 # meiva:note
@@ -62,20 +51,16 @@ def unit_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 # fallback, the directory the user's live services also use; under this home every
 # socket stays inside the test's own directory.
 @pytest.fixture(name="unit_home")
-def short_unit_home(monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+def short_unit_home() -> Iterator[Path]:
     with SYSTEM_SCRATCH.make(prefix="meiva-home-", parent=Path("/tmp")) as home:  # noqa: S108
-        yield point_home(monkeypatch, home.resolve())
+        yield home.resolve()
 
 
 @pytest.fixture
-def default_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A fake OS user whose `~/.meiva` is this test's home, and so the default home.
+def default_home(tmp_path: Path) -> Path:
+    """The home directory of a fake OS user, whose `~/.meiva` is the default Meiva home.
 
-    A test that needs the default home (the `~/.meiva` of one OS user) takes this, not `unit_home`.
-    `HOME` points into the tmp dir, which also keeps `~/Library/LaunchAgents` off the real user's home; yields the fake user's home, whose
-    `.meiva` is the default home."""
+    A test of what follows `$HOME` runs a child process with it in the child's environment."""
     user_home = tmp_path / "user"
     user_home.mkdir()
-    monkeypatch.setenv("HOME", str(user_home))
-    point_home(monkeypatch, user_home / ".meiva")
     return user_home

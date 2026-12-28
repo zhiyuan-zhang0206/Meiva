@@ -23,7 +23,8 @@ __all__ = ["BindAgent", "agent_binder", "bound_agent", "no_agent"]
 
 
 # meiva:note
-# Bind a context acting as `agent_id`, carrying `clients` and `clock_factory` when given.
+# Bind a context acting as `agent_id`, carrying `clients` and `clock_factory` when given, over
+# `home` (the suite's own home without one).
 class BindAgent(Protocol):
     def __call__(
         self,
@@ -31,6 +32,7 @@ class BindAgent(Protocol):
         *,
         clients: ClientSet | None = None,
         clock_factory: Callable[[], Clock] | None = None,
+        home: Path | None = None,
     ) -> None: ...
 
 
@@ -47,10 +49,11 @@ def agent_binder() -> Generator[BindAgent]:
         *,
         clients: ClientSet | None = None,
         clock_factory: Callable[[], Clock] | None = None,
+        home: Path | None = None,
     ) -> None:
-        identity = fixture_identity(agent_id)
+        identity = fixture_identity(agent_id, home=home)
         user_home = Path.home()
-        meiva_home = resolve_meiva_home()
+        meiva_home = resolve_meiva_home() if home is None else home
         process_context.bind_context(
             MeivaContext(
                 identity=identity,

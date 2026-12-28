@@ -2,3 +2,6 @@ exports = ["gemini.py", "sync_call.py", "vectors.py"]
 
 [uses]
 "gemini.py" = ["vectors.py"]
+
+[purity]
+"sync_call.py" = "strict"

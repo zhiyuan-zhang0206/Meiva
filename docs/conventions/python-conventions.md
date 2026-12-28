@@ -315,7 +315,7 @@ renders its fields, and document each field in the class docstring. Use
 `tuple[T, ...]` or a list for a variable-length sequence of one type, and a
 frozen dataclass when the record has many fields,
 optional fields or is expected to change. A constant of a `NamedTuple` type
-cannot be wrapped with `meiva.const()`; document it with a PEP 224 docstring.
+cannot be wrapped with `meiva.const()`; declare it as `NAME: Annotated[Type, "text"]`.
 
 ## When a public SDK entry earns its place
 

@@ -5,3 +5,6 @@ exports = ["context", "credentials.py", "host_sdk.py", "lifecycle.py", "model", 
 "context" = ["sdk", "turn_progress.py", "turn_resources.py"]
 "notes" = ["packages"]
 "tests" = ["host_sdk.py", "turn_resources.py"]
+
+[purity]
+"lifecycle.py" = "strict"

@@ -5,8 +5,7 @@
 # binds agent number 1), and before an identity is bound to `$HOME`. `~/...` goes through
 # expanduser and always points to `$HOME`; absolute paths are unchanged. The shared `workspace`
 # fixture pins agent number 1 and returns its workspace, under the
-# per-test home. The `default_home` fixture gives the test a fake OS
-# user whose home is a temporary directory, which is how the pre-identity tests choose `$HOME`.
+# per-test home. The tests of `$HOME` run `_files_child.py` as a fake OS user (`default_home`).
 # The commit and cleanup of an atomic write are `base.host.atomic_io`'s contract and are proved
 # there; these tests cover what `meiva.files` adds: symlink write-through, permission bits and
 # refusals.
@@ -14,6 +13,8 @@
 import errno
 import os
 import resource
+import subprocess
+import sys
 from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import replace
@@ -27,7 +28,7 @@ import meiva
 from meiva.mcps.tests.stub_daemon import CLOSE, Respond, StubDaemon, line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
 from meiva.sdk_surface import process_context
-from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
+from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.workspace import workspace as workspace
 
 _AGENT_UUID = UUID("0190a000-0000-7000-8000-000000000001")
@@ -37,13 +38,6 @@ _AGENT_UUID = UUID("0190a000-0000-7000-8000-000000000001")
 _skip_if_root = pytest.mark.skipif(
     os.geteuid() == 0, reason="root bypasses fs perms — permission tests no-op as root"
 )
-
-
-@pytest.fixture
-def no_identity() -> None:
-    """Simulate pre-bootstrap process (conftest's global `_agent_id = 1` is removed),
-    relative path falls back to `$HOME` resolution."""
-    pin_no_identity()
 
 
 # ── read / write / delete basics ───────────────────────────────────────────
@@ -223,12 +217,31 @@ def test_relative_write_resolves_to_workspace(workspace: Path) -> None:
     assert (workspace / "hello.txt").read_text() == "hi"
 
 
-def test_relative_resolves_to_home_before_identity(no_identity: None, default_home: Path) -> None:
+# meiva:note
+# `meiva.files` in a process that no agent identity is bound in, whose `$HOME` is `user_home`.
+def _as_user(user_home: Path, scenario: str) -> str:
+    result = subprocess.run(  # noqa: S603 — fixed argv, sys.executable owns the child
+        [sys.executable, str(Path(__file__).with_name("_files_child.py")), scenario],
+        cwd=Path(__file__).resolve().parents[2],
+        env={
+            "PATH": os.defpath,
+            "HOME": str(user_home),
+            "MEIVA_HOME": str(user_home / ".meiva"),
+            "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+def test_relative_resolves_to_home_before_identity(default_home: Path) -> None:
     """Identity not bound (pre-bootstrap) → relative path falls back to `$HOME` resolution."""
     (default_home / "foo.txt").write_text("home content")
-    assert meiva.files.workspace_base() == default_home
-    assert meiva.files.read("foo.txt") == "home content"
-    meiva.files.write("out.txt", "hi")
+    assert _as_user(default_home, "relative") == f"{default_home}\nhome content"
     assert (default_home / "out.txt").read_text() == "hi"
 
 
@@ -255,10 +268,9 @@ def test_both_workspace_bases_are_the_one_the_host_names(
 
 
 def test_tilde_expanduser(default_home: Path) -> None:
-    """`~/foo.txt` goes through expanduser → `$HOME/foo.txt` — tilde always points to home,
-    unaffected by workspace resolution."""
+    """`~/foo.txt` goes through expanduser → `$HOME/foo.txt`."""
     (default_home / "tilde.txt").write_text("via tilde")
-    assert meiva.files.read("~/tilde.txt") == "via tilde"
+    assert _as_user(default_home, "tilde") == "via tilde"
 
 
 # ── nested / binary / dir-target ─────────────────────────────────────────

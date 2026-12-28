@@ -4,14 +4,13 @@
 # The renderer prints `# <fqn>` followed by Python source-form output:
 # modules render as docstring + children entries (functions as
 # `def name(sig):` with indented docstring, submodules as
-# `from . import name` + orphan docstring, PEP 224 constants as
+# `from . import name` + orphan docstring, declared constants as
 # `name: type` + orphan docstring). The leading heading is the only
 # Markdown; child bodies stay pure stub.
 
 from __future__ import annotations
 
 import contextlib
-import inspect
 import io
 import sys
 import textwrap
@@ -22,6 +21,7 @@ import pytest
 
 import meiva
 from meiva.sdk_surface.discovery import (
+    Constant,
     module_children,
 )
 from meiva.sdk_surface.help import (
@@ -35,20 +35,10 @@ pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
 
 def _fake_module(source: str, name: str = "fakemod") -> types.ModuleType:
-    """Build a module whose source is `source` and whose globals reflect
-    executing it. `inspect.linecache` is primed so `inspect.getsource(mod)`
-    returns `source` verbatim — required by the AST extractors."""
-    src = textwrap.dedent(source)
+    """Build a module whose globals reflect executing `source`."""
     mod = types.ModuleType(name)
-    mod.__file__ = f"<fake:{name}>"
-    inspect.linecache.cache[mod.__file__] = (  # type: ignore[attr-defined]
-        len(src),
-        None,
-        src.splitlines(keepends=True),
-        mod.__file__,
-    )
     sys.modules[name] = mod
-    exec(src, mod.__dict__)
+    exec(textwrap.dedent(source), mod.__dict__)
     return mod
 
 
@@ -109,3 +99,37 @@ def test_module_children_uses_all_whitelist_when_present() -> None:
     assert "public" in children
     assert "_internal" not in children
     assert "alsohidden" not in children  # not in __all_for_meiva__
+
+
+# meiva:note
+# A constant the module only declares is served by its `__getattr__`; rendering reads the declaration
+# and never that lookup, which would need the running agent.
+def test_a_declared_constant_renders_its_type_and_text_without_being_looked_up() -> None:
+    mod = _fake_module(
+        '''
+        """Module."""
+
+        from __future__ import annotations
+
+        from typing import Annotated
+
+        __all_for_meiva__ = ["SERVED", "BOUND", "PLAIN"]
+
+        SERVED: Annotated[int | None, "Answered per caller."]
+        BOUND: Annotated[list[str], "Set once."] = ["a"]
+        PLAIN = 3
+
+        def __getattr__(name: str) -> object:
+            if name == "SERVED":
+                raise RuntimeError("no agent is bound")
+            raise AttributeError(name)
+        ''',
+        name="t_declared_constants",
+    )
+    children = dict(module_children(mod))
+    assert children == {
+        "SERVED": Constant(type_str="int | None", doc="Answered per caller."),
+        "BOUND": Constant(type_str="list[str]", doc="Set once."),
+        "PLAIN": Constant(type_str="int", doc=""),
+    }
+    assert 'SERVED: int | None\n"""Answered per caller."""' in _render(mod)

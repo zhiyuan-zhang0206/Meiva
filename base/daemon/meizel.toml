@@ -6,3 +6,6 @@ exports = ["endpoints.py", "health.py", "health_schema.py", "http_transport.py",
 [uses]
 "health.py" = ["health_schema.py", "http_transport.py"]
 "tests" = ["side_services.py"]
+
+[purity]
+"endpoints.py" = "strict"

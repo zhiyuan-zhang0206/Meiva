@@ -3,3 +3,6 @@ exports = ["configured_machine.py", "tests"]
 
 [uses]
 "tests" = ["configured_machine.py"]
+
+[purity]
+"configured_machine.py" = "strict"

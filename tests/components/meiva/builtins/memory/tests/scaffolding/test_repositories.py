@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.machine_identity import MachineFacts
-from base.paths import meiva_home, vault_dir
+from base.paths import vault_dir
 from base.paths.tests.homes import unit_home as unit_home
 from meiva_meta_harness.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
 from meiva_meta_harness.operations.toolchain.git.memory_repo import (
@@ -22,77 +22,65 @@ from meiva_meta_harness.operations.toolchain.git.memory_repo import (
 _RUNNER = MachineFacts.of(name="runner")
 
 
-@pytest.fixture(autouse=True)
-def _home(unit_home: Path) -> None:
-    del unit_home
-
-
 # meiva:note
-# The facts `meiva memory init` reads once from the command's environment, spelled out by the test
-# (and the home this test points at, unless the test names one).
-def _facts(
-    *, keep_local: bool = False, remote: str = "", home: Path | None = None
-) -> MemoryInitFacts:
-    return MemoryInitFacts(
-        home=meiva_home() if home is None else home,
-        memory_keep_local=keep_local,
-        memory_remote=remote,
-    )
+# The facts `meiva memory init` reads once from the command's environment, spelled out by the test.
+def _facts(home: Path, *, keep_local: bool = False, remote: str = "") -> MemoryInitFacts:
+    return MemoryInitFacts(home=home, memory_keep_local=keep_local, memory_remote=remote)
 
 
-def test_existing_runner_mismatch_preserves_authored_work() -> None:
-    target = vault_dir(home=meiva_home())
+def test_existing_runner_mismatch_preserves_authored_work(unit_home: Path) -> None:
+    target = vault_dir(home=unit_home)
     init_local_repo("main", target)
     (target / "draft.md").write_text("unpublished")
     with pytest.raises(MemoryBranchMismatch, match="expected 'machine-runner'"):
-        scaffold(host_identity=_RUNNER, facts=_facts())
+        scaffold(host_identity=_RUNNER, facts=_facts(unit_home))
     assert run_git("branch", "--show-current", cwd=target) == "main"
     assert (target / "draft.md").read_text() == "unpublished"
     assert not (target / "memory" / "MEMORY.md").exists()
 
 
-def test_existing_authoring_checkout_does_not_need_a_remote() -> None:
-    target = vault_dir(home=meiva_home())
+def test_existing_authoring_checkout_does_not_need_a_remote(unit_home: Path) -> None:
+    target = vault_dir(home=unit_home)
     init_local_repo("machine-runner", target)
     curated = target / "memory" / "MEMORY.md"
     curated.parent.mkdir(exist_ok=True)
     curated.write_text("curated")
     before = run_git("rev-parse", "HEAD", cwd=target)
-    scaffold(host_identity=_RUNNER, facts=_facts())
+    scaffold(host_identity=_RUNNER, facts=_facts(unit_home))
     assert run_git("rev-parse", "HEAD", cwd=target) == before
     assert curated.read_text() == "curated"
     assert run_git("config", "--get", "core.hooksPath", cwd=target) == ".githooks"
-    scaffold(host_identity=_RUNNER, facts=_facts())
+    scaffold(host_identity=_RUNNER, facts=_facts(unit_home))
     assert curated.read_text() == "curated"
 
 
-def test_a_checkout_the_sync_schedule_moved_is_accepted() -> None:
-    target = vault_dir(home=meiva_home())
+def test_a_checkout_the_sync_schedule_moved_is_accepted(unit_home: Path) -> None:
+    target = vault_dir(home=unit_home)
     init_local_repo("sync/runner", target)
-    scaffold(host_identity=_RUNNER, facts=_facts())
+    scaffold(host_identity=_RUNNER, facts=_facts(unit_home))
     assert run_git("branch", "--show-current", cwd=target) == "sync/runner"
     assert (target / "memory" / "MEMORY.md").is_file()
 
 
-def test_keep_local_runner_creates_a_local_checkout() -> None:
-    scaffold(host_identity=_RUNNER, facts=_facts(keep_local=True))
-    root = vault_dir(home=meiva_home())
+def test_keep_local_runner_creates_a_local_checkout(unit_home: Path) -> None:
+    scaffold(host_identity=_RUNNER, facts=_facts(unit_home, keep_local=True))
+    root = vault_dir(home=unit_home)
     assert run_git("branch", "--show-current", cwd=root) == "machine-runner"
     assert run_git("remote", cwd=root) == ""
     assert run_git("log", "-1", "--format=%s", cwd=root) == "init: local memory on machine-runner"
     assert (root / "memory" / "MEMORY.md").is_file()
 
 
-def test_keep_local_strips_all_remotes_of_an_existing_checkout() -> None:
-    target = vault_dir(home=meiva_home())
+def test_keep_local_strips_all_remotes_of_an_existing_checkout(unit_home: Path) -> None:
+    target = vault_dir(home=unit_home)
     init_local_repo("machine-runner", target)
     run_git("remote", "add", "origin", "/unused-origin", cwd=target)
     run_git("remote", "add", "backup", "/unused-backup", cwd=target)
-    scaffold(host_identity=_RUNNER, facts=_facts(keep_local=True))
+    scaffold(host_identity=_RUNNER, facts=_facts(unit_home, keep_local=True))
     assert run_git("remote", cwd=target) == ""
 
 
-def test_a_fresh_checkout_clones_the_remote_the_facts_name(tmp_path: Path) -> None:
+def test_a_fresh_checkout_clones_the_remote_the_facts_name(unit_home: Path, tmp_path: Path) -> None:
     source = tmp_path / "source"
     init_local_repo("main", source)
     (source / "note.md").write_text("note")
@@ -103,18 +91,20 @@ def test_a_fresh_checkout_clones_the_remote_the_facts_name(tmp_path: Path) -> No
     remote = tmp_path / "remote.git"
     run_git("clone", "--bare", str(source), str(remote), cwd=tmp_path)
 
-    scaffold(host_identity=_RUNNER, facts=_facts(remote=str(remote)))
+    scaffold(host_identity=_RUNNER, facts=_facts(unit_home, remote=str(remote)))
 
-    root = vault_dir(home=meiva_home())
+    root = vault_dir(home=unit_home)
     assert run_git("rev-parse", "HEAD", cwd=root) == head
     assert run_git("branch", "--show-current", cwd=root) == "sync/runner"
     assert run_git("remote", "get-url", "origin", cwd=root) == str(remote)
 
 
-def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starting_empty() -> None:
+def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starting_empty(
+    unit_home: Path,
+) -> None:
     with pytest.raises(MemoryRemoteMissing, match="--remote"):
-        scaffold(host_identity=_RUNNER, facts=_facts())
-    assert not (vault_dir(home=meiva_home()) / ".git").exists()
+        scaffold(host_identity=_RUNNER, facts=_facts(unit_home))
+    assert not (vault_dir(home=unit_home) / ".git").exists()
 
 
 def test_lfs_convergence_preserves_custom_rules_and_updates_endpoint(tmp_path: Path) -> None:

@@ -27,7 +27,7 @@ from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import loguru_records as loguru_records
-from base.paths import meiva_home, resolve_meiva_home, skills_dir
+from base.paths import skills_dir
 from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import (
@@ -66,6 +66,7 @@ def _config(tid: int) -> RunnableConfig:
 
 
 def _runtime(
+    home: Path,
     hosted: bool,
     extensions: ExtensionRegistry = EMPTY,
     *,
@@ -77,24 +78,24 @@ def _runtime(
     catalog: ModelCatalog | None = None,
 ) -> Runtime[MeivaContext]:
     """Without a Meiva Harness host the node takes the container path."""
-    _ = start_without_builtins(resolve_meiva_home())
+    _ = start_without_builtins(home)
     ctx = MeivaContext(
-        meiva_home=resolve_meiva_home(),
+        meiva_home=home,
         environ=os.environ,
         user_home=Path.home(),
-        identity=fixture_identity(_TID if agent_id is None else agent_id),
+        identity=fixture_identity(_TID if agent_id is None else agent_id, home=home),
         clients=snapshot_clients(),
         harness=harness,
         hosted_resources=resources,
         llm=llm if llm is not None else AsyncMock(),
         agent=fixture_slices(pins, default_reader=defaults(agent__history_dump_enabled=False)),
         extensions=extensions,
-        catalog=catalog or build_model_catalog(home=meiva_home()),
+        catalog=catalog or build_model_catalog(home=home),
         clock_factory=system_clock,
     )
     if not hosted:
         return Runtime(context=ctx)
-    workspace = fixture_workspace(_TID)
+    workspace = fixture_workspace(_TID, home)
     workspace.mkdir(parents=True, exist_ok=True)
     return Runtime(context=as_meiva_harness_host(ctx, workspace))
 
@@ -106,8 +107,8 @@ _HEAD = ("exec_timeout", "sdk_expand")
 _BROKEN_EXPAND = {"sdk_expand_in_system_prompt": ["shell", "context"]}
 
 
-def _install_skill(name: str, description: str) -> None:
-    root = skills_dir(meiva_home()) / name
+def _install_skill(home: Path, name: str, description: str) -> None:
+    root = skills_dir(home) / name
     root.mkdir(parents=True)
     (root / "SKILL.md").write_text(
         f"---\nname: {name}\ndescription: {description}\n---\n\nBODY\n", encoding="utf-8"
@@ -119,16 +120,17 @@ def _tags(msgs: list[AnyMessage]) -> list[str | None]:
 
 
 @pytest.fixture
-def skills_unit(unit_home: Path, set_machine_identity: Callable[..., None]) -> None:
-    """A per-test unit home, so `<home>/skills` is this test's own skill load dir,
-    that still names its machine: the capability index the node renders needs one."""
+def named_machine(set_machine_identity: Callable[..., None]) -> None:
+    """A machine with a name: the capability index the node renders needs one."""
     set_machine_identity(name="test-machine")
 
 
-async def test_empty_window_lays_down_system_prompt_then_notes() -> None:
+async def test_empty_window_lays_down_system_prompt_then_notes(unit_home: Path) -> None:
     """An empty window is the one condition that triggers establishment: the
     SystemMessage first, then the notes in their fixed order."""
-    cmd = await init_context_node(AgentState(), _runtime(True, pins=_BROKEN_EXPAND), _config(_TID))
+    cmd = await init_context_node(
+        AgentState(), _runtime(unit_home, True, pins=_BROKEN_EXPAND), _config(_TID)
+    )
 
     msgs = messages_of(cmd)
     assert isinstance(msgs[0], SystemMessage)
@@ -137,7 +139,9 @@ async def test_empty_window_lays_down_system_prompt_then_notes() -> None:
     assert cmd.goto == "claim"
 
 
-async def test_a_plugin_section_reaches_the_head_through_the_context_registry() -> None:
+async def test_a_plugin_section_reaches_the_head_through_the_context_registry(
+    unit_home: Path,
+) -> None:
     """A plugin's declared section is laid down because the turn's context carries its
     registry — and is absent from a context that carries none."""
 
@@ -147,14 +151,16 @@ async def test_a_plugin_section_reaches_the_head_through_the_context_registry() 
     contributions = FeatureContributions(system_prompt_sections=(PromptSection(plugin_section),))
     registry = ExtensionRegistry((("demo", contributions),))
 
-    with_plugin = await init_context_node(AgentState(), _runtime(True, registry), _config(_TID))
-    without = await init_context_node(AgentState(), _runtime(True), _config(_TID))
+    with_plugin = await init_context_node(
+        AgentState(), _runtime(unit_home, True, registry), _config(_TID)
+    )
+    without = await init_context_node(AgentState(), _runtime(unit_home, True), _config(_TID))
 
     assert "## Declared by a plugin" in messages_of(with_plugin)[0].text
     assert "## Declared by a plugin" not in messages_of(without)[0].text
 
 
-async def test_intact_window_is_a_pass_through() -> None:
+async def test_intact_window_is_a_pass_through(unit_home: Path) -> None:
     """A live conversation is left alone — no head, no re-injection, no update."""
     tid = _TID
     state = AgentState(
@@ -162,13 +168,13 @@ async def test_intact_window_is_a_pass_through() -> None:
         cwd=str(Path.home()),
     )
 
-    cmd = await init_context_node(state, _runtime(True), _config(tid))
+    cmd = await init_context_node(state, _runtime(unit_home, True), _config(tid))
 
     assert cmd.update is None
     assert cmd.goto == "claim"
 
 
-async def test_parked_tail_lands_behind_the_head() -> None:
+async def test_parked_tail_lands_behind_the_head(unit_home: Path) -> None:
     """What a compaction parks — the summary, then any chats co-batched with it —
     is laid down after the notes, and the requester's resume is honoured."""
     tid = _TID
@@ -180,7 +186,7 @@ async def test_parked_tail_lands_behind_the_head() -> None:
 
     cmd = await init_context_node(
         state,
-        _runtime(True, pins=_BROKEN_EXPAND),
+        _runtime(unit_home, True, pins=_BROKEN_EXPAND),
         _config(tid),
     )
 
@@ -194,7 +200,7 @@ async def test_parked_tail_lands_behind_the_head() -> None:
     assert cmd.goto == "before_turn"
 
 
-async def test_consumed_reset_is_cleared() -> None:
+async def test_consumed_reset_is_cleared(unit_home: Path) -> None:
     """The channel is written back to its default, so a later invocation cannot
     replay the same tail into a second window."""
     tid = _TID
@@ -202,14 +208,14 @@ async def test_consumed_reset_is_cleared() -> None:
         context_reset=ContextReset(tail=[HumanMessage(content="s")], resume="llm"),
     )
 
-    cmd = await init_context_node(state, _runtime(True), _config(tid))
+    cmd = await init_context_node(state, _runtime(unit_home, True), _config(tid))
 
     reset = cmd.update["context_reset"]  # type: ignore[index]
     assert reset.tail == []  # pyright: ignore[reportUnknownMemberType]
     assert reset.resume == "claim"  # pyright: ignore[reportUnknownMemberType]
 
 
-async def test_head_is_identical_whether_or_not_the_window_had_history() -> None:
+async def test_head_is_identical_whether_or_not_the_window_had_history(unit_home: Path) -> None:
     """The regression this node exists to prevent.
 
     Establishment used to run in four hand-maintained copies of the same ordered
@@ -219,7 +225,7 @@ async def test_head_is_identical_whether_or_not_the_window_had_history() -> None
     an auto-compaction kept it. With one owner and one condition (an empty
     window), every path that empties the window gets the same head.
     """
-    runtime = _runtime(True, pins=_BROKEN_EXPAND)
+    runtime = _runtime(unit_home, True, pins=_BROKEN_EXPAND)
 
     cold = await init_context_node(AgentState(), runtime, _config(_TID))
     # A compaction reaches this node the same way: the window is already empty
@@ -236,9 +242,9 @@ async def test_head_is_identical_whether_or_not_the_window_had_history() -> None
     assert _tags(messages_of(post_compact)) == [None, *_HEAD, None]
 
 
-@pytest.mark.usefixtures("skills_unit")
+@pytest.mark.usefixtures("named_machine")
 async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
-    hosted_resources: HostedTurnResources,
+    unit_home: Path, hosted_resources: HostedTurnResources
 ) -> None:
     """A simultaneous skill install survives the hook-to-LLM compaction path.
 
@@ -251,14 +257,15 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     from meiva_harness.agent.graph.hooks.framework import framework_hooks
     from meiva_harness.agent.hooks import make_hook_runner
 
-    _install_skill("alpha", "Alpha desc")
+    _install_skill(unit_home, "alpha", "Alpha desc")
     tid = _TID
     pins = {"skills_to_inject_into_system_prompt": ["*"]}
-    catalog = with_compact_tuning(build_model_catalog(home=meiva_home()), hard=1e-6, soft=1e-6)
+    catalog = with_compact_tuning(build_model_catalog(home=unit_home), hard=1e-6, soft=1e-6)
 
     established = await init_context_node(
         AgentState(),
         _runtime(
+            unit_home,
             True,
             resources=hosted_resources,
             pins=pins,
@@ -269,7 +276,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
 
     # A skill lands mid-window, and the window is simultaneously over the
     # force-compact ceiling — one turn, both triggers.
-    _install_skill("beta", "Beta desc")
+    _install_skill(unit_home, "beta", "Beta desc")
     summary_text = "compacted summary " * 100
     fake_llm = ScriptedModel(scripts=[[closing_chunk(AIMessage(content=summary_text))]])
 
@@ -285,6 +292,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     )(
         state,
         _runtime(
+            unit_home,
             True,
             resources=hosted_resources,
             pins=pins,
@@ -304,6 +312,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     cmd = await llm_node(
         state,
         _runtime(
+            unit_home,
             True,
             resources=hosted_resources,
             pins=pins,
@@ -327,6 +336,7 @@ async def test_a_compaction_in_the_same_pass_keeps_its_summary_and_its_head(
     reestablished = await init_context_node(
         AgentState(messages=committed, context_reset=cmd.update["context_reset"]),  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]
         _runtime(
+            unit_home,
             True,
             resources=hosted_resources,
             pins=pins,

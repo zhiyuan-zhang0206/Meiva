@@ -5,4 +5,6 @@ exports = ["model.py", "record.py"]
 "tests" = ["model.py", "record.py"]
 
 [purity]
+"__init__.py" = "strict"
+"model.py" = "strict"
 "record.py" = { mode = "off", why = "reads a bounded stable snapshot from an explicit local path" }

@@ -41,7 +41,7 @@ _NAME = "meiva-agent-1-shell-2"
 
 
 def _backend(home: Path) -> PtySessionBackend:
-    return PtySessionBackend(config=PtyClientConfig(socket_path=service_socket()), home=home)
+    return PtySessionBackend(config=PtyClientConfig(socket_path=service_socket(home)), home=home)
 
 
 def _new(
@@ -51,10 +51,10 @@ def _new(
 
 
 @contextlib.contextmanager
-def _wedged_service() -> Generator[None]:
+def _wedged_service(home: Path) -> Generator[None]:
     """An endpoint at the service socket that accepts a connection and closes it
     unanswered: a service that was dialed and did not respond."""
-    path = service_socket()
+    path = service_socket(home)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -100,26 +100,26 @@ def test_new_session_starts_a_login_shell_in_the_cwd(unit_home: Path) -> None:
     cwd = unit_home / "work"
     cwd.mkdir()
     _new(_NAME, cwd, home=unit_home)
-    (info,) = client.list_sessions(socket_path=service_socket())
+    (info,) = client.list_sessions(socket_path=service_socket(unit_home))
     assert (info.name, info.cwd) == (_NAME, str(cwd))
     assert info.cmd.endswith("bash -l -i")
     # The forked child changes directory just before it execs the shell.
-    assert wait_for(lambda: shell_process(_NAME).cwd() == str(cwd.resolve()))
+    assert wait_for(lambda: shell_process(unit_home, _NAME).cwd() == str(cwd.resolve()))
 
 
 @pytest.mark.usefixtures("pty_service")
 def test_new_session_submits_the_command_once_the_shell_is_ready(unit_home: Path) -> None:
     _new(_NAME, unit_home, cmd="echo initial-command-ran", home=unit_home)
-    output_until(_NAME, "initial-command-ran")
+    output_until(unit_home, _NAME, "initial-command-ran")
 
 
 @pytest.mark.usefixtures("pty_service")
 def test_new_session_is_idempotent_for_a_live_session(unit_home: Path) -> None:
     """A second create of a live name succeeds and leaves the shell untouched."""
     _new(_NAME, unit_home, home=unit_home)
-    (first,) = client.list_sessions(socket_path=service_socket())
+    (first,) = client.list_sessions(socket_path=service_socket(unit_home))
     assert _backend(unit_home).new_session(_NAME, "", unit_home, env={}) is True
-    (second,) = client.list_sessions(socket_path=service_socket())
+    (second,) = client.list_sessions(socket_path=service_socket(unit_home))
     assert second == first
 
 
@@ -128,8 +128,8 @@ def test_the_creator_env_reaches_the_shell_in_the_request_not_on_an_argv(
 ) -> None:
     canary = "argv-canary-0042"  # a sentinel to search argv for
     _new(_NAME, unit_home, env={"TERM": canary}, home=unit_home)
-    type_line(_NAME, "echo value=$TERM")
-    output_until(_NAME, f"value={canary}")
+    type_line(unit_home, _NAME, "echo value=$TERM")
+    output_until(unit_home, _NAME, f"value={canary}")
     service = psutil.Process(pty_service.pid)
     for process in [service, *service.children(recursive=True)]:
         with contextlib.suppress(psutil.NoSuchProcess):
@@ -146,10 +146,10 @@ def _comm(process: psutil.Process) -> str:
 @pytest.mark.usefixtures("pty_service")
 def test_send_keys_names_become_key_presses(unit_home: Path) -> None:
     _new(_NAME, unit_home, home=unit_home)
-    type_line(_NAME, "cat")
+    type_line(unit_home, _NAME, "cat")
     # `cat` runs with the terminal in its default mode: C-c interrupts it, then the
     # shell takes the next line.
-    shell = shell_process(_NAME)
+    shell = shell_process(unit_home, _NAME)
     # A forked child is not yet `cat` in the foreground (the interrupt would reach the
     # shell instead), so wait for the exec; and the interrupt flushes the terminal's
     # input queue, so type the next line only once `cat` is gone.
@@ -158,7 +158,7 @@ def test_send_keys_names_become_key_presses(unit_home: Path) -> None:
     assert wait_for(lambda: not shell.children())
     _backend(unit_home).send(_NAME, "echo after-interrupt")
     _backend(unit_home).send_keys(_NAME, "Enter")
-    output_until(_NAME, "after-interrupt")
+    output_until(unit_home, _NAME, "after-interrupt")
 
 
 @pytest.mark.usefixtures("pty_service")
@@ -166,10 +166,10 @@ def test_capture_pane_reads_scrollback_by_default_and_the_screen_on_request(
     unit_home: Path,
 ) -> None:
     _new(_NAME, unit_home, home=unit_home)
-    type_line(_NAME, "echo first-line")
-    output_until(_NAME, "first-line")
-    type_line(_NAME, "seq 1 60")
-    output_until(_NAME, "60")
+    type_line(unit_home, _NAME, "echo first-line")
+    output_until(unit_home, _NAME, "first-line")
+    type_line(unit_home, _NAME, "seq 1 60")
+    output_until(unit_home, _NAME, "60")
     assert "first-line" in _backend(unit_home).capture_pane(_NAME)
     assert "first-line" not in _backend(unit_home).capture_pane(_NAME, scrollback=False)
     tail = _backend(unit_home).capture_pane(_NAME, lines=5)
@@ -180,7 +180,7 @@ def test_capture_pane_reads_scrollback_by_default_and_the_screen_on_request(
 @pytest.mark.usefixtures("pty_service")
 def test_kill_session_force(unit_home: Path) -> None:
     _new(_NAME, unit_home, home=unit_home)
-    shell = shell_process(_NAME)
+    shell = shell_process(unit_home, _NAME)
     assert _backend(unit_home).kill_session(_NAME, graceful=False) == (True, "forced")
     assert wait_for(lambda: gone(shell))
     assert not _backend(unit_home).has_session(_NAME)
@@ -207,16 +207,16 @@ def test_kill_session_with_verdict_reports_whether_work_was_cut_short(unit_home:
     """The verdict comes from the kill itself: an idle shell is not interrupted, a
     shell running a job is."""
     _new("meiva-test-idle-1", unit_home, home=unit_home)
-    type_line("meiva-test-idle-1", "echo idle-ready")
-    output_until("meiva-test-idle-1", "idle-ready")
+    type_line(unit_home, "meiva-test-idle-1", "echo idle-ready")
+    output_until(unit_home, "meiva-test-idle-1", "idle-ready")
     ok, mode, interrupted = _backend(unit_home).kill_session_with_verdict("meiva-test-idle-1")
     assert (ok, mode, interrupted) == (True, "forced", False)
 
     _new("meiva-test-busy-1", unit_home, home=unit_home)
-    type_line("meiva-test-busy-1", "echo busy-ready")
-    output_until("meiva-test-busy-1", "busy-ready")
-    type_line("meiva-test-busy-1", "sleep 300")
-    wait_for_job(shell_process("meiva-test-busy-1"), ["sleep", "300"])
+    type_line(unit_home, "meiva-test-busy-1", "echo busy-ready")
+    output_until(unit_home, "meiva-test-busy-1", "busy-ready")
+    type_line(unit_home, "meiva-test-busy-1", "sleep 300")
+    wait_for_job(shell_process(unit_home, "meiva-test-busy-1"), ["sleep", "300"])
     ok, mode, interrupted = _backend(unit_home).kill_session_with_verdict("meiva-test-busy-1")
     assert (ok, mode, interrupted) == (True, "forced", True)
     assert not _backend(unit_home).has_session("meiva-test-busy-1")
@@ -247,7 +247,7 @@ def test_list_sessions_is_sorted_and_filtered_by_prefix(unit_home: Path) -> None
 def test_started_ats_answers_every_name_from_the_service_epochs(unit_home: Path) -> None:
     """A live session maps to the epoch the service recorded, an absent one to None."""
     _new("meiva-agent-1-shell-1", unit_home, home=unit_home)
-    (info,) = client.list_sessions(socket_path=service_socket())
+    (info,) = client.list_sessions(socket_path=service_socket(unit_home))
     epochs = _backend(unit_home).session_started_ats(
         ["meiva-agent-1-shell-1", "meiva-agent-1-shell-9"]
     )
@@ -263,8 +263,8 @@ def test_the_service_writes_a_transcript_per_session(unit_home: Path) -> None:
     """The service writes a byte transcript per session at $MEIVA_HOME/logs/<name>.out.log."""
     _new(_NAME, unit_home, home=unit_home)
     transcript = unit_home / "logs" / f"{_NAME}.out.log"
-    type_line(_NAME, "echo transcript-line")
-    output_until(_NAME, "transcript-line")
+    type_line(unit_home, _NAME, "echo transcript-line")
+    output_until(unit_home, _NAME, "transcript-line")
     assert wait_for(lambda: "transcript-line" in transcript.read_text(errors="replace"))
 
 
@@ -279,7 +279,8 @@ def test_a_home_without_a_service_holds_no_sessions(
     """Nothing is alive in a service that is not there: queries read as empty and `kill`
     as a noop; `new` fails as False with a warning, and `send`/`capture` raise."""
     backend = PtySessionBackend(
-        config=PtyClientConfig(connect_wait_s=0.0, socket_path=service_socket()), home=unit_home
+        config=PtyClientConfig(connect_wait_s=0.0, socket_path=service_socket(unit_home)),
+        home=unit_home,
     )
     assert backend.service_available() is False
     assert backend.has_session(_NAME) is False
@@ -306,7 +307,7 @@ def test_a_service_that_does_not_answer_fails_loudly_not_as_empty(
     """A dialed service that never answers is not a service that holds nothing: the kill
     is NOT confirmed (and counts as interrupting), creation fails, typing raises."""
     backend = _backend(unit_home)
-    with _wedged_service():
+    with _wedged_service(unit_home):
         with pytest.raises(client.ServiceUnavailableError):
             backend.service_available()
         assert backend.kill_session(_NAME) == (False, "forced")

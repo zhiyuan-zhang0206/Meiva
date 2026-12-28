@@ -11,10 +11,12 @@ repository.
   `scripts/codegen/pyright_tests_owing_any.txt` is empty (0 prefixes; all 62 generated test opt-out blocks are gone).
   Only the top-level files of `meiva/` stay at `"warning"` because pyright `executionEnvironments` match directories
   rather than single files and `meiva/__init__.py` holds intentional `Any` on its dynamic module slots (`state`,
-  `state_update`) and PEP 562 `__getattr__ -> Any` (`meiva/meizel.toml` `[debt.any-collaborator]`). Retiring the
+  `state_update`). Retiring the
   remaining `gen_pyright_test_environments.py` helper and its hook/docs waits until `meiva/__init__.py` can drop `Any`
   or gets removed in a dedicated cleanup. The `reportUnknown*` rules are already global errors.
-- **`purity = "strict"` for the modules that already qualify**, and `"ratchet"` for the ones that nearly do. The count
-  of recorded debt is `.venv/bin/python -m meizel debt`; each entry names its owner and exit condition.
+- **`purity = "strict"` for the modules that already qualify**, and `"ratchet"` for the ones that nearly do. In `meiva/`
+  and in `base/` outside `base/api_contracts/host/`, the modules that qualify are declared; most of the rest perform an
+  effect or depend on a module that does, so each needs its effect moved out first. The other trees have not been swept.
+  The count of recorded debt is `.venv/bin/python -m meizel debt`; each entry names its owner and exit condition.
 - **The frontend.** Nothing checks `ui/web/src` for the same boundaries: import doors, module mocks, and pure state
   reducers that stay pure. It needs a TypeScript scanner in `meizel` first.

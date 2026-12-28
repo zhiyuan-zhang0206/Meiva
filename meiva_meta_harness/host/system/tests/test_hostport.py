@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import platform
 import shutil
 import subprocess
 import sys
@@ -23,7 +22,6 @@ def test_the_system_host_is_this_machine(tmp_path: Path) -> None:
     assert host.which is shutil.which
     assert host.uid == os.getuid()
     assert host.platform.executable == sys.executable
-    assert host.platform.machine == platform.machine()
     assert host.platform.system == ("darwin" if sys.platform == "darwin" else "linux")
 
 

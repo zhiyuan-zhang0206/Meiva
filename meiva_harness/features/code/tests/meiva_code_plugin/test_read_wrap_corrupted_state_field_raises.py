@@ -228,7 +228,7 @@ def test_understand_wrap_resolves_every_entry_in_a_paths_list(
         unbind_exec_turn()
 
 
-def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path, default_home: Path):
+def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path):
     """Two AGENTS.md at different paths with identical content → only the first
     is auto-injected; the second is skipped by content-hash dedup. This is the
     worktree case: the worktree copy and the main repo copy share the same
@@ -273,7 +273,7 @@ def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path, default_ho
         unbind_exec_turn()
 
 
-def test_read_wrap_hash_dedup_respects_different_content(tmp_path: Path, default_home: Path):
+def test_read_wrap_hash_dedup_respects_different_content(tmp_path: Path):
     """Two AGENTS.md at different paths with different content → both are
     injected. Hash dedup must not collapse distinct files."""
     repo = tmp_path / "repo"

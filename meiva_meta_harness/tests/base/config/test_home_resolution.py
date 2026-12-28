@@ -18,9 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from base import paths
 from base.paths.home import home_from_env
-from base.paths.tests.homes import point_home
 
 _REPO = Path(__file__).resolve().parents[4]
 _CHILD = Path(__file__).with_name("_home_child.py")
@@ -66,15 +64,16 @@ def test_a_relative_home_is_refused(user_home: Path, raw: str) -> None:
         home_from_env({"MEIVA_HOME": raw}, user_home=user_home)
 
 
-def test_a_fresh_interpreter_with_no_variable_resolves_to_dot_meiva(tmp_path: Path) -> None:
-    """Production depends on no variable: a process that never saw one lands on
-    `~/.meiva`. Run in a child so nothing the test session pinned can leak in."""
-    fake_home = tmp_path / "user"
-    fake_home.mkdir()
-    env = {k: v for k, v in os.environ.items() if k != "MEIVA_HOME"}
-    env["HOME"] = str(fake_home)
+# meiva:note
+# What the ambient bindings answer in a fresh interpreter whose environment names `home` (none when
+# `None`) and `user_home`: nothing the test session pinned reaches it.
+def _ambient(scenario: str, *args: Path, home: Path | None, user_home: Path) -> list[Path]:
+    env = {key: value for key, value in os.environ.items() if key != "MEIVA_HOME"}
+    env["HOME"] = str(user_home)
+    if home is not None:
+        env["MEIVA_HOME"] = str(home)
     result = subprocess.run(  # noqa: S603 — fixed argv, sys.executable owns the child
-        [sys.executable, str(_CHILD), "meiva_home"],
+        [sys.executable, str(_CHILD), scenario, *map(str, args)],
         cwd=_REPO,
         env=env,
         capture_output=True,
@@ -83,17 +82,47 @@ def test_a_fresh_interpreter_with_no_variable_resolves_to_dot_meiva(tmp_path: Pa
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == str(fake_home / ".meiva")
-    assert (fake_home / ".meiva").is_dir()
+    return [Path(line) for line in result.stdout.splitlines()]
 
 
-def test_meiva_home_follows_the_variable_after_import(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Modules are imported; the variable changes afterwards, twice; each call
-    answers for the home named at that moment."""
+def test_a_fresh_interpreter_with_no_variable_resolves_to_dot_meiva(user_home: Path) -> None:
+    """Production depends on no variable: a process that never saw one lands on `~/.meiva`."""
+    assert _ambient("meiva_home", home=None, user_home=user_home) == [user_home / ".meiva"]
+    assert (user_home / ".meiva").is_dir()
+
+
+def test_meiva_home_repairs_owner_only_mode(tmp_path: Path, user_home: Path) -> None:
+    """The unit root cannot retain permissions inherited from a lax umask."""
+    home = tmp_path / "home"
+    home.mkdir()
+    home.chmod(0o755)
+
+    assert _ambient("meiva_home", home=home, user_home=user_home) == [home]
+    assert home.stat().st_mode & 0o777 == 0o700
+
+
+def test_meiva_home_follows_the_variable_after_import(tmp_path: Path, user_home: Path) -> None:
+    """Modules are imported; the variable changes afterwards; each call answers for the home
+    named at that moment."""
     first, second = tmp_path / "first", tmp_path / "second"
-    point_home(monkeypatch, first)
-    assert paths.meiva_home() == first
-    point_home(monkeypatch, second)
-    assert paths.meiva_home() == second
+    assert _ambient("follow", second, home=first, user_home=user_home) == [first, second]
+
+
+# meiva:note
+# The home handed in is created owner-only like `meiva_home()` creates the ambient one, the helpers
+# that create their directory still do, and the ambient home is
+# not read: its mode stays what the test set, where `meiva_home()` would have repaired it to 0700.
+def test_an_explicit_home_is_created_owner_only_and_the_ambient_home_is_not_read(
+    tmp_path: Path, user_home: Path
+) -> None:
+    ambient, other = tmp_path / "ambient", tmp_path / "elsewhere" / "home"
+    ambient.mkdir()
+    ambient.chmod(0o755)
+    other.parent.mkdir()
+
+    assert _ambient("logs_dir", other, home=ambient, user_home=user_home) == [other / "logs"]
+
+    assert other.stat().st_mode & 0o777 == 0o700
+    assert (other / "logs").is_dir()
+    assert ambient.stat().st_mode & 0o777 == 0o755
+    assert list(ambient.iterdir()) == []

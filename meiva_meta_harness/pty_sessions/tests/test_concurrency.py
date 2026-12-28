@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -36,14 +37,14 @@ _PER_THREAD = 5
 def _start_streaming(home: Path) -> list[str]:
     streaming = [f"meiva-stress-stream-{i}" for i in range(_STREAMING)]
     for name in streaming:
-        new(name, home)
+        new(home, name, home)
     for name in streaming[:_WITH_SCREEN]:
         # Builds the live pyte model while the shell is quiet: every byte printed from now on
         # feeds it. Built after the flood starts, the first capture would replay a full 2 MiB
         # ring through pure-Python pyte (seconds of CPU) against twenty spinning `yes` processes.
-        client.capture(name, 20, scrollback=True, socket_path=service_socket())
+        client.capture(name, 20, scrollback=True, socket_path=service_socket(home))
     for name in streaming:
-        type_line(name, "yes streaming-output")
+        type_line(home, name, "yes streaming-output")
     return streaming
 
 
@@ -56,7 +57,7 @@ def _allocate_concurrently(home: Path) -> tuple[dict[str, bool], list[BaseExcept
         for index in range(_PER_THREAD):
             name = f"meiva-stress-new-{worker}-{index}"
             try:
-                result = new(name, home)
+                result = new(home, name, home)
             except BaseException as exc:  # reported by the caller's assertion
                 with lock:
                     errors.append(exc)
@@ -73,9 +74,9 @@ def _allocate_concurrently(home: Path) -> tuple[dict[str, bool], list[BaseExcept
     return created, errors
 
 
-def _assert_shell_responds(name: str) -> None:
-    type_line(name, f"echo alive-{name}")
-    support.output_until(name, f"alive-{name}")
+def _assert_shell_responds(home: Path, name: str) -> None:
+    type_line(home, name, f"echo alive-{name}")
+    support.output_until(home, name, f"alive-{name}")
 
 
 def test_new_sessions_fork_cleanly_while_other_sessions_stream_output(unit_home: Path) -> None:
@@ -89,14 +90,16 @@ def test_new_sessions_fork_cleanly_while_other_sessions_stream_output(unit_home:
     # Every freshly forked shell is a working shell, not a child stuck between fork and exec.
     with ThreadPoolExecutor(max_workers=_THREADS) as checks:
         # Consume every result: a failed shell check must fail the test in the caller.
-        list(checks.map(_assert_shell_responds, created))
+        list(checks.map(partial(_assert_shell_responds, unit_home), created))
     # The streaming sessions kept streaming through all of it.
     assert wait_for(
         lambda: (
             "streaming-output"
-            in client.capture(streaming[0], 5, scrollback=False, socket_path=service_socket())
+            in client.capture(
+                streaming[0], 5, scrollback=False, socket_path=service_socket(unit_home)
+            )
         )
     )
-    assert {s.name for s in client.list_sessions(socket_path=service_socket())} == set(
+    assert {s.name for s in client.list_sessions(socket_path=service_socket(unit_home))} == set(
         streaming
     ) | set(created)

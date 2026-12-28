@@ -8,7 +8,7 @@ from meiva_meta_harness.host.permissions_helper.client import helper_client, hel
 
 
 def _platform(sys_platform: str) -> Platform:
-    return Platform.from_sys_platform(sys_platform, machine="arm64", executable="/usr/bin/python3")
+    return Platform.from_sys_platform(sys_platform, executable="/usr/bin/python3")
 
 
 def test_macos_always_runs_with_the_real_helper_factory(tmp_path: Path) -> None:

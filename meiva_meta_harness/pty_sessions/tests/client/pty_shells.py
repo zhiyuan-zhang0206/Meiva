@@ -26,6 +26,7 @@ def wait_for(
 
 
 def new(
+    home: Path,
     name: str,
     cwd: Path,
     env: dict[str, str] | None = None,
@@ -38,33 +39,33 @@ def new(
         str(cwd),
         env or {},
         cmd,
-        config=config or PtyClientConfig(socket_path=service_socket()),
+        config=config or PtyClientConfig(socket_path=service_socket(home)),
     )
 
 
-def type_line(name: str, text: str) -> None:
-    client.send(name, text.encode() + b"\r", socket_path=service_socket())
+def type_line(home: Path, name: str, text: str) -> None:
+    client.send(name, text.encode() + b"\r", socket_path=service_socket(home))
 
 
-def press(name: str, *keys: str) -> None:
-    client.send(name, keys_to_bytes(keys), socket_path=service_socket())
+def press(home: Path, name: str, *keys: str) -> None:
+    client.send(name, keys_to_bytes(keys), socket_path=service_socket(home))
 
 
-def screen(name: str, *, scrollback: bool = True) -> str:
-    return client.capture(name, 200, scrollback=scrollback, socket_path=service_socket())
+def screen(home: Path, name: str, *, scrollback: bool = True) -> str:
+    return client.capture(name, 200, scrollback=scrollback, socket_path=service_socket(home))
 
 
-def output_until(name: str, word: str, *, timeout: float = WAIT_S) -> str:
+def output_until(home: Path, name: str, word: str, *, timeout: float = WAIT_S) -> str:
 
     def seen() -> bool:
-        return word in [line.strip() for line in screen(name).split("\n")]
+        return word in [line.strip() for line in screen(home, name).split("\n")]
 
-    assert wait_for(seen, timeout), f"output line {word!r} never appeared:\n{screen(name)}"
-    return screen(name)
+    assert wait_for(seen, timeout), f"output line {word!r} never appeared:\n{screen(home, name)}"
+    return screen(home, name)
 
 
-def shell_process(name: str) -> psutil.Process:
-    (info,) = [s for s in client.list_sessions(socket_path=service_socket()) if s.name == name]
+def shell_process(home: Path, name: str) -> psutil.Process:
+    (info,) = [s for s in client.list_sessions(socket_path=service_socket(home)) if s.name == name]
     return psutil.Process(info.pid)
 
 

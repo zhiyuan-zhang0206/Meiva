@@ -433,7 +433,7 @@ def _format_module_stub(
     # source-form entry. Children dispatch by kind:
     #   - function   → `def name(sig): "..."`
     #   - submodule  → `from . import name` + orphan docstring
-    #   - PEP 224 constant → `name: type` + orphan docstring
+    #   - declared constant → `name: type` + orphan docstring
     #   - meiva.const() value → `name: type = value` + orphan docstring
     #   - class      → `class name:` + indented docstring (methods not recursed)
     #
@@ -506,7 +506,7 @@ def _child_formatter(child: object) -> Callable[..., str] | None:
     if is_documented_const(child):
         return format_documented_const_stub
     if isinstance(child, Constant):
-        return _format_pep224_const
+        return _format_declared_const
     if inspect.isclass(child):
         return _format_class_stub
     return None
@@ -561,7 +561,7 @@ def _format_skill_child(name: str, child: object) -> str:
     )
 
 
-def _format_pep224_const(name: str, const: "Constant") -> str:
+def _format_declared_const(name: str, const: "Constant") -> str:
     annotation = f": {const.type_str}" if const.type_str else ""
     lines = [f"{name}{annotation}"]
     if const.doc:

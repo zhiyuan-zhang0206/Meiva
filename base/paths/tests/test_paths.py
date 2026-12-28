@@ -1,4 +1,4 @@
-"""base/paths/__init__.py unit tests — MEIVA_HOME resolution + path helpers + first-access mkdir."""
+"""base/paths/__init__.py unit tests — MEIVA_HOME resolution + path helpers."""
 
 from functools import partial
 from pathlib import Path
@@ -7,14 +7,6 @@ import pytest
 
 from base import paths
 from base.paths.home import is_default_home_of, is_prod_install, user_home
-
-
-def test_meiva_home_repairs_owner_only_mode(unit_home: Path):
-    """The unit root cannot retain permissions inherited from a lax umask."""
-    unit_home.chmod(0o755)
-
-    assert paths.meiva_home() == unit_home
-    assert unit_home.stat().st_mode & 0o777 == 0o700
 
 
 def test_is_default_home_of_compares_against_the_given_account_not_the_process(tmp_path: Path):
@@ -42,24 +34,6 @@ def test_is_prod_install_needs_the_default_home_and_a_non_worktree_checkout(tmp_
     assert not installed(repo=tmp_path / "Meiva" / ".worktrees" / "x", home=home)
     assert not installed(repo=tmp_path / ".claude" / "worktrees" / "x", home=home)
     assert not installed(repo=home / "host" / "releases" / "rel-1", home=tmp_path / "scratch-home")
-
-
-# meiva:note
-# The home handed in is created owner-only like `meiva_home()` creates the ambient one, the helpers
-# that create their directory still do, and the ambient home is
-# not read: its mode stays what the test set, where `meiva_home()` would have repaired it to 0700.
-def test_an_explicit_home_is_created_owner_only_and_the_ambient_home_is_not_read(
-    unit_home: Path, tmp_path_factory: pytest.TempPathFactory
-):
-    other = tmp_path_factory.mktemp("elsewhere") / "home"
-    unit_home.chmod(0o755)
-
-    paths.logs_dir(home=other)
-
-    assert other.stat().st_mode & 0o777 == 0o700
-    assert (other / "logs").is_dir()
-    assert unit_home.stat().st_mode & 0o777 == 0o755
-    assert list(unit_home.iterdir()) == []
 
 
 def test_a_relative_home_is_refused_before_anything_is_created(

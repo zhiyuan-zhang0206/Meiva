@@ -42,7 +42,7 @@ def _system(system: object, nodeid: str) -> str:
             f"{nodeid}: @pytest.mark.requires_host takes a system name, not {system!r}"
         )
     try:
-        return Platform.from_sys_platform(system, machine="unused", executable="unused").system
+        return Platform.from_sys_platform(system, executable="unused").system
     except ValueError as error:
         raise pytest.UsageError(f"{nodeid}: {error}") from None
 

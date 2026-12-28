@@ -4,12 +4,21 @@
 # `meiva/sdk_surface/tests/test_identity_plan.py`; these tests drive the steps over a real slot value.
 from __future__ import annotations
 
+import json
+import os
 import random
+import subprocess
+import sys
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from base.host.env.agent_slices import CHILD_SETTING_NAMES
 from base.paths.tests.homes import unit_home as unit_home
 from meiva import boot
 from meiva.support.context.tests.agents import agent_uuid
+
+_REPO = Path(__file__).resolve().parents[6]
 
 
 # meiva:note
@@ -56,12 +65,29 @@ def test_a_launched_context_carries_the_homes_and_a_plain_generator(unit_home: P
 # A process its launcher delivered no settings to reads each agent setting's code default: a value
 # in the home's `.env` does not reach it.
 def test_default_fields_are_the_code_defaults_whatever_the_home_env_says(unit_home: Path) -> None:
-    from base.host.env.agent_slices import CHILD_SETTING_NAMES
-
     (unit_home / ".env").write_text(
         "MEIVA_CONTEXT_FILE_MAX_CHARS=7\nMEIVA_MESSAGE_TIMESTAMPS=false\n", encoding="utf-8"
     )
-    fields = boot.default_fields()
-    assert set(fields.values) == set(CHILD_SETTING_NAMES)
-    assert fields.service_field_value("context_file_max_chars") != 7
-    assert fields.service_field_value("message_timestamps") is True
+    child = subprocess.run(  # noqa: S603 — fixed argv, sys.executable owns the child
+        [sys.executable, str(Path(__file__).with_name("child_default_fields.py"))],
+        cwd=_REPO,
+        env={
+            "PATH": os.defpath,
+            "PYTHONPATH": str(_REPO),
+            "HOME": str(unit_home),
+            "MEIVA_HOME": str(unit_home),
+        },
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert child.returncode == 0, child.stderr
+    fields = object_of(json.loads, child.stdout)
+    assert is_object_dict(fields)
+    assert fields["context_file_max_chars"] != 7
+    assert fields["message_timestamps"] is True
+
+
+def test_default_fields_name_every_setting_a_child_is_launched_with() -> None:
+    assert set(boot.default_fields().values) == set(CHILD_SETTING_NAMES)

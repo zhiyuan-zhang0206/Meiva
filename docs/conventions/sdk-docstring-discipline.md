@@ -99,7 +99,7 @@ depth is computed automatically from the number of dots in the FQN: `meiva` → 
 Body rules:
 - Container target → `"""docstring"""` + each child rendered in stub form (function
   `def name(sig): "..."`, submodule `from . import name` + orphan
-  docstring, PEP 224 constant `name: type` + orphan docstring, class
+  docstring, declared constant `name: type` + orphan docstring, class
   `class name:` + docstring + its own surface expanded — declared fields as
   `name: type`, methods as `def name(sig): "..."`)
 - Element target → `def name(sig): """full docstring"""`
@@ -172,9 +172,10 @@ Rules for a variant:
    identifier, not English prose). The summary does not contain a "Returns X" sentence; to describe the return value, open a
    `Returns:` section.
 4. **Two docstring paths for module constants** —
-   - **PEP 224 attribute docstring** (default) — `AGENT_ID: int\n"""Your
-     agent id."""`, snug against the declaration. `help()` AST-parses the source, extracts it, and renders it as
-     `## AGENT_ID: int` H2 child. **Suitable for**: values that may be assigned at runtime
+   - **`Annotated` declaration** (default) — `AGENT_ID: Annotated[UUID, "Your agent id, a UUID."]`.
+     `help()` reads the type and the text off the module's annotations at runtime and renders
+     `AGENT_ID: UUID` with the text as its docstring, so every annotation of that module must resolve
+     at runtime. **Suitable for**: values that may be assigned at runtime
      (e.g. `AGENT_ID` resolved from the active turn context); constants no one will pass directly to
      `help(value)`.
    - **`meiva.const(value, doc=...)` wrap** (opt-in) — `PATH = meiva.const(

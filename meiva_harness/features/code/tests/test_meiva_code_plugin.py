@@ -140,11 +140,11 @@ def test_get_cwd_after_set_cwd_reads_new_value_without_changing_process_cwd(tmp_
 
 # meiva:note
 # In a bootstrapped process the default cwd is the workspace registered on the agent's identity.
-def test_default_cwd_is_workspace_when_bootstrapped():
+def test_default_cwd_is_workspace_when_bootstrapped(unit_home: Path):
     from meiva.files import default_cwd
 
-    pin_agent(5, owns_loop=True)
-    assert default_cwd() == str(fixture_workspace(5))
+    pin_agent(5, owns_loop=True, meiva_home=unit_home)
+    assert default_cwd() == str(fixture_workspace(5, unit_home))
 
 
 def test_set_cwd_nonexistent_raises(tmp_path: Path):
@@ -174,7 +174,7 @@ def make_git_repo(root: Path) -> None:
     subprocess.run(["git", "init", "-q"], cwd=root, check=True)
 
 
-def test_read_wrap_injects_agents_md(tmp_path: Path, default_home: Path):
+def test_read_wrap_injects_agents_md(tmp_path: Path):
     """meiva.files.read("foo.py") walks up cwd path looking for AGENTS.md and
     appends its content as a CONTEXT system note to the exec's messages delta
     (in-memory — no side-channel file)."""
@@ -203,7 +203,7 @@ def test_read_wrap_injects_agents_md(tmp_path: Path, default_home: Path):
         unbind_exec_turn()
 
 
-def test_read_wrap_dedup_via_injected_paths(tmp_path: Path, default_home: Path):
+def test_read_wrap_dedup_via_injected_paths(tmp_path: Path):
     """AGENTS.md already recorded in injected_paths, sibling file read does not re-inject."""
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -252,7 +252,7 @@ def test_read_wrap_forwards_line_range_fast_path(tmp_path: Path):
     assert meiva.files.read(str(p)) == "one\ntwo\nthree\nfour\nfive\n"
 
 
-def test_read_wrap_forwards_line_range_in_turn(tmp_path: Path, default_home: Path):
+def test_read_wrap_forwards_line_range_in_turn(tmp_path: Path):
     """In-turn (meiva.state set), the wrapper forwards the paging params through
     the cwd-resolved read so agents can page large files / get line numbers."""
     repo = tmp_path / "repo"
@@ -271,7 +271,7 @@ def test_read_wrap_forwards_line_range_in_turn(tmp_path: Path, default_home: Pat
         unbind_exec_turn()
 
 
-def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path, default_home: Path):
+def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path):
     """agent directly reads AGENTS.md (primary path) → content returned as value, no longer print marker
     (which would double content in messages); also mark into injected_paths so sibling read
     no longer auto-inject.
@@ -300,7 +300,7 @@ def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path, defa
         unbind_exec_turn()
 
 
-def test_read_wrap_compact_resets_injected_paths(tmp_path: Path, default_home: Path):
+def test_read_wrap_compact_resets_injected_paths(tmp_path: Path):
     """compact.version grows past meiva_code's last_seen_compact →
     wrap entry lazy clears injected_paths, letting AGENTS.md re-surface to agent.
 
@@ -334,7 +334,7 @@ def test_read_wrap_compact_resets_injected_paths(tmp_path: Path, default_home: P
         unbind_exec_turn()
 
 
-def test_read_wrap_dedup_within_same_turn(tmp_path: Path, default_home: Path):
+def test_read_wrap_dedup_within_same_turn(tmp_path: Path):
     """Multiple reads of different sibling files within same turn, same AGENTS.md injected only once.
 
     state_handle.update synchronously mutates meiva.state working copy, next handle.read()
@@ -365,7 +365,7 @@ def test_read_wrap_dedup_within_same_turn(tmp_path: Path, default_home: Path):
 
 def test_read_wrap_oversized_agents_md_truncates_and_archives(
     tmp_path: Path,
-    default_home: Path,
+    unit_home: Path,
     model_catalog: ModelCatalog,
     setting_values: SettingValues,
 ):
@@ -382,8 +382,8 @@ def test_read_wrap_oversized_agents_md_truncates_and_archives(
 
     install.uninstall()
     install_code_surface(model_catalog, authority_with(setting_values, context_file_max_chars=500))
-    pin_agent(123)
-    overflow = fixture_workspace(123) / ".exec_output"
+    pin_agent(123, meiva_home=unit_home)
+    overflow = fixture_workspace(123, unit_home) / ".exec_output"
 
     process_context.set_state(make_state_with_cwd(str(repo)))
     process_context.set_state_update({})

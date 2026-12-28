@@ -25,7 +25,7 @@ from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
-from base.paths import meiva_home, resolve_meiva_home
+from base.paths import resolve_meiva_home
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
 from meiva.support.turn_resources import HostedTurnResources
@@ -58,17 +58,19 @@ def _make_runtime(
     llm: BaseChatModel | None = None,
     agent_id: int = 7,
     config_defaults: Mapping[str, object] | None = None,
+    home: Path | None = None,
 ) -> Runtime[MeivaContext]:
+    home = resolve_meiva_home() if home is None else home
     if llm is None:
         llm = ScriptedModel()
     ctx = MeivaContext(
-        meiva_home=resolve_meiva_home(),
+        meiva_home=home,
         hosted_resources=hosted_resources,
         llm=llm,
         agent=fixture_slices(default_reader=defaults(**(config_defaults or {}))),
         clients=snapshot_clients(),
-        identity=fixture_identity(agent_id),
-        catalog=build_model_catalog(home=meiva_home()),
+        identity=fixture_identity(agent_id, home=home),
+        catalog=build_model_catalog(home=home),
         clock_factory=system_clock,
         rng=seeded_rng(),
     )
@@ -204,6 +206,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
     runtime = _make_runtime(
         hosted_resources,
         config_defaults={"sandbox__exec_output_crop_archive_max_bytes": len(old_body)},
+        home=unit_home,
     )
     config: RunnableConfig = {"configurable": {"thread_id": "7"}}
 
@@ -217,7 +220,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
         process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
     )
     prior_output = messages_of(first)[0]
-    directory = overflow_dir(fixture_workspace(7))
+    directory = overflow_dir(fixture_workspace(7, unit_home))
     archive = next(directory.glob("crop_*.txt"))
     state = AgentState(
         messages=[

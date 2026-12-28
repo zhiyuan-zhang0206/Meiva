@@ -166,12 +166,9 @@ def ensure_sdk_surface_installed(
 # meiva:note
 # PEP 562 module-level `__getattr__`. Plugins set runtime attributes via the SDK install (a real
 # setattr), so this fall-through is only hit for genuinely unknown names — we want fail-fast there.
-# Its presence tells pyright the module supports dynamic attributes, so test files that reference
-# plugin-registered names (e.g. `meiva.cwd` from the meiva_code plugin) don't trip
-# `reportAttributeAccessIssue`; the return stays `Any` for that reason. Those names are only known
-# at runtime, and typing them `object` moved the error from "unknown attribute" to "attribute
-# access on object" in 15 files (259 errors) without making any of them checkable.
-def __getattr__(name: str) -> Any:
+# The type checker sees a name the module does not declare as `object`, so using one without
+# narrowing it is an error.
+def __getattr__(name: str) -> object:
     if _init_complete:
         _guard_default_logging()
     if name in ("state", "state_update"):

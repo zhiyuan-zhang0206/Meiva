@@ -14,7 +14,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 import meiva
-from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry
@@ -31,11 +30,11 @@ from meiva_harness.features.code.tests.test_meiva_code_plugin import (
 )
 
 
-def _cwd_runtime(agent_id: int = 11) -> Runtime[MeivaContext]:
+def _cwd_runtime(home: Path, agent_id: int = 11) -> Runtime[MeivaContext]:
     return Runtime(
         context=MeivaContext(
-            identity=fixture_identity(agent_id),
-            meiva_home=resolve_meiva_home(),
+            identity=fixture_identity(agent_id, home=home),
+            meiva_home=home,
             user_home=Path.home(),
         )
     )
@@ -101,7 +100,7 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
     _ = builder.add_edge(START, "after_init")
     _ = builder.add_edge("after_init", END)
     graph = builder.compile(checkpointer=MemorySaver())
-    contexts = [_cwd_runtime(aid).context for aid in (11, 22)]
+    contexts = [_cwd_runtime(unit_home, aid).context for aid in (11, 22)]
     configs: list[RunnableConfig] = [{"configurable": {"thread_id": str(aid)}} for aid in (11, 22)]
     results = await asyncio.gather(
         *(
@@ -123,13 +122,11 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
     assert not hasattr(meiva, "context")
 
 
-async def test_after_init_no_agent_initializes_home(no_sdk_context: None):
+async def test_after_init_no_agent_initializes_home(unit_home: Path, no_sdk_context: None):
     """An eval context without an agent persists its documented HOME cwd."""
     identity = fixture_identity(None, owns_loop=False)
     runtime = Runtime(
-        context=MeivaContext(
-            identity=identity, meiva_home=resolve_meiva_home(), user_home=Path.home()
-        )
+        context=MeivaContext(identity=identity, meiva_home=unit_home, user_home=Path.home())
     )
     state_cls = build_agent_state(ExtensionRegistry((("meiva_code", agent_runtime.contribute()),)))
     state = state_cls(messages=[], halted=False)
@@ -176,7 +173,7 @@ async def test_after_init_hook_falls_back_when_cwd_missing(tmp_path: Path, unit_
     hook = ValidateCwdAfterInitHook()
     state = make_state_with_cwd(nonexistent)
 
-    result = await hook(state, _cwd_runtime(9999), None)
+    result = await hook(state, _cwd_runtime(unit_home, 9999), None)
 
     # Hook returned a state update that overwrites the stale cwd.
     assert result is not None
@@ -195,7 +192,7 @@ async def test_after_init_rehomes_when_inherited_cwd_is_another_agents_workspace
     own_workspace = unit_home / "workspaces" / "6720"
 
     result = await ValidateCwdAfterInitHook()(
-        make_state_with_cwd(str(source_workspace)), _cwd_runtime(6720), None
+        make_state_with_cwd(str(source_workspace)), _cwd_runtime(unit_home, 6720), None
     )
 
     assert result == {"cwd": str(own_workspace)}
@@ -212,20 +209,20 @@ async def test_after_init_rehomes_through_a_symlink_into_another_agents_workspac
     link.symlink_to(source_workspace, target_is_directory=True)
 
     result = await ValidateCwdAfterInitHook()(
-        make_state_with_cwd(str(link)), _cwd_runtime(6720), None
+        make_state_with_cwd(str(link)), _cwd_runtime(unit_home, 6720), None
     )
 
     assert result == {"cwd": str(unit_home / "workspaces" / "6720")}
 
 
-async def test_after_init_keeps_an_inherited_project_cwd(tmp_path: Path):
+async def test_after_init_keeps_an_inherited_project_cwd(tmp_path: Path, unit_home: Path):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
     repo = tmp_path / "repo"
     repo.mkdir()
 
     result = await ValidateCwdAfterInitHook()(
-        make_state_with_cwd(str(repo)), _cwd_runtime(6720), None
+        make_state_with_cwd(str(repo)), _cwd_runtime(unit_home, 6720), None
     )
 
     assert result is None
@@ -238,10 +235,15 @@ async def test_after_init_keeps_own_workspace_and_its_subdirectories(unit_home: 
     own_subdirectory.mkdir(parents=True)
     hook = ValidateCwdAfterInitHook()
 
-    assert await hook(make_state_with_cwd(str(own_subdirectory)), _cwd_runtime(6720), None) is None
+    assert (
+        await hook(make_state_with_cwd(str(own_subdirectory)), _cwd_runtime(unit_home, 6720), None)
+        is None
+    )
     assert (
         await hook(
-            make_state_with_cwd(str(unit_home / "workspaces" / "6720")), _cwd_runtime(6720), None
+            make_state_with_cwd(str(unit_home / "workspaces" / "6720")),
+            _cwd_runtime(unit_home, 6720),
+            None,
         )
         is None
     )

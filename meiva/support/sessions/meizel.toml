@@ -1,8 +1,9 @@
-exports = ["backend.py", "env_forwarding.py", "log_prefix.py", "protocol.py", "pty", "record.py"]
+exports = ["backend.py", "env_forwarding.py", "log_prefix.py", "pty", "record.py"]
 
 [uses]
 "backend.py" = ["protocol.py", "pty"]
 
 [purity]
+"protocol.py" = "strict"
 "__init__.py" = "strict"
 "log_prefix.py" = "strict"

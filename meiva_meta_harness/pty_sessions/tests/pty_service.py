@@ -2,8 +2,8 @@
 
 Registered by the packages whose tests run real shells; tests elsewhere that
 need one import the names from here. The service is a subprocess exactly as
-root launches it (`python -m meiva_meta_harness.pty_sessions.daemon`), pinned to the
-test's `MEIVA_HOME`, so a session survives its creating *test process's clients*
+root launches it (`python -m meiva_meta_harness.pty_sessions.daemon`), serving the
+test's home, so a session survives its creating *test process's clients*
 the way it survives an agent host, and a service crash is a real SIGKILL. The
 service's `HOME` is the test home too: its login shells read no user
 profile.
@@ -26,7 +26,7 @@ from typing import TypeGuard
 import pytest
 
 from base.host.boundary.untyped import object_of
-from base.paths import meiva_home, run_dir
+from base.paths import run_dir
 from meiva.support.sessions.pty import client, protocol
 from meiva.support.sessions.pty.paths import fallback_dir, service_socket_path
 
@@ -37,14 +37,10 @@ _STOP_TIMEOUT_S = 30.0
 
 
 # meiva:note
-# The run directory and service socket of the test process's own home: what a test that
-# dials the service its fixture started under `MEIVA_HOME` hands the client.
-def service_run() -> Path:
-    return run_dir(meiva_home())
-
-
-def service_socket() -> Path:
-    return service_socket_path(service_run())
+# The socket of the service that runs under `home`: what a test hands the client to dial the
+# service its fixture started.
+def service_socket(home: Path) -> Path:
+    return service_socket_path(run_dir(home))
 
 
 # meiva:note
@@ -74,7 +70,7 @@ class PtyServiceProcess:
 
     def start(self) -> None:
         assert self.process is None or self.process.poll() is not None, "already running"
-        _assert_not_shared(service_socket_path(run_dir(self.home)))
+        _assert_not_shared(service_socket(self.home))
         env = {
             **os.environ,
             "MEIVA_NODE_HOME": str(self.home),
@@ -95,7 +91,7 @@ class PtyServiceProcess:
             if self.process.poll() is not None:
                 raise AssertionError(f"pty-sessions exited at startup:\n{self.output()}")
             with contextlib.suppress(client.ServiceUnavailableError):
-                client.request("ping", socket_path=service_socket_path(run_dir(self.home)))
+                client.request("ping", socket_path=service_socket(self.home))
                 return
             time.sleep(0.02)
         raise AssertionError(f"pty-sessions never answered a ping:\n{self.output()}")
@@ -183,6 +179,6 @@ def pty_service(unit_home: Path) -> Iterator[PtyServiceProcess]:
     service.start()
     yield service
     with contextlib.suppress(client.ServiceUnavailableError, client.ServiceError):
-        client.close_all(grace_s=0.5, kill_s=2.0, socket_path=service_socket())
+        client.close_all(grace_s=0.5, kill_s=2.0, socket_path=service_socket(unit_home))
     service.stop()
-    service_socket().unlink(missing_ok=True)
+    service_socket(unit_home).unlink(missing_ok=True)

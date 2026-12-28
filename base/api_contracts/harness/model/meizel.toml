@@ -2,3 +2,6 @@ exports = ["embedding_space.py", "model_catalog.py", "operations.py", "reasoning
 
 [uses]
 "operations.py" = ["model_catalog.py", "reasoning_effort.py"]
+
+[purity]
+"." = "strict"

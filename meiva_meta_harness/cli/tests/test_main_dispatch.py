@@ -19,7 +19,6 @@ from pathlib import Path
 import pytest
 
 from base.host.boundary.options import attribute, options
-from base.paths.tests.homes import point_home
 from meiva_meta_harness.cli import main as _main
 from meiva_meta_harness.cli import parsers as _parsers
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
@@ -74,13 +73,13 @@ def test_logs_retention_parser_rejects_non_positive_days() -> None:
 # The entry reads the home once and hands every owner the same resolved path: the command runtime
 # names the home behind a symlink, and the directory is created owner-only.
 def test_the_entry_resolves_a_symlinked_home_once_for_the_runtime(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    tmp_path: Path,
 ) -> None:
     real = tmp_path.resolve() / "real"
     real.mkdir()
     link = tmp_path / "link"
     link.symlink_to(real, target_is_directory=True)
-    declared = point_home(monkeypatch, link / "home")
+    declared = link / "home"
     homes: list[Path] = []
 
     def _fake(args: argparse.Namespace) -> int:

@@ -74,4 +74,4 @@ class TestEnsureLineBufferedStdio:
 @pytest.mark.parametrize("sys_platform", ["win32", "freebsd14"])
 def test_an_unsupported_sys_platform_is_refused(sys_platform: str) -> None:
     with pytest.raises(ValueError, match="unsupported platform"):
-        Platform.from_sys_platform(sys_platform, machine="x86_64", executable="/usr/bin/python")
+        Platform.from_sys_platform(sys_platform, executable="/usr/bin/python")

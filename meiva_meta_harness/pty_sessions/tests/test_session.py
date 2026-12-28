@@ -367,9 +367,9 @@ def _is_object_tuple(value: object) -> TypeGuard[tuple[object, ...]]:
 # meiva:note
 # A listener on the service's socket that answers every request with one kill verdict.
 class _KillAnswerService:
-    def __init__(self) -> None:
+    def __init__(self, home: Path) -> None:
         self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._server.bind(str(service_socket()))
+        self._server.bind(str(service_socket(home)))
         self._server.listen(1)
         self._thread = threading.Thread(target=self._answer_once, daemon=True)
         self._thread.start()
@@ -398,9 +398,11 @@ class _KillAnswerService:
 def test_the_client_reads_survivors_from_a_kill_answer(unit_home: Path) -> None:
     """A finished but interrupted kill reaches the caller as a verdict, survivors named."""
     (unit_home / "run").mkdir(exist_ok=True)
-    service = _KillAnswerService()
+    service = _KillAnswerService(unit_home)
     try:
-        verdict = client.kill("meiva-test-race-2", graceful=False, socket_path=service_socket())
+        verdict = client.kill(
+            "meiva-test-race-2", graceful=False, socket_path=service_socket(unit_home)
+        )
     finally:
         service.close()
 
