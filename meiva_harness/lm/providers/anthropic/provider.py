@@ -140,16 +140,18 @@ def _default_headers(ctx: BuildContext) -> dict[str, str] | None:
 
 
 def downscale_image_data_uri(url: str, max_px: int) -> str:
+    """The image with no edge over `max_px`; unchanged when it cannot be read, so that the provider
+    says what is wrong with it."""
     if not url.startswith("data:image/") or ";base64," not in url:
         return url
     header, b64_data = url.split(";base64,", 1)
     mime = header.removeprefix("data:")
+    import base64
+    import io
+
+    from PIL import Image, ImageOps
+
     try:
-        import base64
-        import io
-
-        from PIL import Image, ImageOps
-
         raw_bytes = base64.b64decode(b64_data)
         with Image.open(io.BytesIO(raw_bytes)) as img:
             w, h = img.size
@@ -165,7 +167,10 @@ def downscale_image_data_uri(url: str, max_px: int) -> str:
             upright.save(out_buf, format=fmt)
             new_b64 = base64.b64encode(out_buf.getvalue()).decode("ascii")
             return f"data:{mime};base64,{new_b64}"
-    except (OSError, ValueError):
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        # meiva:note
+        # Pillow raises SyntaxError for a broken PNG chunk, and refuses to decode an image of more
+        # than about 179 million pixels.
         return url
 
 
