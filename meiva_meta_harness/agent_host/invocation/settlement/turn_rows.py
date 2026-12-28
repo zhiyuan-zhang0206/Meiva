@@ -23,6 +23,7 @@ from base.api_contracts.conversation.timeline_v4 import (
 )
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_of, object_sequence
+from base.lm.harness.session.transcript.call_order import call_of_output
 from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnStatus,
@@ -30,7 +31,6 @@ from meiva_meta_harness.agent_host.invocation.projected_turn import (
     ProviderTurn,
     normalize_projected_timestamp,
 )
-from meiva_meta_harness.agent_host.invocation.provider.records.call_order import call_of_output
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )

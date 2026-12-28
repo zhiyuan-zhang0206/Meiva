@@ -8,12 +8,15 @@ from dataclasses import dataclass, field
 
 from base.api_contracts.external_bridge.wire import BridgeItemRef, BridgePayload, BridgeProjection
 
+from .context_order import ContextOrder
+
 
 @dataclass(slots=True)
 class TurnView:
     started: bool = False
     completed: bool = False
     items: dict[str, BridgeProjection] = field(default_factory=dict)
+    order: ContextOrder = field(default_factory=ContextOrder)
 
 
 @dataclass(slots=True)
@@ -23,7 +26,7 @@ class CodexReading:
     # The input keys that the thread's history shows: the messages Codex has taken.
     inputs: set[str] = field(default_factory=set)
     turns: dict[str, TurnView] = field(default_factory=dict)
-    # The item read last for the first time, which the next new one follows.
+    # The last item of the turn that got a new item last. The first item of a turn follows it.
     newest: BridgeItemRef | None = None
     # The history cursor of the newest turn read; None until the first read.
     anchor: str | None = None

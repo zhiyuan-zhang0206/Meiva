@@ -137,12 +137,15 @@ class BridgeProjection(BridgeWire):
     kind: Literal["projection"] = "projection"
     provider_turn_id: NativeKey
     provider_item_id: NativeKey
-    # The item before this one in the record, or None for the first that the Bridge read. The Host
-    # places an item by it: updates of earlier items arrive in between, and times can be equal.
+    # The item that this one stands behind in the order of the model's context, or None for the first
+    # that the Bridge read. The Host places an item by it: updates of earlier items arrive in between,
+    # and times can be equal.
     follows: BridgeItemRef | None
     item: TimelineItem
     # The id that the CLI's record carries for a user message: what the Host matches an Inbox row by.
     input_key: NativeKey | None = Field(default=None, exclude_if=_unset)
+    # The call that a tool output belongs to. Other outputs can stand between the two.
+    output_of: BridgeItemRef | None = Field(default=None, exclude_if=_unset)
 
     @property
     def ref(self) -> BridgeItemRef:

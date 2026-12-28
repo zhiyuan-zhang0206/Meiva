@@ -312,7 +312,7 @@ def test_user_message_holds_until_completed_and_projects_images(tmp_path: Path) 
     assert item.image_dimensions is not None and len(item.image_dimensions) == 2
 
 
-def test_a_started_tool_runs_in_the_row_after_its_own_call() -> None:
+def test_a_started_tool_has_an_output_row_behind_the_calls_that_run() -> None:
     reading = CodexReading("thread-proj")
 
     def frame(name: str, phase: str, **fields: object) -> None:
@@ -357,12 +357,12 @@ def test_a_started_tool_runs_in_the_row_after_its_own_call() -> None:
     ] == [
         ("one:call", None),
         ("one:output", "one:call"),
-        ("two:call", "one:output"),
-        ("two:output", "two:call"),
+        ("two:call", "one:call"),
+        ("two:output", "one:output"),
         ("one:output", "one:call"),
-        ("three:call", "two:output"),
-        ("three:output", "three:call"),
+        ("three:call", "one:output"),
+        ("three:output", "two:output"),
         ("four", "three:output"),
-        ("five:call", "three:output"),
-        ("five:output", "five:call"),
+        ("five:call", "three:call"),
+        ("five:output", "three:output"),
     ]
