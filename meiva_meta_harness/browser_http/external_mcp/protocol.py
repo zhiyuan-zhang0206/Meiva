@@ -232,9 +232,13 @@ class McpService:
         rpc_id = payload.get("id")
         raw_params = payload.get("params")
         params: Mapping[str, object] = raw_params if is_object_dict(raw_params) else {}
+        is_call = "id" in payload
+        # Checked before anything runs: a reply cannot carry an infinite number, for example.
+        if is_call and (isinstance(rpc_id, bool) or not isinstance(rpc_id, str | int)):
+            return _rpc_error(None, -32600, "JSON-RPC request id must be a string or an integer")
         if not isinstance(method, str):
             return _rpc_error(rpc_id, -32600, "Invalid JSON-RPC request method")
-        if rpc_id is None:
+        if not is_call:
             return None
 
         local = isinstance(surface_principal, LocalMcpPrincipal)

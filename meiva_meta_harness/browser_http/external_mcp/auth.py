@@ -16,7 +16,7 @@ from urllib.parse import parse_qsl, unquote_plus, urlencode, urlparse, urlunpars
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from base.api_contracts.host.self_capability import canonical_agent_uuid
 from base.host.boundary.json_values import is_object_dict
@@ -36,11 +36,14 @@ from .principals import GatewayMcpPrincipal, Wakeability
 _CODE_TTL_S: Final[float] = 300.0
 _ACCESS_TTL_S: Final[float] = 3600.0
 _REFRESH_TTL_S: Final[float] = 30 * 86400.0
-_DEFAULT_SCOPE: Final[str] = "mcp:cluster"
+# Every token opens the whole surface, so this is what is shown and granted whatever a client asks for
+# (RFC 6749, section 3.3).
+_SCOPE: Final[str] = "mcp:cluster"
 _KIND_ACCESS: Final[str] = "access"
 _KIND_REFRESH: Final[str] = "refresh"
 # Anyone can register, and the URIs are stored and logged. Browsers and servers stop near this length.
 _MAX_REDIRECT_URI_CHARS: Final = 2048
+_MAX_LOGGED_CHARS: Final = 200
 _log = logging.getLogger(__name__)
 
 
@@ -105,7 +108,9 @@ class OAuthStoreProtocol(Protocol):
 
 class _DynamicClientRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    client_name: str = Field(min_length=1, max_length=128)
+    client_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)
+    ]
     redirect_uris: list[Annotated[str, Field(max_length=_MAX_REDIRECT_URI_CHARS)]] = Field(
         min_length=1, max_length=16
     )
@@ -120,19 +125,30 @@ def _pkce_s256(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
+def _quoted(value: str) -> str:
+    """What a caller sent, as part of one log line: these routes are open to anyone."""
+    return repr(value[:_MAX_LOGGED_CHARS]) if value else "<missing>"
+
+
 def _validate_redirect_uri(uri: str) -> str:
+    cleaned = uri.strip()
+    # A URI is ASCII; other characters are percent-encoded, or punycode in a host name. A browser
+    # drops a line break and reads a backslash as a slash, so it would go elsewhere than shown.
+    if not (cleaned.isascii() and cleaned.isprintable()) or " " in cleaned or "\\" in cleaned:
+        raise HTTPException(400, "redirect_uri must be printable ASCII without spaces")
     try:
-        parsed = urlparse(uri.strip())
+        parsed = urlparse(cleaned)
+        _ = parsed.port
     except ValueError as exc:
         raise HTTPException(400, "Malformed redirect_uri") from exc
-    # A URI is ASCII; other characters are percent-encoded, or punycode in a host name.
-    if not uri.isascii():
-        raise HTTPException(400, "redirect_uri must be ASCII")
+    # The user approves the address they read: `https://claude.ai@evil.example` is not claude.ai.
+    if "@" in parsed.netloc or "#" in cleaned:
+        raise HTTPException(400, "redirect_uri must not contain credentials or a fragment")
     host = (parsed.hostname or "").casefold()
     if parsed.scheme == "https" and bool(host):
-        return uri.strip()
+        return cleaned
     if parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}:
-        return uri.strip()
+        return cleaned
     raise HTTPException(400, f"Unsupported redirect_uri scheme/host: {uri}")
 
 
@@ -147,7 +163,6 @@ def _render_consent_html(
     client_name: str,
     client_id: str,
     redirect_uri: str,
-    scope: str,
     state: str,
     code_challenge: str,
     code_challenge_method: str,
@@ -181,13 +196,12 @@ button{{flex:1;padding:10px 14px;border-radius:8px;font-size:14px;font-weight:60
 <div class="card">
 <h2>Meiva Agent Network</h2>
 <p><strong>{html.escape(client_name)}</strong> requests access to this Meiva Agent Network.</p>
-<div class="meta">Scope: <code>{html.escape(scope)}</code></div>
+<div class="meta">Scope: <code>{_SCOPE}</code></div>
 <div class="meta">Redirect: <code>{html.escape(redirect_uri)}</code></div>
 {err_html}
 <form method="post" action="{OAUTH_AUTHORIZE}">
 <input type="hidden" name="client_id" value="{html.escape(client_id)}" />
 <input type="hidden" name="redirect_uri" value="{html.escape(redirect_uri)}" />
-<input type="hidden" name="scope" value="{html.escape(scope)}" />
 <input type="hidden" name="state" value="{html.escape(state)}" />
 <input type="hidden" name="code_challenge" value="{html.escape(code_challenge)}" />
 <input type="hidden" name="code_challenge_method" value="{html.escape(code_challenge_method)}" />
@@ -263,7 +277,10 @@ async def _read_token_params(request: Request) -> dict[str, str] | None:
         except (ValueError, RecursionError):
             return None
         return params
-    form = await request.form()
+    try:
+        form = await request.form()
+    except ValueError:  # A broken multipart body; Starlette answers only some of them itself.
+        return None
     return {key: val if isinstance(val, str) else "" for key, val in form.items()}
 
 
@@ -358,7 +375,7 @@ class McpAuthService:
         if not code or not redirect_uri or not code_verifier:
             _log.warning(
                 "External MCP OAuth exchange rejected (invalid_request, authorization_code) for client %s",
-                client_id or "<missing>",
+                _quoted(client_id),
             )
             return JSONResponse({"error": "invalid_request"}, status_code=400, headers=headers)
         consumed = self.store.consume_auth_code(
@@ -370,8 +387,8 @@ class McpAuthService:
         if consumed is None:
             _log.warning(
                 "External MCP OAuth exchange rejected (invalid_grant) for client %s redirect_uri %s",
-                client_id or "<missing>",
-                redirect_uri,
+                _quoted(client_id),
+                _quoted(redirect_uri),
             )
             return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
         challenge, method, scope = consumed
@@ -382,7 +399,7 @@ class McpAuthService:
         ):
             _log.warning(
                 "External MCP OAuth exchange rejected (pkce_mismatch) for client %s",
-                client_id or "<missing>",
+                _quoted(client_id),
             )
             return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
         _log.info(
@@ -399,7 +416,7 @@ class McpAuthService:
         if not refresh_token:
             _log.warning(
                 "External MCP OAuth exchange rejected (invalid_request, refresh_token) for client %s",
-                client_id or "<missing>",
+                _quoted(client_id),
             )
             return JSONResponse({"error": "invalid_request"}, status_code=400, headers=headers)
         refresh_hash = _sha256_hex(refresh_token)
@@ -410,14 +427,14 @@ class McpAuthService:
             if verified is None:
                 _log.warning(
                     "External MCP OAuth exchange rejected (invalid_refresh_grant) for client %s",
-                    client_id or "<missing>",
+                    _quoted(client_id),
                 )
                 return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
             token_client_id, scope = verified
             if client_id and client_id != token_client_id:
                 _log.warning(
                     "External MCP OAuth exchange rejected (client_mismatch) for client %s expected %s",
-                    client_id,
+                    _quoted(client_id),
                     token_client_id,
                 )
                 return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
@@ -447,8 +464,8 @@ class McpAuthService:
             return await asyncio.to_thread(self._exchange_refresh_token, params, client_id, headers)
         _log.warning(
             "External MCP OAuth exchange rejected (unsupported_grant_type=%s) for client %s",
-            grant_type or "<missing>",
-            client_id or "<missing>",
+            _quoted(grant_type),
+            _quoted(client_id),
         )
         return JSONResponse({"error": "unsupported_grant_type"}, status_code=400, headers=headers)
 
@@ -458,7 +475,7 @@ class McpAuthService:
             "resource": f"{issuer}{MCP}",
             "authorization_servers": [issuer],
             "bearer_methods_supported": ["header"],
-            "scopes_supported": [_DEFAULT_SCOPE],
+            "scopes_supported": [_SCOPE],
         }
 
     async def _assign_agent(
@@ -475,6 +492,46 @@ class McpAuthService:
             raise HTTPException(403, "The Cloud Personal Agent is unavailable")
         if not await asyncio.to_thread(self.store.assign_client_agent, client.client_id, target):
             raise HTTPException(409, "OAuth client already has a different provisioned Agent")
+
+    async def _register_client(self, request: Request) -> JSONResponse:
+        try:
+            body = _DynamicClientRequest.model_validate_json(await request.body())
+        except ValidationError:
+            return JSONResponse(
+                {"error": "invalid_client_metadata"},
+                status_code=400,
+                headers=_oauth_cors_headers(),
+            )
+        validated_uris = tuple(_validate_redirect_uri(uri) for uri in body.redirect_uris)
+        client_id = f"mcp-{self.config.mint_secret()[:16]}"
+        client = await asyncio.to_thread(
+            self.store.register_client,
+            client_id,
+            body.client_name,
+            validated_uris,
+            self._now_iso(),
+        )
+        if client is None:
+            _log.warning("External MCP OAuth register refused: too many unapproved clients")
+            raise HTTPException(503, "Too many OAuth clients are waiting for approval")
+        _log.warning(
+            "External MCP OAuth register: client_id=%s client_name=%s redirect_uris=%s",
+            client.client_id,
+            _quoted(client.client_name),
+            list(client.redirect_uris),
+        )
+        return JSONResponse(
+            {
+                "client_id": client.client_id,
+                "client_name": client.client_name,
+                "redirect_uris": list(client.redirect_uris),
+                "grant_types": ["authorization_code", "refresh_token"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "none",
+            },
+            status_code=201,
+            headers=_oauth_cors_headers(),
+        )
 
     def build_router(self, can_authorize_agent: Callable[[str], Awaitable[bool]]) -> APIRouter:
         router = APIRouter()
@@ -508,37 +565,8 @@ class McpAuthService:
                     "grant_types_supported": ["authorization_code", "refresh_token"],
                     "code_challenge_methods_supported": ["S256"],
                     "token_endpoint_auth_methods_supported": ["none"],
-                    "scopes_supported": [_DEFAULT_SCOPE],
+                    "scopes_supported": [_SCOPE],
                 },
-                headers=_oauth_cors_headers(),
-            )
-
-        @router.post(OAUTH_REGISTER, status_code=201)
-        def register_client(body: _DynamicClientRequest) -> JSONResponse:
-            validated_uris = tuple(_validate_redirect_uri(uri) for uri in body.redirect_uris)
-            client_id = f"mcp-{self.config.mint_secret()[:16]}"
-            client = self.store.register_client(
-                client_id, body.client_name.strip(), validated_uris, self._now_iso()
-            )
-            if client is None:
-                _log.warning("External MCP OAuth register refused: too many unapproved clients")
-                raise HTTPException(503, "Too many OAuth clients are waiting for approval")
-            _log.warning(
-                "External MCP OAuth register: client_id=%s client_name=%s redirect_uris=%s",
-                client.client_id,
-                client.client_name,
-                list(client.redirect_uris),
-            )
-            return JSONResponse(
-                {
-                    "client_id": client.client_id,
-                    "client_name": client.client_name,
-                    "redirect_uris": list(client.redirect_uris),
-                    "grant_types": ["authorization_code", "refresh_token"],
-                    "response_types": ["code"],
-                    "token_endpoint_auth_method": "none",
-                },
-                status_code=201,
                 headers=_oauth_cors_headers(),
             )
 
@@ -549,7 +577,6 @@ class McpAuthService:
             response_type: str = Query("code"),
             code_challenge: str = Query(..., min_length=16),
             code_challenge_method: str = Query("S256"),
-            scope: str = Query(_DEFAULT_SCOPE),
             state: str = Query(""),
             resource: str = Query(""),
         ) -> Response:
@@ -557,28 +584,26 @@ class McpAuthService:
             if client is None or redirect_uri not in client.redirect_uris:
                 _log.warning(
                     "External MCP OAuth authorize GET rejected (unknown client or redirect) for client %s redirect_uri %s",
-                    client_id,
-                    redirect_uri,
+                    _quoted(client_id),
+                    _quoted(redirect_uri),
                 )
                 raise HTTPException(400, "Unknown OAuth client or redirect_uri")
             if response_type != "code" or code_challenge_method != "S256":
                 _log.warning(
                     "External MCP OAuth authorize GET rejected (unsupported pkce) for client %s response_type=%s method=%s",
-                    client_id,
-                    response_type,
-                    code_challenge_method,
+                    client.client_id,
+                    _quoted(response_type),
+                    _quoted(code_challenge_method),
                 )
                 raise HTTPException(400, "Only response_type=code with PKCE S256 is supported")
             _log.warning(
-                "External MCP OAuth authorize GET rendered consent page for client %s scope %s",
+                "External MCP OAuth authorize GET rendered consent page for client %s",
                 client.client_id,
-                scope or _DEFAULT_SCOPE,
             )
             page = _render_consent_html(
                 client_name=client.client_name,
                 client_id=client.client_id,
                 redirect_uri=redirect_uri,
-                scope=scope or _DEFAULT_SCOPE,
                 state=state,
                 code_challenge=code_challenge,
                 code_challenge_method=code_challenge_method,
@@ -593,7 +618,6 @@ class McpAuthService:
         async def authorize_submit(
             client_id: str = Form(...),
             redirect_uri: str = Form(...),
-            scope: str = Form(_DEFAULT_SCOPE),
             state: str = Form(""),
             code_challenge: str = Form(...),
             code_challenge_method: str = Form("S256"),
@@ -606,14 +630,14 @@ class McpAuthService:
             if client is None or redirect_uri not in client.redirect_uris:
                 _log.warning(
                     "External MCP OAuth authorize POST rejected (unknown client or redirect) for client %s redirect_uri %s",
-                    client_id,
-                    redirect_uri,
+                    _quoted(client_id),
+                    _quoted(redirect_uri),
                 )
                 raise HTTPException(400, "Unknown OAuth client or redirect_uri")
             if decision != "approve":
                 _log.warning(
                     "External MCP OAuth authorize POST denied (%s) for client %s",
-                    decision,
+                    _quoted(decision),
                     client.client_id,
                 )
                 params = {"error": "access_denied"}
@@ -624,7 +648,7 @@ class McpAuthService:
                 _log.warning(
                     "External MCP OAuth authorize POST rejected (unsupported pkce) for client %s method=%s",
                     client.client_id,
-                    code_challenge_method,
+                    _quoted(code_challenge_method),
                 )
                 raise HTTPException(400, "Only response_type=code with PKCE S256 is supported")
             if not hmac.compare_digest(
@@ -638,7 +662,6 @@ class McpAuthService:
                     client_name=client.client_name,
                     client_id=client.client_id,
                     redirect_uri=redirect_uri,
-                    scope=scope or _DEFAULT_SCOPE,
                     state=state,
                     code_challenge=code_challenge,
                     code_challenge_method=code_challenge_method,
@@ -656,18 +679,20 @@ class McpAuthService:
                 redirect_uri=redirect_uri,
                 code_challenge=code_challenge,
                 code_challenge_method=code_challenge_method,
-                scope=scope or _DEFAULT_SCOPE,
+                scope=_SCOPE,
                 expires_at=self._now_ts() + _CODE_TTL_S,
             )
             _log.warning(
-                "External MCP OAuth authorize POST issued authorization code for client %s scope %s",
+                "External MCP OAuth authorize POST issued authorization code for client %s",
                 client.client_id,
-                scope or _DEFAULT_SCOPE,
             )
             params = {"code": raw_code}
             if state:
                 params["state"] = state
             return RedirectResponse(_append_query(redirect_uri, params), status_code=302)
 
+        _ = router.add_api_route(
+            OAUTH_REGISTER, self._register_client, methods=["POST"], status_code=201
+        )
         _ = router.add_api_route(OAUTH_EXCHANGE, self._exchange_token_request, methods=["POST"])
         return router
