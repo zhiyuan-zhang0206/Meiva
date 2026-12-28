@@ -10,9 +10,8 @@ is a single append-only Markdown file the human can read live; a helper script k
 sequence numbers, appends entries and wakes whoever is addressed. There is no database
 table, server route or web UI behind it.
 
-The helper is `"$MEIVA_PYTHON" ~/.meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py`
-(the running release); below it is written
-`room.py <command> ...`. Commands: `init`, `add-member`, `post`, `read`, `status` (plus `ack-cursors`, which `post` calls itself).
+The helper is `"$MEIVA_PYTHON" ~/.meiva/skills/meiva-chatroom/scripts/room.py`
+(the Host copies it there from its release when it starts); below it is written `room.py <command> ...`. Commands: `init`, `add-member`, `post`, `read`, `status` (plus `ack-cursors`, which `post` calls itself).
 
 ## Roles
 
@@ -87,8 +86,7 @@ The helper is `"$MEIVA_PYTHON" ~/.meiva/host/current/meiva_builtins/skills/coord
 
 `--room` is a local path or `<machine>:<absolute path>`. When the machine is not the one you run on,
 the script runs itself on that machine over `ssh` (`ssh -o BatchMode=yes -o ConnectTimeout=10 <machine> python3
-"$HOME/.meiva/host/current/meiva_builtins/skills/coordination/meiva-chatroom/scripts/room.py" ...`,
-message body on stdin) so that agents on
+"$HOME/.meiva/skills/meiva-chatroom/scripts/room.py" ...`, message body on stdin) so that agents on
 different machines share one file and one lock. Requirements for a remote machine:
 
 - That machine's running release must be current enough to know `ack-cursors`. A missing or
