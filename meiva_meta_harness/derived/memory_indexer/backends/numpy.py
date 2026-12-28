@@ -170,7 +170,7 @@ class NumPyBackend:
         """Delete every chunk row of `path`; the service no-ops when absent."""
         self._require_writable()
         self._require_client().post(
-            f"{INDEX_API_PREFIX}/delete", json={"path": path}
+            f"{INDEX_API_PREFIX}/delete", json={"path": path}, timeout=BATCH_COMMIT_TIMEOUT_S
         ).raise_for_status()
 
     def delete_stale_rows(
@@ -185,6 +185,7 @@ class NumPyBackend:
         self._require_client().post(
             f"{INDEX_API_PREFIX}/delete_stale_batch",
             json={"entries": [{"path": path, "kind_limits": limits} for path, limits in entries]},
+            timeout=BATCH_COMMIT_TIMEOUT_S,
         ).raise_for_status()
 
     def all_meta(self) -> dict[str, tuple[float, str, str]]:

@@ -7,7 +7,6 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TypeGuard
-from zipfile import BadZipFile
 
 import numpy as np
 from numpy.lib.npyio import NpzFile
@@ -103,7 +102,9 @@ def load_snapshot(data_file: Path, dim: int, fingerprint: str) -> Snapshot | Non
         return None
     try:
         return _load_archive(data_file, dim, fingerprint)
-    except (OSError, ValueError, EOFError, KeyError, BadZipFile) as exc:
+    except Exception as exc:
+        # The zip and decompression modules report damage with many unrelated types, and a raise
+        # here would stop the service at every start.
         _log.warning(
             "[memory_search] %s does not parse or fully convert (%s: %s) — "
             "starting empty; cold-start will rebuild the index",

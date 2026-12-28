@@ -13,6 +13,7 @@ installed; see [Background services](../../services.md).
 - **Batch liveness**: `_process_paths` beats at entry and before every embed, delete, stale-row cleanup and upsert, on both success and partial failure. The ceiling is `max(180s, max(embed timeout, backend batch-commit budget) + 30s)`. Each provider makes one request per batch under the configured timeout. Defaults: 60s embed timeout / 300s commit budget / 330s ceiling. Beats prevent multiple embeds, commit tails or delete-only batches accumulating past the ceiling; NumPy's 300s upsert fits independently.
 - **Health lag**: `/healthz` carries `index` (`pending_paths` = not caught up, `consecutive_failures`, `over_limit`, `last_success_at`), and each pass emits one bounded `memory_index_patrol` telemetry event. Informational only — 200/503 stays with liveness, so an outage never becomes a restart loop.
 - **Navigation files excluded**: `MEMORY.md` and each `index.md` never enter the index (exact basename, `excluded_basenames`).
+- **Unaddressable file names are skipped**: a note whose vault-relative path is not already in the form `clean_memory_path` returns (a leading `~` or space, a backslash, a control character, too long) is logged and left out, and the pass goes on with the other notes.
 - **Sizing, pruning and exclusion rationale**: [Memory-Indexer — interval, backoff and pruning rationale](memory-indexer-sizing.md)
 - **Package layout**: `daemon.py` (main loop), `embeddings/` (the sync Gemini Embedding 2 adapter over shared `base/embeddings/gemini.py`), `backends/` (the NumPy HTTP client and indexer write port)
 
@@ -27,7 +28,7 @@ installed; see [Background services](../../services.md).
 ## Notes
 - The index reads the Vault checkout's notes at `memory_dir()` (`$MEIVA_HOME/vault/memory`) unless `--memory-dir` names another directory
 - Rows are one per **chunk**: the folded `pk` (`{path}\x1f{kind}\x1f{chunk_idx}`), `path`, `kind` (`desc` = frontmatter description / `body` = body chunk), `chunk_idx`, `mtime` (stored, never compared), `content_hash` (the patrol compares it against the file's sha256), the provider fingerprint, and the vector (width = the provider's dim)
-- A file indexes as 0-or-1 `desc` row + N `body` chunks (~1800 chars each, ~200-char overlap, paragraph-boundary aware) — a separate description row keeps short entity-bearing frontmatter lines searchable, which whole-file embedding diluted
+- A file indexes as 0-or-1 `desc` row + N `body` chunks (~600 chars each, ~100-char overlap, paragraph-boundary aware) — a separate description row keeps short entity-bearing frontmatter lines searchable, which whole-file embedding diluted
 - **Full-file replacement**: a file commits only after all its current chunks embed successfully; stale-tail deletion precedes upsert so failed writes remain dirty. See [Memory Index File Replacement](file-replacement.md).
 - **Read path**: single-hop `POST /v1/search_text` with vault-relative paths and `content_hash` freshness validation — [Memory Search Read Path (Legacy Reranker Retired)](memory-rerank.md)
 - A vector width other than the configured provider's dim is detected at connect/boot: the numpy store starts empty, and the first patrol refills the index

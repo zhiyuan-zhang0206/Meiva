@@ -351,3 +351,54 @@ def test_load_legacy_absolute_paths_starts_empty(tmp_path: Path) -> None:
     store.load()
     assert len(store) == 0
     assert store.all_meta() == {}
+
+
+@pytest.mark.parametrize(
+    ("field_offset", "value"),
+    [
+        pytest.param(6, 99, id="needs-newer-zip"),
+        pytest.param(8, 1, id="encrypted"),
+        pytest.param(10, 99, id="unknown-compression"),
+    ],
+)
+def test_load_damaged_zip_directory_starts_empty(
+    tmp_path: Path, field_offset: int, value: int
+) -> None:
+    """One wrong byte in the zip directory makes `zipfile` raise types outside `ValueError`."""
+    _store(tmp_path).upsert("a.md", 1.0, "h", _vec(0))
+    data_file = tmp_path / "vectors.npz"
+    raw = bytearray(data_file.read_bytes())
+    entry = raw.index(b"PK\x01\x02")
+    raw[entry + field_offset] = value
+    data_file.write_bytes(raw)
+
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+
+
+@pytest.mark.parametrize("value", [0.0, math.nan, math.inf, 1e25])
+def test_upsert_refuses_a_vector_that_cannot_be_ranked(tmp_path: Path, value: float) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h", _vec(0))
+    with pytest.raises(ValueError, match="zero or non-finite"):
+        store.upsert("b.md", 1.0, "h", np.full(_DIM, value, dtype=np.float32))
+    assert set(store.all_meta()) == {"a.md"}
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, 1e25])
+def test_search_refuses_a_query_without_a_finite_norm(tmp_path: Path, value: float) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h", _vec(0))
+    with pytest.raises(ValueError, match="finite norm"):
+        store.search_topk(np.full(_DIM, value, dtype=np.float32), 5)
+
+
+def test_a_delete_that_removes_nothing_does_not_rewrite_the_archive(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h", _vec(0))
+    store.delete("missing.md")
+    store.delete_stale_rows([("a.md", {"body": 1}), ("missing.md", {})])
+    assert store.saves == 1
+    store.delete("a.md")
+    assert store.saves == 2

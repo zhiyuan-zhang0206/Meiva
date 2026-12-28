@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -88,6 +89,8 @@ class Snapshot:
         excluded_paths = frozenset(exclude)
         excluded_names = frozenset(excluded_basenames)
         q_norm = float(np.linalg.norm(query))
+        if not math.isfinite(q_norm):
+            raise ValueError("query vector must have a finite norm")
         if q_norm == 0.0:
             return self._zero_query_hits(k, chunks_per_path, excluded_paths, excluded_names)
         scores = [array_number(c) for c in array_items(self.matrix @ query / (self.norms * q_norm))]

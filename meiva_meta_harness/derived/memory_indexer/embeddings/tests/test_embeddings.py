@@ -375,3 +375,24 @@ def embedding_server(
 def trickle_server() -> Iterator[tuple[str, list[float]]]:
     with embedding_server() as server:
         yield server
+
+
+@pytest.mark.parametrize("body", [b"<html>busy</html>", b"\xff\xfe", b""])
+def test_a_success_status_without_json_is_an_embedding_error(body: bytes) -> None:
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, content=body))
+    with pytest.raises(EmbeddingAPIError, match="malformed embed response"):
+        build_provider(transport=transport).embed_batch(["note"])
+
+
+@pytest.mark.parametrize("value", [0.0, 1e39])
+def test_a_document_vector_that_cannot_be_ranked_is_an_embedding_error(value: float) -> None:
+    transport = AsyncClient([[1.0] * DIM, [value] * DIM])
+    with pytest.raises(EmbeddingAPIError, match="zero or non-finite"):
+        build_provider(transport=transport).embed_batch(["good", "bad"])
+
+
+def test_a_lone_surrogate_is_sent_as_a_question_mark() -> None:
+    transport = AsyncClient([[1.0] * DIM])
+    build_provider(transport=transport).embed_batch(["a \ud800 b \U0001f600"])
+    sent = transport.calls[0]["json"].requests[0].content.parts[0].text
+    assert sent == "a ? b \U0001f600"
