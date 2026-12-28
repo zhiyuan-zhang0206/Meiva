@@ -172,6 +172,15 @@ pub fn app_open_settings(app: AppHandle) {
     window::open_settings(&app);
 }
 
+/// Log the console in again after its session ended. `true` means a new session cookie is in place
+/// and the page should load again; an error means the login failed for good.
+#[tauri::command]
+pub async fn app_sign_in(app: AppHandle, window: WebviewWindow) -> Result<bool, String> {
+    window::sign_in_again(&app, &window)
+        .await
+        .map_err(|err| err.message())
+}
+
 /// The height of the console's top bar, which the macOS window buttons are centred in, or `None`
 /// while no bar is under them.
 #[tauri::command]

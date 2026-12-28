@@ -14,11 +14,12 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 #[cfg(desktop)]
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
 use reqwest::header::{ORIGIN, SET_COOKIE};
 use reqwest::redirect::Policy;
+use reqwest::StatusCode;
 use tauri::webview::{cookie, Cookie};
 #[cfg(target_os = "android")]
 use tauri::AppHandle;
@@ -41,16 +42,29 @@ const MAX_TOKEN_FILE_BYTES: u64 = 1024;
 /// The browser-origin header the host's browser session gate requires.
 const BROWSER_ORIGIN_HEADER: &str = "X-Meiva-Browser-Origin";
 
-/// Keep a stalled gateway from pinning the native login helper indefinitely.
+/// Bounds one native login, its retries included, so a stalled gateway cannot hold the window.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The waits before each retry of a login the gateway could not answer. They ride out a gateway
+/// that is restarting; a longer outage is waited out by the console, which reports back when the
+/// host answers again (`scripts/sign-in.js`).
+const RETRY_DELAYS: &[Duration] = &[
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+];
 
 /// A login failure that is safe to report without exposing the token.
 #[derive(Debug)]
 pub enum LoginError {
     /// The gateway received the token as a bearer and explicitly rejected it.
     Rejected,
-    /// Transport, protocol, or cookie-installation failure.
+    /// The gateway gave no answer about the token: a transport failure or a 5xx. Only this is
+    /// worth another try.
     Unavailable(String),
+    /// Another try would fail the same way: a refused origin, an unusable reply, or a cookie the
+    /// webview store did not take.
+    Failed(String),
 }
 
 impl LoginError {
@@ -58,7 +72,7 @@ impl LoginError {
     pub fn message(&self) -> String {
         match self {
             Self::Rejected => "AUTH_FAILED: the gateway rejected the access token".to_string(),
-            Self::Unavailable(message) => message.clone(),
+            Self::Unavailable(message) | Self::Failed(message) => message.clone(),
         }
     }
 }
@@ -71,7 +85,7 @@ pub fn login(window: &WebviewWindow, endpoints: &Endpoints, token: &str) -> Resu
     let cookie = session_cookie(endpoints, token)?;
     window
         .set_cookie(cookie)
-        .map_err(|err| LoginError::Unavailable(format!("could not install session cookie: {err}")))
+        .map_err(|err| LoginError::Failed(format!("could not install session cookie: {err}")))
 }
 
 /// Exchange `token` for a session cookie and install it through Android's
@@ -82,10 +96,10 @@ pub async fn login(app: &AppHandle, endpoints: &Endpoints, token: &str) -> Resul
     let token = token.to_string();
     let cookie = tauri::async_runtime::spawn_blocking(move || session_cookie(&target, &token))
         .await
-        .map_err(|err| LoginError::Unavailable(format!("native login task failed: {err}")))??;
+        .map_err(|err| LoginError::Failed(format!("native login task failed: {err}")))??;
     crate::android::install_session_cookie_async(app, endpoints.entry.as_str(), cookie.to_string())
         .await
-        .map_err(LoginError::Unavailable)
+        .map_err(LoginError::Failed)
 }
 
 /// Exchange `token` for the session cookie of the console at `endpoints`.
@@ -94,13 +108,13 @@ pub(crate) fn session_cookie(
     token: &str,
 ) -> Result<Cookie<'static>, LoginError> {
     let origin = browser_origin(&endpoints.entry)?;
-    login_cookie(&endpoints.entry, &origin, token)
+    login_cookie(&endpoints.entry, &origin, token, RETRY_DELAYS)
 }
 
 /// The canonical `scheme://host[:port]` origin of the console page.
 fn browser_origin(url: &Url) -> Result<String, LoginError> {
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(LoginError::Unavailable(
+        return Err(LoginError::Failed(
             "the console URL must use http or https".to_string(),
         ));
     }
@@ -111,25 +125,51 @@ fn browser_origin(url: &Url) -> Result<String, LoginError> {
 fn endpoint(gateway: &Url, path: &str) -> Result<Url, LoginError> {
     gateway
         .join(path)
-        .map_err(|err| LoginError::Unavailable(format!("invalid gateway login URL: {err}")))
+        .map_err(|err| LoginError::Failed(format!("invalid gateway login URL: {err}")))
 }
 
-/// Exchange the access token for a session cookie with `POST /api/auth/login`.
-///
-/// The token travels only as the bearer header. The browser-origin headers
-/// tell the host which configured browser entry this native login represents.
+/// Exchange the access token for a session cookie, trying again after each of `retry_delays`
+/// while the gateway is [`LoginError::Unavailable`] and [`LOGIN_TIMEOUT`] leaves time for it.
 fn login_cookie(
     gateway: &Url,
     browser_origin: &str,
     token: &str,
+    retry_delays: &[Duration],
+) -> Result<Cookie<'static>, LoginError> {
+    let deadline = Instant::now() + LOGIN_TIMEOUT;
+    let time_left = || deadline.saturating_duration_since(Instant::now());
+    let mut retry_delays = retry_delays.iter();
+    loop {
+        match (
+            request_cookie(gateway, browser_origin, token, time_left()),
+            retry_delays.next(),
+        ) {
+            (Err(LoginError::Unavailable(message)), Some(delay)) if time_left() > *delay => {
+                log::warn!("native login will be retried in {delay:?}: {message}");
+                std::thread::sleep(*delay);
+            }
+            (result, _) => return result,
+        }
+    }
+}
+
+/// Send one `POST /api/auth/login`.
+///
+/// The token travels only as the bearer header. The browser-origin headers
+/// tell the host which configured browser entry this native login represents.
+fn request_cookie(
+    gateway: &Url,
+    browser_origin: &str,
+    token: &str,
+    timeout: Duration,
 ) -> Result<Cookie<'static>, LoginError> {
     let client = Client::builder()
-        .timeout(LOGIN_TIMEOUT)
+        .timeout(timeout)
         // Never follow a redirect with the access token in a request header.
         // The configured gateway endpoint itself must answer the login.
         .redirect(Policy::none())
         .build()
-        .map_err(|err| LoginError::Unavailable(format!("could not build login client: {err}")))?;
+        .map_err(|err| LoginError::Failed(format!("could not build login client: {err}")))?;
     let url = endpoint(gateway, "/api/auth/login")?;
     let response = client
         .post(url.as_str())
@@ -138,25 +178,26 @@ fn login_cookie(
         .bearer_auth(token)
         .send()
         .map_err(|err| LoginError::Unavailable(format!("gateway login request failed: {err}")))?;
-    if response.status().as_u16() == 401 {
+    let status = response.status();
+    if status == StatusCode::UNAUTHORIZED {
         return Err(LoginError::Rejected);
     }
-    if !response.status().is_success() {
+    if status.is_server_error() {
         return Err(LoginError::Unavailable(format!(
-            "gateway rejected login ({})",
-            response.status()
+            "gateway could not answer the login ({status})"
+        )));
+    }
+    if !status.is_success() {
+        return Err(LoginError::Failed(format!(
+            "gateway refused the login ({status})"
         )));
     }
     let header = response
         .headers()
         .get(SET_COOKIE)
-        .ok_or_else(|| {
-            LoginError::Unavailable("gateway login returned no session cookie".to_string())
-        })?
+        .ok_or_else(|| LoginError::Failed("gateway login returned no session cookie".to_string()))?
         .to_str()
-        .map_err(|_| {
-            LoginError::Unavailable("gateway login returned a non-text cookie".to_string())
-        })?;
+        .map_err(|_| LoginError::Failed("gateway login returned a non-text cookie".to_string()))?;
     cookie_for_gateway(header, gateway)
 }
 
@@ -167,10 +208,9 @@ fn login_cookie(
 fn cookie_for_gateway(header: &str, gateway: &Url) -> Result<Cookie<'static>, LoginError> {
     let host = gateway
         .host_str()
-        .ok_or_else(|| LoginError::Unavailable("gateway URL has no host".to_string()))?;
-    let parsed = cookie::Cookie::parse(header.to_string()).map_err(|err| {
-        LoginError::Unavailable(format!("gateway returned an invalid cookie: {err}"))
-    })?;
+        .ok_or_else(|| LoginError::Failed("gateway URL has no host".to_string()))?;
+    let parsed = cookie::Cookie::parse(header.to_string())
+        .map_err(|err| LoginError::Failed(format!("gateway returned an invalid cookie: {err}")))?;
     let mut builder =
         cookie::Cookie::build((parsed.name().to_string(), parsed.value().to_string()))
             .domain(host.to_string())
@@ -372,16 +412,20 @@ pub fn local_token() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     #[cfg(desktop)]
     use std::os::unix::fs::PermissionsExt;
     #[cfg(desktop)]
     use std::path::{Path, PathBuf};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{browser_origin, cookie_for_gateway, login_cookie, LoginError};
+    use super::{browser_origin, cookie_for_gateway, login_cookie, LoginError, LOGIN_TIMEOUT};
     #[cfg(desktop)]
     use super::{current_uid, local_token_in, read_local_token_file};
     use tauri::webview::cookie::SameSite;
+    use tauri::webview::Cookie;
     use tauri::Url;
 
     #[cfg(desktop)]
@@ -523,93 +567,136 @@ mod tests {
         })
     }
 
-    fn start_server(
-        status_line: &'static str,
-        headers: &'static str,
-    ) -> (Url, std::thread::JoinHandle<String>) {
-        use std::io::{Read, Write};
+    const SESSION: &str = "200 OK\r\nSet-Cookie: meiva-node-session-test=session-token; Path=/api; HttpOnly; SameSite=Strict";
+    const NO_WAIT: &[Duration] = &[Duration::ZERO; 3];
 
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test server");
-        let address = listener.local_addr().expect("test server address");
-        let handle = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept login request");
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .expect("set read timeout");
-            let mut raw = Vec::new();
-            let mut buf = [0u8; 1024];
-            loop {
-                let read = stream.read(&mut buf).expect("read login request");
-                if read == 0 {
-                    break;
+    /// A local gateway that gives `answers` in order, each a status line and optional headers,
+    /// and repeats the last one. An empty answer drops the connection.
+    struct Gateway {
+        url: Url,
+        requests: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Gateway {
+        fn start(answers: &'static [&'static str]) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind test server");
+            let address = listener.local_addr().expect("test server address");
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let seen = Arc::clone(&requests);
+            std::thread::spawn(move || {
+                for (index, stream) in listener.incoming().enumerate() {
+                    let mut stream = stream.expect("accept login request");
+                    stream
+                        .set_read_timeout(Some(Duration::from_secs(5)))
+                        .expect("set read timeout");
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 1024];
+                    while !raw.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut buf).expect("read login request") {
+                            0 => break,
+                            read => raw.extend_from_slice(&buf[..read]),
+                        }
+                    }
+                    let request = String::from_utf8(raw).expect("request is UTF-8");
+                    seen.lock().expect("requests lock").push(request);
+                    let answer = answers[index.min(answers.len() - 1)];
+                    if !answer.is_empty() {
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {answer}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        );
+                    }
                 }
-                raw.extend_from_slice(&buf[..read]);
-                if raw.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
+            });
+            Self {
+                url: Url::parse(&format!("http://{address}/")).expect("test gateway URL"),
+                requests,
             }
-            let request = String::from_utf8(raw).expect("request is UTF-8");
-            let response =
-                format!("{status_line}\r\n{headers}Content-Length: 0\r\nConnection: close\r\n\r\n");
-            stream
-                .write_all(response.as_bytes())
-                .expect("write login response");
-            stream.flush().expect("flush login response");
-            request
-        });
-        let url = Url::parse(&format!("http://{address}/")).expect("test gateway URL");
-        (url, handle)
+        }
+
+        fn login(&self, retry_delays: &[Duration]) -> Result<Cookie<'static>, LoginError> {
+            let origin = browser_origin(&self.url).expect("browser origin");
+            login_cookie(&self.url, &origin, TOKEN, retry_delays)
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.requests.lock().expect("requests lock").clone()
+        }
     }
 
     #[test]
     fn login_posts_the_token_as_bearer_with_the_browser_origin() {
-        let (gateway, server) = start_server(
-            "HTTP/1.1 200 OK",
-            "Set-Cookie: meiva-node-session-test=session-token; Path=/api; HttpOnly; SameSite=Strict\r\n",
-        );
-        let origin = browser_origin(&gateway).unwrap();
-        let cookie = login_cookie(&gateway, &origin, TOKEN).unwrap();
-        let request = server.join().unwrap();
+        let gateway = Gateway::start(&[SESSION]);
+        let cookie = gateway.login(NO_WAIT).unwrap();
+        let origin = browser_origin(&gateway.url).unwrap();
+        let requests = gateway.requests();
+        let [request] = requests.as_slice() else {
+            panic!("expected one request: {requests:#?}");
+        };
         assert!(
             request.starts_with("POST /api/auth/login HTTP/1.1\r\n"),
             "{request}"
         );
         assert_eq!(
-            header_value(&request, "authorization"),
+            header_value(request, "authorization"),
             Some(format!("Bearer {TOKEN}").as_str())
         );
         assert_eq!(
-            header_value(&request, "x-meiva-browser-origin"),
+            header_value(request, "x-meiva-browser-origin"),
             Some(origin.as_str())
         );
-        assert_eq!(header_value(&request, "origin"), Some(origin.as_str()));
+        assert_eq!(header_value(request, "origin"), Some(origin.as_str()));
         assert_eq!(cookie.name(), "meiva-node-session-test");
         assert_eq!(cookie.value(), "session-token");
-        assert_eq!(cookie.domain(), gateway.host_str());
+        assert_eq!(cookie.domain(), gateway.url.host_str());
     }
 
     #[test]
-    fn a_rejected_token_is_rejected_and_not_retried() {
-        let (gateway, server) = start_server("HTTP/1.1 401 Unauthorized", "");
-        let origin = browser_origin(&gateway).unwrap();
-        let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
-        assert!(matches!(err, LoginError::Rejected));
-        let _ = server.join().unwrap();
+    fn a_login_survives_a_gateway_that_is_restarting() {
+        let gateway = Gateway::start(&["", "502 Bad Gateway", "503 Service Unavailable", SESSION]);
+        let cookie = gateway.login(NO_WAIT).unwrap();
+        assert_eq!(cookie.value(), "session-token");
+        assert_eq!(gateway.requests().len(), 4);
     }
 
     #[test]
-    fn a_refused_origin_or_missing_cookie_is_unavailable() {
-        let (gateway, server) = start_server("HTTP/1.1 403 Forbidden", "");
-        let origin = browser_origin(&gateway).unwrap();
-        let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
-        assert!(matches!(err, LoginError::Unavailable(_)));
-        let _ = server.join().unwrap();
+    fn an_unavailable_gateway_is_given_up_after_the_last_retry() {
+        let gateway = Gateway::start(&["503 Service Unavailable"]);
+        let err = gateway.login(NO_WAIT).unwrap_err();
+        assert!(matches!(err, LoginError::Unavailable(_)), "{err:?}");
+        assert!(err.message().contains("503"), "{err:?}");
+        assert_eq!(gateway.requests().len(), 1 + NO_WAIT.len());
+    }
 
-        let (gateway, server) = start_server("HTTP/1.1 200 OK", "");
-        let origin = browser_origin(&gateway).unwrap();
-        let err = login_cookie(&gateway, &origin, TOKEN).unwrap_err();
-        assert!(matches!(err, LoginError::Unavailable(_)));
-        let _ = server.join().unwrap();
+    #[test]
+    fn a_retry_that_does_not_fit_the_login_timeout_is_not_waited_for() {
+        let gateway = Gateway::start(&["503 Service Unavailable"]);
+        let err = gateway.login(&[LOGIN_TIMEOUT]).unwrap_err();
+        assert!(matches!(err, LoginError::Unavailable(_)), "{err:?}");
+        assert_eq!(gateway.requests().len(), 1);
+    }
+
+    #[test]
+    fn a_rejected_token_is_never_presented_again() {
+        let gateway = Gateway::start(&["401 Unauthorized", SESSION]);
+        let err = gateway.login(NO_WAIT).unwrap_err();
+        assert!(matches!(err, LoginError::Rejected), "{err:?}");
+        assert_eq!(gateway.requests().len(), 1);
+
+        let gateway = Gateway::start(&["503 Service Unavailable", "401 Unauthorized", SESSION]);
+        let err = gateway.login(NO_WAIT).unwrap_err();
+        assert!(matches!(err, LoginError::Rejected), "{err:?}");
+        assert_eq!(gateway.requests().len(), 2);
+    }
+
+    #[test]
+    fn a_refused_origin_or_missing_cookie_is_not_retried() {
+        for answers in [&["403 Forbidden", SESSION], &["200 OK", SESSION]] {
+            let gateway = Gateway::start(answers);
+            let err = gateway.login(NO_WAIT).unwrap_err();
+            assert!(matches!(err, LoginError::Failed(_)), "{err:?}");
+            assert_eq!(gateway.requests().len(), 1);
+        }
     }
 
     #[test]

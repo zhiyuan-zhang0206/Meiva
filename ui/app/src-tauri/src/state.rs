@@ -3,9 +3,14 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::origins::{self, Endpoints};
 use crate::settings::Settings;
+
+/// How long the gateway's answer to the access token stands. A console that is signed out again this
+/// soon after a login will not be helped by presenting the same token once more.
+const TOKEN_ANSWER_STANDS: Duration = Duration::from_secs(60);
 
 /// Persisted settings and the browser endpoint chosen for this session.
 pub struct AppState {
@@ -16,6 +21,8 @@ pub struct AppState {
     failover: Mutex<Option<Endpoints>>,
     /// Numbers the connection attempts. Only the newest may move the window.
     attempt: AtomicU64,
+    /// When the gateway last accepted or rejected the access token.
+    token_answered: Mutex<Option<Instant>>,
 }
 
 impl AppState {
@@ -25,6 +32,7 @@ impl AppState {
             settings: Mutex::new(settings),
             failover: Mutex::new(None),
             attempt: AtomicU64::new(0),
+            token_answered: Mutex::new(None),
         }
     }
 
@@ -65,11 +73,28 @@ impl AppState {
     pub fn adopt_failover(&self, adopted: Endpoints) {
         *self.failover.lock().expect("failover lock") = Some(adopted);
     }
+
+    /// Record that the gateway accepted or rejected the access token.
+    pub fn note_token_answer(&self) {
+        *self.token_answered.lock().expect("token answer lock") = Some(Instant::now());
+    }
+
+    /// The entry a signed-out console may be signed in to again: the address it was opened at, if
+    /// the user configured it and the gateway has not just answered this token.
+    pub fn entry_to_sign_in(&self) -> Option<Endpoints> {
+        let opened = self.failover.lock().expect("failover lock").clone()?;
+        let configured = origins::resolve(&self.settings())?;
+        let answered = *self.token_answered.lock().expect("token answer lock");
+        let answer_stands = answered.is_some_and(|at| at.elapsed() < TOKEN_ANSWER_STANDS);
+        (opened == configured && !answer_stands).then_some(opened)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::AppState;
+    use std::time::Instant;
+
+    use super::{AppState, TOKEN_ANSWER_STANDS};
     use crate::origins::{self, Endpoints};
     use crate::settings::Settings;
 
@@ -85,6 +110,33 @@ mod tests {
         state.update(Settings::default()).expect("save");
         assert!(!state.is_current_attempt(retry));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_configured_entry_is_signed_in_again_and_not_right_after_an_answer() {
+        let configured = "https://meiva.example.com";
+        let settings = Settings {
+            entry_url: Some(configured.to_string()),
+            ..Settings::default()
+        };
+        let state = AppState::new(std::env::temp_dir(), settings);
+        let opened_at = |raw: &str| Endpoints {
+            entry: origins::parse_entry(raw).expect("url"),
+        };
+        assert_eq!(state.entry_to_sign_in(), None);
+
+        state.adopt_failover(opened_at("https://backup.example.com"));
+        assert_eq!(state.entry_to_sign_in(), None);
+
+        state.adopt_failover(opened_at(configured));
+        assert_eq!(state.entry_to_sign_in(), Some(opened_at(configured)));
+
+        state.note_token_answer();
+        assert_eq!(state.entry_to_sign_in(), None);
+
+        let earlier = Instant::now().checked_sub(TOKEN_ANSWER_STANDS);
+        *state.token_answered.lock().expect("token answer lock") = earlier;
+        assert_eq!(state.entry_to_sign_in(), Some(opened_at(configured)));
     }
 
     #[test]

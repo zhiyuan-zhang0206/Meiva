@@ -72,7 +72,7 @@ with the Python owners (`base/paths/tests/fixtures/chrome_mcp_socket_cases.json`
 
 The bundled origin gets settings commands through `capabilities/local.json`.
 The configured remote console gets a narrower runtime capability with no
-credential-reading command. Desktop auto-login reads the host's unified
+credential-reading command; `app_sign_in` tells it only whether a login happened. Desktop auto-login reads the host's unified
 `<host_home>/meiva.token` (in `MEIVA_NODE_HOME`, default `~/.meiva/host`, resolved
 by the canonical
 host-home owner) in native Rust. It requires an absolute regular non-symlink
@@ -86,12 +86,27 @@ The native request presents the token as a Bearer header to
 `Origin`. Android accepts an optional access token
 only in the bundled form; after the first successful native login it encrypts
 the value with Android Keystore and stores ciphertext in SharedPreferences. In
-both cases the webview receives only the resulting HTTP-only session cookie; a
-401 or 403 falls back to the console login without retrying or clearing
-Android's stored token. Android loads that token through an asynchronous native
+both cases the webview receives only the resulting HTTP-only session cookie. Android loads that token through an asynchronous native
 plugin call into a process-local cache; a first window prelude may report
 `autoLogin: false` while loading, but startup login uses the same loader and
 does not block the Android main looper.
+
+A login that gets no answer about the token (a transport failure or a 5xx, as while the
+gateway restarts) is retried up to three times, after 0.5, 1 and 2 seconds. The login and
+its retries share one ten-second limit. A 401, a 403 or an unusable reply is never retried
+and does not clear Android's stored token. After a failed login the console opens anyway:
+it waits for a host that is still starting, and its login page is the fallback.
+
+The app signs the console in again when its session ends. The console moves to `/login`
+within the same document, which native navigation hooks do not see, so the injected
+`src-tauri/scripts/sign-in.js` watches the page's history and calls `app_sign_in` once per
+arrival there. The command runs the same native login, with the same retries, and the
+script reloads the page after a success; the login page then returns to the conversation
+it came from. The same arrival recovers a launch whose retries ran out before the host was
+ready. The login page stays for the user when the login fails, when the device has no token,
+when desktop auto-login is off, or when a backup address is open. It also stays when the
+gateway accepted or rejected the token less than a minute ago, which keeps a rejected token
+or a cookie that does not stick from looping.
 
 Parent node: [Meiva App](app.md).
 

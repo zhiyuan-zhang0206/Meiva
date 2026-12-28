@@ -16,6 +16,7 @@ pub const COMMANDS: &[&str] = &[
     "app_save_settings",
     "app_retry_entry",
     "app_open_settings",
+    "app_sign_in",
     "app_set_titlebar_height",
     "app_notify",
     "app_take_pending_click",
