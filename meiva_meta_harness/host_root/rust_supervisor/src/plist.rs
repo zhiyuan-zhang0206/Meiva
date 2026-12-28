@@ -14,6 +14,7 @@ use crate::wire::validate_release_id;
 pub const NODE_ENTRY: &str = "node_entry.py";
 pub const WEB_ENTRY: &str = "web_entry.py";
 pub const BRIDGE_PLIST_PREFIX: &str = "meiva.bridge.";
+const HELPER_EXECUTABLE: &str = "MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper";
 
 #[derive(Debug, Clone)]
 pub struct InstalledService {
@@ -85,6 +86,28 @@ fn program_arguments(dict: &Dictionary) -> Option<Vec<String>> {
     Some(out)
 }
 
+pub fn launcher_prefix_length(args: &[impl AsRef<str>]) -> usize {
+    if let [executable, mode, separator, ..] = args {
+        if mode.as_ref() == "--run"
+            && separator.as_ref() == "--"
+            && executable
+                .as_ref()
+                .strip_suffix(HELPER_EXECUTABLE)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+        {
+            return 3;
+        }
+    }
+    0
+}
+
+pub fn uses_permissions_launcher(raw: &[u8]) -> bool {
+    parse_plist_dict(raw)
+        .ok()
+        .and_then(|dict| program_arguments(&dict))
+        .is_some_and(|args| launcher_prefix_length(&args) != 0)
+}
+
 fn extract_web_port(args: &[String]) -> Option<u16> {
     let idx = args.iter().position(|a| a == "--port")?;
     args.get(idx + 1)?.parse::<u16>().ok()
@@ -93,6 +116,7 @@ fn extract_web_port(args: &[String]) -> Option<u16> {
 /// Classify a plist as `host`, `web`, a sidecar name, or `None` if it belongs to another home.
 pub fn service_kind(dict: &Dictionary, home: &Path) -> Option<String> {
     let args = program_arguments(dict)?;
+    let args = &args[launcher_prefix_length(&args)..];
     if args.len() < 4 || args[2] != "--home" {
         return None;
     }
@@ -162,7 +186,8 @@ pub fn find_installed(agents_dir: &Path, home: &Path, uid: u32) -> InstalledServ
         if let Some(kind) = service_kind(&dict, home) {
             if dict.get("Label").and_then(Value::as_string) == Some(stem) {
                 let web_port = if kind == "web" {
-                    program_arguments(&dict).and_then(|a| extract_web_port(&a))
+                    program_arguments(&dict)
+                        .and_then(|a| extract_web_port(&a[launcher_prefix_length(&a)..]))
                 } else {
                     None
                 };
@@ -225,14 +250,7 @@ pub fn discover_bridges(agents_dir: &Path) -> DiscoveredBridges {
                     "Bridge plist Label {label:?} does not match {stem:?}"
                 ));
             }
-            let args = program_arguments(&dict)
-                .filter(|a| !a.is_empty())
-                .ok_or_else(|| {
-                    format!(
-                        "Bridge plist ProgramArguments must be a non-empty string list: {}",
-                        path.display()
-                    )
-                })?;
+            let args = bridge_arguments(&dict, &path)?;
             let mode = fs::metadata(&path)
                 .map_err(|err| err.to_string())?
                 .permissions()
@@ -253,19 +271,29 @@ pub fn discover_bridges(agents_dir: &Path) -> DiscoveredBridges {
     DiscoveredBridges { units, unreadable }
 }
 
-/// Return `unit`'s XML plist bytes with `ProgramArguments[0]` pointed at `python_bin`.
+fn bridge_arguments(dict: &Dictionary, path: &Path) -> Result<Vec<String>, String> {
+    let args = program_arguments(dict).ok_or_else(|| {
+        format!(
+            "Bridge plist ProgramArguments must be a non-empty string list: {}",
+            path.display()
+        )
+    })?;
+    if args.len() <= launcher_prefix_length(&args) {
+        return Err(format!(
+            "Bridge plist ProgramArguments must contain an executable: {}",
+            path.display()
+        ));
+    }
+    Ok(args)
+}
+
+/// Return the plist with its bridge interpreter pointed at `python_bin`.
 pub fn retarget_bridge_plist(unit: &BridgeUnit, python_bin: &Path) -> Result<Vec<u8>, String> {
     let raw = fs::read(&unit.plist_path).map_err(|err| err.to_string())?;
     let mut dict = parse_plist_dict(&raw)?;
-    let mut args = program_arguments(&dict)
-        .filter(|a| !a.is_empty())
-        .ok_or_else(|| {
-            format!(
-                "Bridge plist ProgramArguments must be a non-empty string list: {}",
-                unit.plist_path.display()
-            )
-        })?;
-    args[0] = python_bin.display().to_string();
+    let mut args = bridge_arguments(&dict, &unit.plist_path)?;
+    let interpreter = launcher_prefix_length(&args);
+    args[interpreter] = python_bin.display().to_string();
     dict.insert(
         "ProgramArguments".to_owned(),
         Value::Array(args.into_iter().map(Value::String).collect()),
@@ -274,4 +302,23 @@ pub fn retarget_bridge_plist(unit: &BridgeUnit, python_bin: &Path) -> Result<Vec
     plist::to_writer_xml(&mut buf, &Value::Dictionary(dict))
         .map_err(|err| format!("Failed serializing bridge plist: {err}"))?;
     Ok(buf.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permissions_launcher_prefix_requires_the_bundle_executable_and_both_tokens() {
+        let executable = "/home/path with spaces/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper";
+        assert_eq!(
+            launcher_prefix_length(&[executable, "--run", "--", "/bin/python"]),
+            3
+        );
+        assert_eq!(
+            launcher_prefix_length(&[executable, "--run", "/bin/python"]),
+            0
+        );
+        assert_eq!(launcher_prefix_length(&["/bin/python", "--run", "--"]), 0);
+    }
 }

@@ -91,6 +91,36 @@ def test_launchd_supervisor_status_command_lines() -> None:
     assert status_supervisor.status(_SERVICE) == ProcessStatus(ServiceState.RUNNING, 4242)
 
 
+def test_wrapped_probe_uses_child_while_stop_targets_the_launchd_job() -> None:
+    output = (
+        "\tstate = running\n"
+        "\targuments = {\n"
+        "\t\t/home/helper/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper\n"
+        "\t\t--run\n\t\t--\n\t\t/bin/python\n\t}\n"
+        "\tpid = 4242\n"
+    )
+    ticker = _Ticker()
+    cmds = _Commands(
+        (0, output),
+        (0, "4243\n"),
+        (0, output),
+        (0, ""),
+        (1, ""),
+        (113, ""),
+    )
+    supervisor = LaunchdSupervisor(cmds, ticker.sleep, ticker.monotonic)
+    assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.RUNNING, 4243)
+    supervisor.stop(_SERVICE)
+    assert cmds.calls == [
+        ["launchctl", "print", _TARGET],
+        ["/usr/bin/pgrep", "-P", "4242"],
+        ["launchctl", "print", _TARGET],
+        ["launchctl", "bootout", _TARGET],
+        ["kill", "-0", "4242"],
+        ["launchctl", "print", _TARGET],
+    ]
+
+
 def test_launchd_supervisor_start_bootstraps_kickstarts_or_keeps_running(
     tmp_path: Path,
 ) -> None:

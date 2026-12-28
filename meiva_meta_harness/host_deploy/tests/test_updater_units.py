@@ -31,6 +31,7 @@ from meiva_meta_harness.host_deploy.contracts import DeployResult, HostLayout
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
 from meiva_meta_harness.host_deploy.host_check import SettingsRead
 from meiva_meta_harness.host_deploy.internal.installed import find_installed
+from meiva_meta_harness.host_deploy.node_deploy import ConvergeHelper, converge_permissions_helper
 from meiva_meta_harness.host_deploy.plist import sidecar_plist_label
 from meiva_meta_harness.host_deploy.tests.service_fixture import (
     DEFAULT_PORT,
@@ -38,7 +39,7 @@ from meiva_meta_harness.host_deploy.tests.service_fixture import (
     install_and_run,
     write_host_json,
 )
-from meiva_meta_harness.host_deploy.tests.unit_fixture import LAUNCHERS, units_of
+from meiva_meta_harness.host_deploy.tests.unit_fixture import LAUNCHERS, units_of, wrap_units
 from meiva_meta_harness.host_deploy.updater import ActivateSpec, run_transient_update
 
 _NOW = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
@@ -68,6 +69,8 @@ def _activate(
     unwritable: str | None = None,
     sidecars: Mapping[str, object] | None = None,
     installed: Sequence[str] = (),
+    wrapped: bool = False,
+    converge_helper: ConvergeHelper = converge_permissions_helper,
 ) -> tuple[HostLayout, Path, RunningServices, DeployResult]:
     home, user_home = tmp_path / "host", tmp_path / "user"
     agents = user_home / "Library" / "LaunchAgents"
@@ -92,6 +95,7 @@ def _activate(
         host=HostUnitConfig(browser_session_db=home / "state" / "sessions.sqlite3"),
         sidecars=SidecarsConfig.model_validate_json(json.dumps(dict(sidecars or {}))),
     )
+    units = units_of(deploy, home=home, user_home=user_home, agents=agents)
     spec = ActivateSpec(
         release_id="rel-new",
         commit_sha=_NEW,
@@ -100,7 +104,7 @@ def _activate(
         launch_agents_dir=str(agents),
         uid=501,
         deploy=deploy,
-        units=units_of(deploy, home=home, user_home=user_home, agents=agents),
+        units=wrap_units(units) if wrapped else units,
         installed=find_installed(agents, home, uid=501),
         settings=SettingsRead(home / "host.json", (home / "host.json").read_bytes(), DEFAULT_PORT),
         health_timeout_s=0.5,
@@ -131,6 +135,7 @@ def _activate(
         run_subprocess=supervisor.run,
         probe_health=probe,
         probe_url=lambda _u, _t: True,
+        converge_helper=converge_helper,
     )
     return layout, agents / f"{_HOST}.plist", supervisor, result
 
@@ -153,6 +158,29 @@ def test_activation_installs_the_derived_host_plist_and_entrypoints_and_reloads_
     assert rendered["Label"] == _HOST
     assert (layout.bin_dir / "node_entry.py").read_text() == LAUNCHERS["node_entry.py"]
     assert (layout.bin_dir / "web_entry.py").is_file()
+
+
+def test_wrapped_activation_converges_before_host_reload_and_proves_host_health(
+    tmp_path: Path,
+) -> None:
+    seen: list[tuple[Path, bool]] = []
+
+    def converge(release: Path, /, **_kwargs: object) -> None:
+        # The stopped Host's definition has yet to be replaced.
+        installed = find_installed(
+            tmp_path / "user" / "Library" / "LaunchAgents", tmp_path / "host", uid=501
+        )
+        argv = installed.hosts()[0].definition["ProgramArguments"]
+        seen.append((release, "--run" in TypeAdapter(list[str]).validate_python(argv)))
+
+    layout, plist, supervisor, result = _activate(
+        tmp_path, healthy=True, wrapped=True, converge_helper=converge
+    )
+    assert result.status == "active" and result.degraded == ()
+    assert seen == [(layout.releases_dir / "rel-new", False)]
+    assert _reloads(supervisor, _HOST) == [plist]
+    picked = find_installed(plist.parent, layout.host_home, uid=501)
+    assert picked.hosts()[0].service.label == _HOST
 
 
 def test_a_failed_host_health_check_stops_where_it_is(tmp_path: Path) -> None:

@@ -14,27 +14,38 @@ only once that retirement is complete.
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import stat
 import subprocess
-from collections.abc import Callable, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Generator, Sequence
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+from xml.parsers.expat import ExpatError
 
 import psutil
+from pydantic import TypeAdapter
 
 from base.clock import Timers
 from base.host.boundary.fields import optional_str_field
 from base.host.system.hostport import Host
-from base.host.system.launchd import LAUNCHD_PLIST_MODE
+from base.host.system.launchd import (
+    LAUNCHD_PLIST_MODE,
+    launchd_program_arguments,
+    launcher_prefix_length,
+)
+from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 
 HELPER_BUNDLE_ID = "com.meiva.permissions-helper"
 """Fixed across clusters so one TCC grant covers all (the grant keys on this)."""
 
 _READ_TIMEOUT_S = 30.0
 """Bound for one launchctl query — local IPC with launchd."""
+
+_WRAPPED_STOP_TIMEOUT_S = 2 * STOP_UNIT_GRACE_S
+_BOOTOUT_IN_PROGRESS = 36
 
 
 class BoundedRunner(Protocol):
@@ -137,13 +148,126 @@ def inspect_helper_job(
     home: Path, *, facts: LaunchdFacts, run: BoundedRunner
 ) -> LoadedHelper | None:
     target = f"{facts.domain}/{helper_job_label(home)}"
+    output = _inspect_job(target, run=run)
+    return LoadedHelper(_job_pid(output)) if output is not None else None
+
+
+def _inspect_job(target: str, *, run: BoundedRunner) -> bytes | None:
     result = run(["launchctl", "print", target], timeout=_READ_TIMEOUT_S, capture_output=True)
     if result.returncode == 113 and b"Could not find service" in result.stderr:
         return None
     if result.returncode:
-        raise RuntimeError(f"cannot inspect helper job {target}: {result.stderr!r}")
-    match = re.search(rb"^\s*pid\s*=\s*([1-9]\d*)\s*$", result.stdout, re.MULTILINE)
-    return LoadedHelper(int(match[1]) if match else None)
+        raise RuntimeError(f"cannot inspect LaunchAgent {target}: {result.stderr!r}")
+    return result.stdout
+
+
+def _job_pid(output: bytes) -> int | None:
+    match = re.search(rb"^\s*pid\s*=\s*([1-9]\d*)\s*$", output, re.MULTILINE)
+    return int(match[1]) if match else None
+
+
+_PLIST_DICT = TypeAdapter(dict[str, object])
+_PLIST_ARGS = TypeAdapter(list[str])
+
+
+def _launches_helper(args: Sequence[str], executable: Path) -> bool:
+    prefix = launcher_prefix_length(args)
+    return prefix != 0 and len(args) > prefix and Path(args[0]).resolve() == executable
+
+
+def _wrapped_definition(path: Path, executable: Path) -> bool:
+    try:
+        unit = _PLIST_DICT.validate_python(plistlib.loads(path.read_bytes()))
+        args = _PLIST_ARGS.validate_python(unit.get("ProgramArguments"))
+    except (OSError, ExpatError, ValueError):
+        return False
+    return unit.get("Label") == path.stem and _launches_helper(args, executable)
+
+
+@dataclass(frozen=True, slots=True)
+class _WrappedJob:
+    path: Path
+    pid: int | None
+
+
+def _wrapped_jobs(executable: Path, facts: LaunchdFacts, run: BoundedRunner) -> list[_WrappedJob]:
+    target_exe = executable.resolve()
+    jobs: list[_WrappedJob] = []
+    for path in sorted(facts.agents_dir.glob("*.plist")):
+        if _wrapped_definition(path, target_exe):
+            output = _inspect_job(f"{facts.domain}/{path.stem}", run=run)
+            if output is not None and _launches_helper(
+                launchd_program_arguments(output.decode(errors="replace")), target_exe
+            ):
+                jobs.append(_WrappedJob(path, _job_pid(output)))
+    return jobs
+
+
+def _restore_wrapped_job(job: _WrappedJob, facts: LaunchdFacts, run: BoundedRunner) -> None:
+    target = f"{facts.domain}/{job.path.stem}"
+    if _inspect_job(target, run=run) is None:
+        result = run(
+            ["launchctl", "bootstrap", facts.domain, str(job.path)], timeout=_READ_TIMEOUT_S
+        )
+        if result.returncode:
+            raise RuntimeError(f"cannot restore wrapped LaunchAgent {target}: {result.stderr!r}")
+    if job.pid is not None:
+        result = run(["launchctl", "kickstart", target], timeout=_READ_TIMEOUT_S)
+        if result.returncode:
+            raise RuntimeError(f"cannot start restored LaunchAgent {target}: {result.stderr!r}")
+
+
+@contextmanager
+def pause_wrapped_jobs(
+    executable: Path,
+    *,
+    facts: LaunchdFacts,
+    run: BoundedRunner,
+    timers: Timers,
+    caller_pids: frozenset[int],
+) -> Generator[None]:
+    """Unload the jobs that use the exact retiring image and restore their definitions."""
+    jobs = _wrapped_jobs(executable, facts, run)
+    if any(job.pid in caller_pids for job in jobs):
+        raise RuntimeError(
+            "cannot replace the permissions helper from a wrapped service's process tree; "
+            "run meiva update through meiva-root from outside that tree"
+        )
+    with ExitStack() as restore:
+        unloading: list[str] = []
+        for job in jobs:
+            target = f"{facts.domain}/{job.path.stem}"
+            _ = restore.callback(_restore_wrapped_job, job, facts, run)
+            result = run(["launchctl", "bootout", target], timeout=_WRAPPED_STOP_TIMEOUT_S)
+            if result.returncode == _BOOTOUT_IN_PROGRESS:
+                unloading.append(target)
+            elif result.returncode and _inspect_job(target, run=run) is not None:
+                raise RuntimeError(f"cannot stop wrapped LaunchAgent {target}: {result.stderr!r}")
+        _wait_for_wrapped_exit(executable, jobs, unloading, run=run, timers=timers)
+        yield
+
+
+def _wait_for_wrapped_exit(
+    executable: Path,
+    jobs: Sequence[_WrappedJob],
+    unloading: list[str],
+    *,
+    run: BoundedRunner,
+    timers: Timers,
+) -> None:
+    pids = {job.pid for job in jobs if job.pid is not None}
+    deadline = timers.monotonic() + _WRAPPED_STOP_TIMEOUT_S
+    while pids or unloading:
+        unloading = [target for target in unloading if _inspect_job(target, run=run) is not None]
+        if pids:
+            pids.intersection_update(executable_pids(executable))
+        if not pids and not unloading:
+            return
+        if timers.monotonic() >= deadline:
+            raise TimeoutError(
+                f"wrapped LaunchAgents still exiting: targets={unloading}, pids={pids}"
+            )
+        timers.sleep(_EXIT_POLL_S)
 
 
 def require_retired_helper(
@@ -208,12 +332,18 @@ def wait_for_helper_exit(
     app_dir: Path,
     timers: Timers,
     job: LoadedHelper | None,
+    replacing: bool = True,
     pids_for: Callable[[Path], list[int]] = executable_pids,
     terminate: Callable[[int, Path, Path], None] = _terminate_helper,
 ) -> None:
     started = timers.monotonic()
     pid = job.pid if job else None
-    while pids := pids_for(executable):
+
+    def remaining() -> list[int]:
+        pids = pids_for(executable)
+        return pids if replacing else [one for one in pids if job is not None and one == job.pid]
+
+    while pids := remaining():
         elapsed = timers.monotonic() - started
         if elapsed >= _EXIT_TIMEOUT_S:
             raise RuntimeError(f"helper still running at {executable}: {pids}")

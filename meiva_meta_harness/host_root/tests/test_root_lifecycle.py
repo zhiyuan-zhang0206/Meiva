@@ -24,11 +24,13 @@ from meiva_meta_harness.host.system.process_supervisor import (
     ServiceRef,
     ServiceState,
 )
+from meiva_meta_harness.host_deploy.tests.unit_fixture import HELPER_PREFIX, wrap_units
 from meiva_meta_harness.host_root.bridges import (
     bridge_release_python,
     bridge_releases_dir,
     discover_bridges,
     prune_bridge_releases,
+    referenced_bridge_releases,
     retarget_bridge_plist,
 )
 from meiva_meta_harness.host_root.lifecycle import (
@@ -312,6 +314,50 @@ def test_bridge_helpers_retarget_validate_and_prune(tmp_path: Path) -> None:
     assert set(removed) == {"rel-2", "rel-3"}
     assert (releases / "rel-1").is_dir()
     assert (releases / "rel-4").is_dir()
+
+
+def test_wrapped_bridge_preserves_launcher_and_counts_the_interpreter_release(
+    tmp_path: Path,
+) -> None:
+    agents = tmp_path / "LaunchAgents"
+    agents.mkdir()
+    old = bridge_release_python(tmp_path, "rel-old")
+    new = bridge_release_python(tmp_path, "rel-new")
+    for interpreter in (old, new):
+        interpreter.parent.mkdir(parents=True)
+        interpreter.symlink_to("/usr/bin/python3")
+    plist = write_dummy_plist(agents, BRIDGE_LABEL, [*HELPER_PREFIX, str(old), "--unit", "18"])
+    found = discover_bridges(agents)
+    assert not found.unreadable
+    assert referenced_bridge_releases(tmp_path, agents) == {"rel-old"}
+    _ = plist.write_bytes(retarget_bridge_plist(found.units[0], python_bin=new))
+    assert discover_bridges(agents).units[0].program_arguments == (
+        *HELPER_PREFIX,
+        str(new),
+        "--unit",
+        "18",
+    )
+    assert referenced_bridge_releases(tmp_path, agents) == {"rel-new"}
+    _ = write_dummy_plist(agents, BRIDGE_LABEL, list(HELPER_PREFIX))
+    assert not discover_bridges(agents).units
+
+
+def test_wrapped_start_converges_before_start_and_proves_host_health(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path)
+    _ = stop_services(harness.root, RootLifecycleRequest(), effects=harness.effects)
+    harness.supervisor.calls.clear()
+    harness.units = wrap_units(harness.units)
+    observed: list[list[str]] = []
+
+    def converge(_release: Path, /, **_kwargs: object) -> None:
+        observed.append([call.action for call in harness.supervisor.calls])
+
+    effects = replace(harness.effects, converge_helper=converge)
+    reply = start_services(harness.root, RootLifecycleRequest(), effects=effects)
+    assert reply.ok and not reply.degraded
+    assert observed == [[]]
+    assert harness.supervisor.probed
+    assert HOST_LABEL in reply.stopped_or_started
 
 
 def test_start_continues_after_helper_failure(tmp_path: Path) -> None:

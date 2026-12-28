@@ -1723,8 +1723,10 @@ impl PermissionsHelperConverger for RecordingHelperConverger {
     }
 }
 
-#[test]
-fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_error() {
+fn helper_order_runtime(
+    prefix: &[&str],
+    error: Option<String>,
+) -> (TempDir, Arc<RootRuntime>, Arc<RecordingHelperConverger>) {
     let tmp = TempDir::new("helper-order");
     let user_home = tmp.path.join("user");
     let host_home = tmp.path.join("host");
@@ -1784,35 +1786,47 @@ fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_
         &agents_dir.join("meiva.host.demo.plist"),
         "meiva.host.demo",
         &[
-            "/opt/toolchain/bin/python3.12",
-            &node_entry,
-            "--home",
-            &host_str,
-        ],
+            prefix,
+            &[
+                "/opt/toolchain/bin/python3.12",
+                &node_entry,
+                "--home",
+                &host_str,
+            ],
+        ]
+        .concat(),
     );
     write_plist(
         &agents_dir.join("meiva.host.demo.sidecar.computer-mcp.plist"),
         "meiva.host.demo.sidecar.computer-mcp",
         &[
-            "/opt/toolchain/bin/python3.12",
-            &node_entry,
-            "--home",
-            &host_str,
-            "--module",
-            "computer_mcp",
-        ],
+            prefix,
+            &[
+                "/opt/toolchain/bin/python3.12",
+                &node_entry,
+                "--home",
+                &host_str,
+                "--module",
+                "computer_mcp",
+            ],
+        ]
+        .concat(),
     );
     write_plist(
         &agents_dir.join("meiva.web.demo.plist"),
         "meiva.web.demo",
         &[
-            "/opt/toolchain/bin/python3.12",
-            &web_entry,
-            "--home",
-            &host_str,
-            "--port",
-            "8290",
-        ],
+            prefix,
+            &[
+                "/opt/toolchain/bin/python3.12",
+                &web_entry,
+                "--home",
+                &host_str,
+                "--port",
+                "8290",
+            ],
+        ]
+        .concat(),
     );
 
     let config = load_root_config(&host_home, &user_home, Some(agents_dir)).expect("cfg");
@@ -1823,7 +1837,7 @@ fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_
     let converger = Arc::new(RecordingHelperConverger {
         supervisor: supervisor.clone(),
         events: events.clone(),
-        error: Mutex::new(Some("codesign denied".to_owned())),
+        error: Mutex::new(error),
     });
     let runtime = Arc::new(RootRuntime {
         config: config.clone(),
@@ -1838,6 +1852,14 @@ fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_
         root_sha: Some(SHA_A.to_owned()),
         op_delay: Duration::ZERO,
     });
+    (tmp, runtime, converger)
+}
+
+#[test]
+fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_error() {
+    let (_tmp, runtime, converger) = helper_order_runtime(&[], Some("codesign denied".to_owned()));
+    let supervisor = &converger.supervisor;
+    let events = &converger.events;
     let server = RootServer::bind("127.0.0.1:0", runtime, 256 * 1024).expect("bind");
     let port = server.port();
     let auth = format!("Bearer {TEST_TOKEN}");
@@ -1933,5 +1955,62 @@ fn activate_and_start_converge_helper_after_host_before_sidecars_and_degrade_on_
     assert_eq!(ok_reply["ok"], true);
     assert!(ok_reply.get("degraded").is_none());
 
+    server.shutdown();
+}
+
+#[test]
+fn wrapped_activation_and_start_converge_before_host_startup() {
+    let prefix = [
+        "/test/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper",
+        "--run",
+        "--",
+    ];
+    let (_tmp, runtime, converger) = helper_order_runtime(&prefix, None);
+    let server = RootServer::bind("127.0.0.1:0", runtime, 256 * 1024).expect("bind");
+    let port = server.port();
+    let auth = format!("Bearer {TEST_TOKEN}");
+    let headers = [("Authorization", auth.as_str())];
+
+    let (code, body) = http_call(
+        port,
+        "POST",
+        ROOT_ACTIVATE_PATH,
+        &headers,
+        format!(r#"{{"release_id":"{REL_B}","include_bridges":false,"force":true}}"#).as_bytes(),
+    );
+    assert_eq!(code, 200, "{body}");
+    let reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(reply["ok"], true);
+    let events = converger.events.lock().expect("events").clone();
+    assert!(events.iter().any(|event| event == "stop:meiva.host.demo"));
+    assert!(!events.iter().any(|event| event.starts_with("reload:")));
+    assert_eq!(
+        events.last().map(String::as_str),
+        Some("permissions-helper")
+    );
+    assert!(converger
+        .supervisor
+        .calls()
+        .iter()
+        .any(|call| call == "reload:meiva.host.demo"));
+
+    let (code, _) = http_call(
+        port,
+        "POST",
+        ROOT_STOP_PATH,
+        &headers,
+        br#"{"drain_timeout_s":0}"#,
+    );
+    assert_eq!(code, 200);
+    converger.events.lock().expect("events").clear();
+    let prior_calls = converger.supervisor.calls().len();
+    let (code, body) = http_call(port, "POST", ROOT_START_PATH, &headers, b"{}");
+    assert_eq!(code, 200, "{body}");
+    let reply: Value = serde_json::from_str(&body).expect("json");
+    assert_eq!(reply["ok"], true);
+    assert_eq!(
+        &converger.events.lock().expect("events")[prior_calls..],
+        &["permissions-helper"]
+    );
     server.shutdown();
 }

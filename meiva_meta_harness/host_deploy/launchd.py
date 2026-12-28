@@ -7,7 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-from base.host.system.launchd import write_launchd_plist
+from base.host.system.launchd import (
+    launchd_program_arguments,
+    launcher_prefix_length,
+    write_launchd_plist,
+)
 from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
@@ -146,6 +150,14 @@ class LaunchdSupervisor:
         pid = parse_launchctl_pid(output)
         if pid is None:
             return ProcessStatus(ServiceState.UNKNOWN)
+        if launcher_prefix_length(launchd_program_arguments(output)):
+            # Only the wrapper is managed by launchd. Health probes must see the
+            # direct child, which owns the service's listeners and release cwd.
+            code, children = self.run_subprocess(["/usr/bin/pgrep", "-P", str(pid)], None)
+            child = children.strip()
+            if code != 0 or not child.isdecimal():
+                return ProcessStatus(ServiceState.UNKNOWN)
+            pid = int(child)
         return ProcessStatus(ServiceState.RUNNING, pid)
 
     def remove(self, service: ServiceRef, *, unit_path: Path | None = None) -> None:

@@ -68,6 +68,7 @@ from .internal.installed import (
     parse_definition,
     require_free_labels,
     service_arguments,
+    uses_permissions_launcher,
 )
 from .internal.shared_pools import (
     RUST_BIN_DIR,
@@ -205,6 +206,7 @@ __all__ = [
     "service_arguments",
     "sidecar_plist_label",
     "unit_interpreter",
+    "uses_permissions_launcher",
     "validate_node_name",
     "validate_release_id",
     "wall_elapsed_seconds",
