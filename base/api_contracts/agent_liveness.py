@@ -8,8 +8,7 @@ Models the two orthogonal liveness axes across arbitrary agent/subagent graphs:
   like any other.
 
 ``active_descendants_count`` counts the distinct active descendants across the
-node's entire subtree. It is the one descendant number a page shows, on every
-row and heading. Shells and schedules are never summed: they belong to the node
+node's entire subtree. Shells and schedules belong to the node
 that started them, and only make it and everything above it ``active``.
 """
 

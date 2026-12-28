@@ -193,7 +193,12 @@ keeps its own fixed column. A row with none of the three renders no activity cel
 6px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
 padding after the working slot. The attention mark (`AttentionMark`) is absolutely
 placed right of the ring, so it shifts nothing whether or not it shows.
-Domain truth and UI visibility projection are strictly separate layers ([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)). The `Bot` badge shows the Host's **`active_descendants_count`** from 1 up as a corner badge inside its cell (backed by the row's background so it reads over the icon), so the count never widens the cell. It counts every active descendant at any depth, visible child rows and hidden or harness-internal ones alike, and the composer dock shows the same number for the Agent. Background Shells and Schedules cover only what the row's Agent started itself, as the dock's tabs do. Their exact counts remain accessible through button labels or screen-reader text.
+The `Bot` badge counts the active descendants in the Agent's own
+[Descendants tree](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection).
+It appears from one onward as a corner badge inside its cell, backed by the row's
+background so the count never widens the cell. The composer dock shows the same
+count. Background Shells and Schedules cover what the row's Agent started
+itself. Their exact counts are available through button labels or screen-reader text.
 The three icons have no hover previews, titles or status dots. Clicking one
 selects that Agent, closes the mobile drawer if open, and expands the matching
 composer dock tab, including after a manual collapse. Agent names keep their
@@ -229,11 +234,11 @@ personal or external agent the newest `external_agent_replies` id that its MCP
 `display_to_user` wrote. The browser moves it, marks a row unread and clears a
 manual mark only through `POST /api/agents/{agent}/view` (`live-tree.tsx`,
 `app/live-conversation`).
-The [composer dock](../frontend-state/shared-context/questions.md) shows the active descendants as a
-tree: **active descendants only**, never idle or off ones
-([canonical vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection)).
-Agents with a sidebar row of their own nest as the sidebar nests them; each row then lists its hidden
-and harness-internal descendants by `parent_id`.
+The [composer dock](../frontend-state/shared-context/questions.md) shows active
+hidden Meiva Agents and harness workers as a tree. A visible Agent's sidebar row
+marks the end of its ancestor's tree. A hidden intermediate row appears when
+work in its unshown branch keeps it active. Opening a hidden Agent's
+conversation gives it a dock of its own while it remains in its ancestor's tree.
 UUID identifies a row, and the alias and
 label form its title. Labels truncate on one line.
 On fine pointers, hovering for 400 ms opens the read-only card

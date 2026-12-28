@@ -20,7 +20,6 @@ import { HomeLayout } from "@/components/shell/home-layout";
 import type { ReloadRestoreConfig, TimelineView as TimelineViewComponent } from "@/components/timeline";
 import { InlineError } from "@/components/ui/inline-error";
 import { useBrowser } from "@/lib/browser/browser-provider";
-import { descendantTree } from "@/lib/agents/descendants";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { fileQuoteLineParam, isAgentUuid, type AgentUuid, type ConversationAddress, type HostFileQuote, type LiveConversationLink } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
@@ -86,7 +85,6 @@ export interface HomePageProps {
 
 const NO_ITEMS: NonNullable<LiveContinuationView["items"]> = [];
 const NO_PENDING: NonNullable<LiveContinuationView["pendingMessages"]> = [];
-const NO_LIVE_AGENTS: readonly LiveConversationLink[] = [];
 
 export function HomePageView(props: HomePageProps) {
   const {
@@ -370,14 +368,6 @@ function HomeContent({
   const timelineWorking = resumed?.hasActiveWork === true;
   const composerMode: "disabled" | "idle" | "busy" = resumed?.canStop ? "busy" : resumed?.canSend ? "idle" : "disabled";
 
-  const activeDescendants = useMemo(() => {
-    if (!resumed) return [];
-    return descendantTree(
-      resumed.agent,
-      liveAgents ?? NO_LIVE_AGENTS,
-      resumed.inspector?.descendants,
-    );
-  }, [liveAgents, resumed]);
   const dockSlotRef = useRef<HTMLDivElement>(null);
   const bottomDockRef = useRef<HTMLDivElement>(null);
   const [bottomOverlayHeight, setBottomOverlayHeight] = useState(0);
@@ -493,8 +483,8 @@ function HomeContent({
                   steps={resumed.steps}
                   shells={resumed.inspector?.shells}
                   schedules={resumed.inspector?.active_schedules}
-                  descendants={activeDescendants}
-                  descendantCount={resumed.inspector?.active_descendants_count ?? resumed.inspector?.descendants?.length ?? 0}
+                  descendants={resumed.inspector?.descendants}
+                  roster={liveAgents}
                   pendingMessages={pendingMessages}
                   pendingReady={resumed.available}
                   host={resumed}

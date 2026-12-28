@@ -136,12 +136,15 @@ async def test_a_born_hidden_agent_with_a_new_message_gets_its_own_row(tmp_path:
     assert json.dumps(rows[_CHILD]["parent"]).count(str(_PARENT)) == 1
 
 
-async def test_an_agent_born_shown_keeps_its_row_when_the_user_hides_it(tmp_path: Path) -> None:
+async def test_hiding_a_working_agent_moves_it_to_its_parents_descendants(tmp_path: Path) -> None:
     host = _Host(tmp_path, born_displayed=True)
+    shown = await host.roster()
+    assert _hidden_workers(shown[_PARENT]) == []
+
     host.choose(hidden=True)
-    rows = await host.roster()
-    assert _hidden_flag(rows[_CHILD]) is True
-    assert _hidden_workers(rows[_PARENT]) == []
+    hidden = await host.roster()
+    assert _hidden_flag(hidden[_CHILD]) is True
+    assert _hidden_workers(hidden[_PARENT]) == [str(_CHILD)]
 
 
 async def test_an_agent_whose_parent_is_on_another_host_follows_the_same_rule(

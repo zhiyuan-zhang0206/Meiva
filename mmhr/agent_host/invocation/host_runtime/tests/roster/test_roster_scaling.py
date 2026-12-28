@@ -222,7 +222,7 @@ def _assert_focused_hidden(rows: list[dict[str, object]]) -> None:
     by_id = {str(row["agent"]): row for row in rows}
     assert set(by_id) == {str(_ROOT), str(_HIDDEN_ACTIVE)}
     focused_ids = {str(item["agent"]) for item in _descendants(by_id[str(_ROOT)])}
-    assert str(_HIDDEN_ACTIVE) not in focused_ids
+    assert focused_ids == {str(_HIDDEN_IDLE_1), str(_HIDDEN_IDLE_2), str(_HIDDEN_ACTIVE)}
     assert by_id[str(_HIDDEN_ACTIVE)]["working"] is True
 
 

@@ -59,7 +59,7 @@ it("shows the question mark instead of the unread bar while a question is open",
 
 it("groups authorized agents by parent and sorts each branch by alias, highest first", () => {
   const roster = [
-    { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" }, active_descendants_count: 1 },
+    { agent: "0190a000-0000-7000-8000-000000000001", alias: "305", label: "Studio", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
     { agent: "0190a000-0000-7000-8000-000000000002", alias: "211", label: "Parent" },
     { agent: "0190a000-0000-7000-8000-000000000003", alias: "6101", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
     { agent: "0190a000-0000-7000-8000-000000000004", alias: "2101", parent: { agent: "0190a000-0000-7000-8000-000000000002" } },
@@ -72,7 +72,6 @@ it("groups authorized agents by parent and sorts each branch by alias, highest f
   const children = [...(parent?.querySelectorAll("[data-live-agent-alias]") ?? [])];
   expect(children.map((element) => element.getAttribute("data-live-agent-alias"))).toEqual(["6101", "2101", "305"]);
   expect(screen.getByRole("button", { name: "#305 · Studio" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "1 active descendant" }).closest("li")?.getAttribute("data-live-agent-alias")).toBe("305");
   expect(screen.queryByText("#12")).toBeNull();
   expect(screen.queryByRole("button", { name: /open inspector for/i })).toBeNull();
   expect(screen.queryByRole("button", { name: /collapse #211/i })).toBeNull();

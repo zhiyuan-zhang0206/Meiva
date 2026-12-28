@@ -10,10 +10,12 @@ import {
   type QuestionBatchAnswer,
 } from "@/components/notifications/questions-form";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
-import type { DescendantNode } from "@/lib/agents/descendants";
+import { unshownDescendantCount } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
+  LiveConversationLink,
+  LiveDescendant,
   LiveSchedule,
   LiveShell,
   PendingChatMessage,
@@ -38,7 +40,8 @@ import type { AttachmentReader } from "@/components/content/attachments";
 const EMPTY_STEPS: AgentStepsSnapshot = { goal: null, steps: [], updated_at: null, max_visible_items: 6 };
 const NO_SHELLS: readonly LiveShell[] = [];
 const NO_SCHEDULES: readonly LiveSchedule[] = [];
-const NO_DESCENDANTS: readonly DescendantNode[] = [];
+const NO_DESCENDANTS: readonly LiveDescendant[] = [];
+const NO_ROSTER: readonly LiveConversationLink[] = [];
 const NO_PENDING: readonly PendingChatMessage[] = [];
 const NO_QUESTIONS: readonly never[] = [];
 const NO_ANSWER = () => Promise.resolve({ kind: "settled" as const });
@@ -67,10 +70,8 @@ export interface UnifiedComposerDockProps<T extends QuestionDisplay = QuestionDi
   readonly steps?: AgentStepsSnapshot;
   readonly shells?: readonly LiveShell[];
   readonly schedules?: readonly LiveSchedule[];
-  readonly descendants?: readonly DescendantNode[];
-  /** Every active descendant, as the Host counts them: the one number shown for them, here and on the
-   *  sidebar row. `descendants` may list fewer. */
-  readonly descendantCount?: number;
+  readonly descendants?: readonly LiveDescendant[];
+  readonly roster?: readonly LiveConversationLink[];
   readonly pendingMessages?: readonly PendingChatMessage[];
   /** False until the conversation has loaded; its queued messages are not new arrivals. */
   readonly pendingReady?: boolean;
@@ -98,7 +99,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
   shells = NO_SHELLS,
   schedules = NO_SCHEDULES,
   descendants = NO_DESCENDANTS,
-  descendantCount = 0,
+  roster = NO_ROSTER,
   pendingMessages = NO_PENDING,
   pendingReady = true,
   host,
@@ -122,6 +123,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
     [steps],
   );
   const hasStepsTab = stepCount > 0;
+  const descendantCount = unshownDescendantCount(descendants);
   const activityCounts: Record<ActivitySection, number> = {
     shells: shells.length,
     descendants: descendantCount,
@@ -311,6 +313,7 @@ export function UnifiedComposerDock<T extends QuestionDisplay = QuestionDisplay>
               ref={activityRef}
               descendants={descendants}
               total={descendantCount}
+              roster={roster}
               onSelectAgent={onSelectAgent}
               onShowActivity={onShowActivity}
             />
