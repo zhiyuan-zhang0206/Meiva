@@ -37,6 +37,6 @@ def test_reexported_member_keeps_its_import_door_as_dependency(root: pathlib.Pat
     write(root, "base/net/__init__.py", "from .retry import backoff\n")
     tree = ast.parse("from base.net import backoff as call\n")
     refs = placement.collect_references(
-        tree, placement.ModuleIndex(root), "meiva_meta_harness/cli/commands/run.py"
+        tree, placement.ModuleIndex(root), "mmhr/cli/commands/run.py"
     )
     assert [(ref.module, ref.names) for ref in refs] == [("base.net", ("call",))]

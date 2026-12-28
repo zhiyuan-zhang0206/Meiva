@@ -5,9 +5,9 @@ description: "Sets up a Meiva agent host on a new machine and deploys or updates
 
 # Deploy a Meiva agent host
 
-Each machine runs an agent host: `meiva_meta_harness/agent_host/`, configured by its
+Each machine runs an agent host: `mmhr/agent_host/`, configured by its
 host home's `host.json`, with `state/host.db` and one SQLite
-`agent.db` per agent. The process is `meiva_meta_harness.agent_host` (`invocation.host_runtime`).
+`agent.db` per agent. The process is `mmhr.agent_host` (`invocation.host_runtime`).
 Hosts are updated by `meiva update` (every Host: `meiva update --all`), run from the source
 checkout.
 
@@ -30,7 +30,7 @@ the host runs from `<host_home>/current`.
 git clone https://github.com/zhiyuan-zhang0206/Meiva.git ~/Meiva
 cd ~/Meiva
 uv python install
-env -u VIRTUAL_ENV uv run --no-project --python 3.12 python meiva_meta_harness/cli/python_install.py \
+env -u VIRTUAL_ENV uv run --no-project --python 3.12 python mmhr/cli/python_install.py \
   --locked --inexact
 ```
 

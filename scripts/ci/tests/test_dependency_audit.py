@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from base.host.proc import run_bounded
-from meiva_meta_harness.host.net.tests.fake_url_opener import Answer, FakeUrlOpener
-from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Reply
+from mmhr.host.net.tests.fake_url_opener import Answer, FakeUrlOpener
+from mmhr.host.system.tests.fake_commands import FakeCommands, Reply
 from scripts.ci import dependency_audit as audit
 
 

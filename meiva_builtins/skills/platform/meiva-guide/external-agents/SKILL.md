@@ -27,7 +27,7 @@ surface (run from its shell with `"$MEIVA_PYTHON"`).
 
 `agent-host` owns a harness agent's turns (working and idle), mid-turn steering,
 smooth drain, checkpointing, and resume exactly like a native loop's. The
-host-local agent host (`meiva_meta_harness/agent_host/invocation/host_runtime/`)
+host-local agent host (`mmhr/agent_host/invocation/host_runtime/`)
 runs these turns from explicit node configuration with each agent's SQLite
 authority. The same host
 keeps external client identities and subscriptions in `host.db` and Inbox,

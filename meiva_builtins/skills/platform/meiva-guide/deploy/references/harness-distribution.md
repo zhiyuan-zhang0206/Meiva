@@ -38,7 +38,7 @@ invisible is indistinguishable from one that is missing.
 
 ## What "installed" has to mean
 
-The platform probe (`meiva_meta_harness/domain/birth/harness.py`) looks on `PATH` first, then
+The platform probe (`mmhr/domain/birth/harness.py`) looks on `PATH` first, then
 in `HARNESS_BIN_DIRS` (`~/.local/bin`, `~/.npm-global/bin`, `~/.bun/bin`,
 `~/.claude/local`, `/usr/local/bin`, `/opt/homebrew/bin`). An install that lands
 anywhere else is invisible to the probe until the process PATH happens to

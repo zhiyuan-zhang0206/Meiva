@@ -11,7 +11,7 @@ from base.api_contracts.host.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.activity import (
+from mmhr.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
 )
 from tests.integration.browser_http.node_fixture import (

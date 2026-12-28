@@ -20,9 +20,9 @@ import pytest
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.native_process.ownership import OwnedProcess, stable_create_time
-from meiva_meta_harness.desktop.permissions_helper import lifecycle
-from meiva_meta_harness.host.permissions_helper.client import PermissionsHelperClient
-from meiva_meta_harness.host.permissions_helper.grants.probe import stop_child_on_timeout
+from mmhr.desktop.permissions_helper import lifecycle
+from mmhr.host.permissions_helper.client import PermissionsHelperClient
+from mmhr.host.permissions_helper.grants.probe import stop_child_on_timeout
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swiftc") is None,

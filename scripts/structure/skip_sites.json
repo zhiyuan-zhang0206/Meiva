@@ -8,31 +8,31 @@
   "meiva_harness/lm/tests/test_qwen_live_smoke.py": [
     "skipif(not _LIVE_KEY)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_ax_actions.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_ax_actions.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_ax_selection.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_ax_selection.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_clipboard.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_clipboard.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_drag.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_drag.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_indicator.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_indicator.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_input.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_input.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_mouse_hold.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_mouse_hold.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/native/test_native_observations.py": [
+  "mmhr/desktop/permissions_helper/tests/native/test_native_observations.py": [
     "skipif(sys.platform != 'darwin' or shutil.which('swift') is None)"
   ],
-  "meiva_meta_harness/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
+  "mmhr/desktop/permissions_helper/tests/permissions_helper/test_grant_prompt_once.py": [
     "skip('swiftc is unavailable')"
   ],
   "tests/components/services/test_helper_child_custody_contract.py": [

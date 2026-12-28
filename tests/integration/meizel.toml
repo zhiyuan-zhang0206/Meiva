@@ -1,4 +1,4 @@
-exports = ["mmh_services"]
+exports = ["mmhr_services"]
 
 [uses]
 "entry_access" = ["browser_http"]

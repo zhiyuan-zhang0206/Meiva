@@ -9,7 +9,7 @@ commit into it. The feature as a whole — hooks, SDK surface, configuration —
 
 ## Host-side scaffolding
 
-**Host-side scaffolding** (`meiva_meta_harness/cli/commands/extensions/memory_setup.py:scaffold(*, machine, facts)`, run by explicit `meiva memory init`): brings up this host's memory pool checkout and lays the feature's `template/` down inside the authoring one — `memory/MEMORY.md` (the index every agent reads), `.githooks/pre-commit` (the character-cap guard) and `.gitattributes` (how the index files merge), then arms `core.hooksPath`. Idempotent and non-destructive; never overwrites existing pool files. Kept out of `agent_runtime.py`, which imports the agent runtime absent from the `meiva` CLI process. Converge and service startup never touch the memory repository.
+**Host-side scaffolding** (`mmhr/cli/commands/extensions/memory_setup.py:scaffold(*, machine, facts)`, run by explicit `meiva memory init`): brings up this host's memory pool checkout and lays the feature's `template/` down inside the authoring one — `memory/MEMORY.md` (the index every agent reads), `.githooks/pre-commit` (the character-cap guard) and `.gitattributes` (how the index files merge), then arms `core.hooksPath`. Idempotent and non-destructive; never overwrites existing pool files. Kept out of `agent_runtime.py`, which imports the agent runtime absent from the `meiva` CLI process. Converge and service startup never touch the memory repository.
 
 ## Sync between machines
 
@@ -34,7 +34,7 @@ plain run, such as a pull request check that mounts the checkout, still reports 
 
 ## Entry Points
 
-- `meiva_meta_harness/cli/commands/extensions/memory_setup.py` — `scaffold`, the host-side pool bring-up
+- `mmhr/cli/commands/extensions/memory_setup.py` — `scaffold`, the host-side pool bring-up
 - `meiva_builtins/features/memory/template/validate.py` — the pool validator (`validate_bundle` checks a whole pool directory and `main` prints its findings; `validate_note` is the single-note check)
 
 Parent: [meiva_memory](meiva_memory.md).
@@ -45,7 +45,7 @@ Parent: [meiva_memory](meiva_memory.md).
 `meiva memory init` calls `scaffold(*, machine, facts)` directly: it takes the
 Meiva home and the user's provisioning choice from its flags (`--keep-local`, or
 `--remote <git-url>`; it reads no environment and no `.env`) and hands that frozen value
-(`MemoryInitFacts`, `meiva_meta_harness/cli/commands/extensions/memory_setup.py`) to the scaffold. The scaffold reads no settings of its own and has no root. It derives the checkout
+(`MemoryInitFacts`, `mmhr/cli/commands/extensions/memory_setup.py`) to the scaffold. The scaffold reads no settings of its own and has no root. It derives the checkout
 path from `facts.home` through the foundation path helpers, and every later initialization,
 template and hook operation uses that target; the next invocation of the command reads the facts again.
 

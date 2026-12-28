@@ -31,7 +31,7 @@ from base.lm.harness.antigravity.transcript.input_store import (
     request_body,
     text_sha256,
 )
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from mmhr.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
 from scripts.harness_lab.synthetic_rows import (
     CLAUDE_SUBAGENT_META_JSON,
     LONG_SESSION_ID,

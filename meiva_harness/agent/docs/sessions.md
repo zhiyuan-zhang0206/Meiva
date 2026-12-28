@@ -8,7 +8,7 @@ scoped to the local `MEIVA_HOME`.
 
 ## Names and lifetime
 
-`meiva_meta_harness/host/env/names.py:session_name()` assembles `meiva-<service>` names.
+`mmhr/host/env/names.py:session_name()` assembles `meiva-<service>` names.
 A persistent agent shell is `meiva-agent-<id>-shell-<n>[-<name>]`.
 
 Shell handles are monotonic and never reused after closure. A rebuilt shell

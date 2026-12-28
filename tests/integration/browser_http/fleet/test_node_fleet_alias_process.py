@@ -19,13 +19,13 @@ from pydantic import JsonValue, TypeAdapter
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.host.create_agent import CreateAgentOptionsSnapshot
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_local_token
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
+from mmhr.agent_host.invocation.host_runtime.config import read_local_token
+from mmhr.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
     downgrade_to_version_6,
 )
-from meiva_meta_harness.browser_http.contracts.routes import MCP_LOCAL
-from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file, meiva_token_file
-from meiva_meta_harness.storage.schemas.host import HOST_DB_VERSION
+from mmhr.browser_http.contracts.routes import MCP_LOCAL
+from mmhr.host.host_bootstrap import local_mcp_token_file, meiva_token_file
+from mmhr.storage.schemas.host import HOST_DB_VERSION
 from tests.integration.browser_http.node_fixture import (
     AGENT,
     CLUSTER,
@@ -275,7 +275,7 @@ async def test_a_fresh_single_machine_names_its_first_agent_1(tmp_path: Path) ->
     seed = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed",
+        "mmhr.agent_host.invocation.host_runtime.registry.seed",
         "--home",
         str(home),
         "--config",

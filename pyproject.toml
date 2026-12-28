@@ -2,16 +2,16 @@
 name = "meiva"
 version = "1.0.0"
 requires-python = ">=3.12"
-dependencies = ["meiva-meta-harness", "meiva-harness"]
+dependencies = ["mmhr", "meiva-harness"]
 
 [tool.uv]
 package = false
 
 [tool.uv.workspace]
-members = ["packaging/mh", "packaging/mmh", "packaging/sdk"]
+members = ["packaging/mh", "packaging/mmhr", "packaging/sdk"]
 
 [tool.uv.sources]
-meiva-meta-harness = { workspace = true }
+mmhr = { workspace = true }
 meiva-harness = { workspace = true }
 
 [dependency-groups]
@@ -34,9 +34,9 @@ dev = [
     # The locality checker (prebuilt wheels bundling `meizel-rs`), pinned to a release of its own
     # repository; its rule data (`meizel.toml`, `meizel.policy.toml`, `meizel.timing_baseline.json`)
     # stays here.
-    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.16.0/meizel-0.16.0-py3-none-macosx_11_0_arm64.whl ; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.16.0/meizel-0.16.0-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.16.0/meizel-0.16.0-py3-none-manylinux_2_28_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
+    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.16.1/meizel-0.16.1-py3-none-macosx_11_0_arm64.whl ; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.16.1/meizel-0.16.1-py3-none-manylinux_2_28_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "meizel @ https://github.com/zhiyuan-zhang0206/meizel/releases/download/v0.16.1/meizel-0.16.1-py3-none-manylinux_2_28_aarch64.whl ; sys_platform == 'linux' and platform_machine == 'aarch64'",
 ]
 
 [tool.ruff]
@@ -165,7 +165,7 @@ check-typed-exception = true
 # OS action (list a folder, send one AppleEvent, query tccd) and reports the
 # outcome verbatim. S603 records the fixed argv built here; BLE001 is the point
 # of the file -- any failure must reach the parent as a verdict, not a crash.
-"meiva_meta_harness/host/permissions_helper/grants/children/*.py" = ["S603", "BLE001"]
+"mmhr/host/permissions_helper/grants/children/*.py" = ["S603", "BLE001"]
 # The weekly dependency audit calls fixed https upstream URLs and fixed audit-tool
 # argv (uvx / npm / gh) — every site is a literal with static arguments, so the
 # bandit heuristics would only restate those two lines.
@@ -177,14 +177,14 @@ check-typed-exception = true
 # The typed S110 findings in scripts/tests were outside the retired lint's
 # production scan; preserve that boundary.
 "meiva_harness/agent/graph/claim/tests/test_core.py" = ["S110"]
-# T20 exemptions — print() is legitimate here: meiva_meta_harness/cli/ writes to the user's
+# T20 exemptions — print() is legitimate here: mmhr/cli/ writes to the user's
 # terminal; meiva/ and meiva_builtins/ print() is agent-facing dump (help() / context
 # injection), the SDK's documented output channel.
-"meiva_meta_harness/cli/*" = ["T20"]
+"mmhr/cli/*" = ["T20"]
 "meiva/*" = ["T20"]
 "meiva_builtins/features/*" = ["T20"]
 # These subprocess probes report the result on stdout.
-"meiva_meta_harness/entrypoints/tests/mcp_server/oauth_connect_child.py" = ["T201"]
+"mmhr/entrypoints/tests/mcp_server/oauth_connect_child.py" = ["T201"]
 "tests/components/meiva/builtins/memory/tests/child_memory_calls.py" = ["T201"]
 "meiva_builtins/features/memory/tests/child_pool_ops.py" = ["T201"]
 "meiva/shell/tests/child_sessions_probe.py" = ["T201"]
@@ -193,8 +193,8 @@ check-typed-exception = true
 "tests/components/meiva/sdk/tests/bootstrap/test_lazy_lm_import.py" = ["T201"]
 # ops CLI runs cron / curl — all hardcoded commands + static args;
 # S603 (subprocess untrusted input) is meaningless.
-"meiva_meta_harness/cli/commands/*.py" = ["S603"]
-"meiva_meta_harness/desktop/permissions_helper/tests/test_helper_retirement.py" = ["S603"]
+"mmhr/cli/commands/*.py" = ["S603"]
+"mmhr/desktop/permissions_helper/tests/test_helper_retirement.py" = ["S603"]
 "tests/ci/prepush/test_prepush_branch_diff.py" = ["S603"]
 # Pre-push selectors run only fixed repo-local commands — git queries and
 # scripts/hooks/prepush-*.sh — with repo-owned path arguments, never a shell;
@@ -218,7 +218,7 @@ check-typed-exception = true
 [tool.ruff.lint.isort]
 known-first-party = [
     # meizel:roles BEGIN names application
-    "meiva_meta_harness",
+    "mmhr",
     "meiva_harness",
     "meiva",
     "meiva_builtins",
@@ -242,7 +242,7 @@ exclude = ["*.md"]
 testpaths = [
     # meizel:roles BEGIN testpaths tests application tooling templates
     "tests",
-    "meiva_meta_harness/**/tests",
+    "mmhr/**/tests",
     "meiva_harness/**/tests",
     "meiva/**/tests",
     "meiva_builtins/**/tests",
@@ -272,7 +272,7 @@ markers = [
     # A test whose subject is one operating system (launchd, TCC, codesign, swiftc)
     # names it here; the root conftest plugin turns the marker into a skip on every
     # other platform, and a CI lane must run it on the named one. Everything else
-    # injects a fake `Host` (meiva_meta_harness/host/system/tests/fake_commands.py) instead. See
+    # injects a fake `Host` (mmhr/host/system/tests/fake_commands.py) instead. See
     # docs/conventions/testing.md "Platform-dependent tests".
     "requires_host(system): the test proves one host OS's own behavior; skipped on the others",
 ]
@@ -314,7 +314,7 @@ venv = ".venv"
 stubPath = "typings"
 include = [
     # meizel:roles BEGIN names application tooling tests
-    "meiva_meta_harness",
+    "mmhr",
     "meiva_harness",
     "meiva",
     "meiva_builtins",

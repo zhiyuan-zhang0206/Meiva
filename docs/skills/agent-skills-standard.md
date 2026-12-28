@@ -25,7 +25,7 @@ A third-party skill installs by copying its directory (bare skill: `SKILL.md` at
 - `base/packages/docs/frontmatter.py` — the `---` parser both the runtime loader and the merge-time lint use
 
 ## Entry Points
-- `meiva_meta_harness/cli/commands/extensions/skill.py` — `meiva skill scan`
+- `mmhr/cli/commands/extensions/skill.py` — `meiva skill scan`
 - `meiva/skills/__init__.py` — `_parse_frontmatter` (required-field gate over the shared parser), `_mount` (folder tree → namespace tree)
 
 ## Notes

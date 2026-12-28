@@ -5,9 +5,9 @@ from pathlib import Path
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.storage.schemas.turn_activity import USER_SENDS_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.storage.schemas.turn_activity import USER_SENDS_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     agent_list_when,

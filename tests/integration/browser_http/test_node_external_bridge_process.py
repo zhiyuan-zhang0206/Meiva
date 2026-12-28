@@ -20,12 +20,12 @@ from base.api_contracts.conversation.live_chat import AgentRoster
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.transcript import app_record_root, record_paths
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_local_token
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
+from mmhr.agent_host.invocation.host_runtime.config import read_local_token
+from mmhr.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaimResult,
 )
-from meiva_meta_harness.browser_http.contracts.routes import MCP_LOCAL
-from meiva_meta_harness.external_bridge.tests.antigravity_fixture import (
+from mmhr.browser_http.contracts.routes import MCP_LOCAL
+from mmhr.external_bridge.tests.antigravity_fixture import (
     input_row,
     input_step,
     planner_row,
@@ -33,8 +33,8 @@ from meiva_meta_harness.external_bridge.tests.antigravity_fixture import (
     steps_from,
     write_rows,
 )
-from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.host.host_bootstrap import local_mcp_token_file
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,

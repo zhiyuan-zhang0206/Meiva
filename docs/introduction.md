@@ -115,7 +115,7 @@ hosts are always authenticated. A single host works with no peers and no extra s
 macOS is the deployed platform: hosts run as LaunchAgents. The Linux service supervisor
 and container images are reserved interfaces and are not implemented yet.
 
-→ [Host Local API and Fleet](../meiva_meta_harness/fleet/README.md)
+→ [Host Local API and Fleet](../mmhr/fleet/README.md)
 
 ### 7. Two extension mechanisms — MCP servers and skills
 
@@ -315,7 +315,7 @@ cluster; that has to come from outside Meiva today. Full policy and reporting:
 
 Observability is the host's own log, `<host home>/logs/host.jsonl`, plus the per-process
 files under `$MEIVA_HOME/logs` that `meiva logs rotate` and `meiva logs retention` maintain
-([log maintenance](../meiva_meta_harness/cli/commands/observability/docs/log-maintenance.md)).
+([log maintenance](../mmhr/cli/commands/observability/docs/log-maintenance.md)).
 
 ## Key docs — read on demand
 

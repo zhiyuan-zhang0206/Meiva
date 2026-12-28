@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+from contextlib import suppress
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import cast
+from unittest.mock import AsyncMock
+
+import pytest
+from mcp import ClientSession, types
+
+from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from mmhr.desktop.browser.tests.fake_browser import serve_with_upstream
+
+
+@pytest.mark.asyncio
+async def test_pg_free_browser_mcp_serves_unix_socket_without_gateway() -> None:
+    with tempfile.TemporaryDirectory(prefix="mh-b-", dir="/tmp") as td:
+        home = Path(td)
+        cdp_port = 9555
+        stop = asyncio.Event()
+        clock = Clock(
+            ClockConfig(timezone="UTC", authoritative_timezone="UTC"),
+            timers=SYSTEM_TIMERS,
+            now=lambda: datetime(2026, 12, 14, tzinfo=UTC),
+        )
+
+        upstream = AsyncMock(spec=ClientSession)
+        upstream.list_tools = AsyncMock(
+            return_value=types.ListToolsResult(
+                tools=[
+                    types.Tool(
+                        name="list_pages",
+                        description="List open pages",
+                        input_schema={"type": "object", "properties": {}},
+                    )
+                ]
+            )
+        )
+        upstream.call_tool = AsyncMock(
+            return_value=types.CallToolResult(
+                content=[types.TextContent(type="text", text="0: https://example.com [selected]")]
+            )
+        )
+
+        task = asyncio.create_task(
+            serve_with_upstream(
+                home=home,
+                browser_cdp_port=cdp_port,
+                stop=stop,
+                upstream=upstream,
+                current_stack=None,
+                clock=clock,
+            )
+        )
+        sock = home / "run" / f"chrome-mcp.{cdp_port}.sock"
+        try:
+            for _ in range(100):
+                if sock.exists():
+                    break
+                await asyncio.sleep(0.02)
+            assert sock.exists()
+            reader, writer = await asyncio.open_unix_connection(path=str(sock))
+            try:
+                writer.write((json.dumps({"id": 1, "method": "list_tools"}) + "\n").encode())
+                await writer.drain()
+                resp = cast(dict[str, object], json.loads(await reader.readline()))
+                assert resp["ok"] is True
+                tools = cast(list[dict[str, object]], resp["result"])
+                names = {t["name"] for t in tools}
+                assert "list_pages" in names
+                assert "renew_page" in names
+
+                writer.write(
+                    (
+                        json.dumps(
+                            {
+                                "id": 2,
+                                "method": "call_tool",
+                                "tool": "list_pages",
+                                "args": {},
+                                "agent_id": "01900000-0000-7000-8000-000000000077",
+                            }
+                        )
+                        + "\n"
+                    ).encode()
+                )
+                await writer.drain()
+                call_resp = cast(dict[str, object], json.loads(await reader.readline()))
+                assert call_resp["ok"] is True
+            finally:
+                writer.close()
+                with suppress(OSError):
+                    await writer.wait_closed()
+        finally:
+            stop.set()
+            await asyncio.wait_for(task, timeout=5.0)

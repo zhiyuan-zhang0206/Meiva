@@ -8,6 +8,6 @@ translates LF to CRLF.
 
 ## Shell output markers
 
-`meiva_meta_harness/pty_sessions/tests/client/pty_shells.py:output_until` waits for a complete stripped output line.
+`mmhr/pty_sessions/tests/client/pty_shells.py:output_until` waits for a complete stripped output line.
 A substring can match the terminal's echo of the typed command before the
 command executes. The wait budget is a ceiling, not an unconditional sleep.

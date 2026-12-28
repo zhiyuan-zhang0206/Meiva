@@ -16,20 +16,20 @@ from base.api_contracts.conversation.inbox_kind import InboxKind
 from base.api_contracts.host.status import LiveHostUsage
 from base.host.boundary.untyped import object_sequence
 from meiva.support.host_sdk import HostSDKClient, HostSDKError
-from meiva_meta_harness.domain.inbox.host_write import (
+from mmhr.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
     inbox_operation_id,
     request_digest,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import (
+from mmhr.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,

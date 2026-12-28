@@ -78,7 +78,7 @@ build and exercise cleanup as well as startup.
 A test reports on the code, not on the machine that runs it. `Host` is the port
 that makes this possible: production code branches on `host.platform` and
 resolves programs through `host.which`, so a test builds the host it wants with
-`fake_host` (`meiva_meta_harness/host/system/tests/fake_commands.py`) and asserts one result
+`fake_host` (`mmhr/host/system/tests/fake_commands.py`) and asserts one result
 everywhere — a macOS host takes the launchctl rows even while the test process
 runs on Linux.
 

@@ -32,7 +32,7 @@ An agent hands standing guidance to the descendants it spawns by writing pure Ma
 
 The search runs on the host that launched the agent: the SDK sends one `SearchMemory`
 request over the host SDK socket, and the host's capability service answers it (see
-[Host capabilities](../../../../meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md)).
+[Host capabilities](../../../../mmhr/agent_host/invocation/host_runtime/capabilities/README.md)).
 An agent's search tries the memory-search sidecar's semantic index first (the query is
 embedded with Gemini Embedding 2 (`gemini-embedding-2`)), then the sidecar's text search, then a
 scan of the pool's Markdown files. Each hit carries a pool-relative `path`, the note's
@@ -55,8 +55,8 @@ Validator](memory-pool-scaffold.md) for the consolidated pool's checks.
 ## Key Dependencies
 
 - [meiva_memory — Memory Pool](meiva_memory.md) — the owning feature
-- [Memory-Indexer — Memory Pool Vector Index](../../../../meiva_meta_harness/docs/services/gateway_side/memory_indexer/memory-indexer.md) — vector index service
-- [Memory Search — NumPy exact-search service](../../../../meiva_meta_harness/docs/services/gateway_side/memory_search/memory-search.md) — the vector store service
-- [Host capabilities](../../../../meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md) — the host side of `search`
+- [Memory-Indexer — Memory Pool Vector Index](../../../../mmhr/docs/services/gateway_side/memory_indexer/memory-indexer.md) — vector index service
+- [Memory Search — NumPy exact-search service](../../../../mmhr/docs/services/gateway_side/memory_search/memory-search.md) — the vector store service
+- [Host capabilities](../../../../mmhr/agent_host/invocation/host_runtime/capabilities/README.md) — the host side of `search`
 - [Memory Recall — Passive Memory Recall](memory-recall.md) — passive recall mechanism (provided by the same feature)
 - [Memory Pool Scaffold and Validator](memory-pool-scaffold.md) — the rules a written note is checked against at commit time

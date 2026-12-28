@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
-from meiva_meta_harness.operations.toolchain.git.memory_repo import sync_branch
+from mmhr.operations.toolchain.git.memory_repo import sync_branch
 from schedules.plans.memory.pr_checks import judge_checks
 
 # The note folders of the Vault; anything else in the checkout is not synced.

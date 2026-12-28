@@ -8,7 +8,7 @@ import pytest
 
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from meiva_meta_harness.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
+from mmhr.host.system.tests.fake_commands import FakeCommands, Reply, fake_host
 from scripts.ci.pull_requests import (
     job_rerun,
     status,

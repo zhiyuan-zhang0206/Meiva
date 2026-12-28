@@ -14,12 +14,12 @@ from pathlib import Path
 import pytest
 
 _FORBIDDEN = (
-    "meiva_meta_harness.domain.inbox",
-    "meiva_meta_harness.domain.incarnation.prior_messages",
-    "meiva_meta_harness.domain.to_user.delivery",
-    "meiva_meta_harness.domain.to_user.steps",
+    "mmhr.domain.inbox",
+    "mmhr.domain.incarnation.prior_messages",
+    "mmhr.domain.to_user.delivery",
+    "mmhr.domain.to_user.steps",
     "base.agents.runtime_events.host_provider_writer",
-    "meiva_meta_harness.cluster.authority",
+    "mmhr.cluster.authority",
 )
 
 
@@ -37,8 +37,8 @@ def _imports(path: Path) -> set[str]:
 @pytest.mark.parametrize(
     ("package_name", "forbidden_package"),
     [
-        ("meiva_harness", "meiva_meta_harness"),
-        ("meiva_meta_harness", "meiva_harness"),
+        ("meiva_harness", "mmhr"),
+        ("mmhr", "meiva_harness"),
     ],
 )
 def test_application_import_boundary(package_name: str, forbidden_package: str) -> None:

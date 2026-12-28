@@ -114,7 +114,7 @@ claude once and sign in`), give that sentence as the answer.
 
 ## Where the pieces live
 
-- the probe and its three states: `meiva_meta_harness/domain/birth/harness.py`, with the login commands and
-  bounds in `meiva_meta_harness/domain/birth/harness_cli_login.py` and `meiva_meta_harness/domain/birth/harness_model_probe.py`
+- the probe and its three states: `mmhr/domain/birth/harness.py`, with the login commands and
+  bounds in `mmhr/domain/birth/harness_cli_login.py` and `mmhr/domain/birth/harness_model_probe.py`
 - the install directories and a session's PATH: `base/host/env/harness_binaries.py`
 - installing a CLI and copying state between machines: `scripts/host_ops/docs/harness-onboarding.md`

@@ -12,7 +12,7 @@ and inspecting an agent host, and understanding its runtime layout.
 
 Hold this mental model once and the commands stop looking arbitrary.
 
-- The **agent host** (`meiva_meta_harness/agent_host/`) is what runs in
+- The **agent host** (`mmhr/agent_host/`) is what runs in
   production on a machine: it runs that machine's agents, keeps each agent's
   state in its own SQLite `agent.db`, and serves `/api/*` and the web console on
   `:8280` (healthz on `:18281`, peer RPC on `:18282`, `meiva-root` on `:18283`;

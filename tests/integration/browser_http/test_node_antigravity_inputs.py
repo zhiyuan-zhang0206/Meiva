@@ -21,26 +21,26 @@ from base.api_contracts.external_bridge.wire import BridgeBinding
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
+from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
-from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
-from meiva_meta_harness.browser_http.bridge.router import create_bridge_router
-from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.inbox.host_write import (
+from mmhr.agent_host.invocation.hosted.rows import Runner
+from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
+from mmhr.browser_http.bridge.router import create_bridge_router
+from mmhr.browser_http.external_mcp import EventHub
+from mmhr.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
-from meiva_meta_harness.external_bridge.core.antigravity_record import AntigravityRecord
-from meiva_meta_harness.external_bridge.core.antigravity_session import AntigravitySession
-from meiva_meta_harness.external_bridge.core.attached_sender import AttachedSender
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.tests.antigravity_fixture import FakeApp
+from mmhr.domain.peer_contract.tests.ids import AGENT, CLUSTER, OTHER_AGENT
+from mmhr.external_bridge.core.antigravity_record import AntigravityRecord
+from mmhr.external_bridge.core.antigravity_session import AntigravitySession
+from mmhr.external_bridge.core.attached_sender import AttachedSender
+from mmhr.external_bridge.core.bridge_client import BridgeClient, BridgeHost
+from mmhr.external_bridge.tests.antigravity_fixture import FakeApp
 
 _SCOPE = BridgeBinding(
     agent_uuid=AGENT,

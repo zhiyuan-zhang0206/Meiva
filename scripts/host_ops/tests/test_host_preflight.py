@@ -12,9 +12,9 @@ from urllib.parse import urlsplit
 import pytest
 from pydantic import TypeAdapter
 
-from meiva_meta_harness.deploy_tools.plist import run_host_preflight
-from meiva_meta_harness.host_deploy import LocalDeployConfig
-from meiva_meta_harness.host_deploy.plist import render_unit_content
+from mmhr.deploy_tools.plist import run_host_preflight
+from mmhr.host_deploy import LocalDeployConfig
+from mmhr.host_deploy.plist import render_unit_content
 
 _HOST = "meiva.host.mini"
 _OBJ = TypeAdapter(dict[str, object])
@@ -196,7 +196,7 @@ def _module_arguments_for_test(raw: bytes) -> list[str]:
 
 def _render_context(tmp_path: Path):
     from meiva.support.credentials import HostCredentials
-    from meiva_meta_harness.host_deploy.plist import make_unit_context
+    from mmhr.host_deploy.plist import make_unit_context
 
     home = tmp_path / "host"
     home.mkdir(parents=True, exist_ok=True)
@@ -221,10 +221,10 @@ def _render_context(tmp_path: Path):
 def test_web_and_desktop_unit_argv_parse_with_the_real_daemons(tmp_path: Path) -> None:
     import argparse
 
-    from meiva_meta_harness.desktop.browser.daemon import parse_args as parse_browser_args
-    from meiva_meta_harness.desktop.computer.mcp_daemon import parse_args as parse_computer_args
-    from meiva_meta_harness.entrypoints.web_entry import build_parser as build_web_parser
-    from meiva_meta_harness.pty_sessions.daemon import parse_args as parse_pty_args
+    from mmhr.desktop.browser.daemon import parse_args as parse_browser_args
+    from mmhr.desktop.computer.mcp_daemon import parse_args as parse_computer_args
+    from mmhr.entrypoints.web_entry import build_parser as build_web_parser
+    from mmhr.pty_sessions.daemon import parse_args as parse_pty_args
 
     context = _render_context(tmp_path)
     web_args = _program_arguments_for_test(render_unit_content("web", context))
@@ -241,12 +241,12 @@ def test_web_and_desktop_unit_argv_parse_with_the_real_daemons(tmp_path: Path) -
 def test_rendered_memory_units_share_search_coordinates(tmp_path: Path) -> None:
     import argparse
 
-    from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
-    from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import (
+    from mmhr.agent_host.invocation.host_runtime.config import read_bootstrap_config
+    from mmhr.agent_host.invocation.host_runtime.serve.launch_args import (
         build_arg_parser,
     )
-    from meiva_meta_harness.derived.memory_indexer.cli import parse_explicit_launch
-    from meiva_meta_harness.derived.memory_search.cli import parse_explicit_config
+    from mmhr.derived.memory_indexer.cli import parse_explicit_launch
+    from mmhr.derived.memory_search.cli import parse_explicit_config
 
     context = _render_context(tmp_path)
     host_args = _program_arguments_for_test(render_unit_content("host", context))

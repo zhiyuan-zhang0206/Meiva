@@ -12,21 +12,21 @@ import psutil
 from pydantic import JsonValue, TypeAdapter
 
 from base.native_process.ownership import OwnedProcess
-from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import load_manifest
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db import ensure_host_db
-from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
+from mmhr.agent_host.daemon.schedules.builtin_schedules import load_manifest
+from mmhr.agent_host.invocation.host_runtime.host_db import ensure_host_db
+from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from mmhr.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.browser_http.contracts.schedules import (
+from mmhr.browser_http.contracts.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
     schedule_key,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
-from meiva_meta_harness.storage.schemas.host import HOST_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.storage.schemas.agent import AGENT_DB
+from mmhr.storage.schemas.host import HOST_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,

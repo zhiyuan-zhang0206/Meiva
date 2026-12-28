@@ -28,23 +28,23 @@ from base.lm.harness.session.transcript.record_file import (
     RecordFile,
     UnreadRows,
 )
-from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
+from mmhr.agent_host.invocation.provider.records.claude_record import (
     ClaudeRecordReader,
 )
-from meiva_meta_harness.agent_host.invocation.provider.records.codex_record import (
+from mmhr.agent_host.invocation.provider.records.codex_record import (
     CodexRecordReader,
 )
-from meiva_meta_harness.agent_host.invocation.provider.records.record_reading import (
+from mmhr.agent_host.invocation.provider.records.record_reading import (
     FollowedRecord,
     SpanRows,
     follow_record,
 )
-from meiva_meta_harness.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
-from meiva_meta_harness.external_bridge.core.claude.subagents import (
+from mmhr.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from mmhr.external_bridge.core.claude.subagents import (
     CATCH_UP_BYTES,
     SubagentRecords,
 )
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.storage.schemas.agent import AGENT_DB
 from scripts.harness_lab.stress.scorecard import StreamSummary
 
 BASE_TIME = datetime(2026, 2, 1, 0, 0, 0, tzinfo=UTC)

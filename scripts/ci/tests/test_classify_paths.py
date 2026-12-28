@@ -24,9 +24,9 @@ def test_only_documents_and_frontend_changes_skip_the_backend(
 @pytest.mark.parametrize(
     ("path", "expected"),
     [
-        ("meiva_meta_harness/desktop/rust_bridge/src/main.rs", True),
-        ("meiva_meta_harness/cli/rust_client/Cargo.toml", True),
-        ("meiva_meta_harness/host_root/rust_supervisor/parity_check.py", True),
+        ("mmhr/desktop/rust_bridge/src/main.rs", True),
+        ("mmhr/cli/rust_client/Cargo.toml", True),
+        ("mmhr/host_root/rust_supervisor/parity_check.py", True),
         (".github/workflows/ci.yml", True),
         ("scripts/ci/pull_requests/classify_paths.py", True),
         ("scripts/ci/rust_bridge_parity_check.py", True),

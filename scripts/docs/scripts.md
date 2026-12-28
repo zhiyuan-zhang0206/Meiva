@@ -31,7 +31,7 @@ CI tool owners, explicit evidence contexts and test feedback contracts:
 
 ## Key Dependencies
 
-- [CLI](../../meiva_meta_harness/cli/docs/cli.md) — the `meiva` user CLI. Hosts are deployed by the agent-host deployer (`meiva update`).
+- [CLI](../../mmhr/cli/docs/cli.md) — the `meiva` user CLI. Hosts are deployed by the agent-host deployer (`meiva update`).
 - [Test Suite](../../tests/docs/tests.md) — many lint scripts have corresponding `tests/test_lint_*.py`
 
 ## Notes

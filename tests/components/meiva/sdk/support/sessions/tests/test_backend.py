@@ -14,8 +14,8 @@ from base.paths.tests.homes import short_unit_home as short_unit_home
 from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.env_forwarding import cwd_is_inside_checkout
 from meiva.support.sessions.pty.client import PtyClientConfig
-from meiva_meta_harness.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
-from meiva_meta_harness.pty_sessions.tests.pty_service import pty_service as pty_service
+from mmhr.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
+from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service
 
 
 @pytest.mark.parametrize(

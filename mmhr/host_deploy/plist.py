@@ -1,0 +1,477 @@
+from __future__ import annotations
+
+# The unit-spec table (`UNIT_SPECS`) is the one renderer for host, web and sidecar launch specs.
+# Every unit's complete argv and closed environment come from the typed deploy owner
+# (`LocalDeployConfig`) and `base/host/env/processes.py`; lifecycle keys come from
+# `base/host/env/process_lifecycle.py` (`unit_lifecycle`).
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from ipaddress import ip_address
+from pathlib import Path
+from typing import Final
+from urllib.parse import urlsplit
+
+from base.host.env.agent_env import GATEWAY_URL_ENV, HOST_NAME_ENV
+from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
+from base.host.env.processes import ProcessHomes, process_environment
+from base.host.system.launchd import render_unit_plist
+from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
+from mmhr.host.host_bootstrap import meiva_token_file
+from mmhr.host.net.browser_origins import local_browser_origins
+
+from .config import (
+    LocalDeployConfig,
+    MemoryIndexerSidecarConfig,
+    MemorySearchSidecarConfig,
+    SidecarDeployConfig,
+)
+from .contracts import validate_node_name
+from .internal.installed import NODE_ENTRY, WEB_ENTRY, parse_definition, service_kind
+
+SIDECAR_MODULES: Final[dict[str, str]] = {
+    "browser": "mmhr.desktop.browser.daemon",
+    "computer-mcp": "mmhr.desktop.computer.mcp_daemon",
+    "mcp-daemon": "mmhr.entrypoints.mcp_server",
+    "memory-indexer": "mmhr.derived.memory_indexer.daemon",
+    "memory-search": "mmhr.derived.memory_search.daemon",
+    "pty-sessions": "mmhr.pty_sessions.daemon",
+}
+
+
+def sidecar_plist_label(node_name: str, kind: str) -> str:
+    if kind not in SIDECAR_MODULES:
+        raise ValueError(f"Unknown sidecar kind: {kind}")
+    return f"meiva.host.{validate_node_name(node_name)}.sidecar.{kind}"
+
+
+def web_plist_label(node_name: str) -> str:
+    return f"meiva.web.{validate_node_name(node_name)}"
+
+
+def effective_web_label(
+    deploy: LocalDeployConfig, *, node: str, agents_dir: Path, home: Path
+) -> str | None:
+    """The label in `host.json`. Without one, the usual label if the web server of `home` is
+    installed under it."""
+    if deploy.web_label is not None or not node.strip():
+        return deploy.web_label
+    label = web_plist_label(node)
+    try:
+        definition = parse_definition((agents_dir / f"{label}.plist").read_bytes())
+    except (OSError, ValueError):
+        return None
+    return label if service_kind(definition, home) == "web" else None
+
+
+def _normalize_executable_path(executable: Path) -> Path:
+    """Resolve parent directories while preserving the executable symlink (e.g. .venv/bin/python)."""
+    return executable.parent.resolve() / executable.name
+
+
+@dataclass(frozen=True, slots=True)
+class UnitSpecContext:
+    """The host facts one unit-spec render reads; the typed deploy config is the launch owner."""
+
+    host_home: Path
+    user_home: Path
+    meiva_home: Path
+    config_path: Path
+    node: str
+    deploy: LocalDeployConfig
+    agents_dir: Path
+    web_label: str | None = None
+    credentials_file: Path | None = None
+    credentials: HostCredentials = NO_CREDENTIALS
+    memory_search_uri: str | None = None
+
+
+def make_unit_context(
+    *,
+    host_home: Path,
+    user_home: Path,
+    config_path: Path,
+    node: str,
+    deploy: LocalDeployConfig,
+    agents_dir: Path,
+    credentials_file: Path | None = None,
+    credentials: HostCredentials = NO_CREDENTIALS,
+    memory_search_uri: str | None = None,
+) -> UnitSpecContext:
+    """Build the one render context from validated host values and the typed deploy owner."""
+    resolved_user = user_home.resolve()
+    resolved_host = host_home.resolve()
+    meiva_home = deploy.meiva_home_for(user_home=resolved_user).resolve()
+    web_label = effective_web_label(deploy, node=node, agents_dir=agents_dir, home=resolved_host)
+    return UnitSpecContext(
+        host_home=resolved_host,
+        user_home=resolved_user,
+        meiva_home=meiva_home,
+        config_path=config_path.resolve(),
+        node=node,
+        deploy=deploy,
+        agents_dir=agents_dir,
+        web_label=web_label,
+        credentials_file=None if credentials_file is None else credentials_file.resolve(),
+        credentials=credentials,
+        memory_search_uri=memory_search_uri,
+    )
+
+
+def selected_unit_kinds(context: UnitSpecContext) -> tuple[str, ...]:
+    """The units one host runs: host, effective web and every configured sidecar."""
+    kinds = ["host"]
+    if context.web_label is not None:
+        kinds.append("web")
+    if context.node.strip():
+        configs = _sidecar_configs(context.deploy)
+        kinds.extend(kind for kind in SIDECAR_MODULES if configs[kind] is not None)
+    return tuple(kinds)
+
+
+@dataclass(frozen=True, slots=True)
+class UnitLaunch:
+    """One rendered unit launch before it becomes a plist."""
+
+    label: str
+    program_arguments: tuple[str, ...]
+    working_directory: Path
+    stdout_path: Path
+    stderr_path: Path
+    environment: Mapping[str, str]
+
+
+@dataclass(frozen=True, slots=True)
+class UnitSpecRecipe:
+    """One row of the unit-spec table: how the kind is launched."""
+
+    kind: str
+    module: str | None
+    launch: Callable[[UnitSpecContext], UnitLaunch]
+
+
+def _homes(context: UnitSpecContext) -> ProcessHomes:
+    return ProcessHomes(context.user_home, context.host_home, context.meiva_home)
+
+
+def _deploy_environ(context: UnitSpecContext, *, path: str | None = None) -> dict[str, str]:
+    environment = dict(context.deploy.env)
+    environment["PATH"] = context.deploy.extra_path if path is None else path
+    return environment
+
+
+def _process_env(
+    context: UnitSpecContext,
+    kind: ProcessKind,
+    *,
+    sidecar: SidecarKind | None = None,
+    launch_facts: Mapping[str, str] | None = None,
+    path: str | None = None,
+) -> dict[str, str]:
+    return process_environment(
+        kind,
+        environ=_deploy_environ(context, path=path),
+        homes=_homes(context),
+        launch_facts=launch_facts or {},
+        sidecar=sidecar,
+    )
+
+
+def _node(context: UnitSpecContext, *, what: str) -> str:
+    node = context.node.strip()
+    if not node:
+        raise ValueError(f"{what} requires host.json node")
+    return validate_node_name(node)
+
+
+def _sidecar_configs(deploy: LocalDeployConfig) -> dict[str, SidecarDeployConfig | None]:
+    sidecars = deploy.sidecars
+    return {
+        "browser": sidecars.browser,
+        "computer-mcp": sidecars.computer_mcp,
+        "mcp-daemon": sidecars.mcp_daemon,
+        "pty-sessions": sidecars.pty_sessions,
+        "memory-indexer": sidecars.memory_indexer,
+        "memory-search": sidecars.memory_search,
+    }
+
+
+def _sidecar_config(context: UnitSpecContext, kind: str) -> SidecarDeployConfig:
+    config = _sidecar_configs(context.deploy)[kind]
+    if config is None:
+        raise ValueError(f"{kind} sidecar spec requires deploy.sidecars.{kind}")
+    return config
+
+
+def _interpreter(context: UnitSpecContext, config: SidecarDeployConfig | None = None) -> str:
+    executable = context.deploy.python_bin
+    if config is not None and config.python_bin is not None:
+        executable = config.python_bin
+    return str(_normalize_executable_path(executable))
+
+
+def _memory_search_uri(context: UnitSpecContext) -> str:
+    return context.memory_search_uri or DEFAULT_MEMORY_SEARCH_URI
+
+
+def _memory_search_port(context: UnitSpecContext) -> int:
+    uri = _memory_search_uri(context)
+    parsed = urlsplit(uri)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("memory_search_uri must be an http(s) URL")
+    if parsed.port is None:
+        raise ValueError("memory_search_uri must name an explicit port")
+    return parsed.port
+
+
+def _credential_args(context: UnitSpecContext, kind: str, *, key_env: str) -> list[str]:
+    path = context.credentials_file
+    if path is None:
+        raise ValueError(
+            f"{kind} sidecar spec requires host.json credentials_file for --credentials-file"
+        )
+    if not path.is_absolute():
+        raise ValueError(
+            f"{kind} sidecar spec requires an absolute --credentials-file path: {path}"
+        )
+    args = ["--credentials-file", str(path)]
+    if context.credentials.get(key_env) is not None:
+        args.append("--require-api-key")
+    return args
+
+
+def _memory_indexer_search_uri(context: UnitSpecContext) -> str:
+    uri = _memory_search_uri(context)
+    memory_search = context.deploy.sidecars.memory_search
+    if memory_search is None:
+        return uri
+    address = ip_address(memory_search.bind_host)
+    effective = (
+        address.ipv4_mapped if address.version == 6 and address.ipv4_mapped is not None else address
+    )
+    if effective.is_loopback:
+        return uri
+    parsed = urlsplit(uri)
+    if parsed.port is None:
+        raise ValueError("memory_search_uri must name an explicit port")
+    return f"{parsed.scheme}://127.0.0.1:{parsed.port}"
+
+
+def _memory_indexer_args(context: UnitSpecContext, config: MemoryIndexerSidecarConfig) -> list[str]:
+    args = [
+        "--memory-dir",
+        str(config.memory_dir.resolve()),
+        "--health-port",
+        str(config.health_port),
+        "--search-uri",
+        _memory_indexer_search_uri(context),
+        "--embed-timeout",
+        str(config.embed_timeout),
+    ]
+    memory_search = context.deploy.sidecars.memory_search
+    if memory_search is not None and memory_search.require_auth:
+        token_path = meiva_token_file(context.host_home).resolve()
+        args += ["--token-file", str(token_path)]
+    args += _credential_args(context, "memory-indexer", key_env="GEMINI_API_KEY")
+    return args
+
+
+def _memory_search_args(context: UnitSpecContext, config: MemorySearchSidecarConfig) -> list[str]:
+    args = [
+        "--data-dir",
+        str(config.data_dir.resolve()),
+        "--port",
+        str(_memory_search_port(context)),
+        "--bind-host",
+        config.bind_host,
+    ]
+    if config.embedding_timeout is not None:
+        args += ["--embedding-timeout", str(config.embedding_timeout)]
+    if config.require_auth:
+        token_path = meiva_token_file(context.host_home).resolve()
+        args += ["--require-auth", "--token-file", str(token_path)]
+    if config.protected_peer_network is not None:
+        args += ["--protected-peer-network", config.protected_peer_network]
+    if context.credentials_file is not None:
+        args += _credential_args(context, "memory-search", key_env="GEMINI_API_KEY")
+    return args
+
+
+def _sidecar_args(context: UnitSpecContext, kind: str) -> list[str]:
+    config = _sidecar_config(context, kind)
+    node = _node(context, what=f"{kind} sidecar spec")
+    if kind in {"browser", "computer-mcp"}:
+        return ["--machine-name", node]
+    if kind in {"mcp-daemon", "pty-sessions"}:
+        return []
+    if kind == "memory-indexer":
+        if not isinstance(config, MemoryIndexerSidecarConfig):
+            raise TypeError("memory-indexer sidecar requires its typed deploy config")
+        return _memory_indexer_args(context, config)
+    if kind == "memory-search":
+        if not isinstance(config, MemorySearchSidecarConfig):
+            raise TypeError("memory-search sidecar requires its typed deploy config")
+        return _memory_search_args(context, config)
+    raise ValueError(f"Unknown sidecar kind: {kind}")
+
+
+def _sidecar_launch(context: UnitSpecContext, kind: str, module: str) -> UnitLaunch:
+    config = _sidecar_config(context, kind)
+    resolved_home = context.host_home
+    logs_dir = resolved_home / "logs"
+    label = sidecar_plist_label(_node(context, what=f"{kind} sidecar spec"), kind)
+    return UnitLaunch(
+        label=label,
+        program_arguments=(
+            _interpreter(context, config),
+            str((resolved_home / "bin" / NODE_ENTRY).resolve()),
+            "--home",
+            str(resolved_home),
+            "--module",
+            module,
+            "--",
+            *_sidecar_args(context, kind),
+        ),
+        working_directory=resolved_home,
+        stdout_path=logs_dir / f"sidecar-{kind}.out.log",
+        stderr_path=logs_dir / f"sidecar-{kind}.err.log",
+        environment=_process_env(context, ProcessKind.SIDECAR, sidecar=SidecarKind(kind)),
+    )
+
+
+def _host_launch(context: UnitSpecContext) -> UnitLaunch:
+    deploy = context.deploy
+    resolved_home = context.host_home
+    logs_dir = resolved_home / "logs"
+    node = _node(context, what="host unit spec")
+    args = [
+        _interpreter(context),
+        str((resolved_home / "bin" / NODE_ENTRY).resolve()),
+        "--home",
+        str(resolved_home),
+        "--config",
+        str(context.config_path),
+        "--browser-port",
+        str(deploy.browser_port),
+        "--browser-session-db",
+        str(deploy.host.browser_session_db.resolve()),
+    ]
+    # The web server is the page's address: the Host accepts it by name, on this computer only.
+    origins = (*local_browser_origins(deploy.web_port), *deploy.host.browser_origins)
+    for origin in dict.fromkeys(origins):
+        args += ["--browser-origin", origin]
+    if deploy.host.browser_tls_cert_file is not None:
+        args += ["--browser-tls-cert-file", str(deploy.host.browser_tls_cert_file.resolve())]
+    if deploy.host.browser_tls_key_file is not None:
+        args += ["--browser-tls-key-file", str(deploy.host.browser_tls_key_file.resolve())]
+    return UnitLaunch(
+        label=deploy.host_label,
+        program_arguments=tuple(args),
+        working_directory=resolved_home,
+        stdout_path=logs_dir / "agent-host.out.log",
+        stderr_path=logs_dir / "agent-host.err.log",
+        environment=_process_env(context, ProcessKind.HOST, launch_facts={HOST_NAME_ENV: node}),
+    )
+
+
+def _web_launch(context: UnitSpecContext) -> UnitLaunch:
+    deploy = context.deploy
+    if context.web_label is None:
+        raise ValueError("web unit spec requires a web label and web port")
+    if not (1 <= deploy.web_port <= 65535) or not (1 <= deploy.browser_port <= 65535):
+        raise ValueError(f"Invalid web ports: web={deploy.web_port}, gateway={deploy.browser_port}")
+    resolved_home = context.host_home
+    logs_dir = resolved_home / "logs"
+    args = [
+        _interpreter(context),
+        str((resolved_home / "bin" / WEB_ENTRY).resolve()),
+        "--home",
+        str(resolved_home),
+        "--port",
+        str(deploy.web_port),
+        "--gateway-port",
+        str(deploy.browser_port),
+        "--host",
+        "127.0.0.1",
+    ]
+    if deploy.node_bin is not None:
+        args += ["--node-bin", str(deploy.node_bin.resolve())]
+    return UnitLaunch(
+        label=context.web_label,
+        program_arguments=tuple(args),
+        working_directory=resolved_home,
+        stdout_path=logs_dir / "web.out.log",
+        stderr_path=logs_dir / "web.err.log",
+        environment=_process_env(
+            context,
+            ProcessKind.WEB,
+            launch_facts={GATEWAY_URL_ENV: f"http://127.0.0.1:{deploy.browser_port}"},
+        ),
+    )
+
+
+def _sidecar_recipe(kind: str) -> UnitSpecRecipe:
+    module = SIDECAR_MODULES[kind]
+    return UnitSpecRecipe(
+        kind=kind,
+        module=module,
+        launch=lambda context: _sidecar_launch(context, kind, module),
+    )
+
+
+UNIT_SPECS: Final[dict[str, UnitSpecRecipe]] = {
+    "host": UnitSpecRecipe("host", None, _host_launch),
+    "web": UnitSpecRecipe("web", None, _web_launch),
+    **{kind: _sidecar_recipe(kind) for kind in SIDECAR_MODULES},
+}
+
+
+def unit_interpreter(context: UnitSpecContext, kind: str) -> Path:
+    """The one interpreter path one rendered unit kind runs."""
+    if kind in {"host", "web"}:
+        return _normalize_executable_path(context.deploy.python_bin)
+    if kind in SIDECAR_MODULES:
+        config = _sidecar_config(context, kind)
+        return _normalize_executable_path(config.python_bin or context.deploy.python_bin)
+    raise ValueError(f"Unknown unit kind: {kind}")
+
+
+def _lifecycle_kind(kind: str) -> tuple[ProcessKind, SidecarKind | None]:
+    if kind == "host":
+        return ProcessKind.HOST, None
+    if kind == "web":
+        return ProcessKind.WEB, None
+    if kind in SIDECAR_MODULES:
+        return ProcessKind.SIDECAR, SidecarKind(kind)
+    raise ValueError(f"Unknown unit kind: {kind}")
+
+
+def unit_label(kind: str, context: UnitSpecContext) -> str:
+    if kind == "host":
+        return context.deploy.host_label
+    if kind == "web":
+        if context.web_label is None:
+            raise ValueError("web unit spec requires a web label")
+        return context.web_label
+    if kind in SIDECAR_MODULES:
+        return sidecar_plist_label(_node(context, what=f"{kind} sidecar spec"), kind)
+    raise ValueError(f"Unknown unit kind: {kind}")
+
+
+def render_unit_content(kind: str, context: UnitSpecContext) -> bytes:
+    """Render one unit kind's plist bytes from the typed deploy owner and process table."""
+    try:
+        recipe = UNIT_SPECS[kind]
+    except KeyError:
+        raise ValueError(f"Unknown unit kind: {kind}") from None
+    launch = recipe.launch(context)
+    process_kind, sidecar = _lifecycle_kind(kind)
+    return render_unit_plist(
+        label=launch.label,
+        program_arguments=launch.program_arguments,
+        working_directory=launch.working_directory,
+        stdout_path=launch.stdout_path,
+        stderr_path=launch.stderr_path,
+        environment=launch.environment,
+        lifecycle=unit_lifecycle(process_kind, sidecar=sidecar),
+    )

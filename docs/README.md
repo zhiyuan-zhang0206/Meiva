@@ -13,13 +13,13 @@ Index of Meiva's package and domain documentation. Each package documents its de
 | [Feature map](feature-map.md) | Product-level map of all 7 surfaces: user capabilities, invariants, source entries, and verification commands |
 | [Agent](../meiva_harness/agent/docs/agent.md) | Agent runtime — LangGraph execution graph, state channels, messages, process lifecycle, and infrastructure such as DB / cache / MCP daemon |
 | [Meiva](../meiva/docs/meiva.md) | SDK surface — `meiva.*` single namespace: files / shell / agents / task / memory / skills / mcps / web / self / ui / watcher |
-| [Moving an Agent](../meiva_meta_harness/agent_host/moving/docs/moving.md) | Moving an Agent and its history to another machine: what moves, the commit point, finishing or cancelling |
-| [CLI](../meiva_meta_harness/cli/docs/cli.md) | CLI — user commands for hosts, agents, schedules, MCP, memory and skills |
+| [Moving an Agent](../mmhr/agent_host/moving/docs/moving.md) | Moving an Agent and its history to another machine: what moves, the commit point, finishing or cancelling |
+| [CLI](../mmhr/cli/docs/cli.md) | CLI — user commands for hosts, agents, schedules, MCP, memory and skills |
 | [User interfaces](../ui/README.md) | User interfaces — shared Next.js web console (`ui/web`) and cross-platform Tauri native host shell (`ui/app` for macOS and Android) |
 | [Built-ins](../meiva_builtins/docs/meiva_builtins.md) | Built-ins — built-in features, skills and MCP integrations |
-| [Base Library](../meiva_meta_harness/docs/base/base.md) | Base library — lm provider abstraction, agents-contract wire protocol, migrations, logging, configuration |
-| [Background services](../meiva_meta_harness/docs/services/services.md) | Background services — long-running subsystems such as browser MCP wrapper |
-| [External model MCP](../meiva_meta_harness/browser_http/external_mcp/README.md) | Streamable HTTP MCP surfaces, OAuth 2.0 + PKCE, and external agent tools |
+| [Base Library](../mmhr/docs/base/base.md) | Base library — lm provider abstraction, agents-contract wire protocol, migrations, logging, configuration |
+| [Background services](../mmhr/docs/services/services.md) | Background services — long-running subsystems such as browser MCP wrapper |
+| [External model MCP](../mmhr/browser_http/external_mcp/README.md) | Streamable HTTP MCP surfaces, OAuth 2.0 + PKCE, and external agent tools |
 | [.github](../.github/README.md) | GitHub Actions surface — backend/frontend and shell CI, cluster/app releases, issue + PR templates |
 | [Extensions](extensions/extensions.md) | Extensions — MCP servers and skills are the only extension mechanisms; no dynamic plugin engine |
 | [Skill System](skills/skills.md) | Skills — pure markdown instruction bundles, lazily loaded by agents on demand |

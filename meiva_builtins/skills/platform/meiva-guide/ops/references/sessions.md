@@ -18,7 +18,7 @@ Agent shells use `meiva-agent-<id>-shell-<n>[-<name>]`. Background watchers add
 configurable 14-day fallback. Deployment jobs use `--family-days` for 15 days of
 agent logs, 7 days of named PTY shell transcripts and snapshots, 30 days of
 ops/watchdog logs, and 3 days of other service logs. See
-`meiva_meta_harness/cli/commands/observability/docs/log-maintenance.md`.
+`mmhr/cli/commands/observability/docs/log-maintenance.md`.
 
 ### Environment and lifetime
 

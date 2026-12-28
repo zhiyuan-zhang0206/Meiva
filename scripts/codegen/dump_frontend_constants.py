@@ -2,13 +2,13 @@
 # Generates ui/web/src/lib/contracts/constants-generated.ts from the backend owners of facts the
 # frontend also needs: the NoteTag value set (meiva_harness/messages/kwargs.py), the harness value
 # set (base/api_contracts/agent_contract.py), the attention heartbeat the console keeps while
-# the user looks at an agent (meiva_meta_harness/domain/inbox/attention/model.py), the browser route vocabulary
-# (meiva_meta_harness/browser_http/contracts/routes.py), the usage windows (base/api_contracts/web/statistics.py and
+# the user looks at an agent (mmhr/domain/inbox/attention/model.py), the browser route vocabulary
+# (mmhr/browser_http/contracts/routes.py), the usage windows (base/api_contracts/web/statistics.py and
 # base/api_contracts/host/status.py), the subscription account key prefixes
 # (base/api_contracts/host/status.py) and the user operation-key prefix
 # (base/api_contracts/idempotency.py), and the size of an attachment upload part
-# (meiva_meta_harness/domain/upload_delivery/host_attachments.py), and how many files a page may have
-# watched (meiva_meta_harness/domain/to_user/file_watch.py).
+# (mmhr/domain/upload_delivery/host_attachments.py), and how many files a page may have
+# watched (mmhr/domain/to_user/file_watch.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
 # changing a source, or let pre-commit's `constants-codegen-fresh` hook fail on drift.
 # meiva:link base/agents/messages/docs/metadata-contracts.md
@@ -24,7 +24,7 @@ from pathlib import Path
 # modules (without it, an editable install of another checkout shadows them — same
 # pattern as dump_openapi.py).
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-from meiva_meta_harness.host.env.boot_actions import enter_scratch_home
+from mmhr.host.env.boot_actions import enter_scratch_home
 
 if __name__ == "__main__":
     enter_scratch_home()
@@ -45,10 +45,10 @@ from base.api_contracts.idempotency import (
 )
 from base.api_contracts.web.statistics import StatsWindowHours
 from base.host.boundary.untyped import object_mapping
-from meiva_meta_harness.browser_http.contracts import routes as web_routes
-from meiva_meta_harness.domain.inbox.attention.model import HEARTBEAT_SECONDS
-from meiva_meta_harness.domain.to_user.file_watch import MAX_WATCH_CHARS, MAX_WATCHED
-from meiva_meta_harness.domain.upload_delivery.host_attachments import CHUNK_BYTES
+from mmhr.browser_http.contracts import routes as web_routes
+from mmhr.domain.inbox.attention.model import HEARTBEAT_SECONDS
+from mmhr.domain.to_user.file_watch import MAX_WATCH_CHARS, MAX_WATCHED
+from mmhr.domain.upload_delivery.host_attachments import CHUNK_BYTES
 
 _OUT = Path("ui/web/src/lib/contracts/constants-generated.ts")
 
@@ -65,16 +65,16 @@ export const HARNESSES = [
 {harnesses}
 ] as const;
 
-// meiva:link meiva_meta_harness/domain/inbox/attention/model.py
+// meiva:link mmhr/domain/inbox/attention/model.py
 export const ATTENTION_HEARTBEAT_MS = {attention_heartbeat_ms};
 
-// meiva:link meiva_meta_harness/browser_http/contracts/routes.py
+// meiva:link mmhr/browser_http/contracts/routes.py
 {route_constants}
 
-// meiva:link meiva_meta_harness/domain/upload_delivery/host_attachments.py
+// meiva:link mmhr/domain/upload_delivery/host_attachments.py
 export const ATTACHMENT_PART_BYTES = {attachment_part_bytes};
 
-// meiva:link meiva_meta_harness/domain/to_user/file_watch.py
+// meiva:link mmhr/domain/to_user/file_watch.py
 export const MAX_WATCHED_FILES = {max_watched_files};
 export const MAX_WATCHED_FILE_CHARS = {max_watched_file_chars};
 

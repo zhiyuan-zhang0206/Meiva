@@ -20,7 +20,7 @@ import pytest
 _REPO = Path(__file__).resolve().parents[2]
 _SEEDED = (
     ".python-version",
-    "meiva_meta_harness/operations/toolchain/git/check_git_hooks.py",
+    "mmhr/operations/toolchain/git/check_git_hooks.py",
     "scripts/setup-worktree.sh",
     "scripts/hooks/prod-source.sh",
     "scripts/provision/check_git_hooks.py",
@@ -78,10 +78,8 @@ class _World:
             target = self.main / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(_REPO / rel, target)
-        (self.main / "meiva_meta_harness/cli").mkdir(parents=True)
-        (self.main / "meiva_meta_harness/cli/python_install.py").write_text(
-            "# stub: the python stub only logs\n"
-        )
+        (self.main / "mmhr/cli").mkdir(parents=True)
+        (self.main / "mmhr/cli/python_install.py").write_text("# stub: the python stub only logs\n")
         (self.main / "ui/web").mkdir(parents=True)
         (self.main / "ui/web/pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
         (self.main / "uv.lock").write_text("version = 1\n")
@@ -229,7 +227,7 @@ def test_creates_the_worktree_off_fresh_origin_main_and_bootstraps_in_order(
     fit = world.stubs / "fit-python"
     assert world.calls() == [
         (
-            f"uv run --no-project --python {fit} python {path}/meiva_meta_harness/cli/python_install.py"
+            f"uv run --no-project --python {fit} python {path}/mmhr/cli/python_install.py"
             f" --locked --inexact --no-compile-bytecode --no-offline-export --python {fit}",
             path,
         ),
@@ -268,7 +266,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     first_calls, rerun_calls = world.calls()[:3], world.calls()[3:]
     assert first_calls == [
         (
-            f"uv run --no-project --python {fit} python {path}/meiva_meta_harness/cli/python_install.py"
+            f"uv run --no-project --python {fit} python {path}/mmhr/cli/python_install.py"
             f" --locked --inexact --no-compile-bytecode --no-offline-export --python {fit}",
             path,
         ),
@@ -277,7 +275,7 @@ def test_rerunning_only_rebootstraps_the_existing_worktree(world: _World) -> Non
     ]
     assert rerun_calls == [
         (
-            f"python {path}/meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode --no-offline-export",
+            f"python {path}/mmhr/cli/python_install.py --locked --inexact --no-compile-bytecode --no-offline-export",
             path,
         ),
         ("pnpm install --frozen-lockfile", path / "ui/web"),

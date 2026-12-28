@@ -27,23 +27,23 @@ from base.lm.harness.antigravity.transcript.snapshot import IncrementalTranscrip
 from base.lm.harness.antigravity.transcript.window import EntryParser as AgyEntryParser
 from base.lm.harness.claude.transcript.window import EntryParser as ClaudeEntryParser
 from base.lm.harness.codex.transcript.window import EntryParser as CodexEntryParser
-from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
+from mmhr.agent_host.invocation.provider.records.claude_record import (
     ClaudeRecordReader,
 )
-from meiva_meta_harness.agent_host.invocation.provider.records.codex_record import (
+from mmhr.agent_host.invocation.provider.records.codex_record import (
     MAX_RECOVERY_BYTES,
     CodexRecordReader,
 )
-from meiva_meta_harness.agent_host.invocation.provider.records.record_reading import (
+from mmhr.agent_host.invocation.provider.records.record_reading import (
     FollowedRecord,
 )
-from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-from meiva_meta_harness.external_bridge.core.antigravity_record import (
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
+from mmhr.external_bridge.core.antigravity_record import (
     AntigravityRecord,
     DescendantTranscriptTracker,
     KnownInputs,
 )
-from meiva_meta_harness.external_bridge.core.claude.record import ClaudeRecord
+from mmhr.external_bridge.core.claude.record import ClaudeRecord
 from scripts.harness_lab.stress.scorecard import (
     CaseMeasurements,
     CaseScore,

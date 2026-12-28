@@ -11,8 +11,8 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,
@@ -158,9 +158,7 @@ def _agy_fixture(config: dict[str, object], target: Path, provider: str) -> Path
     home = target / "agy-home"
     home.mkdir()
     executable = home / "agy"
-    fixture = files("meiva_meta_harness.agent_host.invocation.provider.tests").joinpath(
-        "host_agy_cli.py"
-    )
+    fixture = files("mmhr.agent_host.invocation.provider.tests").joinpath("host_agy_cli.py")
     _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
     executable.chmod(0o700)
     (target / _AGY_MARKERS[provider]).touch()

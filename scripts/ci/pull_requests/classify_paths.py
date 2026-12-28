@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from meiva_meta_harness.operations.toolchain.git.repo_change import classify_change
+from mmhr.operations.toolchain.git.repo_change import classify_change
 
 # Frontend files that backend tests read, so a change to one also runs the backend suite. A trailing
 # slash includes a directory and all its descendants. All other paths are exact.
@@ -44,9 +44,9 @@ def classify(paths: list[str]) -> tuple[bool, bool]:
 
 # Rust runtime crates and the CI wiring that gates them.
 _RUST_CRATE_DIRS = (
-    "meiva_meta_harness/desktop/rust_bridge/",
-    "meiva_meta_harness/cli/rust_client/",
-    "meiva_meta_harness/host_root/rust_supervisor/",
+    "mmhr/desktop/rust_bridge/",
+    "mmhr/cli/rust_client/",
+    "mmhr/host_root/rust_supervisor/",
 )
 _RUST_CI_INPUTS = (
     ".github/workflows/ci.yml",

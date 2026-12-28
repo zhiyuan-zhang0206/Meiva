@@ -24,7 +24,7 @@ class InvalidConfigOverlay(Exception):  # noqa: N818
 # alias and no copy in `config_overlay` or `birth_config`. `agents_meta.harness` stays the one
 # place it is stored, and every reader of an overlay takes it out through
 # `split_overlay_columns` before the remaining keys are validated or merged.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 COLUMN_OVERLAY_KEYS: frozenset[str] = frozenset({"harness"})
 
 

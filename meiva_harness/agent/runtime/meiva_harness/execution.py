@@ -57,7 +57,7 @@ class _InvocationDurability(TypedDict, total=False):
 # meiva:note
 # Retrieve a finished foreground invocation's result, recording only unsettled errors into
 # `HostedServiceResources` so handled turn aborts do not fail daemon shutdown.
-# meiva:link meiva_meta_harness/docs/services/agent_runner_side/agent_runner_side.md
+# meiva:link mmhr/docs/services/agent_runner_side/agent_runner_side.md
 def _unwrap_invocation_result(
     service: HostedServiceResources,
     scope: HostedTurnResources,

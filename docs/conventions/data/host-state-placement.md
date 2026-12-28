@@ -17,13 +17,13 @@ Every piece of Agent Host data belongs to one of two places:
   - what an older release must read when the user returns to it by hand, without a migration.
 
 `host.json` is a closed schema: `HOST_BOOTSTRAP_FIELDS` in
-`meiva_meta_harness/agent_host/invocation/host_runtime/host_json.py`. Loading a file with any
+`mmhr/agent_host/invocation/host_runtime/host_json.py`. Loading a file with any
 other key fails, and the error names the key and where that data lives now. `port` appears
-only when a host differs from `DEFAULT_HOST_PORT` (`meiva_meta_harness/host/host_bootstrap.py`).
+only when a host differs from `DEFAULT_HOST_PORT` (`mmhr/host/host_bootstrap.py`).
 All Class-1 operator, browser, CLI, peer, and shared-service bearer auth uses `<host_home>/meiva.token`. `credentials_file` names the 0600 host credentials file, relative to the
 host home; the host reads it once at boot (`meiva/support/credentials.py`).
 
 A new field goes into SQLite unless it meets one of the three bootstrap reasons above. The
 Agent registry is never a `host.json` field; a fresh node seeds `state/host.db` with the
 registry seed or offline birth command, and an existing home keeps its seeded registry. See
-[the host.db Agent registry](../../../meiva_meta_harness/agent_host/lifecycle/docs/host-registry.md).
+[the host.db Agent registry](../../../mmhr/agent_host/lifecycle/docs/host-registry.md).

@@ -74,7 +74,7 @@ async def _drain_stderr(stream: asyncio.StreamReader | None, *, limit: int) -> s
 # Probes Codex `account/read` (`refreshToken: False`) and `model/list` inside one app-server
 # session while capturing stderr so invalidated refresh tokens are caught without rotating valid
 # credentials or spending inference quota.
-# meiva:link meiva_meta_harness/docs/agents/harness/availability.md
+# meiva:link mmhr/docs/agents/harness/availability.md
 async def probe_account_and_models(
     binary: str, *, cwd: Path, environ: Mapping[str, str], timeout: float
 ) -> CodexAppServerProbe:

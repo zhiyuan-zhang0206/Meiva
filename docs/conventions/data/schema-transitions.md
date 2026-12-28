@@ -6,7 +6,7 @@ Each SQLite database file has one schema owner: a
 shipped versions. `ddl` is the single source of truth for the file's tables and indexes;
 feature modules contain queries, not DDL. The shared primitive lives in
 `base/db/sqlite/schema.py`; owner values live one per file in
-`meiva_meta_harness/storage/schemas/`, with shared fragments in `schemas/shared.py`. The SQLite schema lint checks
+`mmhr/storage/schemas/`, with shared fragments in `schemas/shared.py`. The SQLite schema lint checks
 production Python for DDL outside that directory and version statements outside
 the primitive.
 

@@ -24,8 +24,8 @@ def test_async_lint_exempts_a_package_tests_directory(
     from scripts.lint import async_no_sync_blocking as lint
 
     body = "import time\n\nasync def handler() -> None:\n    time.sleep(1)\n"
-    _write(tmp_path, "meiva_meta_harness/browser_http/agents/tests/test_handler.py", body)
-    _write(tmp_path, "meiva_meta_harness/browser_http/tests/test_routes.py", body)
+    _write(tmp_path, "mmhr/browser_http/agents/tests/test_handler.py", body)
+    _write(tmp_path, "mmhr/browser_http/tests/test_routes.py", body)
     (tmp_path / "base").mkdir()
     assert (
         lint.main(
@@ -37,7 +37,7 @@ def test_async_lint_exempts_a_package_tests_directory(
         == 0
     )
 
-    _write(tmp_path, "meiva_meta_harness/browser_http/agents/handler.py", body)
+    _write(tmp_path, "mmhr/browser_http/agents/handler.py", body)
     assert (
         lint.main(
             [],
@@ -57,7 +57,7 @@ def test_fixture_scope_lint_default_scan_reaches_a_package_tests_directory(
     _write(
         tmp_path,
         "pyproject.toml",
-        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "meiva_meta_harness/**/tests", "meiva_harness/**/tests"]\n',
+        '[tool.pytest.ini_options]\ntestpaths = ["tests", "base/**/tests", "mmhr/**/tests", "meiva_harness/**/tests"]\n',
     )
     fixture = """
         import os

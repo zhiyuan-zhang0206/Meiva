@@ -97,7 +97,7 @@ Claude Code de-duplicates by uuid, silently: a user message
 whose uuid its session already holds is echoed and then dropped, with no turn and no result (observed on CLI
 2.1.322, in one process and after `--resume`). An input that must reach the model again after it was in the
 context therefore needs a key the harness has not seen; the delivery loop derives each batch key from
-the owning agent UUID and its member inbox row ids (`meiva_meta_harness/agent_host/invocation/settlement/delivery_store.py:combined_input_key`).
+the owning agent UUID and its member inbox row ids (`mmhr/agent_host/invocation/settlement/delivery_store.py:combined_input_key`).
 The host's record readers use an injected home (`HOME/.claude`, `HOME/.codex`, `HOME` for Antigravity's
 `.gemini` tree), and an environment without `HOME` fails fast rather than guessing.
 

@@ -7,16 +7,16 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _SITES = (
-    ("meiva_meta_harness/desktop/browser/daemon.py", "spawn_logged", "env"),
-    ("meiva_meta_harness/desktop/browser/mcp_companion.py", "spawn", "env"),
-    ("meiva_meta_harness/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
-    ("meiva_meta_harness/entrypoints/mcp_server.py", "StdioServerParameters", "env"),
+    ("mmhr/desktop/browser/daemon.py", "spawn_logged", "env"),
+    ("mmhr/desktop/browser/mcp_companion.py", "spawn", "env"),
+    ("mmhr/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
+    ("mmhr/entrypoints/mcp_server.py", "StdioServerParameters", "env"),
     (
-        "meiva_meta_harness/agent_host/invocation/provider/desktop_mcps.py",
+        "mmhr/agent_host/invocation/provider/desktop_mcps.py",
         "StdioMcpServer",
         "env",
     ),
-    ("meiva_meta_harness/host_deploy/plist.py", "UnitLaunch", "environment"),
+    ("mmhr/host_deploy/plist.py", "UnitLaunch", "environment"),
 )
 
 

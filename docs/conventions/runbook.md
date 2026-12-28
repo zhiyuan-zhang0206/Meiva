@@ -48,7 +48,7 @@ Use the checkout's own real `.venv`, clear inherited `VIRTUAL_ENV`, and run
 `guard_editable_venv.py` before dependency operations as described in
 [development setup](dev-setup.md#development-in-a-worktree) and
 [testing environment](testing.md#environment). The
-[editable-install guard](../../meiva_meta_harness/cli/commands/docs/editable-install-guard.md)
+[editable-install guard](../../mmhr/cli/commands/docs/editable-install-guard.md)
 owns exact-root validation and explicit repair; ordinary startup does not
 permit changing another checkout's installation.
 
@@ -60,7 +60,7 @@ is recorded in [the editable-pointer incident](../postmortems/0006-an-editable-i
 
 ### Manual editable-install recovery
 
-Use the [editable-install guard](../../meiva_meta_harness/cli/commands/docs/editable-install-guard.md)
+Use the [editable-install guard](../../mmhr/cli/commands/docs/editable-install-guard.md)
 from the affected stable checkout, then recheck both editable records before
 removing a worktree. [Development setup](dev-setup.md#development-in-a-worktree)
 owns environment isolation and dependency commands.
@@ -70,8 +70,8 @@ Runtime facts needed to choose the checkout and operation have component authori
 | Question | Current authority |
 |---|---|
 | Which home a CLI may operate, and which checkout may operate it | [Paths](../../base/paths/docs/paths.md) |
-| Which checkout supplies the CLI and Python installation | [Python installation](../../meiva_meta_harness/cli/docs/python-install.md) |
-| External agent skill ownership and update | [Extension commands](../../meiva_meta_harness/cli/commands/extensions/docs/extensions.md) |
+| Which checkout supplies the CLI and Python installation | [Python installation](../../mmhr/cli/docs/python-install.md) |
+| External agent skill ownership and update | [Extension commands](../../mmhr/cli/commands/extensions/docs/extensions.md) |
 | Schedule source, provisioning and stored-script verification | [Schedules](../../schedules/README.md) |
 
 Use the [deployment capability](../../meiva_builtins/skills/platform/meiva-guide/deploy/SKILL.md)
@@ -88,9 +88,9 @@ nodes of the packages that own the code:
 | What | Node |
 |---|---|
 | `$MEIVA_HOME` layout, what derives from the home | `base/paths/docs/paths.md` |
-| `meiva skill` / `mcp` verbs, MCP merge layers, secret channel | `meiva_meta_harness/cli/commands/extensions/docs/extensions.md` |
+| `meiva skill` / `mcp` verbs, MCP merge layers, secret channel | `mmhr/cli/commands/extensions/docs/extensions.md` |
 | machine name | `base/cluster/docs/machine.md` |
-| which background services a host runs | `meiva_meta_harness/docs/services/services.md` |
+| which background services a host runs | `mmhr/docs/services/services.md` |
 
 Two operational consequences worth stating here:
 
@@ -109,7 +109,7 @@ Their labels and logs are described under
 [Is this process supervised, and by which home?](#is-this-process-supervised-and-by-which-home).
 Persistent interactive shells are held by the
 [PTY sessions service](../../meiva/support/sessions/pty/docs/pty_sessions/pty_sessions.md).
-See [the service domain](../../meiva_meta_harness/docs/services/services.md) for the component
+See [the service domain](../../mmhr/docs/services/services.md) for the component
 roster.
 
 
@@ -157,7 +157,7 @@ API, rebuild that state, then restore controllers.
 
 ### Shared browser (`browser` service)
 
-See [component operations](../../meiva_meta_harness/desktop/browser/docs/operations.md).
+See [component operations](../../mmhr/desktop/browser/docs/operations.md).
 
 ### Deployment footprint & memory
 
@@ -225,7 +225,7 @@ whose module the release does not contain. It touches no other LaunchAgent.
 
 Every host holds the whole alias table. A new alias needs every host in `host.json` to answer; while
 one is off or asleep the Host log names it, and new Agents show without an alias. There is no
-command: see [fleet aliases](../../meiva_meta_harness/agent_host/lifecycle/docs/host-registry.md#fleet-aliases).
+command: see [fleet aliases](../../mmhr/agent_host/lifecycle/docs/host-registry.md#fleet-aliases).
 
 `meiva fleet status` and the sidebar Status popover show the release each host runs and say when they
 differ. Nothing updates by itself.
@@ -322,7 +322,7 @@ Web works when it returns HTTP 200 from loopback
 `/login` (default `http://127.0.0.1:8290/login`), the Web LaunchAgent owns
 that listener, and its working directory is the target release's `ui/web`.
 Quiesce can report `drained=false` with HTTP 200 and activation can still proceed.
-The [Bridge](../../meiva_meta_harness/external_bridge/README.md) LaunchAgent is
+The [Bridge](../../mmhr/external_bridge/README.md) LaunchAgent is
 installed once per machine by `meiva bridge install`.
 
 Each Host writes its activation status to
@@ -690,7 +690,7 @@ before `meiva start`.
 
 ### Local log rotation and retention
 
-See [component operations](../../meiva_meta_harness/cli/commands/observability/docs/log-maintenance.md).
+See [component operations](../../mmhr/cli/commands/observability/docs/log-maintenance.md).
 
 ## Git hooks: pre-commit / pre-push
 

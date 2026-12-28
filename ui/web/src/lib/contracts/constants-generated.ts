@@ -48,10 +48,10 @@ export const HARNESSES = [
   "antigravity",
 ] as const;
 
-// meiva:link meiva_meta_harness/domain/inbox/attention/model.py
+// meiva:link mmhr/domain/inbox/attention/model.py
 export const ATTENTION_HEARTBEAT_MS = 300000;
 
-// meiva:link meiva_meta_harness/browser_http/contracts/routes.py
+// meiva:link mmhr/browser_http/contracts/routes.py
 export const BRIDGE_ACK = "/bridge/v1/inbox/ack";
 export const BRIDGE_ATTACHMENT_READ = "/bridge/v1/attachments/read";
 export const BRIDGE_BINDINGS = "/bridge/v1/bindings";
@@ -113,10 +113,10 @@ export const MCP_LOCAL = "/mcp/local";
 export const BRIDGE_ADMIN_REVOKE = "/bridge/admin/revoke";
 export const OAUTH_SCOPED_RESOURCE = "/.well-known/oauth-protected-resource/{resource_path:path}";
 
-// meiva:link meiva_meta_harness/domain/upload_delivery/host_attachments.py
+// meiva:link mmhr/domain/upload_delivery/host_attachments.py
 export const ATTACHMENT_PART_BYTES = 262144;
 
-// meiva:link meiva_meta_harness/domain/to_user/file_watch.py
+// meiva:link mmhr/domain/to_user/file_watch.py
 export const MAX_WATCHED_FILES = 2;
 export const MAX_WATCHED_FILE_CHARS = 8192;
 

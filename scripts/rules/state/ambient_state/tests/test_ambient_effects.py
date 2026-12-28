@@ -101,7 +101,7 @@ def test_declarative_wiring_and_main_blocks_are_not_import_time_calls(
     ("rel", "governed"),
     [
         ("base/mod.py", True),
-        ("meiva_meta_harness/tests/base/test_mod.py", False),
+        ("mmhr/tests/base/test_mod.py", False),
         ("meiva_builtins/skills/web/scripts/fetch.py", False),
     ],
 )

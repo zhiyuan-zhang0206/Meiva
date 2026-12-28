@@ -11,8 +11,8 @@ import pytest
 from base.api_contracts.machine_identity import MachineFacts
 from base.paths import vault_dir
 from base.paths.tests.homes import unit_home as unit_home
-from meiva_meta_harness.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
-from meiva_meta_harness.operations.toolchain.git.memory_repo import (
+from mmhr.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
+from mmhr.operations.toolchain.git.memory_repo import (
     MemoryBranchMismatch,
     MemoryRemoteMissing,
     init_local_repo,
@@ -109,7 +109,7 @@ def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starti
 
 def test_lfs_convergence_preserves_custom_rules_and_updates_endpoint(tmp_path: Path) -> None:
     from meiva.support.packages.memory_config import MemoryConfig
-    from meiva_meta_harness.cli.commands.extensions.memory_setup import configure_lfs
+    from mmhr.cli.commands.extensions.memory_setup import configure_lfs
 
     (tmp_path / ".gitattributes").write_text("*.txt text\n")
     config = MemoryConfig(lfs_enabled=True, lfs_url=" https://lfs.invalid/path ")

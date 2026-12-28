@@ -41,7 +41,7 @@ reviewing a design. Revise this document when a principle changes.
     orchestration, event projection, scheduling, and the Host API above all
     harnesses. A host is one deployed MMHR runtime at `~/.meiva/host/`. Meiva Harness
     (MH) is the built-in agent CLI and a peer of Claude Code, Codex, and Antigravity.
-    Separate MMHR (`meiva_meta_harness/`) from MH (`meiva_harness/`) in the repository and
+    Separate MMHR (`mmhr/`) from MH (`meiva_harness/`) in the repository and
     deploy MH independently at `~/.meiva/harness/`. Use English in source,
     documentation, and errors.
 11. **Inject test dependencies.** Tests inject what they need to control and never
@@ -77,7 +77,7 @@ reviewing a design. Revise this document when a principle changes.
 16. **Keep each Host autonomous.** A Host runs MMHR with zero enrolled peers. It owns
     its local databases, agent lifecycle, ARP and projections, schedules,
     notifications and activity, balance probes, chat and uploads, sidecars, and
-    its local release engine. The [Host Local API](../../../meiva_meta_harness/fleet/README.md)
+    its local release engine. The [Host Local API](../../../mmhr/fleet/README.md)
     exposes local operations and snapshots. Enforce the one-way dependency
     from Fleet to Host in `meizel.toml`. Fleet owns six responsibilities.
 

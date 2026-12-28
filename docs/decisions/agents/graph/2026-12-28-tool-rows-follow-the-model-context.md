@@ -15,7 +15,7 @@ with its output when the call has ended.
 ## Decision
 
 One rule places a call, for live rows and for records
-([timeline](../../../../meiva_meta_harness/agent_host/history/docs/timeline/timeline.md)): it goes before the
+([timeline](../../../../mmhr/agent_host/history/docs/timeline/timeline.md)): it goes before the
 outputs that stand last if their calls belong to the same model message, or if they still ran when
 the call was made. The outputs follow in the order of the calls.
 

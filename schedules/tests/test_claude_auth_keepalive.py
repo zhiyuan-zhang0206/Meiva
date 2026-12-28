@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+
 import os
 from collections.abc import Callable, Mapping, Sequence
 from itertools import pairwise
@@ -15,8 +16,9 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.machine_identity import MachineIdentityReader
-from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
-from meiva_meta_harness.host.env.harness.convergence import CommandResult
+from mmhr.agent_host.daemon.schedules.builtin_schedules import load_manifest
+from mmhr.agent_host.daemon.schedules.inputs import ScheduleInputs
+from mmhr.host.env.harness.convergence import CommandResult
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
@@ -45,12 +47,10 @@ _FAKE_KEY = "sk-ant-oat01-ABCDEFGHIJKLMNOP"
 
 
 def test_manifest_declares_the_keepalive() -> None:
-    manifest = json.loads((_REPO_ROOT / "schedules" / "manifest.json").read_text())
-    entry = next(
-        item for item in manifest["builtin_schedules"] if item["name"] == "claude-auth-keepalive"
-    )
-    assert entry["script"] == "jobs/harness/claude-auth-keepalive-schedule.py"
-    assert (_REPO_ROOT / "schedules" / entry["script"]).is_file()
+    manifest = load_manifest(_REPO_ROOT / "schedules" / "manifest.json")
+    entry = next(item for item in manifest if item.name == "claude-auth-keepalive")
+    assert entry.script == "jobs/harness/claude-auth-keepalive-schedule.py"
+    assert (_REPO_ROOT / "schedules" / entry.script).is_file()
 
 
 def test_schedule_fires_every_six_hours_off_the_workday_peaks() -> None:

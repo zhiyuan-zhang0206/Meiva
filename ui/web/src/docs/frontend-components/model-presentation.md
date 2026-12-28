@@ -7,7 +7,7 @@ human-readable names in the inspector and the sidebar hover card:
 `Claude Fable 5.1`, `claude-fable-5-2-fast` becomes `Claude Fable 5.2 Fast`,
 and `gpt-6.1-sol` becomes `GPT 6.1 Sol`. A label names the canonical model ID
 (`normalizeModelId`, the backend's `normalize_model_id` rule from
-[Which models a harness runs](../../../../../meiva_meta_harness/docs/agents/harness/harness-models.md)):
+[Which models a harness runs](../../../../../mmhr/docs/agents/harness/harness-models.md)):
 Claude Code's `[1m]` context-window selector is not part of a model's name, so
 `claude-fable-5-2[1m]` reads `Claude Fable 5.2` too. No component renders a raw
 model ID. Effort is shown as `High`, `Extra High`, or the other readable level

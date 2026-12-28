@@ -40,7 +40,7 @@ Hidden directories (`.git`, `.venv`, `.claude`, …) are auto-ignored, so
 running from the repo root is safe. To scope to the Python source tree only
 (mirrors the sweeper's scope, skips `tests/` noise):
 ```
-.venv/bin/radon cc -a -s meiva/ meiva_harness/agent/ meiva_meta_harness/cli/ meiva_meta_harness/ base/ meiva_builtins/
+.venv/bin/radon cc -a -s meiva/ meiva_harness/agent/ mmhr/cli/ mmhr/ base/ meiva_builtins/
 ```
 
 - `-s` shows the numeric complexity next to the A–F rank.

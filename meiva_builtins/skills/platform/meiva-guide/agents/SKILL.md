@@ -156,7 +156,7 @@ The agent host serves no config route. Edit `~/.meiva/host/host.json` on the hos
 whose field it is, then run `meiva stop` and `meiva start` for that host (see the ops sub-skill).
 The Agent list, routes and aliases are not in a bootstrap-only `host.json`:
 they live in `state/host.db`, and a roster key in such a file fails the boot.
-`meiva_meta_harness/agent_host/lifecycle/docs/host-registry.md` in the source checkout
+`mmhr/agent_host/lifecycle/docs/host-registry.md` in the source checkout
 describes the registry.
 
 #### Agent per-agent config

@@ -289,7 +289,7 @@ class MeivaContext:
     # the built-in loop is what they run. `AgentHost` routes on this value (`drive_external` vs
     # the Meiva Harness LangGraph graph), and a harness switch drops the old runtime before the new
     # one starts, so one row never runs two engines.
-    # meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+    # meiva:link mmhr/docs/agents/harness/harness.md
     harness: Harness = Harness.MEIVA
 
     clients: ClientSet = field(default_factory=ClientSet)

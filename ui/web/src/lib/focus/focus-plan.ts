@@ -1,4 +1,4 @@
-// meiva:link meiva_meta_harness/domain/inbox/attention/README.md
+// meiva:link mmhr/domain/inbox/attention/README.md
 
 import type { AgentUuid } from "../contracts/types";
 

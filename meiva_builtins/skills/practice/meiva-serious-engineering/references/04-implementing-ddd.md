@@ -105,7 +105,7 @@ A "happened, business-meaningful" fact, **named in the past tense**: `OrderPlace
 **Why it's central**: decoupling (announce "what I did", don't care who responds), cross-context integration (subscribe rather than call directly), auditability, and it underpins ES/CQRS. Domain events are a powerful mechanism for decoupled collaboration between Bounded Contexts — one integration style among several (REST and messaging also have their places), but the one that keeps contexts most independent.
 
 ### 4.5 Module
-Package by sub-topic within a Bounded Context. Naming reflects the Ubiquitous Language: **good**: `order/`, `payment/`, `shipping/`; **bad**: `controllers/`, `models/`, `meiva_meta_harness/` (technical slicing is an anti-pattern).
+Package by sub-topic within a Bounded Context. Naming reflects the Ubiquitous Language: **good**: `order/`, `payment/`, `shipping/`; **bad**: `controllers/`, `models/`, `mmhr/` (technical slicing is an anti-pattern).
 **When a sub-topic should become its own Bounded Context**: when the two "sub-topics" start developing different Ubiquitous Languages — the same word meaning different things on each side — that is the signal to split; otherwise keep it a module.
 
 ### 4.6 Aggregate — the hardest part of tactical design (concept in 05 §2.3)

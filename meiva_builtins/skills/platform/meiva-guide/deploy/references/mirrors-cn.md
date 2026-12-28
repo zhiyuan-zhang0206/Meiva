@@ -10,7 +10,7 @@ build:
 set -a
 . scripts/mirrors/cn.env
 set +a
-env -u VIRTUAL_ENV uv run --no-project --python 3.12 python meiva_meta_harness/cli/python_install.py \
+env -u VIRTUAL_ENV uv run --no-project --python 3.12 python mmhr/cli/python_install.py \
   --locked --inexact
 ```
 

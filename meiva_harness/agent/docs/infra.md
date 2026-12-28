@@ -14,11 +14,11 @@ cache service to run.
   `state/host.db`; turns, checkpoints and per-agent state in each agent's
   `agent.db`.
 - **MCP protocol**: the shared per-machine MCP daemon
-  (`meiva_meta_harness/entrypoints/mcp_server.py`), a launchd sidecar like those for browser and
+  (`mmhr/entrypoints/mcp_server.py`), a launchd sidecar like those for browser and
   computer use.
 - **Host services**: the Agent Host
-  (`meiva_meta_harness/agent_host/`) and the sidecars listed in
-  `meiva_meta_harness/host_deploy/plist.py:SIDECAR_MODULES`.
+  (`mmhr/agent_host/`) and the sidecars listed in
+  `mmhr/host_deploy/plist.py:SIDECAR_MODULES`.
 - **Scheduling**: `HostScheduleEngine` runs node and agent schedules inside the
   host.
 - **Observability**: local structured logs, including
@@ -32,13 +32,13 @@ cache service to run.
 
 ## Entry Points
 
-- `meiva_meta_harness/entrypoints/mcp_server.py` — shared per-machine MCP daemon
-- `meiva_meta_harness/deploy_tools/composition/host_runtime.py` — Agent Host entry
-- `meiva_meta_harness/host_deploy/plist.py` — launchd unit rendering and sidecar modules
+- `mmhr/entrypoints/mcp_server.py` — shared per-machine MCP daemon
+- `mmhr/deploy_tools/composition/host_runtime.py` — Agent Host entry
+- `mmhr/host_deploy/plist.py` — launchd unit rendering and sidecar modules
 
 ## Notes
 
 - The Agent Host is the only writer of its SQLite databases; see
   [Where Agent Host data lives](../../../docs/conventions/data/host-state-placement.md).
 - The macOS permissions helper is kept alive by its own launchd job; see
-  [Permissions Helper — macOS Desktop Automation Daemon](../../../meiva_meta_harness/docs/services/agent_runner_side/permissions-helper/permissions-helper.md).
+  [Permissions Helper — macOS Desktop Automation Daemon](../../../mmhr/docs/services/agent_runner_side/permissions-helper/permissions-helper.md).

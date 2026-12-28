@@ -38,7 +38,7 @@ def test_reading_sys_path_is_not_a_site() -> None:
 
 def test_only_meiva_builtins_is_in_scope() -> None:
     source = "import sys\nsys.path.insert(0, 'x')\n"
-    assert _sites(source, "meiva_meta_harness/cli/python_install.py") == {}
+    assert _sites(source, "mmhr/cli/python_install.py") == {}
     assert _sites(source, "meiva/shell/sessions.py") == {}
 
 

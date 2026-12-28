@@ -8,13 +8,13 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
+from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from mmhr.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from mmhr.storage.schemas.agent import AGENT_DB
 
 from .node_fixture import (
     HOST_TOKEN,

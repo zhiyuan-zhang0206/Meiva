@@ -21,7 +21,7 @@ from scripts.rules.meizel_adapter import (  # noqa: E402
     tracked_files,
 )
 
-_HOST_SCHEMAS = "meiva_meta_harness/storage/schemas/"
+_HOST_SCHEMAS = "mmhr/storage/schemas/"
 _HARNESS_SCHEMA = "meiva_harness/storage/schema.py"
 _PRIMITIVE = "base/db/sqlite/schema.py"
 _SQL_GAP = r"(?:\s|--[^\n]*\n|/\*[\s\S]*?\*/)"

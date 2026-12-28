@@ -1,0 +1,278 @@
+from __future__ import annotations
+
+import plistlib
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.untyped import object_of
+from mmhr.desktop.permissions_helper import launchd_job
+from mmhr.desktop.permissions_helper.launchd_job import helper_job_loaded
+from mmhr.desktop.permissions_helper.tests.refuse_helper import refuse_helper
+from mmhr.desktop.permissions_helper.tests.scripted_helper import (
+    ScriptedHelper,
+    serve,
+)
+from mmhr.desktop.permissions_helper.tests.support import launchd_facts
+from mmhr.desktop.permissions_helper.tests.test_permissions_helper import (
+    fake_helper as fake_helper,
+)
+from mmhr.desktop.permissions_helper.tests.test_permissions_helper import (
+    fake_tools,
+    install_env,
+    recorded_argvs,
+    stage_bundle,
+    write_current_build_state,
+)
+from mmhr.host.permissions_helper.client import helper_client
+
+
+def _edit_entry(swift: Path) -> None:
+    (swift / "main.swift").write_text("// changed swift")
+
+
+def _edit_sibling(swift: Path) -> None:
+    (swift / "Input.swift").write_text("// changed swift")
+
+
+def _rename(swift: Path) -> None:
+    (swift / "Input.swift").rename(swift / "Inputs.swift")
+
+
+def _add(swift: Path) -> None:
+    (swift / "Extra.swift").write_text("")
+
+
+def _remove(swift: Path) -> None:
+    (swift / "Input.swift").unlink()
+
+
+@pytest.mark.parametrize("damaged", [b"\xff\xfe{}", b'{"dr": ', b"[]", b"{}"])
+def test_damaged_build_record_reads_as_no_record(tmp_path: Path, damaged: bytes) -> None:
+    from mmhr.desktop.permissions_helper import build_state
+
+    record = tmp_path / build_state.BUILD_STATE_NAME
+    _ = record.write_bytes(damaged)
+    assert build_state.read_build_state(record) is None
+
+
+@pytest.mark.parametrize("change", [_edit_entry, _edit_sibling, _rename, _add, _remove])
+def test_source_content_change_forces_rebuild(
+    tmp_path: Path, change: Callable[[Path], None]
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=True)
+    recorded, env = fake_tools(bundle)
+    write_current_build_state(bundle.app, bundle.source_hash())
+    change(bundle.sources.swift_dir)
+
+    before = (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes()
+    with pytest.raises(RuntimeError, match="still in use"):
+        lifecycle.build_and_sign(destination=None, env=env)
+    assert (bundle.app / "Contents/MacOS/MeivaPermissionsHelper").read_bytes() == before
+    assert not any(c[0] == "swiftc" for c in recorded_argvs(recorded))
+
+
+def test_build_compiles_every_swift_file_in_name_order(tmp_path: Path) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=False)
+    recorded, env = fake_tools(bundle)
+
+    assert lifecycle.build_and_sign(destination=None, env=env) == (bundle.app, True)
+    swift = bundle.sources.swift_dir
+    compiled = next(argv for argv in recorded_argvs(recorded) if argv[0] == "swiftc")
+    assert compiled[2:-2] == [str(swift / "Input.swift"), str(swift / "main.swift")]
+
+
+def test_a_checkout_without_swift_source_has_no_hash(tmp_path: Path) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    with pytest.raises(FileNotFoundError, match="no Swift source"):
+        lifecycle.source_content_hash(lifecycle.HelperSources(swift_dir=tmp_path))
+
+
+def test_current_build_is_neither_rebuilt_nor_re_signed(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=True)
+    recorded, env = fake_tools(bundle)
+    write_current_build_state(bundle.app, bundle.source_hash())
+
+    assert lifecycle.build_and_sign(destination=None, env=env) == (bundle.app, False)
+    assert not any(
+        c[0] == "swiftc" or (Path(c[0]).name == "codesign" and "--force" in c)
+        for c in recorded_argvs(recorded)
+    )
+
+
+def test_bundle_that_fails_codesign_verification_is_rebuilt(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=True)
+    _, env = fake_tools(bundle, verify_rc=1)
+    write_current_build_state(bundle.app, bundle.source_hash())
+
+    with pytest.raises(RuntimeError, match="still in use"):
+        lifecycle.build_and_sign(destination=None, env=env)
+
+
+def test_rebuild_with_a_new_code_identity_warns_that_grants_are_needed_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=False)
+    write_current_build_state(
+        bundle.app, "hash-of-the-previous-build", dr='identifier "old" and cdhash H"00"'
+    )
+    _, env = fake_tools(bundle)
+
+    assert lifecycle.build_and_sign(destination=None, env=env) == (bundle.app, True)
+    assert "need granting again" in capsys.readouterr().err
+
+
+def test_codesign_failure_aborts_the_build(tmp_path: Path) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=False)
+    _, env = fake_tools(bundle, sign_rc=1)
+
+    with pytest.raises(lifecycle.PermissionsHelperBuildError, match=r"codesign failed \(1\)"):
+        lifecycle.build_and_sign(destination=None, env=env)
+    assert not (bundle.app.parent / "build-state.json").exists()
+
+
+def test_unreadable_designated_requirement_aborts_the_build(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=False)
+    _, env = fake_tools(bundle, dr_streams=(b"", b"Executable=/tmp/helper\n"))
+
+    with pytest.raises(lifecycle.PermissionsHelperBuildError, match="did not report a designated"):
+        lifecycle.build_and_sign(destination=None, env=env)
+    assert not (bundle.app.parent / "build-state.json").exists()
+
+
+def test_swiftc_hang_fails_the_build_instead_of_blocking(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    bundle = stage_bundle(tmp_path, exe_present=False)
+    recorded, env = fake_tools(bundle, hang=("swiftc",))
+
+    with pytest.raises(lifecycle.PermissionsHelperTimeoutError) as err:
+        lifecycle.build_and_sign(destination=None, env=env)
+    assert f"{lifecycle.TIMEOUTS_S['swiftc']:.0f}s" in str(err.value)
+    assert not any(
+        Path(c[0]).name == "codesign" and "--force" in c for c in recorded_argvs(recorded)
+    )
+
+
+def test_hung_helper_job_is_unknown_while_build_probes_report_failure(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    def hang(
+        cmd: Sequence[str], *, timeout: float, **_kwargs: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        raise subprocess.TimeoutExpired(list(cmd), timeout)
+
+    app = tmp_path / "MeivaPermissionsHelper.app"
+    lifecycle.app_executable(app).parent.mkdir(parents=True)
+    lifecycle.app_executable(app).write_bytes(b"\x00")
+    home = Path("/x/.meiva-demo")
+
+    with pytest.raises(subprocess.TimeoutExpired):
+        helper_job_loaded(home, facts=launchd_facts(home), run=hang)
+    assert lifecycle.is_valid_app(app, run=hang) is False
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_loaded_helper_changes_refuse_before_any_mutation(tmp_path: Path, *, changed: bool) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    app, run_calls, probe_calls, env = install_env(
+        tmp_path, loaded=True, matching_plist=not changed
+    )
+    path = launchd_job.helper_job_plist_path(env.build.home, facts=env.build.facts)
+    before = path.read_bytes() if path.exists() else None
+    with pytest.raises(lifecycle.PermissionsHelperBuildError, match="stop and unregister"):
+        lifecycle.install_and_load(app, rebuilt=not changed, helper=refuse_helper, env=env)
+    assert (path.read_bytes() if path.exists() else None) == before
+    assert run_calls == []
+    assert probe_calls and probe_calls[0][:2] == ["launchctl", "print"]
+
+
+def test_unresponsive_loaded_helper_keeps_unknown_custody(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    app, run_calls, probe_calls, env = install_env(tmp_path, loaded=True)
+    silent = ScriptedHelper(ping={"pong": False})
+    with pytest.raises(lifecycle.PermissionsHelperBuildError, match="custody is unknown"):
+        lifecycle.install_and_load(
+            app, rebuilt=False, helper=serve(silent), settle_seconds=0.0, env=env
+        )
+    assert run_calls == []
+    assert probe_calls and probe_calls[0][:2] == ["launchctl", "print"]
+    assert len(silent.calls) > 1 and set(silent.calls) == {"ping"}
+    assert silent.calls == ["ping"] * 10
+
+
+def _load_plist_with_env(path: Path) -> tuple[dict[str, object], dict[str, object]]:
+    plist = object_of(plistlib.loads, path.read_bytes())
+    assert is_object_dict(plist)
+    launch = plist["EnvironmentVariables"]
+    assert is_object_dict(launch)
+    return plist, launch
+
+
+def test_unloaded_helper_bootstraps_and_must_answer_ping(
+    tmp_path: Path,
+) -> None:
+    from mmhr.desktop.permissions_helper import lifecycle
+
+    app, run_calls, _, env = install_env(tmp_path, loaded=False, matching_plist=False)
+    env = replace(env, build=replace(env.build, facts=replace(env.build.facts, uid=777)))
+    plist_path = launchd_job.helper_job_plist_path(env.build.home, facts=env.build.facts)
+    client = helper_client(home=env.build.home, port=env.helper_port)
+    assert not client.sock_path.parent.exists()
+    helper = ScriptedHelper(
+        ping={
+            "pong": True,
+            "preflight_screen": True,
+            "ax_trusted": True,
+        }
+    )
+
+    lifecycle.install_and_load(app, rebuilt=False, helper=serve(helper), env=env)
+
+    assert ["launchctl", "bootstrap", "gui/777", str(plist_path)] in run_calls
+    plist, launch = _load_plist_with_env(plist_path)
+    assert plist["ProgramArguments"] == [str(app / "Contents" / "MacOS" / "MeivaPermissionsHelper")]
+    assert plist["KeepAlive"] == {"SuccessfulExit": False}
+    build = env.build
+    assert launch["HOME"] == str(build.facts.user_home)
+    assert launch["MEIVA_NODE_HOME"] == str(build.host_home)
+    assert launch["MEIVA_HOME"] == str(build.home)
+    assert build.host_home != build.home
+    assert client.sock_path.parent.is_dir()
+    assert launch["MEIVA_PERMISSIONS_HELPER_SOCKET"] == str(client.sock_path)
+    assert app.parent == build.app_dir
+    assert plist["Label"] == launchd_job.helper_job_label(build.home)
+    assert plist["Label"] != launchd_job.helper_job_label(build.host_home)

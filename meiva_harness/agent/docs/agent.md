@@ -15,7 +15,7 @@ Overview of the Agent subsystem.
 
 ### Lifecycle verbs
 
-See the [cross-process contract](../../../meiva_meta_harness/docs/base/agents-contract.md).
+See the [cross-process contract](../../../mmhr/docs/base/agents-contract.md).
 
 - **spawn** creates the identity. An empty spawn stays idle until its first input arrives.
   A spawn with a prompt commits that input before dispatching its wake.

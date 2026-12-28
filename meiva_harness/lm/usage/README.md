@@ -34,7 +34,7 @@ Not booked:
 ## External CLIs
 
 Claude Code, Codex and Antigravity write every call to their session record. The Host reads the calls
-from there ([`recorded_calls.py`](../../../meiva_meta_harness/agent_host/invocation/provider/records/recorded_calls.py))
+from there ([`recorded_calls.py`](../../../mmhr/agent_host/invocation/provider/records/recorded_calls.py))
 and books them without looking at turns
 ([decision](../../../docs/decisions/llm/2026-12-23-external-calls-are-booked-from-the-record.md)):
 after each context report while a turn runs, after a turn ends in any way, when a session closes, and for
@@ -54,7 +54,7 @@ output count of some sub-agent messages (seen with 2.1.299), whose booked output
 The sessions an Agent had under its previous CLI are not read after it switches.
 
 Sessions that a person's own client runs are read the same way, after each batch of events from the
-[External Bridge](../../../meiva_meta_harness/external_bridge/README.md).
+[External Bridge](../../../mmhr/external_bridge/README.md).
 
 ## Direct callers
 

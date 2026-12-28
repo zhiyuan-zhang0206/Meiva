@@ -55,7 +55,7 @@ PROBE_SOURCE = """\
 import json
 import os
 
-from meiva_meta_harness.domain.birth.harness import probe_local_harnesses
+from mmhr.domain.birth.harness import probe_local_harnesses
 from base.clock import utc_now
 
 rows = [

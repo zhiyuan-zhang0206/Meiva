@@ -28,7 +28,7 @@ planner counters to supply usage when its ACP result omits usage.
 The component default is `gemini-4-neon-high` when the caller supplies no model.
 A `-32602` answer to `session/set_model` (a model ID outside the CLI's catalogue)
 raises `HarnessConfigurationError`; the host then halts the Agent until its
-configuration changes ([availability](../../../../../meiva_meta_harness/docs/agents/harness/availability.md#halting-on-a-refused-open)).
+configuration changes ([availability](../../../../../mmhr/docs/agents/harness/availability.md#halting-on-a-refused-open)).
 
 Each input is one `session/prompt` with ordered text and inline media blocks.
 Verified against `agy` 1.6.4 `initialize`, the server advertises

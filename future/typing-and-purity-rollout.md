@@ -9,10 +9,10 @@ repository.
   in `meiva_harness/` and in `base/` outside `base/api_contracts/host/`, the modules that qualify are declared; most of
   the rest perform an effect or depend on a module that does, so each needs its effect moved out first. In
   `meiva_harness/` the two dependencies that hold back the most modules are `base.log` and `meiva.support.context`.
-  `meiva_builtins/`, `scripts/` and most of `meiva_meta_harness/` are swept too. Of the modules there that do not
+  `meiva_builtins/`, `scripts/` and most of `mmhr/` are swept too. Of the modules there that do not
   qualify, about nine in ten break a rule in their own code, most often a filesystem call, an `async def` or `sqlite3`,
   so making a shared dependency pure would free few of them. `packaging/` holds one build hook, which reads files and
-  runs Git, so it has nothing to declare. Not swept, because other work is changing them: in `meiva_meta_harness/`,
+  runs Git, so it has nothing to declare. Not swept, because other work is changing them: in `mmhr/`,
   `desktop/`, `host/permissions_helper/`, `host_root/rust_supervisor/`, `agent_host/invocation/composer/`,
   `entrypoints/` and the files directly in `fleet/`.
   `meizel` does not see every effect, so read a module before declaring it. Three pass the check and stay undeclared:

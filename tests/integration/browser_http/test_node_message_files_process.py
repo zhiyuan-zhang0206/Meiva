@@ -8,9 +8,9 @@ import httpx
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceFileResponse
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,

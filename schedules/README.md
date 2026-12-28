@@ -113,7 +113,7 @@ working day in cluster time.
 
 ### How built-ins get created
 
-`meiva_meta_harness/agent_host/daemon/schedules/builtin_schedules.py` loads the manifest strictly: an unknown field, a
+`mmhr/agent_host/daemon/schedules/builtin_schedules.py` loads the manifest strictly: an unknown field, a
 repeated name, an invalid trigger or a missing script fails it. At start, before the engine, each
 host reconciles it into `host.db` (`host_schedules/builtins.py`). A built-in is a node script
 schedule whose `script_ref` is `builtin:<name>`, and each run reads its script from the release
@@ -148,7 +148,7 @@ rather than a review:
    `schedules/plans` for the decisions) needs its declared edge, or
    `meizel check` fails the locality gate.
 3. **The manifest entry and this table.**
-4. **`meiva_meta_harness/agent_host/daemon/schedules/tests/test_builtin_schedules.py`**, whose
+4. **`mmhr/agent_host/daemon/schedules/tests/test_builtin_schedules.py`**, whose
    repo-manifest test names every entry.
 
 A template is thin: its `__main__` block reads the scheduled slot, timezone, and
@@ -159,7 +159,7 @@ Materialization changes the script directory, not the installed module
 roots (`schedules/tests/test_scripts_entry.py` runs every template from a copy). Tests
 live in `schedules/tests/`.
 
-A node schedule runs a `.py` template via `python -B -m meiva_meta_harness.agent_host.invocation.host_schedules.script_runner run.py` (with `-I` for node schedules) in
+A node schedule runs a `.py` template via `python -B -m mmhr.agent_host.invocation.host_schedules.script_runner run.py` (with `-I` for node schedules) in
 `state/node-schedules/<id>/` with a clean `sys.argv` — just its own path, exactly what
 `python <script>` would give it — so a template's CLI takes its own flags only (keep them usable
 for manual runs). Scripts whose last top-level `def run` can be called with zero arguments (no

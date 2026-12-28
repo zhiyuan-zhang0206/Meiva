@@ -8,7 +8,7 @@ is relative to the page's own origin.
 Browser route paths, the operation-key prefix, usage windows and the live
 cursor pattern are imported from
 `lib/contracts/constants-generated.ts`, generated from their backend owners
-(`meiva_meta_harness/browser_http/contracts/routes.py` and siblings). Response and request shapes
+(`mmhr/browser_http/contracts/routes.py` and siblings). Response and request shapes
 are validated with the generated runtime validators in
 `lib/transport/host/wire-validators-generated.cjs`, compiled from the same
 OpenAPI components as `types-generated.ts`; the transport keeps only semantic
@@ -20,7 +20,7 @@ reducers on top. See
 A page holds one stream of the Agent list to its own Host, separate from the
 conversation stream (`lib/transport/host/live-list.ts`). Nothing polls. The Host
 asks the others while a page holds the stream
-([Fleet](../../../../../meiva_meta_harness/fleet/README.md)).
+([Fleet](../../../../../mmhr/fleet/README.md)).
 
 - The first frame is the whole list, later ones the changed and removed rows, the
   Hosts that are unreachable or not heard yet, and each Host's change count and

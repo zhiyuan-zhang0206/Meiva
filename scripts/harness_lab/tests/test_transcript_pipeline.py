@@ -272,11 +272,11 @@ def test_scorecard_never_prints_raw_transcript_or_anomaly_detail() -> None:
 
 
 def test_bridge_subagent_catch_up_and_antigravity_half_line_hold_release(tmp_path: Path) -> None:
-    from meiva_meta_harness.external_bridge.core.antigravity_record import (
+    from mmhr.external_bridge.core.antigravity_record import (
         AntigravityRecord,
         KnownInputs,
     )
-    from meiva_meta_harness.external_bridge.core.claude.subagents import SubagentRecords
+    from mmhr.external_bridge.core.claude.subagents import SubagentRecords
 
     sub_dir = tmp_path / "subagents"
     sub_dir.mkdir()

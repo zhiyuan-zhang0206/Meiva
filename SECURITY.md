@@ -36,7 +36,7 @@ content is trusted once installed: there are no trust tiers.
 
 Beyond `execute_code`, several daemons hold capabilities a same-user process
 could abuse, and none of them is individually authenticated: the **permissions helper** Unix socket
-(`meiva_meta_harness/desktop/permissions_helper/`) is owner-connect-only but has no token
+(`mmhr/desktop/permissions_helper/`) is owner-connect-only but has no token
 handshake — it holds the macOS Screen Recording + Accessibility grants and
 can capture the screen and inject clicks/keys; the **managed Chrome** CDP
 port (`--remote-debugging-port`) is unauthenticated by design; the **mcp

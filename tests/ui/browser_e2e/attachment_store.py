@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+from mmhr.domain.upload_delivery.host_attachments import (
     AttachmentChunk,
     AttachmentPart,
     AttachmentRequest,
@@ -26,7 +26,7 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     stage_attachment,
     stored_file,
 )
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.storage.schemas.agent import AGENT_DB
 
 _TIMEOUT_S = 5.0
 _DARWIN = sys.platform == "darwin"

@@ -49,7 +49,7 @@ reads). It is `strict` and reads no home of its own.
   Chrome profile, shared memory vault and default workspace root use the Meiva home.
   The host bootstrap and
   CLI/deploy/bridge/memory consumers use this owner, and the Rust desktop app is parity-tested
-  against the shared `meiva_meta_harness/host/tests/fixtures/host_home_cases.json` fixture through
+  against the shared `mmhr/host/tests/fixtures/host_home_cases.json` fixture through
   `ui/app/src-tauri/src/host_home.rs`, shared by desktop auto-login and the external-link
   cluster-Chrome socket lookup. The socket path cases live in
   `base/paths/tests/fixtures/chrome_mcp_socket_cases.json`, consumed by the same Rust
@@ -87,7 +87,7 @@ $MEIVA_NODE_HOME/
 - The home is `MEIVA_HOME` when set, else `~/.meiva`
   (`base/paths/home.py:resolve_meiva_home`), never from cwd and never from a
   flag: no pointer file, no checkout claim, no in-process override. Cluster identity **is** this path — there is no cluster name;
-  see [the base overview](../../../meiva_meta_harness/docs/base/base.md).
+  see [the base overview](../../../mmhr/docs/base/base.md).
 - **`scratch.py` owns the process's temporary space.** `ScratchSpace` is the port a module takes
   when it needs a directory for one call that no caller holds (a per-install staging tree, a
   per-request unpack, a probe's two files); `TempFileScratch` is the one implementation and

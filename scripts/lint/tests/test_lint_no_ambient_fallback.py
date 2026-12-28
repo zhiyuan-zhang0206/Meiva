@@ -52,7 +52,7 @@ def helper(now: datetime | None = None):
     now = now or datetime.now()
 """
     tree = ast.parse(code)
-    assert naf.violations(tree, "meiva_meta_harness/tests/services/test_support.py") == []
+    assert naf.violations(tree, "mmhr/tests/services/test_support.py") == []
     assert naf.violations(tree, "tests/unit/test_clock.py") == []
 
 
@@ -88,8 +88,5 @@ def test_is_shallow_split_filename(filename: str, is_split: bool) -> None:
 
 def test_check_shallow_split_exempts_test_paths() -> None:
     assert lcs.check_shallow_split("meiva_harness/agent/tests/test_compact_part2.py") is None
-    assert (
-        lcs.check_shallow_split("meiva_meta_harness/agent_host/daemon/tests/_health_helpers.py")
-        is None
-    )
-    assert lcs.check_shallow_split("meiva_meta_harness/tests/services/helpers.py") is None
+    assert lcs.check_shallow_split("mmhr/agent_host/daemon/tests/_health_helpers.py") is None
+    assert lcs.check_shallow_split("mmhr/tests/services/helpers.py") is None

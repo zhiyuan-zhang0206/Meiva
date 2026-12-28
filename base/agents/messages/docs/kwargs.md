@@ -3,7 +3,7 @@
 ## What it is
 
 `meiva_harness/messages/kwargs.py` — the message-level half of the agent ↔ Host data
-contract. Where [Agent Cross-Process Contract](../../../../meiva_meta_harness/docs/base/agents-contract.md) types the HTTP wire (status enums,
+contract. Where [Agent Cross-Process Contract](../../../../mmhr/docs/base/agents-contract.md) types the HTTP wire (status enums,
 exception hierarchy, error reasons), this module types what Meiva writes *inside* a
 message.
 
@@ -19,7 +19,7 @@ LangChain forces `BaseMessage.additional_kwargs` into a bare `dict`, which canno
 
 ## Key dependencies
 
-- [Agent Cross-Process Contract](../../../../meiva_meta_harness/docs/base/agents-contract.md) — the sibling contract module: the HTTP wire types the two processes exchange, where this one types the metadata inside a message
+- [Agent Cross-Process Contract](../../../../mmhr/docs/base/agents-contract.md) — the sibling contract module: the HTTP wire types the two processes exchange, where this one types the metadata inside a message
 - [Agent Messages](../../../../meiva_harness/agent/messages/docs/messages.md) — the agent-side constructors that write these keys, and the re-export point for `MeivaMsgType` / `NoteTag` / `read_meiva_kwargs`
 
 ## Entry points

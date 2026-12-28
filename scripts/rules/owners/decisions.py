@@ -154,7 +154,7 @@ def _peer_request_decision(policy: PolicyLike) -> dict[str, Decision]:
         "peer-request": Decision(
             owners=owners,
             find=_peer_sends,
-            fix="ask other Hosts through meiva_meta_harness/fleet/ask.py",
+            fix="ask other Hosts through mmhr/fleet/ask.py",
             why="the function a request goes through says which kind of fleet operation it is and "
             "how its failures read",
             allowed=policy.reasons("single-owner", "peer-request"),

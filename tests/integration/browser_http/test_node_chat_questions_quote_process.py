@@ -11,17 +11,17 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.external.host_projection import (
+from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
 )
-from meiva_meta_harness.agent_host.invocation.projected_turn import (
+from mmhr.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     result_turn_key,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     agent_list_when,

@@ -6,7 +6,7 @@ import asyncio
 # the conversation it was asked to resume, which it does not hold. Opening again with the same
 # configuration fails the same way, so the host halts the Agent until its configuration changes
 # instead of retrying.
-# meiva:link meiva_meta_harness/docs/agents/harness/availability.md
+# meiva:link mmhr/docs/agents/harness/availability.md
 class HarnessConfigurationError(RuntimeError):
     pass
 

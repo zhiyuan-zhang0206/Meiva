@@ -24,7 +24,7 @@ from base.host.net.auth import verify_bearer_digest
 RouteHandler = Callable[[bytes], Awaitable[tuple[int, bytes, str]]]
 
 
-# meiva:link meiva_meta_harness/agent_host/daemon/docs/http-transport.md
+# meiva:link mmhr/agent_host/daemon/docs/http-transport.md
 @dataclass(frozen=True, slots=True)
 class IteratorBody:
     chunks: AsyncIterator[bytes]
@@ -48,7 +48,7 @@ _FIELD_NAME = re.compile(rb"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _MAX_LENGTH_DIGITS = 18
 _log = logging.getLogger("base.daemon.http_transport")
 
-# meiva:link meiva_meta_harness/agent_host/daemon/docs/http-transport.md
+# meiva:link mmhr/agent_host/daemon/docs/http-transport.md
 _HEAD_TIMEOUT_S = 2.0
 _BODY_TIMEOUT_S = 10.0
 _WRITE_BLOCKED_TIMEOUT_S = 30.0
@@ -74,7 +74,7 @@ _REASONS = {
 }
 
 
-# meiva:link meiva_meta_harness/agent_host/daemon/docs/http-transport.md
+# meiva:link mmhr/agent_host/daemon/docs/http-transport.md
 @dataclass(frozen=True, slots=True)
 class KeepAlive:
     idle_seconds: float = 30.0

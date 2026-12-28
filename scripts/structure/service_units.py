@@ -6,7 +6,7 @@ from pathlib import Path
 
 __all__ = ["build", "unit_of"]
 
-_MMH = "meiva_meta_harness"
+_MMH = "mmhr"
 _MMH_SERVICES = frozenset(
     {
         "agent_host",

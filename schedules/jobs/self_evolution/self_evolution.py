@@ -21,13 +21,13 @@ from base.host.env.agent_env import host_schedule_sdk_socket_from
 from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home
 from meiva.support.host_sdk import HostSDKClient
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import host_json_document
-from meiva_meta_harness.host.host_bootstrap import (
+from mmhr.agent_host.invocation.host_runtime.host_json import host_json_document
+from mmhr.host.host_bootstrap import (
     LocalHostConnection,
     host_config_path,
     meiva_token_file,
 )
-from meiva_meta_harness.host_deploy import LocalDeployConfig
+from mmhr.host_deploy import LocalDeployConfig
 from schedules.plans.self_evolution.config import (
     FLEET_ACTIVITY_PATH,
     SelfEvolutionConfig,

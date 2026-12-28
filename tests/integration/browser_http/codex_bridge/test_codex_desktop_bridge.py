@@ -17,11 +17,11 @@ from base.api_contracts.harness.arp.events import (
 from base.lm.harness.codex.desktop import DesktopAttachError
 from base.lm.harness.codex.frames import TransportClosedError
 from base.lm.harness.codex.tests.fake_daemon import THREAD, FakeDaemon, daemon_socket
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     ROOT,
 )
-from meiva_meta_harness.external_bridge.core.codex_driver import CodexDriver
-from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
+from mmhr.external_bridge.core.codex_driver import CodexDriver
+from mmhr.external_bridge.core.codex_sender import CodexSender
 from tests.integration.browser_http.codex_bridge.codex_bridge_fixture import (
     HostFixture,
     host_fixture,

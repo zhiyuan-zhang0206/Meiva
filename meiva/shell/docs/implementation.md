@@ -39,4 +39,4 @@ and a real resource.
 The pure planners (`session_plan`, `session_env`, `background_plan`, `log_ring`) and the line a background
 run executes are tested with values and a real bash in `tests/components/meiva/sdk/shell/tests`.
 The host side of a session, its allocation, deadline and completion, is tested with the
-agent host in `meiva_meta_harness/agent_host/invocation/host_runtime/tests`.
+agent host in `mmhr/agent_host/invocation/host_runtime/tests`.

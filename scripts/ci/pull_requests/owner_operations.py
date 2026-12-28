@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 from base.clock import Clock
 from base.host.system.hostport import Host
-from meiva_meta_harness.host.net.ports import UrlOpener
+from mmhr.host.net.ports import UrlOpener
 from scripts.ci.pull_requests.job_rerun import CiJobRerunError, list_failed_jobs, rerun_failed_jobs
 
 

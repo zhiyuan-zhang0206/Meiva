@@ -33,37 +33,37 @@ from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.tests.fake_daemon import THREAD
 from base.lm.pricing.archive import load_price_book
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     ROOT,
     CapabilityHost,
     capability_host,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
+from mmhr.agent_host.invocation.host_runtime.host_db.bridge_contracts import (
     BridgeClaim,
     BridgeClaimResult,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.bridge_identity import (
+from mmhr.agent_host.invocation.host_runtime.host_db.bridge_identity import (
     BridgeIdentityStore,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.migrate import host_db_connection
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
+from mmhr.agent_host.invocation.host_runtime.host_db.migrate import host_db_connection
+from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (
     HostBridgeProtocol,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.mcp_ops.bridge_routes import (
+from mmhr.agent_host.invocation.host_runtime.interactions.mcp_ops.bridge_routes import (
     bridge_credentials,
     bridge_routes,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
-from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import set_runner
-from meiva_meta_harness.agent_host.invocation.settlement.model_calls import RecordedCallBooks
-from meiva_meta_harness.browser_http.contracts.routes import BRIDGE_ADMIN_REVOKE
-from meiva_meta_harness.browser_http.external_mcp import EventHub
-from meiva_meta_harness.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
-from meiva_meta_harness.domain.timeline.v4_store import TimelineStoreV4
-from meiva_meta_harness.external_bridge.core.bridge_client import BridgeClient, BridgeHost
-from meiva_meta_harness.external_bridge.core.codex_reading import CodexReading
-from meiva_meta_harness.external_bridge.core.codex_sender import CodexSender
-from meiva_meta_harness.external_bridge.core.codex_socket import (
+from mmhr.agent_host.invocation.hosted.rows import Runner
+from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import set_runner
+from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
+from mmhr.browser_http.contracts.routes import BRIDGE_ADMIN_REVOKE
+from mmhr.browser_http.external_mcp import EventHub
+from mmhr.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
+from mmhr.external_bridge.core.bridge_client import BridgeClient, BridgeHost
+from mmhr.external_bridge.core.codex_reading import CodexReading
+from mmhr.external_bridge.core.codex_sender import CodexSender
+from mmhr.external_bridge.core.codex_socket import (
     CodexServer,
     connect_codex_socket,
 )

@@ -46,4 +46,4 @@ Topic directories are shared, `machines/<name>/` holds per-machine notes; `MEMOR
 
 - [Meiva Memory Skills](../README.md) — shared-memory entrypoint and assigned-role references
 - [meiva.memory — Long-term Memory Pool (Feature Provided)](../../docs/memory-api.md) — the `meiva.memory` pool itself being operated on
-- [Memory Indexer](../../../../../meiva_meta_harness/docs/services/gateway_side/memory_indexer/memory_indexer.md) — the patrol that re-embeds the changed notes
+- [Memory Indexer](../../../../../mmhr/docs/services/gateway_side/memory_indexer/memory_indexer.md) — the patrol that re-embeds the changed notes

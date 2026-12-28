@@ -43,7 +43,7 @@ adds OS integration via the typed `window.__MEIVA_APP__` bridge.
   - Bridge contract test: `pnpm --dir ui/web test -- bridge-contract`
   - Native workspace checks: `cargo test` inside `ui/app/src-tauri` (where Tauri toolchain deps are installed)
 
-## 3. Multi-Harness Agent Runtime & Delivery (`meiva_meta_harness/agent_host`, `meiva_harness`)
+## 3. Multi-Harness Agent Runtime & Delivery (`mmhr/agent_host`, `meiva_harness`)
 
 Host-owned execution engine, durable SQLite state (`state/host.db` and
 `state/agents/<uuid>/agent.db`), and cross-machine agent lifecycle.
@@ -53,12 +53,12 @@ Host-owned execution engine, durable SQLite state (`state/host.db` and
   - Queue and steer batching, single-owner writes per database, two-phase turn projection (`host_projected_turns` commit then timeline publish + `published=True`), replay and crash recovery, and read/publish-time Markdown image dimension enrichment outside SQLite transaction locks.
   - Cross-machine agent migration (`moving`), token usage accounting, and subscription/API cost tracking.
   - Invariant: the host is the sole reader and writer of its databases; external CLIs own their own transcript truth.
-- **Primary entries**: [agent_host](../meiva_meta_harness/agent_host/),
+- **Primary entries**: [agent_host](../mmhr/agent_host/),
   [agent docs](../meiva_harness/agent/docs/agent.md),
-  [moving docs](../meiva_meta_harness/agent_host/moving/docs/moving.md),
-  [markdown image probing](../meiva_meta_harness/domain/to_user/markdown_images.py)
+  [moving docs](../mmhr/agent_host/moving/docs/moving.md),
+  [markdown image probing](../mmhr/domain/to_user/markdown_images.py)
 - **Verification**:
-  - Targeted suites under `meiva_meta_harness/agent_host/` and `base/lm/harness/` (e.g., `.venv/bin/pytest -q meiva_meta_harness/agent_host/invocation/host_runtime/tests/peer/test_projection_live_reads.py meiva_meta_harness/domain/to_user/tests/test_markdown_images.py base/host/boundary/tests/test_image_probe.py`)
+  - Targeted suites under `mmhr/agent_host/` and `base/lm/harness/` (e.g., `.venv/bin/pytest -q mmhr/agent_host/invocation/host_runtime/tests/peer/test_projection_live_reads.py mmhr/domain/to_user/tests/test_markdown_images.py base/host/boundary/tests/test_image_probe.py`)
 
 ## 4. Agent Python SDK (`meiva.*`)
 
@@ -84,15 +84,15 @@ Settings-free CLI parser and zero-SSH lifecycle control over the resident
   - Host lifecycle via `meiva root`, `meiva start`, `meiva stop`, `meiva update` (`--hosts` / `--all`), and `meiva fleet status` over HTTP (`/root/v1/*`, zero SSH).
   - Agent and ops surfaces: `meiva agents`, `meiva schedules` (thin client of `/api/schedules`), `meiva mcp`, `meiva skill scan`, `meiva memory init`, and `meiva logs rotate` / retention.
   - Parsing stays settings-free; handlers lazy-import `cmd_*` at dispatch.
-- **Primary entries**: [CLI docs](../meiva_meta_harness/cli/docs/cli.md),
-  [CLI user surfaces](../meiva_meta_harness/cli/docs/user-surfaces/user-surfaces.md),
-  [Rust supervisor](../meiva_meta_harness/host_root/rust_supervisor/),
+- **Primary entries**: [CLI docs](../mmhr/cli/docs/cli.md),
+  [CLI user surfaces](../mmhr/cli/docs/user-surfaces/user-surfaces.md),
+  [Rust supervisor](../mmhr/host_root/rust_supervisor/),
   [runbook](conventions/runbook.md)
 - **Verification**:
-  - Python CLI tests: `.venv/bin/pytest -q meiva_meta_harness/cli/tests/`
-  - Rust supervisor: `cargo test` inside `meiva_meta_harness/host_root/rust_supervisor`
+  - Python CLI tests: `.venv/bin/pytest -q mmhr/cli/tests/`
+  - Rust supervisor: `cargo test` inside `mmhr/host_root/rust_supervisor`
 
-## 6. Schedules, Shared Memory Pool & Built-ins (`schedules/`, `meiva_builtins/`, `meiva_meta_harness/derived/`, `meiva_meta_harness/desktop/`)
+## 6. Schedules, Shared Memory Pool & Built-ins (`schedules/`, `meiva_builtins/`, `mmhr/derived/`, `mmhr/desktop/`)
 
 Recurring automation, durable cross-session memory, built-in capability bundles,
 and desktop/browser MCP tooling.
@@ -105,12 +105,12 @@ and desktop/browser MCP tooling.
   [built-ins docs](../meiva_builtins/docs/meiva_builtins.md),
   [skills docs](skills/skills.md),
   [MCP docs](mcps/mcps.md),
-  [derived](../meiva_meta_harness/derived/),
-  [desktop](../meiva_meta_harness/desktop/)
+  [derived](../mmhr/derived/),
+  [desktop](../mmhr/desktop/)
 - **Verification**:
-  - `.venv/bin/pytest -q meiva_builtins/tests/ meiva_meta_harness/desktop/tests/`
+  - `.venv/bin/pytest -q meiva_builtins/tests/ mmhr/desktop/tests/`
 
-## 7. External Model MCP Bridge (`meiva_meta_harness/browser_http/external_mcp/`, `meiva_meta_harness/external_bridge/`)
+## 7. External Model MCP Bridge (`mmhr/browser_http/external_mcp/`, `mmhr/external_bridge/`)
 
 Authenticated remote MCP endpoint allowing external model clients to invoke
 supported host capabilities.
@@ -118,9 +118,9 @@ supported host capabilities.
 - **Capabilities & invariants**: Streamable HTTP MCP transport (`/mcp`)
   protected by OAuth 2.0 + PKCE (`/.well-known/oauth-*`, `/oauth/*`) with
   explicit token revocation (`/bridge/admin/revoke`) and scoped attachment reads.
-- **Primary entries**: [external MCP README](../meiva_meta_harness/browser_http/external_mcp/README.md),
-  [external bridge](../meiva_meta_harness/external_bridge/),
-  [route contracts](../meiva_meta_harness/browser_http/contracts/routes.py)
+- **Primary entries**: [external MCP README](../mmhr/browser_http/external_mcp/README.md),
+  [external bridge](../mmhr/external_bridge/),
+  [route contracts](../mmhr/browser_http/contracts/routes.py)
 - **Verification**:
-  - `.venv/bin/pytest -q meiva_meta_harness/browser_http/external_mcp/tests/ meiva_meta_harness/external_bridge/tests/`
+  - `.venv/bin/pytest -q mmhr/browser_http/external_mcp/tests/ mmhr/external_bridge/tests/`
   - Route contract checks via `.venv/bin/python scripts/content_lint/check_doc_references.py`

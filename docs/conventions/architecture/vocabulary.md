@@ -20,8 +20,8 @@ rename them, and explains the lint that keeps retired names from growing.
 | A process or app that runs directly on the operating system | **native** | — |
 | The orchestration, event projection, scheduling, and API layer above every harness | **Meiva Multi-Harness Runtime (MMHR)** | Meiva Meta-Harness, MMH |
 | The operations and snapshots of a single Host | **Host Local API** | — |
-| The optional MMHR layer that connects Hosts | **Fleet** (`meiva_meta_harness/fleet/`) | — |
-| The four kinds of cross-Host operation, named by the function in `fleet/ask.py` | **owner** (`ask_owner`), **gather** (`ask_all`), **any** (`ask_any`), **all required** (`require_all`); see the [Fleet contract](../../../meiva_meta_harness/fleet/README.md#the-four-kinds-of-cross-host-operation) | broadcast, fan-out |
+| The optional MMHR layer that connects Hosts | **Fleet** (`mmhr/fleet/`) | — |
+| The four kinds of cross-Host operation, named by the function in `fleet/ask.py` | **owner** (`ask_owner`), **gather** (`ask_all`), **any** (`ask_any`), **all required** (`require_all`); see the [Fleet contract](../../../mmhr/fleet/README.md#the-four-kinds-of-cross-host-operation) | broadcast, fan-out |
 | The program that runs one agent's loop | **harness** | — |
 | The built-in agent CLI (`harness="meiva"`) and a peer of Claude Code, Codex, and Antigravity | **Meiva Harness (MH)** (`MeivaHarness*`, `meiva_harness_*`) | native |
 | The shared command and event contract for Meiva Harness, Claude Code, Codex, and Antigravity | **Agent Runtime Protocol (ARP)** | — |
@@ -96,12 +96,12 @@ It serves the Host Local API and supports its browser, CLI, SDK and MCP clients 
 zero peers. Fleet uses this API for enrollment and authentication, live read
 fan-out, point-to-point writes, global aliases, release orchestration and
 shared-account probe scheduling. The
-[Host and Fleet contract](../../../meiva_meta_harness/fleet/README.md) defines
+[Host and Fleet contract](../../../mmhr/fleet/README.md) defines
 partial reads and the at-least-once, at-most-once and effectively-once guarantees.
 
 MH runs the `meiva_harness/agent/` loop with `execute_code`. It runs under MMHR alongside
 the external harnesses `claude_code`, `codex`, and `antigravity`. MMHR operates independently
-of MH. The [target separation](design-principles.md) places MMHR in `meiva_meta_harness/` at
+of MH. The [target separation](design-principles.md) places MMHR in `mmhr/` at
 `~/.meiva/host/` and MH in `meiva_harness/` at `~/.meiva/harness/`.
 In [Station 3](../../decisions/2026-12-17-five-station-post-pg-architecture.md#station-3-harness-protocol-and-capability-unification),
 MH's private transcripts move from the MMHR `agent.db` into `meiva_harness.db`. MH remains a
@@ -111,11 +111,9 @@ Use **MMHR** and **MH** after the first full mention in a document. MMHR keeps t
 `agent_host`, `host_runtime`, SDK, and MCP identifiers. MH code uses the `meiva_harness` names.
 
 **Meiva Multi-Harness Runtime (MMHR)** is the formal name of what was called the Meiva
-Meta-Harness (MMH). Its top-level package is still `meiva_meta_harness/` and is planned to
-become `mmhr/` in a later change, together with the distribution `meiva-meta-harness` and the
-`mmh` directories under `packaging/` and `tests/integration/`. Dated decision records keep the
-name and the file name they were written with. Session records do too, so code that reads
-them still recognizes the old headings and the `mmh-context-window:` key.
+Meta-Harness (MMH). Its top-level Python package and distribution are both `mmhr`.
+Dated decision records keep the terminology and file names they were written with.
+Session record readers continue to recognize old headings and the `mmh-context-window:` key.
 
 ### Layer qualifiers
 

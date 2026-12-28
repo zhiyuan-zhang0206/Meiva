@@ -22,7 +22,7 @@ from pydantic import TypeAdapter
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.browser_http.html_bridge import HTML_BRIDGE
+from mmhr.browser_http.html_bridge import HTML_BRIDGE
 
 from .fixture_files import (
     DASHBOARD_HTML,

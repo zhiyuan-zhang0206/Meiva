@@ -16,7 +16,7 @@ helpers. The [SQLite schema lint](../../../scripts/content_lint/docs/content_lin
 keeps DDL and version access at their respective owners. See
 [schema transitions](../../../docs/conventions/data/schema-transitions.md).
 
-The owner values live in `meiva_meta_harness/storage/schemas/`, one module per database file
+The owner values live in `mmhr/storage/schemas/`, one module per database file
 (`host.py` owns `state/host.db` and `agent.py` owns `state/agents/<uuid>/agent.db`).
 `HostLocalWrites.activate` creates the agent file. The client tables are created for every agent;
 the `runner` of the Agent's registry row says which client, if any, uses them. DDL common to both

@@ -2,7 +2,7 @@
 # The pure process-lifecycle owner: the closed ProcessKind/SidecarKind vocabulary, lifecycle
 # columns for every process row, launchd unit policy, fd-limit policy and deploy tool timeout
 # constants. Effect helpers that execute these plans live in `base/host/env/lifecycle.py`.
-# meiva:link meiva_meta_harness/host/env/docs/registry.md
+# meiva:link mmhr/host/env/docs/registry.md
 
 from __future__ import annotations
 

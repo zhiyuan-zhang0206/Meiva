@@ -67,7 +67,7 @@ export NODE_HOME="$HOME/.meiva/host"
   }
 }
 EOF
-  .venv/bin/python -m meiva_meta_harness.agent_host.invocation.host_runtime.registry.seed \
+  .venv/bin/python -m mmhr.agent_host.invocation.host_runtime.registry.seed \
     --home "$NODE_HOME" --config "$NODE_HOME/host.json"
 )
 ```
@@ -82,7 +82,7 @@ EOF
 | `deploy` | How this home's host runs. `meiva agents` reads `browser_port` here to find the host; Step 4 uses the rest |
 
 `host.json` rejects unknown fields. The full list is `NodeConfig` in
-[config.py](meiva_meta_harness/agent_host/invocation/host_runtime/config.py).
+[config.py](mmhr/agent_host/invocation/host_runtime/config.py).
 
 ---
 
@@ -91,7 +91,7 @@ EOF
 Start the host. It stays in the foreground and logs to `$NODE_HOME/logs/host.jsonl`:
 
 ```bash
-.venv/bin/python -m meiva_meta_harness.deploy_tools.composition.host_runtime \
+.venv/bin/python -m mmhr.deploy_tools.composition.host_runtime \
   --home "$NODE_HOME" --config "$NODE_HOME/host.json" --browser-port 8280
 ```
 
@@ -152,7 +152,7 @@ inside the logged-in GUI session:
 
 ```bash
 export MEIVA_NODE_HOME="$NODE_HOME"
-root_crate=meiva_meta_harness/host_root/rust_supervisor
+root_crate=mmhr/host_root/rust_supervisor
 cargo build --locked --release --manifest-path "$root_crate/Cargo.toml"
 .venv/bin/meiva root install --root-bin "$PWD/$root_crate/target/release/meiva-host-root"
 .venv/bin/meiva update --repo "$PWD" --ref HEAD

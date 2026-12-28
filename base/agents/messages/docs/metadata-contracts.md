@@ -33,14 +33,14 @@ the body in Details, which the user can expand and read. What woke the Agent
 decides the marker: the closing text after a peer message, schedule or platform
 notice is hidden unless the human needs it, whatever the CLI's own prompt says
 about reporting to the user (`_USER_ATTENTION` in
-`meiva_meta_harness/agent_host/invocation/composer/guidelines.py`). A complete marker with
+`mmhr/agent_host/invocation/composer/guidelines.py`). A complete marker with
 no non-blank body is valid and projects to an empty Details item without
 triggering a correction; a leading incomplete fragment that can still form
 either marker is withheld while streaming (`""`, hidden) but remains invalid if
 finalized. Other missing or malformed markers preserve the raw text in Details.
 An MMHR `reply_visibility` system note asks once for a reply that did not reach a human who waits for
 it. The Host decides that between two turns, by the same rule for every harness
-(`_stage_correction` in `meiva_meta_harness/agent_host/invocation/host_runtime/serve/delivery_loop/startup.py`):
+(`_stage_correction` in `mmhr/agent_host/invocation/host_runtime/serve/delivery_loop/startup.py`):
 either the closing text block has no valid marker, or the whole turn left nothing the user can see
 (no visible text and no question). Each request is one `host_inbox` row of kind `reply_visibility`;
 count those rows. The Host also writes a warning to its log for a person to read.
@@ -51,7 +51,7 @@ The hosted external harnesses receive visibility instructions in their prompt an
 finalized reply.
 
 `meiva_explicit_visibility` marks new checkpoint output. Meiva Harness chat SSE carries the corresponding `explicit_visibility` field.
-Timeline v5 (`agent.db` `user_version = 5`) stores the raw, unmutated `assistant_message` payload alongside objective provenance in `meta_json` (`reply_mode`: `"naive" | "prefix" | "bridge"`, `non_human_wake`, `explicit_visibility`), with no persisted `user_facing` column. Both Python (`base.agents.messages.reply_intent.evaluate_assistant_payload_visibility`, wrapped by `meiva_meta_harness/domain/timeline/visibility.py`) and TypeScript (`ui/web/src/components/timeline/model/visibility.ts`) classify visibility and strip prefixes exclusively at read time; External Bridge rows (`reply_mode = "bridge"`) bypass prefix filtering completely. Historical output without the marker retains
+Timeline v5 (`agent.db` `user_version = 5`) stores the raw, unmutated `assistant_message` payload alongside objective provenance in `meta_json` (`reply_mode`: `"naive" | "prefix" | "bridge"`, `non_human_wake`, `explicit_visibility`), with no persisted `user_facing` column. Both Python (`base.agents.messages.reply_intent.evaluate_assistant_payload_visibility`, wrapped by `mmhr/domain/timeline/visibility.py`) and TypeScript (`ui/web/src/components/timeline/model/visibility.ts`) classify visibility and strip prefixes exclusively at read time; External Bridge rows (`reply_mode = "bridge"`) bypass prefix filtering completely. Historical output without the marker retains
 its wake-based projection. A fresh background wake includes a concise silent `Non-human wake.` reminder; the visibility rule remains resident in the system prompt rather than repeating on each inbound message, and wake source no longer decides new text visibility.
 The frontend generates the marker constants from
 `base/agents/messages/reply_intent.py`.

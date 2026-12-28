@@ -10,15 +10,15 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.domain.peer_contract.tests.ids import (
+from mmhr.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.domain.peer_contract.trust import canonical_json
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.fleet.user.roster_stream import ROSTER_STREAM_PEER_PATH
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.peer_contract.trust import canonical_json
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.fleet.user.roster_stream import ROSTER_STREAM_PEER_PATH
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     LIVE_LIST,

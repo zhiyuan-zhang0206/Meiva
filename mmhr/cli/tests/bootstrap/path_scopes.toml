@@ -1,0 +1,3 @@
+"mmhr.cli.database.tests.cli_tests" = [
+    "test_python_install.py",
+]

@@ -10,13 +10,13 @@ from datetime import datetime
 from pathlib import Path
 
 from base import telemetry
-from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
+from mmhr.agent_host.daemon.schedules.inputs import ScheduleInputs
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.paths.host_home import host_home
 from base.telemetry.process_logging import init_gateway_process
-from meiva_meta_harness.host.env.harness.convergence import (
+from mmhr.host.env.harness.convergence import (
     CommandResult,
     ShellRunner,
     converge_local_harness_clis,

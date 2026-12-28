@@ -1,0 +1,261 @@
+"""base.host.proc — the liveness probe and `run_bounded`'s tree-bounded timeout.
+
+The `run_bounded` cases spawn REAL process trees (parent + grandchild), because
+the defect being fixed lives entirely in who survives a kill: a mocked
+subprocess cannot leak a descendant.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import psutil
+import pytest
+
+from base.host.atomic_io import SYSTEM_FS, AtomicWriter, Fs
+from base.host.proc import (
+    kill_process_tree,
+    run_bounded,
+    terminate_owned_tree,
+)
+from base.native_process.ownership import OwnedProcess, capture_tree
+from mmhr.host.tests._hosting_child import report_pid
+
+_HOSTING_CHILD = Path(__file__).with_name("_hosting_child.py")
+
+# --- run_bounded fixtures -------------------------------------------------
+#
+# The fixture reproduces a launcher shape: the
+# process Python spawns is a *launcher* that starts the real work and then goes
+# to sleep. Killing only the top process leaves the work running.
+
+_PARENT_SCENARIO = "parent_long"
+
+# A parent whose grandchild exits on its own and is never reaped: the grandchild
+# is a zombie child by the time the timeout enumerates the tree, which is the
+# "descendant went away before the kill" case in its deterministic form.
+_PARENT_SHORTLIVED_CHILD_SCENARIO = "parent_short"
+
+_TIMEOUT_S = 3.0
+
+
+def _fixture(tmp_path: Path, scenario: str) -> tuple[list[str], Path]:
+    """Write a parent script; return its argv and the path it reports its
+    grandchild's pid to."""
+    pid_file = tmp_path / "grandchild.pid"
+    return [sys.executable, str(_HOSTING_CHILD), scenario, str(pid_file)], pid_file
+
+
+def _grandchild_pid(pid_file: Path) -> int:
+    """The grandchild pid the fixture recorded before it went to sleep. Written
+    within milliseconds of launch, so a timeout of seconds always sees it."""
+    assert pid_file.exists(), "fixture never reported its grandchild pid"
+    return int(pid_file.read_text())
+
+
+# meiva:note
+# The 8152 flake: the tests poll `pid_file.exists()` and then `int()` its content, and a reader
+# landing between "the file exists" and "its content is there" is timing-dependent. So this stops
+# the writer at that instant instead: when the content is fully written but not yet published
+# (the rename), the pid file must not exist at all. A writer that truncates the final path first
+# (`Path.write_text`) never reaches the rename and fails here.
+def test_report_pid_never_exposes_a_partial_pid_file(tmp_path: Path) -> None:
+    pid_file = tmp_path / "grandchild.pid"
+    at_publish: list[bool] = []
+
+    def replace(source: Path, target: Path) -> None:
+        assert target == pid_file
+        assert source.read_text() == "4242", "content must be complete before it is published"
+        at_publish.append(pid_file.exists())
+        SYSTEM_FS.replace(source, target)
+
+    writer = AtomicWriter(Fs(replace=replace, fsync=SYSTEM_FS.fsync, fchmod=SYSTEM_FS.fchmod))
+    report_pid(pid_file, 4242, writer=writer)
+
+    assert at_publish == [False], "pid file visible before its content was complete"
+    assert pid_file.read_text() == "4242"
+
+
+def _dead(pid: int) -> bool:
+    """Whether `pid` is gone. A zombie counts as dead: a killed grandchild whose
+    parent we also killed is unreaped for the instant before init collects it."""
+    try:
+        return psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return True
+
+
+def _wait_dead(pid: int, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if _dead(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+# --- the delta this PR ships ---------------------------------------------
+
+
+def test_run_bounded_kills_the_whole_tree(tmp_path: Path) -> None:
+    """`run_bounded` on the same fixture: parent AND grandchild are gone, and
+    `TimeoutExpired` still propagates so a caller that treats a timeout as a
+    fetch failure is unaffected."""
+    argv, pid_file = _fixture(tmp_path, _PARENT_SCENARIO)
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        run_bounded(argv, timeout=_TIMEOUT_S, capture_output=True, text=True)
+    gpid = _grandchild_pid(pid_file)
+    try:
+        assert _wait_dead(gpid), "the grandchild outlived the bound"
+        assert caught.value.timeout == _TIMEOUT_S
+    finally:
+        kill_process_tree(gpid)  # no-op when the bound did its job
+
+
+def test_run_bounded_tolerates_a_descendant_that_already_exited(tmp_path: Path) -> None:
+    """A descendant gone before the kill is normal, not an error: the timeout
+    still surfaces as `TimeoutExpired` and the tree still ends up dead."""
+    argv, pid_file = _fixture(tmp_path, _PARENT_SHORTLIVED_CHILD_SCENARIO)
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_bounded(argv, timeout=_TIMEOUT_S, capture_output=True, text=True)
+    assert _wait_dead(_grandchild_pid(pid_file))
+
+
+def test_unreadable_tree_cannot_report_completed_cleanup() -> None:
+    def unreadable(_parent: OwnedProcess) -> set[OwnedProcess]:
+        raise psutil.AccessDenied(5252)
+
+    # It is safe to name this test process: the failure must precede any signal.
+    with pytest.raises(psutil.AccessDenied):
+        kill_process_tree(os.getpid(), tree_capture=unreadable)
+
+
+def test_kill_process_tree_skips_stale_ancestry(tmp_path: Path) -> None:
+    """A stale children() map must not authorize signalling an unrelated PID."""
+    argv, pid_file = _fixture(tmp_path, _PARENT_SCENARIO)
+    with (
+        subprocess.Popen(argv) as parent,  # noqa: S603 - test-owned interpreter and script
+        subprocess.Popen(
+            [sys.executable, "mmhr/host/tests/_hosting_child.py", "sleep"]
+        ) as unrelated,
+    ):
+        try:
+            deadline = time.monotonic() + 30
+            while not pid_file.exists():
+                assert time.monotonic() < deadline, "fixture did not start"
+                time.sleep(0.01)
+            grandchild_pid = _grandchild_pid(pid_file)
+            parent_proc = psutil.Process(parent.pid)
+            parent_owner = OwnedProcess.capture(parent_proc)
+            candidates = [*parent_proc.children(recursive=True), psutil.Process(unrelated.pid)]
+            captured = capture_tree(parent_owner, candidate_children=candidates)
+            members = [*(captured - {parent_owner}), parent_owner]
+            terminate_owned_tree(members, grace_s=0.1)
+            assert _dead(parent.pid)
+            assert _wait_dead(grandchild_pid), "real descendant survived cleanup"
+            assert unrelated.poll() is None, "stale ancestry authorized an unrelated process signal"
+        finally:
+            parent.kill()
+            unrelated.kill()
+            if pid_file.exists():
+                kill_process_tree(_grandchild_pid(pid_file), grace_s=0.1)
+
+
+# meiva:note
+# A PID with different birth evidence is spared at either signal boundary;
+# Popen spawns the test-owned _hosting_child.py helper script.
+@pytest.mark.parametrize("changed_before", ["terminate", "kill"])
+def test_kill_process_tree_skips_changed_identity(tmp_path: Path, changed_before: str) -> None:
+    ready, terminated = tmp_path / "ready", tmp_path / "term"
+    child = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-I", str(_HOSTING_CHILD), "ignore_term", str(ready), str(terminated)]
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        real = OwnedProcess.capture(psutil.Process(child.pid))
+        stale = OwnedProcess(
+            real.pid,
+            real.birth + 1.0,
+            None if real.starttime is None else real.starttime + 1,
+        )
+        if changed_before == "terminate":
+            terminate_owned_tree([stale], grace_s=0.05)
+            assert not terminated.exists()
+            assert child.poll() is None
+        else:
+            real.send_signal(signal.SIGTERM)
+            deadline = time.monotonic() + 30
+            while not terminated.exists():
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            terminate_owned_tree([stale], grace_s=0.05)
+            assert terminated.exists()
+            assert child.poll() is None
+    finally:
+        child.kill()
+        child.wait(timeout=5)
+
+
+# meiva:note
+# The captured process ignores TERM; changing its wall reading cannot spare it. The exit status is
+# the stage evidence: a child that ignores TERM can only come out of the escalation as `-SIGKILL`,
+# so the judgement needs no file the child has to be scheduled to write inside the grace.
+# Popen spawns the test-owned _hosting_child.py helper script.
+def test_tree_escalation_survives_birth_wall_clock_step(tmp_path: Path) -> None:
+    ready, terminated = tmp_path / "ready", tmp_path / "term"
+    child = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-I", str(_HOSTING_CHILD), "ignore_term", str(ready), str(terminated)]
+    )
+    try:
+        deadline = time.monotonic() + 30
+        while not ready.exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        real = OwnedProcess.capture(psutil.Process(child.pid))
+        drifted = (
+            OwnedProcess(real.pid, real.birth - 3600.0, real.starttime)
+            if real.starttime is not None
+            else real
+        )
+        terminate_owned_tree([drifted], grace_s=0.2)
+        assert _dead(child.pid), "clock drift spared the exact captured process at escalation"
+        assert child.wait(timeout=10) == -signal.SIGKILL, (
+            "the kill stage, not the TERM stage, ended it"
+        )
+    finally:
+        child.kill()
+        child.wait(timeout=5)
+
+
+# --- the subprocess.run-shaped surface -----------------------------------
+
+
+# meiva:note
+# `function(*args, **kwargs)` with the call unchecked: the test hands `run_bounded` an argument its signature
+# refuses on purpose, to see the runtime refuse it too.
+def test_run_bounded_rejects_capture_output_with_explicit_pipes() -> None:
+    """`capture_output` must not silently overwrite a caller's own stdout."""
+    with pytest.raises(ValueError, match="capture_output"):
+        run_bounded(
+            [sys.executable, str(_HOSTING_CHILD), "noop"],
+            timeout=30.0,
+            capture_output=True,
+            stdout=subprocess.DEVNULL,
+        )
+
+
+# --- the git-driving modules stay converted ------------------------------
+
+
+# The modules that drive git on Meiva's behalf — the ones whose timeouts were
+# silently bounding only a launcher. A `subprocess.run(timeout=)`
+# reappearing in any of them is the regression, and it is invisible on review
+# because it looks exactly like a correct bound.

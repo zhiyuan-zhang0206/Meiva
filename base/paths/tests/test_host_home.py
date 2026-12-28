@@ -13,10 +13,7 @@ import pytest
 
 from base.paths.host_home import host_home
 
-_CASES = (
-    Path(__file__).resolve().parents[3]
-    / "meiva_meta_harness/host/tests/fixtures/host_home_cases.json"
-)
+_CASES = Path(__file__).resolve().parents[3] / "mmhr/host/tests/fixtures/host_home_cases.json"
 
 
 @dataclass(frozen=True, slots=True)

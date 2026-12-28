@@ -1,0 +1,204 @@
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from sqlite3 import Connection
+from uuid import UUID
+
+from pydantic import TypeAdapter
+
+from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
+from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.open_question import PendingQuestion
+from base.api_contracts.harness.values import (
+    QuestionAnswer,
+    answer_reply,
+    parse_numbered_answer,
+    validate_answer,
+)
+from base.host.boundary.untyped import object_of
+from mmhr.agent_host.invocation.host_local import HostLocalWrites
+from mmhr.domain.inbox.awaited_reply import WORDLESS_ANSWER_PAYLOAD
+from mmhr.domain.inbox.host_write import (
+    InboundRequest,
+    OperationKey,
+    OperationKeyConflictError,
+    OriginPrincipal,
+)
+from mmhr.domain.peer_contract.trust import body_digest, canonical_json
+from mmhr.domain.timeline.user_view import write_user_choice
+from mmhr.domain.to_user.questions import read_open_questions
+
+_MAX_OPEN = 32
+
+
+type QuestionClaimCheck = Callable[[Connection], None]
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedQuestions:
+    inbox_id: int
+    inserted: bool
+
+
+_IDS = TypeAdapter(list[int])
+_INBOX_ID = TypeAdapter(int)
+
+
+def _receipt(conn: Connection, action: str, key: OperationKey, digest: str) -> str | None:
+    row = object_of(
+        conn.execute(
+            "SELECT digest, result FROM host_question_operations "
+            "WHERE action=? AND operation_key=?",
+            (action, key.value),
+        ).fetchone
+    )
+    match row:
+        case None:
+            return None
+        case (str() as actual, str() as result) if actual == digest:
+            return result
+        case _:
+            raise OperationKeyConflictError("Operation key identifies a different question request")
+
+
+def _record(conn: Connection, action: str, key: OperationKey, digest: str, result: bytes) -> None:
+    _ = conn.execute(
+        "INSERT INTO host_question_operations "
+        "(action, operation_key, digest, result) VALUES (?, ?, ?, ?)",
+        (action, key.value, digest, result.decode()),
+    )
+
+
+def _resolve(
+    question: PendingQuestion, result: QuestionResult
+) -> tuple[str, QuestionAnswer | None]:
+    """What the Agent reads, and the answer; None when the user skipped the question."""
+    if result.answer is None and result.reply is None:
+        return "Skipped by the user.", None
+    answer = (
+        validate_answer(question.question, result.answer)
+        if result.answer is not None
+        else parse_numbered_answer(question.question, result.reply or "")
+    )
+    return answer_reply(question.question, answer), answer
+
+
+@dataclass(frozen=True, slots=True)
+class HostQuestions:
+    writes: HostLocalWrites
+    now: Callable[[], datetime]
+
+    def read(
+        self,
+        agent: UUID,
+        *,
+        claim: QuestionClaimCheck | None = None,
+    ) -> list[PendingQuestion]:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            if claim is not None:
+                claim(conn)
+            return read_open_questions(conn)
+
+    def ask(
+        self, agent: UUID, body: AskBatch, key: OperationKey, authorize: QuestionClaimCheck
+    ) -> AskResult:
+        digest = body_digest(canonical_json(body.model_dump(mode="json")))
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            authorize(conn)
+            previous = _receipt(conn, "ask", key, digest)
+            if previous is not None:
+                return AskResult(ids=_IDS.validate_json(previous))
+            if len(read_open_questions(conn)) + len(body.questions) > _MAX_OPEN:
+                raise ValueError("Too many open questions")
+            ids: list[int] = []
+            created_at = self.now()
+            for item in body.questions:
+                insert = conn.execute("INSERT INTO host_questions(item) VALUES('')")
+                identifier = insert.lastrowid
+                if identifier is None:
+                    raise RuntimeError("Host question did not receive an id")
+                question = PendingQuestion(
+                    id=identifier,
+                    created_at=created_at,
+                    title=item.title,
+                    content=item.content,
+                    question=item.question,
+                )
+                _ = conn.execute(
+                    "UPDATE host_questions SET item=? WHERE id=?",
+                    (question.model_dump_json(), identifier),
+                )
+                ids.append(identifier)
+            write_user_choice(conn, shown=True)
+            _record(conn, "ask", key, digest, _IDS.dump_json(ids))
+            return AskResult(ids=ids)
+
+    def close(self, agent: UUID, question_id: int, authorize: QuestionClaimCheck) -> None:
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            authorize(conn)
+            if not any(item.id == question_id for item in read_open_questions(conn)):
+                row = object_of(
+                    conn.execute(
+                        "SELECT resolution FROM host_questions WHERE id=?", (question_id,)
+                    ).fetchone
+                )
+                if row == ("withdrawn",):
+                    return
+                if row is None:
+                    raise KeyError(question_id)
+                raise OperationKeyConflictError("The user has already resolved this question")
+            _ = conn.execute(
+                "UPDATE host_questions SET resolution='withdrawn' WHERE id=?", (question_id,)
+            )
+
+    def answer(
+        self,
+        agent: UUID,
+        body: AnswerQuestions,
+        key: OperationKey,
+        principal: OriginPrincipal,
+    ) -> ResolvedQuestions | list[PendingQuestion]:
+        ordered = sorted(body.results, key=lambda item: item.id)
+        digest = body_digest(
+            canonical_json({"results": [item.model_dump(mode="json") for item in ordered]})
+        )
+        with self.writes.local_turn_transaction(agent, write=True) as (conn, _):
+            previous = _receipt(conn, "answer", key, digest)
+            if previous is not None:
+                inbox_id = _INBOX_ID.validate_json(previous)
+            else:
+                open_questions = read_open_questions(conn)
+                if [item.id for item in open_questions] != [item.id for item in ordered]:
+                    return open_questions
+                blocks: list[str] = []
+                wrote = False
+                for question, result in zip(open_questions, ordered, strict=True):
+                    reply, answer = _resolve(question, result)
+                    if answer is None:
+                        stored = ("skipped", None)
+                    else:
+                        stored = ("answered", answer.model_dump_json())
+                        wrote = wrote or bool(answer.text or answer.comment)
+                    _ = conn.execute(
+                        "UPDATE host_questions SET resolution=?, answer=? WHERE id=?",
+                        (*stored, question.id),
+                    )
+                    blocks.append(f'Re: question #{question.id} "{question.title}"\n\n{reply}')
+                request = InboundRequest(
+                    agent,
+                    principal,
+                    key,
+                    InboxKind.QUESTION_ANSWER,
+                    "\n\n".join(blocks),
+                    payload_json=None if wrote else WORDLESS_ANSWER_PAYLOAD,
+                )
+                accepted = self.writes.stage_inbound(conn, request, target=agent)
+                if not accepted.inserted:
+                    raise OperationKeyConflictError(
+                        "Question response key already identifies an inbox item"
+                    )
+                inbox_id = accepted.receipt.inbox_id
+                _record(conn, "answer", key, digest, _INBOX_ID.dump_json(inbox_id))
+        inserted = previous is None
+        self.writes.announce_inbound(agent, inserted=inserted, inbox_id=inbox_id)
+        return ResolvedQuestions(inbox_id, inserted=inserted)

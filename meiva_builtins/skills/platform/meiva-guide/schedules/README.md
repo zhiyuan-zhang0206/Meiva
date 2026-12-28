@@ -12,4 +12,4 @@ wakes that agent unless another target is named.
 The SDK and CLI own their signatures. The skill owns trigger selection,
 resumable round design, evidence and stopping conditions. The host side is
 described in the repository's
-`meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md`.
+`mmhr/agent_host/invocation/host_runtime/capabilities/README.md`.

@@ -2,7 +2,7 @@
 
 These are about Meiva Harness's own tools and loop. The working rules that hold on every harness (Keep
 It Simple, replying to the user, memory, workspace files, handing out work, working across turns, caution, temporal awareness and the rest) come from the
-Multi-Harness Runtime: [Standing context and Recall](../../../../../meiva_meta_harness/docs/agents/harness/recall.md).
+Multi-Harness Runtime: [Standing context and Recall](../../../../../mmhr/docs/agents/harness/recall.md).
 
 **Conduct group**:
 - `_prefer_sdk_section` — "Prefer SDK"

@@ -9,11 +9,11 @@ the scheduled audit workflow: [Weekly dependency audit](dependency-audit.md).
 ## Scale Benchmark and Structural Budgets
 
 - **Tier-1 PR gates (deterministic, no flaky wall-clock thresholds):**
-  - `meiva_meta_harness/agent_host/invocation/host_runtime/tests/test_structural_budgets.py`:
+  - `mmhr/agent_host/invocation/host_runtime/tests/test_structural_budgets.py`:
     roster scalability (`N=50` vs `N=1,000`, warm `read_roster` opens 0 `agent.db` / 0 `host.db`
     and cold `host.db` opens once; visible roster payload does not grow with hidden workers),
     and saturated transcript `Projector.memory_sizes()` bounds.
-  - `meiva_meta_harness/external_bridge/tests/test_antigravity_liveness.py`:
+  - `mmhr/external_bridge/tests/test_antigravity_liveness.py`:
     `DescendantTranscriptTracker` settled memory slope (`N=20` vs `N=200`, `< 2 KiB / entry`).
     Kept in `external_bridge/tests/` so `agent_host` never imports `external_bridge`.
 - **Tier-2 scale benchmark script (`scripts/ci/scale_benchmark.py`):**
@@ -48,8 +48,8 @@ the scheduled audit workflow: [Weekly dependency audit](dependency-audit.md).
 The `rust` job in `.github/workflows/ci.yml` is gated by `classify_rust` in
 `scripts/ci/pull_requests/classify_paths.py` and aggregated into `PR CI result`:
 
-- Triggers on changes under `meiva_meta_harness/desktop/rust_bridge/`,
-  `meiva_meta_harness/cli/rust_client/`, `meiva_meta_harness/host_root/rust_supervisor/`,
+- Triggers on changes under `mmhr/desktop/rust_bridge/`,
+  `mmhr/cli/rust_client/`, `mmhr/host_root/rust_supervisor/`,
   `.github/workflows/ci.yml`, `scripts/ci/pull_requests/classify_paths.py`, or
   `scripts/ci/rust_bridge_parity_check.py`.
 - Dynamically discovers present runtime crates among those three paths (so diffs before the
@@ -57,7 +57,7 @@ The `rust` job in `.github/workflows/ci.yml` is gated by `classify_rust` in
   and `Swatinem/rust-cache` actions from `.github/workflows/ci-app.yml`.
 - Runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and
   `cargo build --release` for each present crate, plus:
-  - `meiva_meta_harness/host_root/rust_supervisor/parity_check.py` when present;
+  - `mmhr/host_root/rust_supervisor/parity_check.py` when present;
   - `scripts/ci/rust_bridge_parity_check.py --binary ...` checks both desktop bridge kinds against
     the daemon wire protocol and the Python MCP SDK.
 

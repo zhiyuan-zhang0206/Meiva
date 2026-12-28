@@ -1,0 +1,404 @@
+"""MemoryStore unit tests — the numpy backend's storage core.
+
+Pure in-memory/npz logic, no HTTP: upsert/delete/meta/search semantics: one
+row vocabulary, per-path aggregation, exact cosine ordering.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+from numpy.typing import NDArray
+
+from mmhr.derived.memory_search.store import MemoryStore
+
+_DIM = 8
+_FP = "test:gemini:dim=8"
+
+
+def _store(tmp_path: Path, *, dim: int = _DIM, fingerprint: str = _FP) -> MemoryStore:
+    return MemoryStore(tmp_path / "vectors.npz", dim=dim, fingerprint=fingerprint)
+
+
+def _vec(seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    return rng.standard_normal(_DIM).astype(np.float32)
+
+
+def _row(
+    path: str,
+    mtime: float,
+    content_hash: str,
+    seed: int,
+    kind: str = "body",
+    chunk_idx: int = 0,
+) -> tuple[str, float, str, np.ndarray, str, int]:
+    return (path, mtime, content_hash, _vec(seed), kind, chunk_idx)
+
+
+def _upsert_sequentially(
+    store: MemoryStore, rows: list[tuple[str, float, str, np.ndarray, str, int]]
+) -> None:
+    for path, mtime, hash_, vector, kind, chunk_idx in rows:
+        store.upsert(path, mtime, hash_, vector, kind=kind, chunk_idx=chunk_idx)
+
+
+def test_upsert_all_meta_aggregates_per_path(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "ha", _vec(0), kind="body", chunk_idx=0)
+    store.upsert("a.md", 1.0, "ha", _vec(1), kind="body", chunk_idx=1)
+    store.upsert("b.md", 2.0, "hb", _vec(2), kind="body", chunk_idx=0)
+    assert store.all_meta() == {"a.md": (1.0, "ha", _FP), "b.md": (2.0, "hb", _FP)}
+    assert len(store) == 3
+
+
+def test_upsert_overwrite_same_pk(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h1", _vec(0), kind="body", chunk_idx=0)
+    store.upsert("a.md", 2.0, "h2", _vec(1), kind="body", chunk_idx=0)
+    assert store.all_meta() == {"a.md": (2.0, "h2", _FP)}
+    assert len(store) == 1  # overwritten, not appended
+
+
+@pytest.mark.parametrize(
+    ("initial_rows", "rows"),
+    [
+        (
+            [_row("a.md", 1.0, "old", 0)],
+            [_row("a.md", 3.0, "new", 2), _row("b.md", 2.0, "hb", 1)],
+        ),
+        (
+            [],
+            [_row("a.md", 1.0, "old", 0), _row("a.md", 2.0, "new", 1)],
+        ),
+    ],
+    ids=["mixed-new-overwrite", "duplicate-pk"],
+)
+def test_upsert_many_matches_sequential_upserts(
+    tmp_path: Path,
+    initial_rows: list[tuple[str, float, str, np.ndarray, str, int]],
+    rows: list[tuple[str, float, str, np.ndarray, str, int]],
+) -> None:
+    sequential = MemoryStore(tmp_path / "sequential.npz", dim=_DIM, fingerprint=_FP)
+    batched = MemoryStore(tmp_path / "batched.npz", dim=_DIM, fingerprint=_FP)
+    _upsert_sequentially(sequential, initial_rows)
+    _upsert_sequentially(batched, initial_rows)
+
+    _upsert_sequentially(sequential, rows)
+    batched.upsert_many(rows)
+
+    query = _vec(99)
+    assert batched.all_meta() == sequential.all_meta()
+    assert len(batched) == len(sequential)
+    assert batched.search_topk(query, 10) == sequential.search_topk(query, 10)
+
+
+def test_upsert_many_rejects_bad_row_without_mutation(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert_many([_row("present.md", 1.0, "original", 0)])
+    before = (store.all_meta(), len(store), store.search_topk(_vec(0), 10))
+
+    with pytest.raises(ValueError, match=r"embedding shape \(7,\) != \(8,\)"):
+        store.upsert_many(
+            [
+                _row("would-be-new.md", 2.0, "new", 1),
+                ("bad.md", 3.0, "bad", np.zeros(7, dtype=np.float32), "body", 0),
+            ]
+        )
+
+    assert (store.all_meta(), len(store), store.search_topk(_vec(0), 10)) == before
+
+
+def test_delete_removes_all_chunks_of_path(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    for idx in range(3):
+        store.upsert("a.md", 1.0, "ha", _vec(idx), kind="body", chunk_idx=idx)
+    store.upsert("b.md", 2.0, "hb", _vec(9), kind="body", chunk_idx=0)
+    store.delete("a.md")
+    assert store.all_meta() == {"b.md": (2.0, "hb", _FP)}
+
+
+def test_delete_stale_rows_removes_tail_per_kind(tmp_path: Path) -> None:
+    """Rows past the current file's per-kind count are removed."""
+    store = _store(tmp_path)
+    _upsert_sequentially(
+        store,
+        [
+            _row("a.md", 1.0, "ha", 0, kind="desc", chunk_idx=0),
+            _row("a.md", 1.0, "ha", 1, kind="body", chunk_idx=0),
+            _row("a.md", 1.0, "ha", 2, kind="body", chunk_idx=1),
+            _row("a.md", 1.0, "ha", 3, kind="body", chunk_idx=2),
+            _row("b.md", 2.0, "hb", 4, kind="body", chunk_idx=0),
+        ],
+    )
+    store.delete_stale_rows([("a.md", {"desc": 1, "body": 1})])
+    assert store.all_meta() == {"a.md": (1.0, "ha", _FP), "b.md": (2.0, "hb", _FP)}
+    assert len(store) == 3  # a: desc + body0, b: body0
+
+
+def test_delete_stale_rows_removes_everything_for_empty_limits(tmp_path: Path) -> None:
+    """An empty file (no rows at all) removes the whole path."""
+    store = _store(tmp_path)
+    _upsert_sequentially(
+        store,
+        [
+            _row("a.md", 1.0, "ha", 0, kind="desc", chunk_idx=0),
+            _row("a.md", 1.0, "ha", 1, kind="body", chunk_idx=0),
+        ],
+    )
+    store.delete_stale_rows([("a.md", {})])
+    assert len(store) == 0
+    assert store.all_meta() == {}
+
+
+def test_search_topk_exact_cosine_order_and_aggregation(tmp_path: Path) -> None:
+    """Best chunk per path wins; ordering is cosine-descending."""
+    ones = np.ones(_DIM, dtype=np.float32)
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
+    store.upsert("a.md", 1.0, "ha", 0.9 * ones, kind="body", chunk_idx=1)
+    store.upsert("b.md", 2.0, "hb", -ones, kind="body", chunk_idx=0)
+    assert [hit.path for hit in store.search_topk(ones, k=5)] == ["a.md", "b.md"]
+    assert [hit.path for hit in store.search_topk(ones, k=1)] == ["a.md"]
+
+
+def _basis(index: int) -> NDArray[np.float32]:
+    vector = np.zeros(_DIM, dtype=np.float32)
+    vector[index] = 1.0
+    return vector
+
+
+def test_search_topk_reports_each_files_best_chunk_and_cosine_score(tmp_path: Path) -> None:
+    """The hit names the winning row (kind + chunk_idx) and its cosine similarity."""
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "ha", _basis(0), kind="body", chunk_idx=0)
+    store.upsert("a.md", 1.0, "ha", _basis(1), kind="body", chunk_idx=1)
+    store.upsert("a.md", 1.0, "ha", _basis(2), kind="desc", chunk_idx=0)
+    store.upsert("b.md", 2.0, "hb", _basis(0), kind="body", chunk_idx=0)
+    query = np.array([0.5, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float32)
+    hits = store.search_topk(query, k=5)
+    assert [(h.path, h.kind, h.chunk_idx) for h in hits] == [
+        ("a.md", "desc", 0),
+        ("b.md", "body", 0),
+    ]
+    norm = math.sqrt(1.25)  # |axis[2] + 0.5 * axis[0]|
+    assert hits[0].score == pytest.approx(1.0 / norm)
+    assert hits[1].score == pytest.approx(0.5 / norm)
+
+
+def test_search_topk_returns_top_chunks_per_path_globally_ordered(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert("long.md", 1.0, "ha", _basis(0), kind="body", chunk_idx=0)
+    store.upsert("long.md", 1.0, "ha", _basis(1), kind="body", chunk_idx=1)
+    store.upsert("long.md", 1.0, "ha", _basis(2), kind="body", chunk_idx=2)
+    store.upsert("mid.md", 2.0, "hb", _basis(3), kind="body", chunk_idx=0)
+    store.upsert("far.md", 3.0, "hc", _basis(4), kind="body", chunk_idx=0)
+    query = np.array([1.0, 0.8, 0.2, 0.9, 0.1, 0.0, 0.0, 0.0], dtype=np.float32)
+
+    hits = store.search_topk(query, k=2, chunks_per_path=2)
+
+    assert [(h.path, h.kind, h.chunk_idx) for h in hits] == [
+        ("long.md", "body", 0),
+        ("mid.md", "body", 0),
+        ("long.md", "body", 1),
+    ]
+    with pytest.raises(ValueError, match="chunks_per_path"):
+        store.search_topk(query, k=2, chunks_per_path=0)
+
+
+def test_search_topk_rejects_wrong_dim(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(ValueError, match="shape"):
+        store.search_topk(np.zeros(7, dtype=np.float32), k=1)
+
+
+def test_save_load_roundtrip(tmp_path: Path) -> None:
+    """The npz survives a full store rebuild — the service's crash recovery."""
+    store = _store(tmp_path)
+    ones = np.ones(_DIM, dtype=np.float32)
+    store.upsert("a.md", 1.0, "ha", ones, kind="body", chunk_idx=0)
+    store.upsert("a.md", 1.0, "ha", 0.5 * ones, kind="body", chunk_idx=1)
+
+    fresh = _store(tmp_path)
+    fresh.load()
+    assert fresh.all_meta() == {"a.md": (1.0, "ha", _FP)}
+    assert [hit.path for hit in fresh.search_topk(ones, k=5)] == ["a.md"]
+    assert len(fresh) == 2
+
+
+def test_load_absent_file_starts_empty(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+    assert store.all_meta() == {}
+
+
+def test_load_missing_keys_starts_empty(tmp_path: Path) -> None:
+    """A torn npz (some keys absent) is a broken cache — start empty, the
+    cold-start reconcile rebuilds it."""
+    data_file = tmp_path / "vectors.npz"
+    np.savez(data_file, pks=np.array(["x"], dtype=str))  # only one of the keys
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+    assert store.all_meta() == {}
+
+
+def test_load_truncated_zip_starts_empty(tmp_path: Path) -> None:
+    """BadZipFile path: a zip header without a real archive."""
+    data_file = tmp_path / "vectors.npz"
+    data_file.write_bytes(b"PK\x03\x04truncated")
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+    assert store.all_meta() == {}
+
+
+def test_load_mid_file_failure_leaves_store_empty(tmp_path: Path) -> None:
+    """A file whose keys are all present but one column fails to convert
+    (bytes-dtype mtimes holding a non-float) must not half-load: the store
+    stays fully empty, never a few columns populated and the rest absent."""
+    data_file = tmp_path / "vectors.npz"
+    np.savez(
+        data_file,
+        pks=np.array(["x"], dtype=str),
+        paths=np.array(["a.md"], dtype=str),
+        kinds=np.array(["body"], dtype=str),
+        chunk_idx=np.array([0], dtype=np.int64),
+        mtimes=np.array([b"not-a-float"], dtype="S20"),
+        content_hashes=np.array(["h"], dtype=str),
+        embedders=np.array(["fp"], dtype=str),
+        vectors=np.zeros((1, _DIM), dtype=np.float32),
+    )
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+    assert store.all_meta() == {}
+    assert store.search_topk(np.ones(_DIM, dtype=np.float32), 5) == []
+
+
+def test_load_dim_mismatch_starts_empty(tmp_path: Path) -> None:
+    """An npz whose vectors have another provider's
+    width is a stale cache — the store starts empty and the cold-start
+    reconcile rebuilds it, instead of serving searches with a mismatched
+    matrix (a query at the configured dim would raise, not search)."""
+    data_file = tmp_path / "vectors.npz"
+    np.savez(
+        data_file,
+        pks=np.array(["x"], dtype=str),
+        paths=np.array(["a.md"], dtype=str),
+        kinds=np.array(["body"], dtype=str),
+        chunk_idx=np.array([0], dtype=np.int64),
+        mtimes=np.array([1.0], dtype=np.float64),
+        content_hashes=np.array(["h"], dtype=str),
+        embedders=np.array(["other:provider"], dtype=str),
+        vectors=np.zeros((1, 64), dtype=np.float32),
+    )
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+    assert store.all_meta() == {}
+    assert store.search_topk(np.zeros(_DIM, dtype=np.float32), 5) == []
+
+
+def test_same_dimension_different_space_starts_empty(tmp_path: Path) -> None:
+    path = tmp_path / "space-switch.npz"
+    first = MemoryStore(path, dim=8, fingerprint="old-space")
+    first.upsert("old.md", 1.0, "hash", np.ones(8, dtype=np.float32))
+    switched = MemoryStore(path, dim=8, fingerprint="new-space")
+    switched.load()
+    assert switched.all_meta() == {}
+    assert switched.search_topk(np.ones(8, dtype=np.float32), 1) == []
+
+
+def test_failed_archive_write_removes_partial_temp_file(tmp_path: Path) -> None:
+    committed = _store(tmp_path)
+    committed.upsert("a.md", 1.0, "before", _vec(0))
+    archive = tmp_path / "vectors.npz"
+    original = archive.read_bytes()
+
+    def write_partial(path: Path, _snapshot: object) -> None:
+        _ = path.write_bytes(b"incomplete archive")
+        raise OSError("injected archive write failure")
+
+    store = MemoryStore(archive, _DIM, _FP, write_archive=write_partial)
+    store.load()
+    with pytest.raises(OSError, match="injected archive write failure"):
+        store.upsert("a.md", 2.0, "after", _vec(1))
+
+    assert not (tmp_path / "vectors.tmp.npz").exists()
+    assert archive.read_bytes() == original
+    assert store.all_meta() == committed.all_meta()
+
+
+def test_load_legacy_absolute_paths_starts_empty(tmp_path: Path) -> None:
+    data_file = tmp_path / "vectors.npz"
+    np.savez(
+        data_file,
+        pks=np.array(["/legacy/a.md\x1fbody\x1f0"], dtype=str),
+        paths=np.array(["/legacy/a.md"], dtype=str),
+        kinds=np.array(["body"], dtype=str),
+        chunk_idx=np.array([0], dtype=np.int64),
+        mtimes=np.array([1.0], dtype=np.float64),
+        content_hashes=np.array(["h"], dtype=str),
+        embedders=np.array([_FP], dtype=str),
+        vectors=np.ones((1, _DIM), dtype=np.float32),
+    )
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+    assert store.all_meta() == {}
+
+
+@pytest.mark.parametrize(
+    ("field_offset", "value"),
+    [
+        pytest.param(6, 99, id="needs-newer-zip"),
+        pytest.param(8, 1, id="encrypted"),
+        pytest.param(10, 99, id="unknown-compression"),
+    ],
+)
+def test_load_damaged_zip_directory_starts_empty(
+    tmp_path: Path, field_offset: int, value: int
+) -> None:
+    """One wrong byte in the zip directory makes `zipfile` raise types outside `ValueError`."""
+    _store(tmp_path).upsert("a.md", 1.0, "h", _vec(0))
+    data_file = tmp_path / "vectors.npz"
+    raw = bytearray(data_file.read_bytes())
+    entry = raw.index(b"PK\x01\x02")
+    raw[entry + field_offset] = value
+    data_file.write_bytes(raw)
+
+    store = _store(tmp_path)
+    store.load()
+    assert len(store) == 0
+
+
+@pytest.mark.parametrize("value", [0.0, math.nan, math.inf, 1e25])
+def test_upsert_refuses_a_vector_that_cannot_be_ranked(tmp_path: Path, value: float) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h", _vec(0))
+    with pytest.raises(ValueError, match="zero or non-finite"):
+        store.upsert("b.md", 1.0, "h", np.full(_DIM, value, dtype=np.float32))
+    assert set(store.all_meta()) == {"a.md"}
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf, 1e25])
+def test_search_refuses_a_query_without_a_finite_norm(tmp_path: Path, value: float) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h", _vec(0))
+    with pytest.raises(ValueError, match="finite norm"):
+        store.search_topk(np.full(_DIM, value, dtype=np.float32), 5)
+
+
+def test_a_delete_that_removes_nothing_does_not_rewrite_the_archive(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    store.upsert("a.md", 1.0, "h", _vec(0))
+    store.delete("missing.md")
+    store.delete_stale_rows([("a.md", {"body": 1}), ("missing.md", {})])
+    assert store.saves == 1
+    store.delete("a.md")
+    assert store.saves == 2

@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,10 +13,11 @@ import pytest
 from base.native_process.loaded_commit import LoadedCommit
 from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
+from mmhr.agent_host.daemon.schedules.builtin_schedules import load_manifest
+from mmhr.agent_host.daemon.schedules.inputs import ScheduleInputs
 from base.api_contracts.machine_identity import MachineIdentityReader
-from meiva_meta_harness.host.env.harness.catalog import CLAUDE_REQUIRED_FLAGS
-from meiva_meta_harness.host.env.harness.convergence import (
+from mmhr.host.env.harness.catalog import CLAUDE_REQUIRED_FLAGS
+from mmhr.host.env.harness.convergence import (
     CommandResult,
     ConvergenceReport,
     HarnessUpdateOutcome,
@@ -31,13 +31,11 @@ _ALL_CLAUDE_HELP = "\n".join(f"  {flag}  desc" for flag in CLAUDE_REQUIRED_FLAGS
 
 
 def test_manifest_declares_harness_cli_update() -> None:
-    manifest = json.loads((_REPO_ROOT / "schedules" / "manifest.json").read_text())
-    entry = next(
-        item for item in manifest["builtin_schedules"] if item["name"] == "harness-cli-update"
-    )
+    manifest = load_manifest(_REPO_ROOT / "schedules" / "manifest.json")
+    entry = next(item for item in manifest if item.name == "harness-cli-update")
 
-    assert entry["script"] == "jobs/harness/harness-cli-update-schedule.py"
-    assert (_REPO_ROOT / "schedules" / entry["script"]).is_file()
+    assert entry.script == "jobs/harness/harness-cli-update-schedule.py"
+    assert (_REPO_ROOT / "schedules" / entry.script).is_file()
 
 
 def test_decide_round_success() -> None:

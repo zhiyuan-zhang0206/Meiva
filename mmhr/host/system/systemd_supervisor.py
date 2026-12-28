@@ -1,0 +1,49 @@
+"""Reserved systemd implementation of the `ProcessSupervisor` port.
+
+There is no Linux host yet. Every operation fails loudly so selecting this implementation can
+never fall back to launchd or silently report success.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from mmhr.host.system.process_supervisor import (
+    ProcessStatus,
+    ServiceRef,
+    UnitSpec,
+)
+
+SYSTEMD_NOT_IMPLEMENTED = (
+    "systemd supervision is not implemented yet: on Linux, run the Host process yourself "
+    "(QUICKSTART.md, Step 4)"
+)
+
+
+class SystemdSupervisor:
+    """Reserved Linux `ProcessSupervisor`; every port method raises `NotImplementedError`."""
+
+    def start(
+        self,
+        service: ServiceRef,
+        *,
+        unit_path: Path | None = None,
+    ) -> None:
+        del service, unit_path
+        raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
+
+    def stop(self, service: ServiceRef) -> None:
+        del service
+        raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
+
+    def reload(self, unit: UnitSpec) -> int | None:
+        del unit
+        raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
+
+    def status(self, service: ServiceRef) -> ProcessStatus:
+        del service
+        raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)
+
+    def remove(self, service: ServiceRef, *, unit_path: Path | None = None) -> None:
+        del service, unit_path
+        raise NotImplementedError(SYSTEMD_NOT_IMPLEMENTED)

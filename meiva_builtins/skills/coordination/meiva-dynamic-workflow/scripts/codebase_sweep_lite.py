@@ -315,7 +315,7 @@ def wave4():
         ),
         (
             "adversarial-missed",
-            "Scan meiva_meta_harness/ and meiva_meta_harness/cli/ to see what the scouts missed",
+            "Scan mmhr/ and mmhr/cli/ to see what the scouts missed",
         ),
     ]:
         fname = f"w4_{role}.json"

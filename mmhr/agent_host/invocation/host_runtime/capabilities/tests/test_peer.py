@@ -1,0 +1,540 @@
+"""Peer reads on `HostCapabilityService`: status, last message and machine snapshots."""
+
+from __future__ import annotations
+
+from hashlib import sha256
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+
+from base.api_contracts.agent_contract import Harness
+from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+    InterruptAgentResult,
+    SpawnAgentQuery,
+    SpawnAgentResult,
+)
+from meiva.support.host_sdk import InterruptAgent, SpawnAgent
+from mmhr.agent_host.invocation.agent_message_delivery import AgentHome
+from mmhr.agent_host.invocation.host_runtime.capabilities.peer import (
+    read_peer_liveness,
+)
+from mmhr.agent_host.invocation.host_runtime.capabilities.service import (
+    AgentCaller,
+    ExternalCaller,
+)
+from mmhr.domain.inbox.host_write import (
+    EXTERNAL_MCP_PRINCIPAL,
+    EmptyMessageError,
+    NotCurrentHostError,
+    OperationKey,
+)
+from mmhr.domain.to_user.delivery.sqlite_store import append_inline_publication
+
+from .service_fixture import (
+    CHILD,
+    GRANDCHILD,
+    NOW,
+    REMOTE,
+    ROOT,
+    RecordedBirths,
+    RecordedCalls,
+    RecordedDelivery,
+    RecordedDirectory,
+    RecordedPeer,
+    RecordedPeerStatus,
+    capability_host,
+)
+
+
+async def test_local_status_prefers_attached_and_falls_back_to_running(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    assert (await host.service.read_peer_status(305, ExternalCaller(None))).status == "idling"
+    host.peer.turns.active_turns[ROOT] = "autonomous-turn"
+    assert (await host.service.read_peer_status(305, ExternalCaller(None))).status == "running"
+    host.peer.attached[ROOT] = "idle"
+    row = await host.service.read_peer_status(str(ROOT), ExternalCaller(None))
+    assert row == AgentStatusRow(
+        uuid=str(ROOT),
+        alias=305,
+        label=None,
+        status="idling",
+        working=False,
+        active=False,
+        liveness="idle",
+    )
+    host.peer.attached[ROOT] = "unavailable"
+    assert (await host.service.read_peer_status(305, ExternalCaller(None))).status == "unavailable"
+
+
+async def test_remote_status_uses_node_calls_or_reports_unavailable(tmp_path: Path) -> None:
+    calls = RecordedCalls(status="running")
+    host = capability_host(tmp_path / "remote", peer=RecordedPeer(calls=calls))
+    row = await host.service.read_peer_status(307, ExternalCaller(None))
+    assert row == AgentStatusRow(
+        uuid=str(GRANDCHILD),
+        alias=307,
+        label=None,
+        status="running",
+        working=True,
+        active=True,
+        liveness="working",
+    )
+    assert calls.requests[0][0] is None
+    assert calls.requests[0][1] == GRANDCHILD
+
+    caller = AgentCaller(ROOT)
+    _ = await host.service.read_peer_status(307, caller)
+    assert calls.requests[1][0] == ROOT
+
+    no_route = capability_host(tmp_path / "no-route")
+    assert (
+        await no_route.service.read_peer_status(307, ExternalCaller(None))
+    ).status == "unavailable"
+
+    failed = capability_host(
+        tmp_path / "failed", peer=RecordedPeer(calls=RecordedCalls(status=ValueError("bad")))
+    )
+    assert (
+        await failed.service.read_peer_status(307, ExternalCaller(None))
+    ).status == "unavailable"
+
+    denied = capability_host(
+        tmp_path / "denied", peer=RecordedPeer(calls=RecordedCalls(status=PermissionError("no")))
+    )
+    with pytest.raises(PermissionError):
+        _ = await denied.service.read_peer_status(307, ExternalCaller(None))
+
+
+async def test_unknown_status_fails_fast_and_unknown_targets_are_refused(
+    tmp_path: Path,
+) -> None:
+    async def bogus_attached(_agent: object) -> AttachedRunStatus | None:
+        return "bogus"  # type: ignore[return-value]
+
+    with pytest.raises(ValueError, match="Unknown attached run status"):
+        _ = await read_peer_liveness(
+            cluster_uuid=ROOT,
+            host_node="mini",
+            local_node="mini",
+            read_running=lambda _agent: None,
+            read_attached=bogus_attached,
+            agent_calls=None,
+        )
+
+    host = capability_host(tmp_path)
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
+        _ = await host.service.read_peer_status(999, ExternalCaller(None))
+
+
+async def test_last_message_reads_local_replies_and_remote_peers(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    host.peer.turns.replies[ROOT] = None
+    assert (await host.service.read_peer_message(305, ExternalCaller(None))) == AgentMessageRow(
+        uuid=str(ROOT), alias=305, label=None, text=None
+    )
+    host.peer.turns.replies[CHILD] = "local reply"
+    assert (await host.service.read_peer_message(306, ExternalCaller(None))) == AgentMessageRow(
+        uuid=str(CHILD), alias=306, label=None, text="local reply"
+    )
+
+    calls = RecordedCalls(last_message="remote reply")
+    remote = capability_host(tmp_path / "remote", peer=RecordedPeer(calls=calls))
+    row = await remote.service.read_peer_message(307, ExternalCaller(None))
+    assert row == AgentMessageRow(uuid=str(GRANDCHILD), alias=307, label=None, text="remote reply")
+    assert calls.requests[0][0] is None
+
+    missing = capability_host(tmp_path / "missing")
+    with pytest.raises(RuntimeError, match="Cannot read remote last message on air"):
+        _ = await missing.service.read_peer_message(307, ExternalCaller(None))
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
+        _ = await missing.service.read_peer_message(999, ExternalCaller(None))
+
+
+async def test_an_inline_publication_wins_over_the_latest_turn_reply(tmp_path: Path) -> None:
+    host = capability_host(tmp_path)
+    host.peer.turns.replies[ROOT] = "turn reply"
+    with host.writes.local_turn_transaction(ROOT, write=True) as (conn, _):
+        _ = append_inline_publication(
+            conn,
+            "inline-last",
+            "inline reply",
+            created_at=NOW,
+        )
+    row = await host.service.read_peer_message(305, ExternalCaller(None))
+    assert row == AgentMessageRow(uuid=str(ROOT), alias=305, label=None, text="inline reply")
+
+
+async def test_machines_report_local_and_remote_status_and_harnesses(tmp_path: Path) -> None:
+    status = RecordedPeerStatus(endpoints=frozenset({"air"}), states={"air": "responding"})
+    host = capability_host(
+        tmp_path / "observed",
+        peer=RecordedPeer(
+            peer_status=status,
+            available_harnesses=("meiva", "codex"),
+        ),
+    )
+    rows = await host.service.list_machines()
+    assert rows == [
+        {
+            "name": "air",
+            "status": "online",
+            "local": False,
+            "harnesses": ["antigravity"],
+        },
+        {
+            "name": "mini",
+            "status": "online",
+            "local": True,
+            "harnesses": ["meiva", "codex"],
+        },
+    ]
+
+    status.states["air"] = "unavailable"
+    assert (await host.service.list_machines())[0]["status"] == "offline"
+    assert (await host.service.list_machines())[0]["harnesses"] == []
+    unconfigured = capability_host(tmp_path / "unconfigured")
+    assert (await unconfigured.service.list_machines())[0]["status"] == "offline"
+
+
+def _agent_caller(agent: UUID = ROOT) -> AgentCaller:
+    return AgentCaller(agent)
+
+
+async def test_sdk_send_goes_to_delivery_as_the_caller(tmp_path: Path) -> None:
+    host = capability_host(
+        tmp_path, peer=RecordedPeer(delivery=RecordedDelivery(), allocate_uuid=lambda: UUID(int=1))
+    )
+    caller = _agent_caller(CHILD)
+    result = await host.service.send_message(305, "hello", caller, operation_key="sdk-op")
+    assert result is None
+    assert host.peer.delivery is not None
+    assert host.peer.delivery.sent == [
+        (CHILD, ROOT, OperationKey("sdk-op"), "hello", InboxKind.PEER, None)
+    ]
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
+        _ = await host.service.send_message(999, "hello", caller, operation_key="sdk-op")
+
+    no_delivery = capability_host(tmp_path / "no-delivery")
+    with pytest.raises(NotCurrentHostError, match="delivery"):
+        _ = await no_delivery.service.send_message(
+            305, "hello", _agent_caller(CHILD), operation_key="sdk-op"
+        )
+
+
+async def test_a_message_goes_to_the_host_the_lookup_found(tmp_path: Path) -> None:
+    delivery = RecordedDelivery()
+    row = RosterAgent(
+        agent=REMOTE,
+        harness=Harness.CODEX.value,
+        node="other",
+        display_to_user=False,
+        alias=999,
+        label=None,
+        last_active_at=None,
+    )
+    host = capability_host(
+        tmp_path,
+        peer=RecordedPeer(delivery=delivery, directory=RecordedDirectory((row,))),
+    )
+
+    await host.service.send_message(999, "hello", _agent_caller(CHILD), operation_key="op")
+
+    assert delivery.homes == [AgentHome("other")]
+
+
+async def test_sdk_peer_effects_trust_a_remote_uuid_unknown_to_routing(tmp_path: Path) -> None:
+    delivery = RecordedDelivery()
+    calls = RecordedCalls(interrupted=True)
+    host = capability_host(tmp_path, peer=RecordedPeer(delivery=delivery, calls=calls))
+    caller = _agent_caller(CHILD)
+    assert (
+        await host.service.send_message(REMOTE, "hello", caller, operation_key="remote-send")
+        is None
+    )
+    assert delivery.sent == [
+        (CHILD, REMOTE, OperationKey("remote-send"), "hello", InboxKind.PEER, None)
+    ]
+    assert (
+        await host.service.interrupt_agent(
+            REMOTE, caller, message="stop", operation_key="remote-int"
+        )
+        is True
+    )
+    assert calls.requests == [
+        (CHILD, REMOTE, InterruptAgent(target=REMOTE, message="stop", operation_key="remote-int"))
+    ]
+    assert (
+        await host.service.send_message("305", "alias", caller, operation_key="alias-send") is None
+    )
+    assert delivery.sent[-1] == (
+        CHILD,
+        ROOT,
+        OperationKey("alias-send"),
+        "alias",
+        InboxKind.PEER,
+        None,
+    )
+    # An external agent's send is trusted the same way: delivery finds the host.
+    await host.service.send_message(
+        str(REMOTE), "hello", ExternalCaller(str(CHILD)), operation_key="ext-send"
+    )
+    assert delivery.sent[-1][:2] == (CHILD, REMOTE)
+    with pytest.raises(LookupError, match=f"Unknown agent: {REMOTE}"):
+        _ = await host.service.interrupt_agent(
+            str(REMOTE), ExternalCaller(None), message=None, operation_key=None
+        )
+
+
+async def test_an_external_agent_sends_like_an_sdk_agent(
+    tmp_path: Path,
+) -> None:
+    allocated = UUID("0190a000-0000-7000-8000-000000000900")
+    delivery = RecordedDelivery()
+    host = capability_host(
+        tmp_path, peer=RecordedPeer(delivery=delivery, allocate_uuid=lambda: allocated)
+    )
+    caller = ExternalCaller(str(CHILD))
+    # A local target and one on another host go the same way.
+    assert (
+        await host.service.send_message(305, "local ping", caller, operation_key="mcp-local")
+        is None
+    )
+    assert await host.service.send_message(307, "remote ping", caller, operation_key=None) is None
+    assert delivery.sent == [
+        (CHILD, ROOT, OperationKey("mcp-local"), "local ping", InboxKind.PEER, None),
+        (
+            CHILD,
+            GRANDCHILD,
+            OperationKey(f"ext-mcp:{allocated}"),
+            "remote ping",
+            InboxKind.PEER,
+            None,
+        ),
+    ]
+    with pytest.raises(PermissionError, match="verified caller"):
+        _ = await host.service.send_message(305, "anon", ExternalCaller(None), operation_key="k")
+
+
+async def test_external_send_carries_the_chosen_delivery_into_delivery(tmp_path: Path) -> None:
+    recorded = RecordedDelivery()
+    host = capability_host(tmp_path, peer=RecordedPeer(delivery=recorded))
+    await host.service.send_message(
+        307,
+        "ping",
+        ExternalCaller(str(CHILD)),
+        operation_key="mcp-ping",
+        delivery=InboxDelivery.QUEUE,
+    )
+    assert [sent[-1] for sent in recorded.sent] == [InboxDelivery.QUEUE]
+
+
+async def test_sdk_spawn_creates_local_and_remote_children(
+    tmp_path: Path,
+) -> None:
+    births = RecordedBirths(machines={None: "mini", "air": "air"})
+    calls = RecordedCalls(spawn_alias=601)
+    host = capability_host(tmp_path / "local", peer=RecordedPeer(births=births, calls=calls))
+    caller = _agent_caller(ROOT)
+    local = SpawnAgent(model="m", label="local-worker")
+    born = await host.service.spawn_agent(local, caller)
+    assert born == (births.local_child, 501)
+    assert births.children == [(ROOT, local)]
+
+    remote = SpawnAgent(model="m", label="remote-worker", machine="air")
+    born = await host.service.spawn_agent(remote, caller)
+    assert born == (calls.spawn_agent, 601)
+    assert births.remote_authorized == [(ROOT, remote)]
+    assert calls.spawned_remote == [(ROOT, "air", remote)]
+
+    no_calls = capability_host(tmp_path / "no-calls", peer=RecordedPeer(births=births))
+    with pytest.raises(NotCurrentHostError, match="peer agent calls"):
+        _ = await no_calls.service.spawn_agent(remote, _agent_caller(ROOT))
+    no_births = capability_host(tmp_path / "no-births")
+    with pytest.raises(PermissionError):
+        _ = await no_births.service.spawn_agent(local, _agent_caller(ROOT))
+
+
+async def test_external_spawn_records_the_spawner(tmp_path: Path) -> None:
+    births = RecordedBirths(machines={None: "mini", "air": "air"})
+    host = capability_host(tmp_path / "local", peer=RecordedPeer(births=births))
+    caller = ExternalCaller(str(ROOT))
+    query = SpawnAgentQuery(
+        caller=str(ROOT),
+        model="m",
+        harness=Harness.CODEX,
+        prompt="task",
+        label="kid",
+        display_to_user=True,
+    )
+    result = await host.service.spawn_agent(query, caller)
+    assert result == SpawnAgentResult(
+        alias=502,
+        uuid=str(births.external_child),
+        harness=Harness.CODEX,
+        model="m",
+        machine="mini",
+    )
+    assert result.harness is Harness.CODEX
+    assert len(births.external_children) == 1
+    request, spawner = births.external_children[0]
+    assert spawner == ROOT
+    assert request.model_dump(mode="json") == {
+        "action": "spawn",
+        "prompt": "task",
+        "label": "kid",
+        "harness": "codex",
+        "model": "m",
+        "reasoning_effort": None,
+        "machine": None,
+        "display_to_user": True,
+    }
+
+
+async def test_external_spawn_remote_result_uuid_and_refusals(tmp_path: Path) -> None:
+    births = RecordedBirths(machines={None: "mini", "air": "air"})
+    child_uuid = UUID("0190a000-0000-7000-8000-000000000888")
+    calls = RecordedCalls(spawn_alias=601, spawn_agent=child_uuid)
+    caller = ExternalCaller(str(ROOT))
+    host = capability_host(tmp_path / "remote", peer=RecordedPeer(births=births, calls=calls))
+    query = SpawnAgentQuery(caller=str(ROOT), model="m", label="remote-worker", machine="air")
+    result = await host.service.spawn_agent(query, caller)
+    assert result == SpawnAgentResult(
+        alias=601,
+        uuid=str(child_uuid),
+        harness=None,
+        model="m",
+        machine="air",
+    )
+    assert calls.spawned_external[-1][0] == ROOT
+    assert calls.spawned_external[-1][1] == "air"
+    assert calls.spawned_external[-1][2].machine == "air"
+
+    blank = query.model_copy(update={"prompt": " "})
+    with pytest.raises(EmptyMessageError):
+        _ = await host.service.spawn_agent(blank, caller)
+    assert len(calls.spawned_external) == 1
+
+    with pytest.raises(PermissionError, match="verified caller"):
+        _ = await host.service.spawn_agent(query, ExternalCaller(None))
+    no_births = capability_host(tmp_path / "no-births-external")
+    with pytest.raises(RuntimeError, match="Agent spawning is not configured"):
+        _ = await no_births.service.spawn_agent(query, caller)
+
+
+async def test_sdk_interrupt_uses_the_agent_peer_call(tmp_path: Path) -> None:
+    calls = RecordedCalls(interrupted=True)
+    host = capability_host(tmp_path, peer=RecordedPeer(calls=calls))
+    caller = _agent_caller(ROOT)
+    assert (
+        await host.service.interrupt_agent(305, caller, message="stop", operation_key="int-op")
+        is True
+    )
+    assert calls.requests == [
+        (ROOT, ROOT, InterruptAgent(target=ROOT, message="stop", operation_key="int-op"))
+    ]
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
+        _ = await host.service.interrupt_agent(999, caller, message="stop", operation_key="int-op")
+    no_calls = capability_host(tmp_path / "no-calls")
+    with pytest.raises(NotCurrentHostError, match="peer agent calls"):
+        _ = await no_calls.service.interrupt_agent(
+            305, _agent_caller(ROOT), message="stop", operation_key="int-op"
+        )
+
+
+async def test_external_interrupt_runs_the_local_message_and_cancel_paths(
+    tmp_path: Path,
+) -> None:
+    host = capability_host(tmp_path / "message")
+    host.peer.turns.active_turns[ROOT] = "harness-started"
+    host.peer.turns.stopped_inbox = 12
+    result = await host.service.interrupt_agent(
+        305, ExternalCaller(None), message="stop", operation_key="int-1"
+    )
+    assert result == InterruptAgentResult(
+        uuid=str(ROOT), alias=305, label=None, interrupted=True, inbox_id=12
+    )
+    request, selected = host.peer.turns.interrupts[0]
+    digest = sha256(b"int-1").hexdigest()
+    assert request.agent == ROOT
+    assert request.principal == EXTERNAL_MCP_PRINCIPAL
+    assert request.operation_key == OperationKey(f"ext-interrupt:{digest}")
+    assert (request.kind, request.content, selected) == (InboxKind.PEER, "stop", "harness-started")
+
+    allocated = UUID("0190a000-0000-7000-8000-000000000900")
+    generated = capability_host(
+        tmp_path / "generated", peer=RecordedPeer(allocate_uuid=lambda: allocated)
+    )
+    generated.peer.turns.active_turns[ROOT] = "local-turn"
+    _ = await generated.service.interrupt_agent(
+        305, ExternalCaller(None), message="stop", operation_key=None
+    )
+    generated_request, _ = generated.peer.turns.interrupts[0]
+    op_key = f"ext-int:{allocated}"
+    assert generated_request.operation_key == OperationKey(
+        f"ext-interrupt:{sha256(op_key.encode()).hexdigest()}"
+    )
+
+    idle = capability_host(tmp_path / "idle")
+    no_turn = await idle.service.interrupt_agent(
+        305, ExternalCaller(None), message=None, operation_key=None
+    )
+    assert no_turn == InterruptAgentResult(
+        uuid=str(ROOT), alias=305, label=None, interrupted=False, inbox_id=None
+    )
+    assert idle.peer.turns.interrupts == []
+
+    running = capability_host(tmp_path / "running")
+    running.peer.turns.active_turns[ROOT] = "local-turn"
+    running.peer.turns.active_inboxes[ROOT] = 5
+    canceled = await running.service.interrupt_agent(
+        305, ExternalCaller(None), message=None, operation_key=None
+    )
+    assert canceled == InterruptAgentResult(
+        uuid=str(ROOT), alias=305, label=None, interrupted=True, inbox_id=5
+    )
+    assert running.peer.turns.canceled == [(ROOT, "local-turn")]
+
+
+async def test_external_interrupt_calls_a_remote_peer_without_fabricating_a_reason(
+    tmp_path: Path,
+) -> None:
+    calls = RecordedCalls(interrupted=True)
+    host = capability_host(tmp_path, peer=RecordedPeer(calls=calls))
+    result = await host.service.interrupt_agent(
+        307, ExternalCaller(None), message=None, operation_key=None
+    )
+    assert result == InterruptAgentResult(
+        uuid=str(GRANDCHILD), alias=307, label=None, interrupted=True, inbox_id=None
+    )
+    assert calls.interrupt_requests == [(None, GRANDCHILD, None, None)]
+    _ = await host.service.interrupt_agent(
+        307, ExternalCaller(None), message="  stop now  ", operation_key="remote-int"
+    )
+    assert calls.interrupt_requests[-1] == (None, GRANDCHILD, "stop now", "remote-int")
+    with pytest.raises(LookupError, match="Unknown agent: 999"):
+        _ = await host.service.interrupt_agent(
+            999, ExternalCaller(None), message=None, operation_key=None
+        )
+    missing = capability_host(tmp_path / "missing")
+    with pytest.raises(RuntimeError, match="Cannot interrupt remote agent on air"):
+        _ = await missing.service.interrupt_agent(
+            307, ExternalCaller(None), message=None, operation_key=None
+        )
+
+
+async def test_a_number_of_an_agent_run_here_is_answered_without_asking_peers(
+    tmp_path: Path,
+) -> None:
+    def asked() -> None:
+        pytest.fail("a peer was asked about an Agent this Host runs")
+
+    host = capability_host(tmp_path, peer=RecordedPeer(directory=RecordedDirectory(on_read=asked)))
+
+    assert await host.service.resolve_agent(305) == ROOT

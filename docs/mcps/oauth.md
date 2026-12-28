@@ -1,7 +1,7 @@
 # MCP OAuth 2.1 Flow
 
 ## What it is
-The auth mode for remote (`url`) MCP servers that require OAuth rather than static API keys — implemented in `meiva/mcps/oauth.py` on top of the SDK's `OAuthClientProvider` (an `httpx2.Auth`). A server entry declares `"oauth": true` (mutually exclusive with `headers`, validated by `meiva/mcps/config.py:server_url`); the HTTP connect path (`connect_http` in `meiva_meta_harness/entrypoints/mcp_server.py`) builds its client here instead of from the static-headers factory.
+The auth mode for remote (`url`) MCP servers that require OAuth rather than static API keys — implemented in `meiva/mcps/oauth.py` on top of the SDK's `OAuthClientProvider` (an `httpx2.Auth`). A server entry declares `"oauth": true` (mutually exclusive with `headers`, validated by `meiva/mcps/config.py:server_url`); the HTTP connect path (`connect_http` in `mmhr/entrypoints/mcp_server.py`) builds its client here instead of from the static-headers factory.
 
 ## The flow (authorization happens once per server)
 1. A request to the endpoint draws a 401; the provider discovers the authorization server (RFC 8414 protected-resource metadata / RFC 9728) and dynamically registers this client (RFC 7591) with a redirect URI on the **fixed** loopback port 8931 — OAuth requires exact-match redirect URIs, so the port is a constant, and a taken port fails fast rather than registering a callback that can never be received
@@ -24,7 +24,7 @@ Token files are created 0600 from the start via `os.open` mode (umask can only r
 
 ## Entry Points
 - `meiva/mcps/oauth.py:oauth_http_client(url, server, locks, home)` — build the authenticated httpx client; the caller owns its lifecycle; token files sit under `<home>/mcp_oauth/` for the daemon's `home`
-- `meiva_meta_harness/entrypoints/mcp_server.py:connect_http(..., oauth=True, server=...)` — daemon connect path
+- `mmhr/entrypoints/mcp_server.py:connect_http(..., oauth=True, server=...)` — daemon connect path
 - `meiva/mcps/config.py:server_url` — config validation (`oauth` must be bool, exclusive with `headers`)
 
 ## Key Dependencies

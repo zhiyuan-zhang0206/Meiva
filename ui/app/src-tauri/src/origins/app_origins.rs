@@ -1,7 +1,7 @@
 //! The desktop app's host origin and URL-normalization facts.
 //!
 //! The values and expected cases are generated from the host deploy owner by
-//! `meiva_meta_harness/host_deploy/tests/test_app_origin_fixture.py`; the shared fixture is
+//! `mmhr/host_deploy/tests/test_app_origin_fixture.py`; the shared fixture is
 //! embedded here so the app and the deploy owner cannot drift on the web server's port or
 //! normalization rules.
 
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 const FIXTURE: &str =
-    include_str!("../../../../../meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json");
+    include_str!("../../../../../mmhr/host_deploy/tests/fixtures/app_origins.json");
 
 #[cfg(test)]
 #[derive(Deserialize)]

@@ -166,7 +166,7 @@ def _stub_resolved_boundaries(
 # importer binds the name. Each entry builds, signs and loads the host's launchd job, so a
 # forgotten mock must fail the test instead of changing the developer's machine.
 _HELPER_ENTRIES = ("converge", "update_helper")
-_HELPER_DOOR = "meiva_meta_harness.desktop.permissions_helper"
+_HELPER_DOOR = "mmhr.desktop.permissions_helper"
 
 
 # meiva:note
@@ -377,10 +377,10 @@ def pytest_configure(config: pytest.Config) -> None:
 # test that had not run yet.
 #
 # That is not hypothetical (pre-2026-08-01): `cli.start_refresh.
-# refresh_runner_env_or_die` ran from `meiva_meta_harness.cli.main.main()` before dispatch on
+# refresh_runner_env_or_die` ran from `mmhr.cli.main.main()` before dispatch on
 # `meiva start`, and on an enrolled runner it fetched /api/bootstrap, rewrote the
 # real ~/.meiva/.env, and re-exec'd — replacing the pytest process mid-run.
-# `meiva_meta_harness/cli/tests/test_main_dispatch.py` stubbed it, and the exec guard here is the
+# `mmhr/cli/tests/test_main_dispatch.py` stubbed it, and the exec guard here is the
 # backstop that turns a forgotten stub into a plain test failure instead of a
 # vanished run. (The refresh and the gateway configuration fetch are gone.)
 #
@@ -396,7 +396,7 @@ def _guard_process_exec(monkeypatch: pytest.MonkeyPatch) -> None:
     Patching the four `execv*` names covers all eight — stdlib `os.execl*` are
     thin wrappers that call the module-global `execv`/`execvp`. Real in-process
     exec is never intended from a test: the production call sites are either a
-    dedicated `__main__` that runs in a subprocess (`meiva_meta_harness.desktop.browser.daemon`) or a CLI re-exec. Tests
+    dedicated `__main__` that runs in a subprocess (`mmhr.desktop.browser.daemon`) or a CLI re-exec. Tests
     that assert an exec *would* have happened patch `os.exec*` themselves
     inside the test body — last-write-wins over this default, restored LIFO at
     teardown.
@@ -411,7 +411,7 @@ def _guard_process_exec(monkeypatch: pytest.MonkeyPatch) -> None:
             raise AssertionError(
                 f"os.{name}() would replace the pytest process image — the run would end "
                 f"here with no summary and no failure report. Stub the code path that "
-                f"execs (see meiva_meta_harness/cli/tests/test_main_dispatch.py), or patch os.{name} in the "
+                f"execs (see mmhr/cli/tests/test_main_dispatch.py), or patch os.{name} in the "
                 f"test body if the exec is the subject under test."
             )
 

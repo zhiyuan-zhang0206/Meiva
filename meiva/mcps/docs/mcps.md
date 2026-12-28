@@ -8,9 +8,9 @@ registers one or more tools that agents call through `meiva.mcps.<server>.<tool>
 
 ## How MCP Works
 MCP servers run as child processes managed by the shared per-machine MCP
-daemon (`meiva_meta_harness/entrypoints/mcp_server.py`). On macOS the Host runs it as its
+daemon (`mmhr/entrypoints/mcp_server.py`). On macOS the Host runs it as its
 `mcp-daemon` sidecar; on Linux, where no units are managed, start
-`python -m meiva_meta_harness.entrypoints.mcp_server` yourself. Tool
+`python -m mmhr.entrypoints.mcp_server` yourself. Tool
 discovery is **lazy, not at startup**: config reloads on every call
 (`meiva/mcps/config.py:load_mcp_config`), and tool lists load on first access (daemon → 24h disk
 cache for metadata only) — `meiva.help(meiva.mcps)` lists the servers from configuration and

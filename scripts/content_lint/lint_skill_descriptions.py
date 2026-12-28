@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from meiva_meta_harness.host.env.boot_actions import enter_scratch_home
+from mmhr.host.env.boot_actions import enter_scratch_home
 
 if __name__ == "__main__":
     enter_scratch_home()

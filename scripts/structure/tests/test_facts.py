@@ -8,9 +8,7 @@ from scripts.structure.imports import facts
 from scripts.structure.tests.patch_repo import make_repo
 
 
-def evidence(
-    root: Path, text: str, path: str = "meiva_meta_harness/cli/tests/test_probe.py"
-) -> facts.Evidence:
+def evidence(root: Path, text: str, path: str = "mmhr/cli/tests/test_probe.py") -> facts.Evidence:
     return facts.collect(
         ast.parse(text), path, placement.ModuleIndex(root), tops=("base", "meiva", "cli")
     )

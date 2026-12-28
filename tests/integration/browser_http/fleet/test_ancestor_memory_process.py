@@ -12,7 +12,7 @@ import httpx
 import psutil
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     agent_list_when,
