@@ -33,7 +33,7 @@ private, never committed to the repo):
   and `question_answer` rows for the round.
 - `batches/<batch_id>/activity-summary.json` (mode `0600`) — `triggered_by`,
   `thresholds`, `totals`, `metrics_by_host`, `top_agents`,
-  `failed_turn_samples`, and `unavailable_hosts`.
+  `failed_turn_samples`, `question_answers`, and `unavailable_hosts`.
 - `batches/<batch_id>/manifest.json` (mode `0600`) — trigger reasons, file
   paths, per-host counts, `host_watermarks`, and post-round cursors.
 
@@ -45,13 +45,26 @@ private, never committed to the repo):
 2. **Analyze:** read `user-messages.jsonl` directly when triggered by user
    messages; when triggered by non-message metrics with few user messages, start
    from `failed_turn_samples` and `top_agents` in `activity-summary.json`, then
-   confirm root cause in source agent timelines.
+   confirm root cause in source agent timelines. Check `question_answers` in
+   every batch for repeated approvals of previously authorized actions.
 3. **Improve:** classify using `references/rl-bias-heuristics.md`; reversible
    Memory fixes can be proposed directly, while skills, prompts, hard guards,
    and permissions escalate with evidence.
 4. **Verify:** quick check at `+300` messages, formal re-verification at
    `+1,000` messages; prune redundant rules once closed or escalate persistent
    recurrence into a tool/code hard guard.
+
+## Question answer counts
+
+`question_answers` reports `total_answers`, `direct_approvals`, and
+`direct_approval_rate` under `overall` and under each observed title category
+in `by_category`. Counts are per answered card in the exported batch. Skipped
+cards are excluded. A direct approval selects only options marked as recommended
+and has no nonblank comment. The rate is a fraction from 0 to 1 and is `null`
+when there are zero answers.
+
+Title keywords assign a card to the first matching category in this order:
+`ui_screenshot_preview`, `delete_cleanup`, `rollout_release_restart`, `other`.
 
 ## Backpropagation analogy
 
