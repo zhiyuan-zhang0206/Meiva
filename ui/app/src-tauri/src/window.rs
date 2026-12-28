@@ -13,6 +13,7 @@ use reqwest::redirect::Policy;
 use reqwest::StatusCode;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use crate::autologin::LoginError;
 use crate::commands::AppConfig;
 use crate::external;
 use crate::origins::{self, Endpoints};
@@ -109,7 +110,11 @@ fn connect_entry(
             }
         };
         if login {
-            login_at_entry(&app, &window, &settings, &entry).await;
+            // The console opens either way. It waits for a host that is still starting, and its login
+            // page is what a rejected token falls back to.
+            if let Err(err) = login_at_entry(&app, &window, attempt, &settings, &entry).await {
+                log::warn!("auto-login: {}", err.message());
+            }
         }
         if !state.is_current_attempt(attempt) {
             return;
@@ -123,37 +128,60 @@ fn connect_entry(
     });
 }
 
+/// Sign the console back in after its session ended, as `scripts/sign-in.js` asks for. `false` means
+/// no login was due, or a retry or a save has since replaced the page that asked.
+pub async fn sign_in_again(app: &AppHandle, window: &WebviewWindow) -> Result<bool, LoginError> {
+    let state = app.state::<AppState>();
+    let attempt = state.current_attempt();
+    let Some(entry) = state.entry_to_sign_in() else {
+        return Ok(false);
+    };
+    let result = login_at_entry(app, window, attempt, &state.settings(), &entry).await;
+    if !state.is_current_attempt(attempt) {
+        return Ok(false);
+    }
+    result
+}
+
+/// Present this device's access token at `entry` during `attempt`. `false` means there is no token to present.
 async fn login_at_entry(
     app: &AppHandle,
     window: &WebviewWindow,
+    attempt: u64,
     settings: &Settings,
     entry: &Endpoints,
-) {
+) -> Result<bool, LoginError> {
     #[cfg(target_os = "android")]
-    {
+    let result = {
         let _ = (window, settings);
-        if let Some(token) = crate::android::load_stored_secret(app).await {
-            if let Err(err) = crate::autologin::login(app, entry, &token).await {
-                log::warn!("Android auto-login: {}", err.message());
-            }
+        match crate::android::load_stored_secret(app).await {
+            Some(token) => crate::autologin::login(app, entry, &token).await,
+            None => return Ok(false),
         }
-    }
+    };
     #[cfg(desktop)]
-    {
-        let _ = app;
-        if settings.auto_login {
-            let window = window.clone();
-            let entry = entry.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                if let Some(token) = crate::autologin::local_token() {
-                    if let Err(err) = crate::autologin::login(&window, &entry, &token) {
-                        log::warn!("Desktop auto-login: {}", err.message());
-                    }
-                }
-            })
-            .await;
+    let result = {
+        if !settings.auto_login {
+            return Ok(false);
         }
+        let window = window.clone();
+        let entry = entry.clone();
+        let login = tauri::async_runtime::spawn_blocking(move || {
+            crate::autologin::local_token()
+                .map(|token| crate::autologin::login(&window, &entry, &token))
+        });
+        match login.await {
+            Ok(Some(result)) => result,
+            Ok(None) => return Ok(false),
+            Err(err) => Err(LoginError::Failed(format!(
+                "native login task failed: {err}"
+            ))),
+        }
+    };
+    if matches!(result, Ok(()) | Err(LoginError::Rejected)) {
+        app.state::<AppState>().note_token_answer(attempt);
     }
+    result.map(|()| true)
 }
 
 /// Brand Moonlight White (`#F0F2F4`) for light mode, Brand Coal Black (`#292824`)
@@ -182,6 +210,7 @@ fn build(app: &AppHandle, target: WebviewUrl) -> tauri::Result<WebviewWindow> {
         .background_color(LIGHT_BG)
         .initialization_script(prelude(app))
         .initialization_script(include_str!("../scripts/nav-guard.js"))
+        .initialization_script(include_str!("../scripts/sign-in.js"))
         // Same-window navigation resolves its allowlist from live settings, so
         // Android's in-place post-save navigation reaches the new gate. Other
         // URLs are cancelled here and handed to the external opener.
@@ -286,8 +315,9 @@ fn prelude(app: &AppHandle) -> String {
 /// The gate address is user configuration, so this capability cannot be a
 /// static file; it is added at runtime for the origin actually loaded. The
 /// grant is narrow on purpose: the console can open external links, settings,
-/// and render native notifications, but it cannot read local credentials or
-/// persist a new server address.
+/// ask for the native login at the configured address, and render native
+/// notifications, but it cannot read local credentials or persist a new server
+/// address.
 fn grant_remote_ipc(app: &AppHandle, entry: &Url) {
     use tauri::ipc::CapabilityBuilder;
 
@@ -317,6 +347,7 @@ fn grant_remote_ipc(app: &AppHandle, entry: &Url) {
 pub const REMOTE_PERMISSIONS: &[&str] = &[
     "allow-app-open-external",
     "allow-app-open-settings",
+    "allow-app-sign-in",
     "allow-app-set-titlebar-height",
     "allow-app-notify",
     "allow-app-take-pending-click",

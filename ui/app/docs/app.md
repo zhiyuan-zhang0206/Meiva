@@ -36,8 +36,9 @@ System notifications on macOS go through
 `src-tauri/src/notify/macos.rs` (`UNUserNotificationCenter`; see
 [notifications](notifications.md)). Auto-login reads the host's unified
 `<host_home>/meiva.token`, performs the
-login outside web content, and reloads after its native cookie store
-receives the session.
+login outside web content, and opens the console after its native cookie store
+receives the session. It runs again when a running console loses its session; see
+[App entry and trust boundary](entry-and-trust.md).
 The host-home resolver (`src-tauri/src/host_home.rs`) is shared with the
 external-link cluster-Chrome lookup and consumes the shared host-home fixture.
 The app's cross-language wire contracts (address normalization, Android update

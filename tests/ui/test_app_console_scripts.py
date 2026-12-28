@@ -130,6 +130,104 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 """
 
 
+# Runs sign-in.js in a page that starts at `start` and then visits `visits` through the history
+# API. `answers` settles each `app_sign_in` call in order; a "pending" one settles after the visits.
+_SIGN_IN_HARNESS = r"""
+const fs = require("fs");
+const vm = require("vm");
+
+const { start, visits, answers } = JSON.parse(process.argv[2]);
+const invocations = [];
+const settle = [];
+let reloads = 0;
+let errors = 0;
+
+const at = new URL(start);
+const location = {
+  protocol: at.protocol,
+  hostname: at.hostname,
+  pathname: at.pathname,
+  reload() { reloads += 1; },
+};
+const visit = (_state, _title, url) => { location.pathname = new URL(url, start).pathname; };
+const history = { pushState: visit, replaceState: visit };
+const window = {
+  __MEIVA_APP__: {
+    invoke(command) {
+      const answer = answers[invocations.length];
+      invocations.push(command);
+      if (answer === "error") return Promise.reject("AUTH_FAILED: the gateway rejected the access token");
+      if (answer === "pending") return new Promise((resolve) => settle.push(() => resolve(true)));
+      return Promise.resolve(answer);
+    },
+  },
+  addEventListener() {},
+};
+window.top = window;
+
+const page = vm.createContext({ window, location, history, console: { error() { errors += 1; } } });
+// A second injection into the same document must add nothing.
+for (let injection = 0; injection < 2; injection += 1) {
+  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), page);
+}
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+(async function () {
+  await tick();
+  for (const url of visits) {
+    history.replaceState(null, "", url);
+    await tick();
+  }
+  for (const resolve of settle) resolve();
+  await tick();
+  process.stdout.write(JSON.stringify({ invocations, reloads, errors }));
+})();
+"""
+
+_CONSOLE = "http://127.0.0.1:8290"
+
+
+def _sign_in(start: str, visits: list[str], answers: list[object]) -> tuple[int, int, int]:
+    """How often the script asked for a login, reloaded the page and logged an error."""
+    case = json.dumps({"start": start, "visits": visits, "answers": answers})
+    proc = subprocess.run(  # noqa: S603
+        ["node", "-e", _SIGN_IN_HARNESS, str(_SCRIPTS / "sign-in.js"), case],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    result = cast(dict[str, object], json.loads(proc.stdout))
+    invocations = cast(list[str], result["invocations"])
+    assert set(invocations) <= {"app_sign_in"}
+    return len(invocations), cast(int, result["reloads"]), cast(int, result["errors"])
+
+
+def test_the_sign_in_script_asks_once_on_arrival_at_the_login_page() -> None:
+    login = "/login?agent_id=1"
+    assert _sign_in(f"{_CONSOLE}/", [login, login], [True]) == (1, 1, 0)
+    assert _sign_in(f"{_CONSOLE}/login", [], [True]) == (1, 1, 0)
+
+
+def test_the_sign_in_script_leaves_the_login_page_alone_after_a_failure() -> None:
+    assert _sign_in(f"{_CONSOLE}/", ["/login", "/login"], ["error"]) == (1, 0, 1)
+    assert _sign_in(f"{_CONSOLE}/", ["/login", "/login"], [False]) == (1, 0, 0)
+    # A session that ends later is a new arrival.
+    assert _sign_in(f"{_CONSOLE}/", ["/login", "/", "/login"], ["error", True]) == (2, 1, 1)
+
+
+def test_the_sign_in_script_never_runs_two_logins_at_once() -> None:
+    assert _sign_in(f"{_CONSOLE}/", ["/login", "/", "/login"], ["pending"]) == (1, 1, 0)
+    # The user signed in by hand meanwhile, so the page is not reloaded under them.
+    assert _sign_in(f"{_CONSOLE}/", ["/login", "/"], ["pending"]) == (1, 0, 0)
+
+
+def test_the_sign_in_script_ignores_every_other_page() -> None:
+    assert _sign_in(f"{_CONSOLE}/", ["/?agent_id=1", "/live-conversation"], []) == (0, 0, 0)
+    assert _sign_in("tauri://localhost/login", [], []) == (0, 0, 0)
+    assert _sign_in("http://tauri.localhost/login", [], []) == (0, 0, 0)
+
+
 def test_no_injected_script_opens_the_app_settings_page() -> None:
     for script in sorted(_SCRIPTS.glob("*.js")):
         assert "app_open_settings" not in script.read_text(encoding="utf-8"), script.name
@@ -140,7 +238,7 @@ def test_the_console_gets_only_the_declared_platform_scripts() -> None:
     injected = re.findall(
         r'initialization_script\(include_str!\("\.\./scripts/([^"]+)"\)\)', source
     )
-    assert injected == ["nav-guard.js", "macos-titlebar.js", "update-check.js"]
+    assert injected == ["nav-guard.js", "sign-in.js", "macos-titlebar.js", "update-check.js"]
 
     platform_blocks = {
         'target_os = "macos"': ["macos-titlebar.js"],
