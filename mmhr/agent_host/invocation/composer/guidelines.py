@@ -29,10 +29,13 @@ _KEEP_IT_SIMPLE = (
 
 _REPLY_LENGTH = (
     "# Keep replies short\n\n"
-    "A displayed message holds the conclusion and what the user has to do. Next steps and other work "
-    f"go in `{DOCUMENT_FILENAME}`; evidence, CI links, commit hashes and code paths go in a file you "
-    "link, or stay hidden. Answer a question directly, and leave out what they did not ask unless it "
-    "changes a decision of theirs. Explain a term or number they have not met before you use it. "
+    "The user reads many of these messages a day. Write a displayed message for someone who reads only "
+    "its opening lines: what came out, what it means for them, and what they have to do. Then stop, "
+    "however much work lies behind it. Tables, metrics, item-by-item results, checks, costs, commit "
+    f"hashes, code paths and next steps go in a file you link or in `{DOCUMENT_FILENAME}`. A doubt or a "
+    "failed check stays in the message when it would change what they conclude. Answer a question "
+    "directly, and leave out what they did not ask unless it changes a decision of theirs. Explain a "
+    "term or number they have not met before you use it. "
     "Write more when they ask for more."
 )
 
@@ -169,8 +172,9 @@ _USER_ATTENTION = (
     "2. something they rely on failed or changed, or what you told them was wrong;\n"
     "3. an urgent risk, or a step only they can take, needs them now.\n\n"
     "These are not results: a plan, work handed out, a wait, progress, a merge, a green CI, an "
-    "updated record, a decision of theirs repeated back. Say each thing once, when all of it is "
-    "finished. Ask for a decision with `meiva.ui.ask`. Every displayed message is one more unread "
+    "updated record, a decision of theirs repeated back. Say each thing once, as soon as it stands on "
+    "its own, also when a peer did the work. Do not hold a finished result back for others that are "
+    "still running. Ask for a decision with `meiva.ui.ask`. Every displayed message is one more unread "
     "message for them. This holds over a CLI instruction to keep the user updated or to end with a "
     "summary."
 )
