@@ -26,8 +26,10 @@ from .doors import admission_of
 
 _BROWSER_ORIGIN = "X-Meiva-Browser-Origin"
 _COOKIE_PATH = "/api"
-_TTL = 12 * 60 * 60
-_IDLE_TTL = 2 * 60 * 60
+# Personal single-user cluster behind HttpOnly; Secure; SameSite=Strict cookie;
+# rotating meiva.token or calling /api/auth/logout revokes sessions immediately.
+SESSION_TTL_S = 30 * 24 * 60 * 60
+SESSION_IDLE_TTL_S = 14 * 24 * 60 * 60
 _MAX_SESSIONS = 512
 _NO_CACHE = {"Cache-Control": "no-store"}
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -96,7 +98,7 @@ class _SessionStore:
                 WHERE browser_origin = ? AND token_sha256 = ? AND bearer_digest = ?
                     AND created_at_wall_s <= ?
                 """,
-                    (now + _IDLE_TTL, *key, bearer_digest, now),
+                    (now + SESSION_IDLE_TTL_S, *key, bearer_digest, now),
                 ).rowcount
                 == 1
             )
@@ -132,7 +134,14 @@ class _SessionStore:
                 SELECT ?, ?, ?, ?, ?, ?
                 WHERE (SELECT COUNT(*) FROM browser_sessions) < ?
                 """,
-                    (*key, bearer_digest, now, now + _TTL, now + _IDLE_TTL, _MAX_SESSIONS),
+                    (
+                        *key,
+                        bearer_digest,
+                        now,
+                        now + SESSION_TTL_S,
+                        now + SESSION_IDLE_TTL_S,
+                        _MAX_SESSIONS,
+                    ),
                 ).rowcount
                 == 1
             )
@@ -238,7 +247,7 @@ class NodeSessions:
         reply.set_cookie(
             scope.cookie,
             token,
-            max_age=_TTL,
+            max_age=SESSION_TTL_S,
             path=_COOKIE_PATH,
             secure=scope.secure,
             httponly=True,
