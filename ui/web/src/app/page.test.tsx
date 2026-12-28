@@ -321,28 +321,49 @@ it("closes a phone's Workbench when the view beneath it changes, unless the new 
   expect(workbench()).toBeTruthy();
 });
 
-it("counts an Agent's active descendants alike in its sidebar row and its dock", () => {
-  const root = "0190a000-0000-7000-8000-000000000101" as const;
+it.each([false, true])("counts only unshown active descendants in the sidebar and dock (unshown work: %s)", (unshownWork) => {
+  const root = "0190a000-0000-7000-8000-000000000101";
+  const hidden = "0190a000-0000-7000-8000-000000000103";
+  const ownHelper = {
+    source: "harness", external_id: "worker-1", label: "Harness helper", parent_id: hidden,
+    status: "running", harness: "claude_code", node: "fixture-node", display_to_user: false,
+    active_shells_count: 0, active_schedules_count: 0, working: true,
+  } as const;
   const worker = {
-    source: "harness", external_id: "worker-1", label: "Worker", status: "running", harness: "claude_code",
-    node: "fixture-node", display_to_user: false, active_shells_count: 0, active_schedules_count: 0,
-    active_descendants_count: 0, working: true,
+    source: "platform", agent: hidden, alias: "103", label: "Unshown Worker", status: "idling",
+    harness: "claude_code", node: "fixture-node", display_to_user: false, active: true,
+    active_shells_count: 0, active_schedules_count: 0, active_descendants_count: 2,
   } as const;
   const row = {
     agent: root, alias: "101", node: "fixture-node", harness: "claude_code", active: true,
-    active_descendants_count: 2, descendants: [worker],
-  };
+    active_descendants_count: unshownWork ? 3 : 1,
+    descendants: unshownWork ? [worker, ownHelper] : undefined,
+  } satisfies LiveConversationLink;
   const child = {
-    agent: "0190a000-0000-7000-8000-000000000102", alias: "102", parent: { agent: root }, active: true,
-    working: true,
+    agent: "0190a000-0000-7000-8000-000000000102", alias: "102", label: "Visible child",
+    parent: { agent: root }, active: true, active_schedules_count: 1,
   } as const;
 
   wrap(<HomePageView {...homePageProps()} AgentSidebar={AgentSidebar} selectedAddress={101}
     liveAgents={[row, child]} continuation={makeContinuation({ address: 101, agent: root, inspector: row })} />);
 
+  expect(screen.getByRole("button", { name: "1 active schedule" })).toBeTruthy();
+  if (!unshownWork) {
+    expect(screen.queryByRole("button", { name: /active descendant/ })).toBeNull();
+    expect(screen.queryByRole("tab", { name: /active descendant/ })).toBeNull();
+    return;
+  }
+
   const name = "2 active descendants";
   expect(screen.getByRole("button", { name })).toBeTruthy();
-  expect(screen.getByRole("tab", { name })).toBeTruthy();
+  const tab = screen.getByRole("tab", { name });
+  fireEvent.click(tab);
+  const tree = within(screen.getByTestId("descendant-tree"));
+  expect(tree.getAllByRole("listitem")).toHaveLength(2);
+  expect(tree.queryByText(/Visible child/)).toBeNull();
+  const workerRow = tree.getByText("#103 · Unshown Worker").closest("li")!;
+  expect(within(workerRow).getByText("Harness helper")).toBeTruthy();
+  expect(within(workerRow).getByRole("button", { name: "1 active descendant" })).toBeTruthy();
 });
 
 // meiva:note

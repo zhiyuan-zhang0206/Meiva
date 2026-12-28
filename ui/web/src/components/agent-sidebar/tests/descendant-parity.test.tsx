@@ -13,7 +13,7 @@ import { LiveAgentTree } from "../live-tree";
 
 afterEach(cleanup);
 
-it("shows the same visible descendants and nesting as the sidebar", () => {
+it("puts shown and unshown descendants on their own surfaces", () => {
   const root = "0190a000-0000-7000-8000-000000000101";
   const hidden = "0190a000-0000-7000-8000-000000000102";
   const child = "0190a000-0000-7000-8000-000000000103";
@@ -33,7 +33,11 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
       <ul aria-label="Sidebar roster">
         <LiveAgentTree rows={visibleAgentTree(agents).roots} active={10} onSelect={vi.fn()} />
       </ul>
-      <DescendantTree nodes={descendantTree(root, agents, undefined)} onSelect={onSelect} />
+      <DescendantTree nodes={descendantTree([{
+        source: "platform", agent: hidden, alias: "20", status: "running", working: true,
+        harness: "codex", node: "mini", display_to_user: false,
+        active_shells_count: 0, active_schedules_count: 0,
+      }], agents)} onSelect={onSelect} />
     </LiveChatViewProvider>,
     { wallNow: () => 0 },
   );
@@ -41,12 +45,10 @@ it("shows the same visible descendants and nesting as the sidebar", () => {
   const sidebar = within(screen.getByRole("list", { name: "Sidebar roster" }));
   const tree = within(screen.getByTestId("descendant-tree"));
   expect(sidebar.getByRole("button", { name: "#50" })).toBeTruthy();
-  expect(tree.queryByRole("button", { name: "#50" })).toBeNull();
-  for (const view of [sidebar, tree]) {
-    expect(view.queryByText("#20")).toBeNull();
-    const branch = view.getByRole("button", { name: "#30" }).closest("li")!;
-    expect(within(branch).getByRole("button", { name: "#40 Working" })).toBeTruthy();
-  }
-  fireEvent.click(tree.getByRole("button", { name: "#40 Working" }));
-  expect(onSelect).toHaveBeenCalledWith(grandchild);
+  expect(sidebar.queryByText("#20")).toBeNull();
+  const branch = sidebar.getByRole("button", { name: "#30" }).closest("li")!;
+  expect(within(branch).getByRole("button", { name: "#40 Working" })).toBeTruthy();
+  expect(tree.getAllByRole("listitem")).toHaveLength(1);
+  fireEvent.click(tree.getByRole("button", { name: "#20 Working" }));
+  expect(onSelect).toHaveBeenCalledWith(hidden);
 });

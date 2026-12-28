@@ -1,7 +1,6 @@
 exports = ["descendants.ts", "live-tree.ts", "sidebar-stats.ts", "use-conversation-selection.ts"]
 
 [uses]
-"descendants.ts" = ["live-tree.ts"]
 "live-tree.test.ts" = ["live-tree.ts"]
 
 [purity]

@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Container, Mapping, Sequence
+from dataclasses import dataclass, replace
 from typing import Protocol
 from uuid import UUID
 
@@ -181,14 +181,8 @@ def _build_liveness_nodes(
     harness: _Harness,
     parents: Mapping[UUID, UUID],
     hidden_parents: Mapping[UUID, set[UUID]],
-    *,
-    live_children: Mapping[UUID, list[UUID]] | None = None,
 ) -> list[NodeActivityFacts[_GraphKey]]:
-    edges_map = (
-        _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
-        if live_children is None
-        else live_children
-    )
+    edges_map = _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
     nodes: list[NodeActivityFacts[_GraphKey]] = []
     # Prefer the authoritative LiveUserAgent record when a hidden agent is also in entries.
     rows: dict[UUID, LiveDescendant | LiveUserAgent] = {**hidden, **entries}
@@ -250,50 +244,103 @@ def _apply_liveness(node: LiveDescendant, derived: DerivedLiveness) -> LiveDesce
     )
 
 
+def _as_descendant(row: LiveUserAgent) -> LiveDescendant:
+    """Keep a hidden conversation's own work when it appears under another row."""
+    worker = row.worker
+    return LiveDescendant(
+        agent=row.agent,
+        alias=row.alias,
+        label=row.label if worker is None else row.label or worker.label,
+        status=row.status or "idling",
+        harness=row.harness,
+        node=row.node,
+        model=row.llm_model if worker is None else row.llm_model or worker.model,
+        started_at=row.spawned_at,
+        last_active_at=None if worker is None else worker.last_active_at,
+        shells=row.shells,
+        active_shells_count=row.active_shells_count,
+        active_schedules=row.active_schedules,
+        active_schedules_count=len(row.active_schedules or ()),
+        has_live_background=row.has_live_background,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _Forest:
-    """The descendants a row lists: everything below it up to the next Agent with its own row."""
+    """The active descendants a row lists, up to the next sidebar row."""
 
-    hidden: Mapping[UUID, LiveDescendant]
-    hidden_children: Mapping[UUID, set[UUID]]
-    harness: _Harness
+    descendants: Mapping[_GraphKey, LiveDescendant]
+    children: Mapping[_GraphKey, tuple[_GraphKey, ...]]
     solved: Mapping[_GraphKey, DerivedLiveness]
 
     def below(self, agent: UUID) -> tuple[LiveDescendant, ...]:
-        """The active ones, level by level, so a listed one's parent is listed too."""
+        """List level by level so a descendant's parent comes first."""
         listed: list[LiveDescendant] = []
-        seen: set[UUID] = {agent}
-        # Each is an Agent or a harness descendant, with the Agent that runs or parents it.
-        level: list[tuple[UUID, str | None]] = [(agent, None)]
+        seen: set[_GraphKey] = {agent}
+        level: list[_GraphKey] = [agent]
         while level:
-            found: list[tuple[LiveDescendant, tuple[UUID, str | None]]] = []
-            for owner, external_id in level:
-                above = external_id or (None if owner == agent else str(owner))
-                edges = _harness_edges(owner, self.harness.get(owner, {}))
-                for key in edges[external_id]:
-                    node = _apply_liveness(self.harness[owner][key[1]], self.solved[key])
-                    found.append((node.model_copy(update={"parent_id": above}), key))
-                if external_id is not None:
-                    continue
-                for child in (self.hidden_children.get(owner, set()) & self.hidden.keys()) - seen:
-                    seen.add(child)
-                    node = _apply_liveness(self.hidden[child], self.solved[child])
-                    found.append((node.model_copy(update={"parent_id": above}), (child, None)))
-            active = [one for one in found if one[0].active]
-            active.sort(key=lambda one: _worker_order(one[0]), reverse=True)
-            listed.extend(node for node, _ in active)
-            level = [key for _, key in active]
+            found: list[tuple[_GraphKey, LiveDescendant]] = []
+            for owner in level:
+                above = (
+                    owner[1] if isinstance(owner, tuple) else None if owner == agent else str(owner)
+                )
+                for key in self.children[owner]:
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    node = _apply_liveness(self.descendants[key], self.solved[key])
+                    found.append((key, node.model_copy(update={"parent_id": above})))
+            found.sort(key=lambda one: _worker_order(one[1]), reverse=True)
+            listed.extend(node for _, node in found)
+            level = [key for key, _ in found]
         return tuple(listed)
 
 
-def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str, object]:
+def _unshown_forest(
+    nodes: Sequence[NodeActivityFacts[_GraphKey]],
+    entries: Mapping[UUID, LiveUserAgent],
+    hidden: Mapping[UUID, LiveDescendant],
+    harness: _Harness,
+    shown: set[UUID],
+) -> _Forest:
+    work = [
+        replace(node, children=tuple(child for child in node.children if child not in shown))
+        for node in nodes
+    ]
+    # Prune sidebar links before propagating activity. An idle relay above a sidebar row
+    # remains active in the domain, while only unshown work can earn it a row here.
+    unshown = derive_liveness_graph(work)
+    children = {
+        node.agent_id: tuple(child for child in node.children if unshown[child].active)
+        for node in work
+    }
+    descendants: dict[_GraphKey, LiveDescendant] = dict(hidden.items())
+    descendants.update(
+        (agent, _as_descendant(row)) for agent, row in entries.items() if agent not in shown
+    )
+    descendants.update(
+        ((owner, external_id), row)
+        for owner, workers in harness.items()
+        for external_id, row in workers.items()
+        if (owner, external_id) in unshown
+    )
+    return _Forest(descendants, children, derive_liveness_graph(nodes))
+
+
+def _visible_entry(
+    row: LiveUserAgent,
+    forest: _Forest,
+    parents: Mapping[UUID, UUID],
+    listed: Mapping[UUID, LiveUserAgent],
+) -> dict[str, object]:
+    agent = row.agent
     value = row.model_dump(
         mode="json",
-        exclude={"worker", "descendants", "worker_observations", "has_live_background"},
+        exclude={"worker", "descendants", "worker_observations", "has_live_background", "parent"},
     )
-    listed = forest.below(agent)
-    if listed:
-        value["descendants"] = [child.model_dump(mode="json") for child in listed]
+    descendants = forest.below(agent)
+    if descendants:
+        value["descendants"] = [child.model_dump(mode="json") for child in descendants]
     derived = forest.solved[agent]
     value["status"] = "running" if derived.working else "idling"
     value["working"] = derived.working
@@ -301,6 +348,12 @@ def _visible_entry(agent: UUID, row: LiveUserAgent, forest: _Forest) -> dict[str
     value["liveness"] = derived.state
     value["active_schedules_count"] = len(row.active_schedules or ())
     value["active_descendants_count"] = derived.active_descendants_count
+    nearest = lineage_end(agent, parents, listed)
+    if nearest is not None and nearest in listed:
+        parent = row.parent
+        if parent is None or parent.agent != nearest:
+            parent = LiveAgentParent(agent=nearest, alias=listed[nearest].alias)
+        value["parent"] = parent.model_dump(mode="json")
     return value
 
 
@@ -344,42 +397,29 @@ def visible_roster(
     focus: RosterFocus | None = None,
     parent_links: Mapping[UUID, UUID] | None = None,
 ) -> list[dict[str, object]]:
+    roster = {
+        agent: row
+        for agent, row in entries.items()
+        if row.worker is None or row.worker.display_to_user
+    }
+    shown = {
+        agent for agent, row in roster.items() if row.chat_view is None or not row.chat_view.hidden
+    }
+    children = _worker_children(entries, local_children, roster)
+    hidden, hidden_parents = _hidden_workers(children, entries, roster)
+    parents = _merged_parent_links(entries, local_children, children, parent_links)
+    harness = _harness_children(entries, local_children)
+    nodes = _build_liveness_nodes(entries, hidden, harness, parents, hidden_parents)
+    forest = _unshown_forest(nodes, entries, hidden, harness, shown)
     listed = {
         agent: row
         for agent, row in entries.items()
-        if row.worker is None
-        or row.worker.display_to_user
-        or (focus is not None and focus.matches(agent, row.alias))
+        if agent in roster or (focus is not None and focus.matches(agent, row.alias))
     }
-    children = _worker_children(entries, local_children, listed)
-    hidden, hidden_parents = _hidden_workers(children, entries, listed)
-    parents = _merged_parent_links(entries, local_children, children, parent_links)
-    harness = _harness_children(entries, local_children)
-    live_children = _live_children_map(set(entries) | set(hidden), hidden, parents, hidden_parents)
-    solved = derive_liveness_graph(
-        _build_liveness_nodes(
-            entries, hidden, harness, parents, hidden_parents, live_children=live_children
-        )
-    )
-    forest = _Forest(
-        hidden, {owner: set(kids) for owner, kids in live_children.items()}, harness, solved
-    )
-    visible_ids = set(listed)
-    visible: list[dict[str, object]] = []
-    for agent, row in listed.items():
-        value = _visible_entry(agent, row, forest)
-        nearest = lineage_end(agent, parents, visible_ids)
-        if nearest is None or nearest not in visible_ids:
-            _ = value.pop("parent", None)
-        elif row.parent is None or row.parent.agent != nearest:
-            parent_row = listed.get(nearest)
-            alias = None if parent_row is None else parent_row.alias
-            value["parent"] = LiveAgentParent(agent=nearest, alias=alias).model_dump(mode="json")
-        visible.append(value)
-    return visible
+    return [_visible_entry(row, forest, parents, listed) for row in listed.values()]
 
 
-def lineage_end(agent: UUID, parents: Mapping[UUID, UUID], stop: set[UUID]) -> UUID | None:
+def lineage_end(agent: UUID, parents: Mapping[UUID, UUID], stop: Container[UUID]) -> UUID | None:
     """First ancestor in stop, or the first UUID whose own parent is unknown."""
     seen = {agent}
     current = parents.get(agent)

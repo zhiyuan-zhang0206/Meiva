@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 from playwright.sync_api import Locator, expect
 
 from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import ActiveSchedule, LiveDescendant, LiveShell
+from base.api_contracts.conversation.live_chat import (
+    ActiveSchedule,
+    LiveDescendant,
+    LiveShell,
+    SetChatVisibility,
+)
 
 from .mock_state import BUSY_AGENT_ID, BUSY_TEXT, IDLE_AGENT_ID, IDLE_TEXT, NODE_ID
 from .pages import Journey, expect_on_top
@@ -104,17 +110,17 @@ def test_the_dock_follows_the_agents_work_as_it_changes(journey: Journey) -> Non
 
     _give_work(journey)
     expect(_show(journey, "1 running shell", "shells")).to_contain_text("npm run dev")
-    tree = _show(journey, "2 active descendants", "descendants")
+    tree = _show(journey, "1 active descendant", "descendants")
     expect(tree).to_contain_text("Log reader")
-    expect(tree).to_contain_text("#102 · Busy Worker")
+    expect(tree.get_by_text("#102 · Busy Worker", exact=True)).to_have_count(0)
     expect(_show(journey, "1 active schedule", "schedules")).to_contain_text("Check the tide")
     expect_on_top(page.get_by_test_id("composer-input"))
 
-    # The list counts what the dock counts.
+    # Domain liveness can change independently of the rows in the dock.
     state.change_row(IDLE_AGENT_ID, active_descendants_count=3)
-    expect(_tab(journey, "3 active descendants")).to_be_visible()
+    expect(_tab(journey, "1 active descendant")).to_be_visible()
     journey.open_drawer()
-    expect(page.get_by_role("button", name="3 active descendants")).to_be_visible()
+    expect(page.get_by_role("button", name="1 active descendant")).to_be_visible()
     if journey.phone:
         journey.press(page.get_by_role("button", name="Close sidebar"))
 
@@ -128,13 +134,52 @@ def test_a_descendant_opens_from_the_dock_and_each_agent_keeps_its_own(journey: 
     state.set_steps(BUSY_AGENT_ID, "Haul the anchor", {"Heave": "in_progress"})
     _open_idle(journey)
     _give_work(journey)
-    tree = _show(journey, "2 active descendants", "descendants")
+    _ = state.write_chat_view(
+        BUSY_AGENT_ID, SetChatVisibility(action="set_chat_visibility", hidden=True)
+    )
+    worker = LiveDescendant(
+        agent=UUID(BUSY_AGENT_ID),
+        alias="102",
+        label="Busy Worker",
+        status="running",
+        harness=Harness.CODEX,
+        node=NODE_ID,
+    ).model_dump(mode="json")
+    helper = LiveDescendant(
+        source="harness",
+        external_id="helper-102",
+        label="Worker helper",
+        status="running",
+        harness=Harness.CODEX,
+        node=NODE_ID,
+    )
+    state.change_row(
+        BUSY_AGENT_ID, descendants=[helper.model_dump(mode="json")], active_descendants_count=1
+    )
+    state.change_row(
+        IDLE_AGENT_ID,
+        active_descendants_count=3,
+        descendants=[
+            worker,
+            helper.model_copy(update={"parent_id": BUSY_AGENT_ID}).model_dump(mode="json"),
+            LiveDescendant(
+                source="harness",
+                external_id="reader-1",
+                label="Log reader",
+                status="running",
+                harness=Harness.CODEX,
+                node=NODE_ID,
+            ).model_dump(mode="json"),
+        ],
+    )
+    tree = _show(journey, "3 active descendants", "descendants")
     journey.press(tree.get_by_text("#102 · Busy Worker", exact=True))
 
     # The other Agent's dock has its own tabs, and is closed until the user opens it.
     journey.expect_agent(BUSY_AGENT_ID, "Busy Worker", BUSY_TEXT)
     expect(page.get_by_test_id("composer-dock")).to_have_attribute("data-composer-dock", "closed")
-    expect(page.get_by_role("tablist", name="Agent dock tabs").get_by_role("tab")).to_have_count(1)
+    expect(page.get_by_role("tablist", name="Agent dock tabs").get_by_role("tab")).to_have_count(2)
+    expect(_show(journey, "1 active descendant", "descendants")).to_contain_text("Worker helper")
     expect(_show(journey, "Steps", "steps")).to_contain_text("Heave")
 
     _ = page.go_back()

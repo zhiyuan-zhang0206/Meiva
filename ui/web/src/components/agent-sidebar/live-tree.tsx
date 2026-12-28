@@ -1,5 +1,6 @@
 "use client";
 
+import { unshownDescendantCount } from "@/lib/agents/descendants";
 import type { ActivitySection } from "@/lib/state/store";
 import type { ReactNode } from "react";
 
@@ -267,7 +268,7 @@ function LiveSidebarRow({ node, depth, renderChild, onNest, onUnnest, onFork, ag
                     agent={{
                       active_shells_count: link.active_shells_count ?? link.shells?.length,
                       active_schedules_count: link.active_schedules_count ?? link.active_schedules?.length,
-                      active_descendants_count: link.active_descendants_count ?? link.descendants?.length,
+                      active_descendants_count: unshownDescendantCount(link.descendants),
                     }}
                     onInspect={onInspectActivity && ((section) => {
                       dismissHover();

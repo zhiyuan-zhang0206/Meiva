@@ -13,9 +13,12 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.live_chat import (
+    ActiveSchedule,
+    LiveAgentParent,
     LiveDescendant,
     LiveOperations,
     LiveUserAgent,
+    WorkerObservation,
 )
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.external_bridge.wire import (
@@ -58,6 +61,7 @@ from mmhr.agent_host.invocation.host_runtime.user_views.agent_call_contracts imp
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_calls import (
     LocalAgentCalls,
 )
+from mmhr.agent_host.invocation.host_runtime.user_views.contracts import RosterFocus
 from mmhr.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
     WorkerIdentity,
@@ -596,12 +600,7 @@ def test_visible_roster_lists_all_active_descendants_without_cap() -> None:
     assert len(listed) == count
 
 
-def test_hidden_entry_not_in_listed_appears_under_parent_descendants_unless_focused() -> None:
-    from base.api_contracts.conversation.live_chat import LiveAgentParent, WorkerObservation
-    from mmhr.agent_host.invocation.host_runtime.user_views.contracts import (
-        RosterFocus,
-    )
-
+def test_opening_a_hidden_agent_preserves_both_agents_descendants() -> None:
     nested_hidden = UUID("019e0000-0000-7000-8000-000000000214")
     hidden_worker = LiveDescendant(
         source="platform",
@@ -688,14 +687,14 @@ def test_hidden_entry_not_in_listed_appears_under_parent_descendants_unless_focu
         "sub-under-hidden": str(_ACTIVE_HIDDEN),
     }
 
-    # Focused: hidden entry becomes a top-level row and is NOT duplicated under parent.
+    # The focus gets an inspector row, which still has no sidebar row.
     rows = {
         str(row["agent"]): row
         for row in visible_roster(entries, (), focus=RosterFocus(agent=_ACTIVE_HIDDEN))
     }
     assert set(rows) == {str(_ROOT_211), str(_ACTIVE_HIDDEN)}
     assert rows[str(_ROOT_211)]["active_descendants_count"] == 3
-    assert "descendants" not in rows[str(_ROOT_211)]
+    assert rows[str(_ROOT_211)]["descendants"] == listed
     child_listed = TypeAdapter(list[dict[str, object]]).validate_python(
         rows[str(_ACTIVE_HIDDEN)]["descendants"]
     )
@@ -704,6 +703,68 @@ def test_hidden_entry_not_in_listed_appears_under_parent_descendants_unless_focu
         str(nested_hidden),
         "sub-under-hidden",
     }
+
+
+def test_descendant_activity_stops_at_a_visible_grandchild() -> None:
+    root = LiveUserAgent(
+        agent=_ROOT_211, harness=Harness.CODEX, node="mini", capabilities=LiveOperations(stop=True)
+    )
+    grandchild = LiveUserAgent(
+        agent=_CHILD_2101,
+        harness=Harness.CODEX,
+        node="mini",
+        capabilities=LiveOperations(stop=True),
+        parent=LiveAgentParent(agent=_IDLE_HIDDEN),
+        active_schedules=(
+            ActiveSchedule(
+                id=1,
+                external_id=None,
+                source="platform",
+                name="Heartbeat",
+                status="scheduled",
+                trigger_kind="every",
+                interval_seconds=600,
+                cron_expr=None,
+                run_at=None,
+                timezone="UTC",
+                next_launch_at=_NOW,
+            ),
+        ),
+    )
+    relay = LiveDescendant(agent=_IDLE_HIDDEN, status="idling", harness=Harness.CODEX, node="mini")
+    entries = {_ROOT_211: root, _CHILD_2101: grandchild}
+    workers = (WorkerObservation(parent=_ROOT_211, worker=relay),)
+
+    rows = {row["agent"]: row for row in visible_roster(entries, workers)}
+    assert rows[str(_ROOT_211)]["active"] is True
+    assert rows[str(_ROOT_211)]["active_descendants_count"] == 2
+    assert "descendants" not in rows[str(_ROOT_211)]
+    assert rows[str(_CHILD_2101)]["parent"] == {"agent": str(_ROOT_211), "alias": None}
+    assert rows[str(_CHILD_2101)]["active_schedules_count"] == 1
+
+    helper = LiveDescendant(
+        source="harness",
+        external_id="hidden-helper",
+        status="running",
+        harness=Harness.CODEX,
+        node="mini",
+    )
+    rows = {
+        row["agent"]: row
+        for row in visible_roster(
+            entries, (*workers, WorkerObservation(parent=_IDLE_HIDDEN, worker=helper))
+        )
+    }
+    assert rows[str(_ROOT_211)]["active_descendants_count"] == 3
+    listed = TypeAdapter(list[dict[str, object]]).validate_python(
+        rows[str(_ROOT_211)]["descendants"]
+    )
+    assert [one.get("agent") or one.get("external_id") for one in listed] == [
+        str(_IDLE_HIDDEN),
+        "hidden-helper",
+    ]
+    assert listed[0]["active_descendants_count"] == 2
+    assert listed[1]["parent_id"] == str(_IDLE_HIDDEN)
 
 
 def test_visible_row_preserves_unlisted_background_after_foreground_ends() -> None:

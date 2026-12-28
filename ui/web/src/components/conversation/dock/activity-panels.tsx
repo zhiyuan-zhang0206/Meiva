@@ -7,8 +7,8 @@ import { AgentHoverContent, AgentHoverGroup, useAgentRowHover } from "@/componen
 import { DescendantTree } from "@/components/agents/descendant-tree";
 import { AGENT_ACTIVITIES } from "@/components/agents/row-activity";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { DescendantNode } from "@/lib/agents/descendants";
-import type { AgentUuid, LiveSchedule, LiveShell } from "@/lib/contracts/types";
+import { descendantTree } from "@/lib/agents/descendants";
+import type { AgentUuid, LiveConversationLink, LiveDescendant, LiveSchedule, LiveShell } from "@/lib/contracts/types";
 import { useNow } from "@/lib/format/now/use-now";
 import { formatScheduleFrequency, scheduleTriggerLabel } from "@/lib/format/schedule";
 import { formatRelative, formatUptime } from "@/lib/format/time";
@@ -138,8 +138,9 @@ export function SchedulesDockPanel({ schedules, ref }: {
   );
 }
 
-export function DescendantsDockPanel({ descendants, total, onSelectAgent, onShowActivity, ref }: {
-  descendants: readonly DescendantNode[];
+export function DescendantsDockPanel({ descendants, roster, total, onSelectAgent, onShowActivity, ref }: {
+  descendants: readonly LiveDescendant[];
+  roster: readonly LiveConversationLink[];
   total: number;
   onSelectAgent?: (agent: AgentUuid) => void;
   onShowActivity?: (agent: AgentUuid, section: ActivitySection) => void;
@@ -149,7 +150,7 @@ export function DescendantsDockPanel({ descendants, total, onSelectAgent, onShow
     <ActivityPanel ref={ref} activity="descendants" count={total}>
       {/* The tree's names and right column line up with the header above. */}
       <div className="px-0.5">
-        <DescendantTree nodes={descendants} onSelect={onSelectAgent} onInspect={onShowActivity} />
+        <DescendantTree nodes={descendantTree(descendants, roster)} onSelect={onSelectAgent} onInspect={onShowActivity} />
       </div>
     </ActivityPanel>
   );

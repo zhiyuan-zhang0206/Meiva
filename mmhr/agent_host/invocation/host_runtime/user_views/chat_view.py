@@ -51,10 +51,11 @@ def shown_to_user(*, born_displayed: bool, choice: bool | None) -> bool:
 
 
 def on_user_roster(*, born_displayed: bool, choice: bool | None) -> bool:
-    """Whether the Agent has its own roster entry rather than counting as its parent's hidden
-    worker. Only an Agent born hidden counts as a hidden worker, so one born shown keeps its
-    entry, marked hidden, when the user hides it: without the entry it and its own hidden
-    workers would drop out of its ancestors' activity."""
+    """Whether the Agent gets a roster entry without a conversation focus.
+
+    An Agent born shown keeps its hidden entry so the roster can still project its activity and
+    link its descendants. The sidebar uses the current chat visibility.
+    """
     return born_displayed or shown_to_user(born_displayed=born_displayed, choice=choice)
 
 

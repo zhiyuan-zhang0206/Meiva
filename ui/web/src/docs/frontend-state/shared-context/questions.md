@@ -32,8 +32,9 @@ indicators or warning/accent colors in the dock bar):
    steps list with no `"Goal"` prefix, full wrapping, and compact padding.
 3. **Background Shells** (`SquareTerminal`) — read-only commands with elapsed
    time when known. Only running background shells contribute to this tab.
-4. **Descendants** (`Bot`) — the tree of active descendants
-   (`components/agents/descendant-tree.tsx`), with the sidebar's rows.
+4. **Descendants** (`Bot`) — the active descendants without sidebar rows,
+   stopping at the next Agent with its own sidebar row. The dock and sidebar
+   count the same descendants even when the sidebar is closed.
 5. **Schedules** (`Clock`) — one read-only line per schedule. The name sits
    beside a compact summary of cadence, next launch (`next_launch_at`) and
    labeled expiry (`expires_at`). Expiry can appear alone. Only `paused` and

@@ -3,10 +3,10 @@ import { useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { preloadChatMarkdown } from "@/components/content/markdown";
-import type { DescendantNode } from "@/lib/agents/descendants";
 import type {
   AgentStepsSnapshot,
   AgentUuid,
+  LiveDescendant,
   LiveShell,
   PendingChatMessage,
   PendingQuestion,
@@ -74,22 +74,20 @@ function makeShell(id: number, label = `npm run watch --filter pkg-${id}`): Live
   };
 }
 
-function makeDescendant(over: Partial<DescendantNode> = {}): DescendantNode {
+function makeDescendant(over: Partial<LiveDescendant> = {}): LiveDescendant {
   return {
-    key: CHILD_AGENT,
+    source: "platform",
     agent: CHILD_AGENT,
     alias: "99",
     label: "Background worker session",
+    status: "running",
     working: true,
     liveness: "working",
     node: "mini",
     harness: "claude_code",
-    shellsCount: 0,
-    schedulesCount: 0,
-    descendantsCount: 0,
-    shells: [],
-    schedules: [],
-    children: [],
+    display_to_user: false,
+    active_shells_count: 0,
+    active_schedules_count: 0,
     ...over,
   };
 }
@@ -153,10 +151,12 @@ describe("UnifiedComposerDock", () => {
         makeDescendant({
           alias: "42",
           label: "Code reviewer",
-          children: [makeDescendant({ key: "ext:1", agent: undefined, alias: null, label: "Observed helper", harness: "antigravity" })],
+        }),
+        makeDescendant({
+          source: "harness", external_id: "ext:1", agent: undefined, alias: null,
+          parent_id: CHILD_AGENT, label: "Observed helper", harness: "antigravity",
         }),
       ],
-      descendantCount: 3,
       onSelectAgent,
     });
 
@@ -174,13 +174,14 @@ describe("UnifiedComposerDock", () => {
   it("renders all descendants inside the scrollable panel without an N more footer", () => {
     const many = Array.from({ length: 16 }, (_, idx) =>
       makeDescendant({
-        key: `ext:${idx + 1}`,
+        source: "harness",
+        external_id: `ext:${idx + 1}`,
         agent: undefined,
         alias: String(idx + 1),
         label: `Worker ${idx + 1}`,
       }),
     );
-    renderDock({ descendants: many, descendantCount: many.length });
+    renderDock({ descendants: many });
 
     fireEvent.click(screen.getByTestId("dock-tab-descendants"));
     const panel = screen.getByTestId("dock-panel-descendants");
@@ -190,8 +191,8 @@ describe("UnifiedComposerDock", () => {
   });
 
   it("leaves what a descendant started to that descendant's row", () => {
-    const busy = makeDescendant({ shellsCount: 1, schedulesCount: 2 });
-    const { rerender } = renderDock({ descendants: [busy], descendantCount: 1 });
+    const busy = makeDescendant({ active_shells_count: 1, active_schedules_count: 2 });
+    const { rerender } = renderDock({ descendants: [busy] });
     expect(screen.queryByTestId("dock-tab-shells")).toBeNull();
     expect(screen.queryByTestId("dock-tab-schedules")).toBeNull();
     fireEvent.click(screen.getByTestId("dock-tab-descendants"));
@@ -199,7 +200,7 @@ describe("UnifiedComposerDock", () => {
     expect(within(tree).getByText("1 running shell").className).toContain("sr-only");
     expect(within(tree).getByText("2 active schedules").className).toContain("sr-only");
 
-    rerender(<UnifiedComposerDock agentId={AGENT_A} shells={[makeShell(1)]} descendants={[busy]} descendantCount={1} />);
+    rerender(<UnifiedComposerDock agentId={AGENT_A} shells={[makeShell(1)]} descendants={[busy]} />);
     expect(screen.getByTestId("dock-tab-shells").getAttribute("aria-label")).toBe("1 running shell");
     expect(screen.getByTestId("dock-tab-shells").getAttribute("title")).toBe("Background Shells");
     expect(screen.queryByTestId("dock-tab-schedules")).toBeNull();
