@@ -17,9 +17,22 @@ The Host runs its two-stage `memory-search` pipeline
 2. `POST /v1/rerank` scores all of them in one `gemini-decision-2` request. The passages this window was
    already given go along as `<already_in_context_memory>`, so a redundant note scores low.
 
-Notes at or above `memory_recall_inject_threshold` (0.70, [calibration](../../../../docs/decisions/agents/context/recall/2026-10-18-passive-recall-threshold.md))
-are offered best first, at most `memory_recall_inject_max` (6). Without an index or a reranker, or after
+Notes at or above `memory_recall_inject_threshold` (0.70) are offered best first, at most
+`memory_recall_inject_max` (6). Without an index or a reranker, or after
 `memory_recall_deadline_seconds` (5.0), there are no hits. There is no fallback to vector order.
+
+The threshold became 0.70 when `gemini-decision-2` became the reranker; this repository holds no
+calibration of it on that model. The [October 2026 calibration](../../../../docs/decisions/agents/context/recall/2026-10-18-passive-recall-threshold.md)
+is history: it measured `jev-1.13.0` with at most three notes per input, and chose 0.72 over 0.70.
+Scores of different models are not comparable, so it does not support today's value.
+
+## When the search service is down
+
+An input waits for the search, so an unreachable service would hold up every input for the whole
+deadline. After 3 searches in a row have used up their deadline, the Host skips Memory Recall for all
+its Agents for 60 seconds, without a search or a wait. The next input after that searches again as a
+probe: an answer resumes Recall, another timeout starts the next 60 seconds. An answer without hits
+counts as an answer. `meiva.memory.search()` does not go through this and always searches.
 
 ## The note
 
@@ -33,7 +46,8 @@ These point into shared memory at meiva.memory.SHARED_PATH -- read a path in ful
 
 The description is empty when the note has none; it is never made up from the title or body.
 
-Telemetry: each completed pass logs `event=passive_recall` with `search_ms` and `injected`.
+Telemetry: each completed pass logs `event=passive_recall` with `search_ms` and `injected`. A pause logs
+`event=passive_recall_paused`; the inputs it skips log nothing.
 
 ## See also
 

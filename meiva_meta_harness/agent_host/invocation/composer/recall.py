@@ -31,6 +31,7 @@ from ..provider.prompt_settings import AgentProfile
 from ..settlement.model_calls import book_reported_calls
 from .judge import judge_for
 from .memory_recall import recall_memory
+from .recall_breaker import RecallBreaker
 from .recall_record import NOTHING_OFFERED, RecallOffer
 from .skill_recall import recall_skills
 
@@ -76,10 +77,11 @@ class InputRecall:
         *,
         now: datetime,
         inputs: TimestampPolicy,
+        breaker: RecallBreaker,
     ) -> RecallOffer:
         """The recall notes for `turn`, leaving out what this window has `seen`."""
         try:
-            return await self._ask(turn, config, seen, now=now, inputs=inputs)
+            return await self._ask(turn, config, seen, now=now, inputs=inputs, breaker=breaker)
         except Exception as error:
             logger.opt(exception=error).warning("[recall] skip: {}", type(error).__name__)
             return NOTHING_OFFERED
@@ -92,6 +94,7 @@ class InputRecall:
         *,
         now: datetime,
         inputs: TimestampPolicy,
+        breaker: RecallBreaker,
     ) -> RecallOffer:
         messages = [fact for fact in turn.members if fact.kind in _DIALOGUE]
         if not messages:
@@ -126,7 +129,13 @@ class InputRecall:
                 ),
                 _nothing()
                 if memory is None
-                else recall_memory(conversation, memory=memory, settings=slices.memory, seen=seen),
+                else recall_memory(
+                    conversation,
+                    memory=memory,
+                    settings=slices.memory,
+                    seen=seen,
+                    breaker=breaker,
+                ),
             )
         finally:
             await book_reported_calls(self.writes, turn.agent, calls)

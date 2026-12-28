@@ -1,7 +1,6 @@
 # meiva:link meiva_builtins/features/memory/docs/memory-recall.md
 from __future__ import annotations
 
-import time
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
@@ -16,6 +15,7 @@ from base.host.env.agent_slices import MemoryRecall
 from base.log import logger
 
 from ..hosted_memory import HostedMemory
+from .recall_breaker import RecallBreaker
 from .recall_record import RecallOffer
 
 _FRAMING = (
@@ -27,17 +27,22 @@ _FRAMING = (
 
 
 async def recall_memory(
-    conversation: Sequence[str], *, memory: HostedMemory, settings: MemoryRecall, seen: RecallOffer
+    conversation: Sequence[str],
+    *,
+    memory: HostedMemory,
+    settings: MemoryRecall,
+    seen: RecallOffer,
+    breaker: RecallBreaker,
 ) -> tuple[str, RecallOffer] | None:
     """The note text listing shared-memory passages that fit, or `None` with nothing to add.
 
     Notes this window already carries are excluded from the search, and their passages let the
-    reranker score a redundant note low.
+    reranker score a redundant note low. While `breaker` is open there is no search and no wait.
     """
     query = recall_query(reversed(conversation))
-    if not query or settings.memory_recall_inject_max == 0:
+    if not query or settings.memory_recall_inject_max == 0 or not breaker.admits():
         return None
-    started = time.monotonic()
+    started = breaker.timers.monotonic()
     hits = await memory.search(
         query,
         k=settings.memory_recall_inject_max,
@@ -45,8 +50,13 @@ async def recall_memory(
         context_blocks=_context_blocks(seen.memory),
         deadline_s=settings.memory_recall_deadline_seconds,
     )
+    elapsed = breaker.timers.monotonic() - started
+    if not hits and elapsed >= settings.memory_recall_deadline_seconds:
+        breaker.timed_out()
+    else:
+        breaker.answered()
     picked = [hit for hit in hits if hit.score >= settings.memory_recall_inject_threshold]
-    search_ms = round((time.monotonic() - started) * 1000)
+    search_ms = round(elapsed * 1000)
     logger.info(
         "[passive-recall] search {}ms, {} result(s) -> {} injected",
         search_ms,
