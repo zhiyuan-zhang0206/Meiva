@@ -592,7 +592,15 @@ def test_locate_cargo_binary_handles_launchd_path(tmp_path: Path) -> None:
         )
         == override_bin
     )
-    assert shared_pools.locate_cargo_binary(user_home=tmp_path / "empty-user", path_env="") is None
+    no_cargo = tmp_path / "empty-user"
+    system_bin = _make_fake_cargo(tmp_path / "system-bin")
+    assert (
+        shared_pools.locate_cargo_binary(
+            user_home=no_cargo, path_env="", system_dirs=(system_bin.parent,)
+        )
+        == system_bin
+    )
+    assert shared_pools.locate_cargo_binary(user_home=no_cargo, path_env="", system_dirs=()) is None
 
 
 def _seed_sample_crates(source_root: Path, package: str = "meiva_meta_harness") -> None:
@@ -910,12 +918,13 @@ def test_rust_builds_invalidation_and_prune(tmp_path: Path) -> None:
 def test_rust_builds_missing_cargo_fails_closed_when_crates_present(tmp_path: Path) -> None:
     src = tmp_path / "src"
     _ = _seed_rust_crate(src, "meiva_meta_harness/host_root/rust_supervisor", "meiva-host-root")
-    with pytest.raises(FileNotFoundError, match=r"\.cargo/bin"):
+    with pytest.raises(FileNotFoundError, match=r"\.cargo/bin, .*/no-homebrew$"):
         _ = shared_pools.ensure_rust_builds(
             tmp_path / "host",
             src,
             user_home=tmp_path / "user-no-cargo",
             path_env="",
+            cargo_system_dirs=(tmp_path / "no-homebrew",),
             run=_fake_cargo_runner([], rustc_version=["rustc 1.85.0"]),
         )
 

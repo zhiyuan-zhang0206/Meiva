@@ -35,6 +35,8 @@ from .deploy_inputs import tree_digest
 _WEB_MARKER: Final[str] = ".meiva-web-build"
 RUST_BUILD_MARKER: Final[str] = ".meiva-rust-build"
 RUST_BIN_DIR: Final[str] = "rust-bin"
+# launchd starts the updater without Homebrew's directory on PATH.
+CARGO_SYSTEM_DIRS: Final[tuple[Path, ...]] = (Path("/opt/homebrew/bin"),)
 _POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds", "rust-builds")
 
 
@@ -400,15 +402,21 @@ def discover_rust_crates(source_root: Path) -> tuple[RustCrateSpec, ...]:
     return tuple(spec for spec in crates if (source_root / spec.rel_dir / "Cargo.toml").is_file())
 
 
-def locate_cargo_binary(*, user_home: Path, path_env: str) -> Path | None:
-    """Locate `cargo` across `path_env`, `<user_home>/.cargo/bin`, and `/opt/homebrew/bin`."""
-    candidates = [
-        *(entry for entry in path_env.split(os.pathsep) if entry),
-        str(user_home / ".cargo" / "bin"),
-        "/opt/homebrew/bin",
-    ]
-    for directory in dict.fromkeys(candidates):
-        candidate = Path(directory) / "cargo"
+def _cargo_directories(
+    *, user_home: Path, path_env: str, system_dirs: Sequence[Path]
+) -> tuple[Path, ...]:
+    on_path = (Path(entry) for entry in path_env.split(os.pathsep) if entry)
+    return tuple(dict.fromkeys((*on_path, user_home / ".cargo" / "bin", *system_dirs)))
+
+
+def locate_cargo_binary(
+    *, user_home: Path, path_env: str, system_dirs: Sequence[Path] = CARGO_SYSTEM_DIRS
+) -> Path | None:
+    """Locate `cargo` across `path_env`, `<user_home>/.cargo/bin`, and `system_dirs`."""
+    for directory in _cargo_directories(
+        user_home=user_home, path_env=path_env, system_dirs=system_dirs
+    ):
+        candidate = directory / "cargo"
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
     return None
@@ -561,19 +569,21 @@ def _prepare_rust_toolchain(
     extra_path: str | None,
     path_env: str | None,
     meiva_home: Path | None,
+    cargo_system_dirs: Sequence[Path],
     run: SubprocessRunner,
 ) -> tuple[Path, dict[str, str], str]:
     raw_path = path_env if path_env is not None else os.environ.get("PATH", "")
     search_path = os.pathsep.join(entry for entry in (raw_path, extra_path) if entry)
-    cargo_bin = locate_cargo_binary(user_home=user_home, path_env=search_path)
+    cargo_bin = locate_cargo_binary(
+        user_home=user_home, path_env=search_path, system_dirs=cargo_system_dirs
+    )
     if cargo_bin is None:
-        searched = (
-            search_path or "<empty>",
-            str(user_home / ".cargo" / "bin"),
-            "/opt/homebrew/bin",
+        searched = _cargo_directories(
+            user_home=user_home, path_env=search_path, system_dirs=cargo_system_dirs
         )
         raise FileNotFoundError(
-            "cargo is required to build staged Rust crates; searched: " + ", ".join(searched)
+            "cargo is required to build staged Rust crates; searched: "
+            + ", ".join(map(str, searched))
         )
     env = _build_environment(
         user_home=user_home,
@@ -601,6 +611,7 @@ def ensure_rust_builds(
     path_env: str | None = None,
     meiva_home: Path | None = None,
     platform: str | None = None,
+    cargo_system_dirs: Sequence[Path] = CARGO_SYSTEM_DIRS,
 ) -> RustBuildResult:
     """Ensure content-hashed stripped release binaries for any Rust crates in `source_root`."""
     crates = discover_rust_crates(source_root)
@@ -613,6 +624,7 @@ def ensure_rust_builds(
         extra_path=extra_path,
         path_env=path_env,
         meiva_home=meiva_home,
+        cargo_system_dirs=cargo_system_dirs,
         run=run,
     )
     helper_dir = permissions_helper_app_path(
