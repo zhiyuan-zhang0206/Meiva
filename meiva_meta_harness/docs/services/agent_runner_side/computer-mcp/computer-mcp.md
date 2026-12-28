@@ -114,8 +114,10 @@ agent UUID. See [control overlay](observation-frames.md#control-overlay).
 
 ### Switching hosts and releasing control
 
-Omit `host` for local execution. A remote call travels through the local
-`desktop-peer.sock` and authenticated `/peer/desktop-mcp` route. The originating
+Omit `host` for local execution. A remote call travels through the local Host's
+desktop peer socket and authenticated `/peer/desktop-mcp` route. The sidecar
+resolves the socket from the Host home (`MEIVA_NODE_HOME`) using
+`base.paths.desktop_peer_socket`. The originating
 daemon permits an agent to control only one host at a time, checking before
 local execution or forwarding. Observations can target any host. Use
 `release_control(host="peer")` on the held host before writing elsewhere.

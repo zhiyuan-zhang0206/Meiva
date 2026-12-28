@@ -6,18 +6,24 @@ observations, and the computer_action audit stream.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sys
+from contextlib import suppress
 from pathlib import Path
 from typing import TypedDict, Unpack
 from uuid import UUID
 
 import pytest
 
+from base.api_contracts.host.desktop_mcp import DesktopForwardRequest, DesktopPeerReply
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.paths import meiva_home
+from base.host.env.process_lifecycle import ProcessKind, SidecarKind
+from base.host.env.processes import ProcessHomes, process_environment
+from base.paths import computer_mcp_socket, desktop_peer_socket, meiva_home
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.host.permissions_helper.client import UserAbortError
 from meiva_meta_harness.host.permissions_helper.wire import (
@@ -37,13 +43,80 @@ from meiva_meta_harness.host.permissions_helper.wire import (
 
 from .. import ocr_text as ocr_text_mod
 from ..mcp_daemon import ComputerMcpDaemon
+from ..mcp_wrapper import ReconnectingSocketLink
 from ..ocr import OcrItem
 from ..protocol import Response, WireRequest
 from ..screen import DesktopHelper
-from .slices import AuditLog, FakeDesktopHelper, FakeOcr, computer_use_config
+from .slices import AuditLog, FakeDesktopHelper, FakeOcr, computer_use_config, short_sock_dir
 from .slices import audit_log as audit_log
 
 _AGENT = agent_uuid(7)
+
+
+async def test_remote_call_uses_host_home_from_sidecar_environment() -> None:
+    root, _, cleanup = short_sock_dir()
+    homes = ProcessHomes(root, root / "host", root / "data")
+    env = process_environment(
+        ProcessKind.SIDECAR, environ={}, homes=homes, sidecar=SidecarKind.COMPUTER_MCP
+    )
+    assert env["MEIVA_NODE_HOME"] == str(homes.host_home)
+    assert env["MEIVA_HOME"] == str(homes.meiva_home)
+    seen: list[DesktopForwardRequest] = []
+    result: dict[str, object] = {
+        "content": [{"type": "text", "text": "remote cursor"}],
+        "isError": False,
+    }
+
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            seen.append(DesktopForwardRequest.model_validate_json(await reader.readline()))
+            reply = DesktopPeerReply(ok=True, result=result)
+            writer.write((reply.model_dump_json() + "\n").encode())
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    try:
+        peer_socket = homes.host_home / "run" / "desktop-peer.sock"
+        peer_socket.parent.mkdir(parents=True)
+        async with await asyncio.start_unix_server(answer, path=peer_socket):
+            child = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "meiva_meta_harness.desktop.computer.mcp_daemon",
+                "--machine-name",
+                "local",
+                env=env,
+            )
+            link = ReconnectingSocketLink(
+                sock=str(computer_mcp_socket(homes.meiva_home)),
+                timeout_reader=lambda: 5.0,
+                agent_id=None,
+            )
+            try:
+                reply = await link.request(
+                    {"method": "call_tool", "tool": "cursor_position", "args": {"host": "peer"}}
+                )
+                assert reply == result
+            finally:
+                link.close()
+                with suppress(ProcessLookupError):
+                    child.terminate()
+                try:
+                    _ = await asyncio.wait_for(child.wait(), 5.0)
+                except TimeoutError:
+                    with suppress(ProcessLookupError):
+                        child.kill()
+                    _ = await child.wait()
+        assert seen == [
+            DesktopForwardRequest(
+                target_host="peer", service="computer", tool="cursor_position", args={}
+            )
+        ]
+        assert not desktop_peer_socket(homes.meiva_home).exists()
+    finally:
+        cleanup(root)
 
 
 class ConfigOverrides(TypedDict, total=False):

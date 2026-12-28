@@ -749,7 +749,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             source_sha=image.sha,
             config=COMPUTER_USE_CONFIG,
             local_host=launch.name,
-            forwarder=UnixDesktopPeerForwarder(desktop_peer_socket(process_home)),
+            forwarder=UnixDesktopPeerForwarder(desktop_peer_socket(homes.host_home)),
         )
     )
 

@@ -842,10 +842,15 @@ class BrowserMcpEntryWiring:
     process_name: str
     image: LoadedCommit
     process_home: Path
+    host_home: Path
     host_identity: MachineFacts
     browser_cdp_port: int
     clock: Clock
     launch: SidecarLaunch
+
+    @property
+    def peer_socket(self) -> Path:
+        return desktop_peer_socket(self.host_home)
 
 
 # meiva:note
@@ -856,15 +861,15 @@ def build_entry_wiring(
     *,
     env: dict[str, str],
     image: LoadedCommit,
-    home: Path,
+    homes: ProcessHomes,
     launch: SidecarLaunch,
     cdp_port: int = FIXED_PORTS["browser"],
 ) -> BrowserMcpEntryWiring:
-    process_home = home.resolve()
     return BrowserMcpEntryWiring(
         process_name="browser-mcp",
         image=image,
-        process_home=process_home,
+        process_home=homes.meiva_home.resolve(),
+        host_home=homes.host_home,
         host_identity=MachineFacts.of(name=launch.name),
         browser_cdp_port=cdp_port,
         clock=system_clock(env),
@@ -916,7 +921,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     env = process_environment(ProcessKind.BROWSER_COMPANION, environ=os.environ, homes=homes)
     launch = resolve_launch(name=args.machine_name)
     wiring = build_entry_wiring(
-        env=env, image=image, home=home, launch=launch, cdp_port=args.cdp_port
+        env=env, image=image, homes=homes, launch=launch, cdp_port=args.cdp_port
     )
     init_gateway_process(
         name=wiring.process_name,
@@ -933,7 +938,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             socket_path=args.socket,
             user_home_dir=user_home(),
             local_host=wiring.launch.name,
-            forwarder=UnixDesktopPeerForwarder(desktop_peer_socket(wiring.process_home)),
+            forwarder=UnixDesktopPeerForwarder(wiring.peer_socket),
         )
     )
 
