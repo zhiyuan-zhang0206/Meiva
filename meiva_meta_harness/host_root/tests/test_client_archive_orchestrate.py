@@ -44,7 +44,6 @@ from meiva_meta_harness.host_root.orchestrate import (
     fleet_stop,
     fleet_update,
 )
-from meiva_meta_harness.host_root.staging import extract_release_archive
 from meiva_meta_harness.host_root.targets import (
     RootTarget,
     parse_host_selector,
@@ -233,7 +232,7 @@ def test_parse_host_selector_and_target_resolution(tmp_path: Path) -> None:
         _ = resolve_fleet_root_targets(host_home, user_home=user_home)
 
 
-def test_build_release_archive_deterministic_and_staging_compatible(tmp_path: Path) -> None:
+def test_build_release_archive_has_deterministic_source_layout(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     sha = _init_git_repo(repo)
     out1 = tmp_path / "out" / "first.tar.gz"
@@ -249,13 +248,13 @@ def test_build_release_archive_deterministic_and_staging_compatible(tmp_path: Pa
     assert not list(out1.parent.glob("*.raw.tar"))
     assert not list(out1.parent.glob("*.tmp.gz"))
 
+    source_root = tmp_path / "extracted"
     with tarfile.open(out1, mode="r:gz") as tf:
         names = tf.getnames()
         assert RELEASE_RECORD in names
         assert "pyproject.toml" in names
 
-    extracted = tmp_path / "extracted"
-    source_root = extract_release_archive(out1, extracted)
+        tf.extractall(source_root, filter="data")
     record = read_release_record(source_root)
     assert record is not None
     assert record.commit == sha

@@ -1,4 +1,4 @@
-"""Deterministic release archive builder matching `host_root.staging` verification."""
+"""Build deterministic release archives for the resident supervisor."""
 
 from __future__ import annotations
 

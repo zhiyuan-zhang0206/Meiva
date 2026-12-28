@@ -22,10 +22,6 @@ from meiva_meta_harness.host_deploy import (
     RUST_BIN_DIR,
     HostLayout,
     SubprocessRunner,
-    module_in_release,
-    parse_definition,
-    release_package,
-    service_arguments,
 )
 
 from .config import RootConfig, root_plist_label, root_systemd_unit_name
@@ -98,31 +94,21 @@ def check_aqua_gui_session(
 def _program_arguments(
     config: RootConfig,
     *,
-    python_bin: Path | None = None,
-    root_bin: Path | None = None,
+    root_bin: Path,
+    bootstrap_python: Path | None,
 ) -> tuple[str, ...]:
-    if root_bin is not None and python_bin is not None:
-        raise ValueError("pass either root_bin or python_bin, not both")
-    if root_bin is not None:
-        return (
-            str(_normalize_binary_path(root_bin, name="root_bin")),
-            "--host-home",
-            str(config.host_home),
-        )
-    if python_bin is not None:
-        interpreter = _normalize_binary_path(python_bin, name="python_bin")
-        # `<release>/.venv/bin/python`
-        release = interpreter.parent.parent.parent
-        return (
-            str(interpreter),
-            "-I",
-            "-B",
-            "-m",
-            f"{release_package(release)}.host_root",
-            "--host-home",
-            str(config.host_home),
-        )
-    raise ValueError("either root_bin or python_bin must be provided")
+    arguments = (
+        str(_normalize_binary_path(root_bin, name="root_bin")),
+        "--host-home",
+        str(config.host_home),
+    )
+    if bootstrap_python is None:
+        return arguments
+    return (
+        *arguments,
+        "--bootstrap-python",
+        str(_normalize_binary_path(bootstrap_python, name="bootstrap_python")),
+    )
 
 
 def _root_environment(config: RootConfig) -> dict[str, str]:
@@ -137,15 +123,17 @@ def _root_environment(config: RootConfig) -> dict[str, str]:
 def render_root_plist(
     config: RootConfig,
     *,
-    python_bin: Path | None = None,
-    root_bin: Path | None = None,
+    root_bin: Path,
+    bootstrap_python: Path | None = None,
 ) -> bytes:
     """Render `meiva.root.<node>.plist` pinned to `LimitLoadToSessionType = Aqua`."""
     label = root_plist_label(config.node)
     logs_dir = config.host_home / "logs"
     return render_unit_plist(
         label=label,
-        program_arguments=_program_arguments(config, python_bin=python_bin, root_bin=root_bin),
+        program_arguments=_program_arguments(
+            config, root_bin=root_bin, bootstrap_python=bootstrap_python
+        ),
         working_directory=config.host_home,
         stdout_path=logs_dir / "meiva-root.out.log",
         stderr_path=logs_dir / "meiva-root.err.log",
@@ -170,11 +158,11 @@ def _systemd_environment(key: str, value: str) -> str:
 def render_root_systemd_unit(
     config: RootConfig,
     *,
-    python_bin: Path | None = None,
-    root_bin: Path | None = None,
+    root_bin: Path,
+    bootstrap_python: Path | None = None,
 ) -> str:
     """Render the `systemd --user` unit file for a Linux node's `meiva-root` daemon."""
-    arguments = _program_arguments(config, python_bin=python_bin, root_bin=root_bin)
+    arguments = _program_arguments(config, root_bin=root_bin, bootstrap_python=bootstrap_python)
     environment = _root_environment(config)
     _require_single_line(
         {
@@ -205,28 +193,6 @@ def render_root_systemd_unit(
     )
 
 
-# meiva:note
-# Transition bridge for the package rename (Layer 2A), deleted with `release_package.py`. The unit of
-# a Python root names its package and outlives the release that wrote it: after an update the root is
-# started again from `current`, where a renamed release has no such module. Only `meiva root install`
-# writes the unit, and it selects the Rust root, whose path is the same in every release.
-def require_restartable_root(config: RootConfig, source: Path) -> None:
-    """Refuse a release that the installed LaunchAgent of this root could not start it from."""
-    unit = config.agents_dir / f"{root_plist_label(config.node)}.plist"
-    try:
-        arguments = service_arguments(parse_definition(unit.read_bytes()))
-    except (OSError, ValueError):
-        return
-    if "-m" not in arguments[:-1]:
-        return
-    module = arguments[arguments.index("-m") + 1]
-    if module_in_release(module, source) != module:
-        raise RuntimeError(
-            f"{unit.name} starts meiva-root as {module}, which this release does not have. Run "
-            "`meiva root install` from the logged-in GUI session, then update again"
-        )
-
-
 def install_root(
     config: RootConfig,
     *,
@@ -234,8 +200,8 @@ def install_root(
     environ: Mapping[str, str],
     run_subprocess: SubprocessRunner,
     supervisor: ProcessSupervisor,
-    python_bin: Path | None = None,
-    root_bin: Path | None = None,
+    root_bin: Path,
+    bootstrap_python: Path | None = None,
     uid: int,
     allow_non_aqua: bool = False,
 ) -> Path:
@@ -246,13 +212,13 @@ def install_root(
     path.parent.mkdir(parents=True, exist_ok=True)
     (config.host_home / "logs").mkdir(parents=True, exist_ok=True)
     if platform == "darwin":
-        content = render_root_plist(config, python_bin=python_bin, root_bin=root_bin)
+        content = render_root_plist(config, root_bin=root_bin, bootstrap_python=bootstrap_python)
         label = root_plist_label(config.node)
         mode = 0o600
     else:
-        content = render_root_systemd_unit(config, python_bin=python_bin, root_bin=root_bin).encode(
-            "utf-8"
-        )
+        content = render_root_systemd_unit(
+            config, root_bin=root_bin, bootstrap_python=bootstrap_python
+        ).encode("utf-8")
         label = root_systemd_unit_name(config.node)
         mode = 0o644
     unit = UnitSpec(ServiceRef(label, uid), path, content, mode=mode)
@@ -301,7 +267,6 @@ __all__ = [
     "install_root",
     "render_root_plist",
     "render_root_systemd_unit",
-    "require_restartable_root",
     "root_unit_path",
     "root_unit_status",
     "staged_rust_root_binary",

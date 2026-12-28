@@ -1,51 +1,36 @@
-"""Archive extraction and multi-component release staging for `meiva-root`."""
+"""One-shot release staging and pruning invoked by the Rust supervisor."""
 
 from __future__ import annotations
 
-import json
 import logging
 import shutil
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import TypeAdapter
-
 from base.host.env.process_lifecycle import DeployOperation
 from base.host.env.processes import ProcessHomes
-from base.native_process.loaded_commit import RELEASE_RECORD, read_release_record
 from base.paths import harness_root
 from meiva_meta_harness.host_deploy import (
     RUST_BUILD_MARKER,
-    Clock,
-    DiskFreeLookup,
-    GitSha,
     HostLayout,
     HostUnits,
-    Monotonic,
     SubprocessRunner,
-    default_disk_free_bytes,
     effective_web_label,
-    elapsed_seconds,
-    ensure_disk_headroom,
     ensure_rust_builds,
     ensure_shared_node_modules,
     ensure_web_build,
     install_rust_output,
     install_unit_venv,
     install_web_output,
-    merge_deploy_status_fields,
     prune_harness_releases,
     prune_stale_staging,
     prune_superseded,
     read_symlink_target,
-    record_stage_timings,
     release_distribution,
     render_host_units,
     run_backend_preflight,
     run_harness_preflight,
-    safe_extract_tar_gz,
-    validate_release_id,
     write_release_entry,
 )
 from meiva_meta_harness.host_deploy.fs_ops import atomic_symlink
@@ -57,17 +42,14 @@ from .bridges import (
     stage_bridge_venv,
 )
 from .config import RootConfig
-from .install import require_restartable_root
 
 _log = logging.getLogger(__name__)
-_SHA_ADAPTER: TypeAdapter[str] = TypeAdapter(GitSha)
 
 HarnessStageFn = Callable[[Path, str, RootConfig, SubprocessRunner], Path | None]
 WebPoolStageFn = Callable[[Path, RootConfig, SubprocessRunner], None]
 RustPoolStageFn = Callable[[Path, RootConfig, SubprocessRunner], bool]
 HostStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], Path]
 BridgeStageFn = Callable[[Path, str, str, RootConfig, SubprocessRunner], tuple[str, ...]]
-StagePruneFn = Callable[[RootConfig, HostLayout, str, str, Collection[str]], dict[str, list[str]]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,15 +71,6 @@ class StagePruneSummary:
 
 
 @dataclass(frozen=True, slots=True)
-class StageOutcome:
-    """Result of staging one release archive across harness, web, host, and bridges."""
-
-    release_id: str
-    sha: str
-    staged_bridges: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class StageSteps:
     """Injectable step implementations used by `stage_release`."""
 
@@ -106,29 +79,6 @@ class StageSteps:
     stage_host: HostStageFn
     stage_bridges: BridgeStageFn
     stage_rust_pools: RustPoolStageFn
-
-
-def _is_source_root(path: Path) -> bool:
-    return (path / RELEASE_RECORD).is_file() or (path / "pyproject.toml").is_file()
-
-
-def extract_release_archive(archive_path: Path, dest_dir: Path) -> Path:
-    """Safely extract `archive_path` into `dest_dir` and return the verified source root."""
-    safe_extract_tar_gz(archive_path, dest_dir)
-    if _is_source_root(dest_dir):
-        return dest_dir
-    children = [child for child in sorted(dest_dir.iterdir()) if child.is_dir()]
-    if len(children) == 1 and _is_source_root(children[0]):
-        return children[0]
-    raise ValueError("Release archive does not contain pyproject.toml or .meiva-release.json")
-
-
-def _validate_archive_sha(source_root: Path, expected_sha: str) -> None:
-    record = read_release_record(source_root)
-    if record is None:
-        raise ValueError(f"Release archive is missing {RELEASE_RECORD}")
-    if record.commit != expected_sha:
-        raise ValueError(f"Release archive commit {record.commit} != {expected_sha}")
 
 
 def _default_stage_harness(
@@ -332,66 +282,6 @@ def default_stage_steps() -> StageSteps:
     )
 
 
-def _check_not_selected(layout: HostLayout, release_id: str) -> None:
-    target = (layout.releases_dir / release_id).resolve()
-    for link in (layout.current_link, layout.previous_link):
-        selected = read_symlink_target(link)
-        if selected is not None and selected.resolve() == target:
-            raise ValueError(f"Cannot restage selected release: {release_id}")
-
-
-def _mark_elapsed(
-    timings: dict[str, float],
-    key: str,
-    start: float | None,
-    monotonic: Monotonic | None,
-) -> None:
-    if start is not None and monotonic is not None:
-        timings[key] = elapsed_seconds(start, monotonic())
-
-
-def _run_stage_steps(
-    *,
-    source_root: Path,
-    validated_id: str,
-    validated_sha: str,
-    include_bridges: bool,
-    config: RootConfig,
-    run_subprocess: SubprocessRunner,
-    active_steps: StageSteps,
-    monotonic: Monotonic | None,
-    stage_timings: dict[str, float],
-) -> tuple[str, ...]:
-    t_harness = monotonic() if monotonic is not None else None
-    harness_path = active_steps.stage_harness(source_root, validated_sha, config, run_subprocess)
-    if harness_path is not None:
-        _mark_elapsed(stage_timings, "harness_s", t_harness, monotonic)
-
-    t_web = monotonic() if monotonic is not None else None
-    active_steps.stage_web_pools(source_root, config, run_subprocess)
-    if _web_enabled(config):
-        _mark_elapsed(stage_timings, "web_pools_s", t_web, monotonic)
-
-    t_rust = monotonic() if monotonic is not None else None
-    built_rust = active_steps.stage_rust_pools(source_root, config, run_subprocess)
-    if built_rust:
-        _mark_elapsed(stage_timings, "rust_build_s", t_rust, monotonic)
-
-    t_host = monotonic() if monotonic is not None else None
-    _ = active_steps.stage_host(source_root, validated_id, validated_sha, config, run_subprocess)
-    _mark_elapsed(stage_timings, "host_s", t_host, monotonic)
-
-    staged_bridges: tuple[str, ...] = ()
-    if include_bridges:
-        t_bridges = monotonic() if monotonic is not None else None
-        staged_bridges = active_steps.stage_bridges(
-            source_root, validated_id, validated_sha, config, run_subprocess
-        )
-        if staged_bridges:
-            _mark_elapsed(stage_timings, "bridges_s", t_bridges, monotonic)
-    return staged_bridges
-
-
 def _link_name(link: Path) -> str | None:
     target = read_symlink_target(link)
     return None if target is None else target.name
@@ -467,161 +357,15 @@ def run_default_prune_steps(
     )
 
 
-def _run_stage_prune(
-    prune: StagePruneFn | None,
-    *,
-    config: RootConfig,
-    layout: HostLayout,
-    release_id: str,
-    sha: str,
-    keep_staging: Collection[str],
-) -> StagePruneSummary:
-    if prune is None:
-        return run_default_prune_steps(
-            config=config,
-            layout=layout,
-            release_id=release_id,
-            sha=sha,
-            keep_staging=keep_staging,
-        )
-    try:
-        removed = prune(config, layout, release_id, sha, keep_staging)
-    except Exception as exc:
-        _log.warning("Stage prune failed for %s", release_id, exc_info=True)
-        return StagePruneSummary(status="failed", removed={}, errors={"prune": str(exc)})
-    return StagePruneSummary(status="ok", removed=dict(removed), errors={})
-
-
-def _record_stage_outcome(
-    *,
-    status_path: Path,
-    release_id: str,
-    sha: str,
-    prune_summary: StagePruneSummary,
-    stage_timings: dict[str, float],
-    t_total: float | None,
-    monotonic: Monotonic | None,
-    clock: Clock | None,
-) -> None:
-    prune_fields: dict[str, object] = {
-        "prune_pending": False,
-        "prune": prune_summary.to_json(),
-    }
-    if t_total is not None and monotonic is not None and clock is not None:
-        stage_timings["total_s"] = elapsed_seconds(t_total, monotonic())
-        record_stage_timings(
-            status_path,
-            release_id=release_id,
-            sha=sha,
-            stage_timings=stage_timings,
-            now=clock(),
-            extra=prune_fields,
-        )
-        _log.info(
-            "stage_release complete release_id=%s sha=%s stage_timings=%s prune_status=%s",
-            release_id,
-            sha[:10],
-            json.dumps(stage_timings, sort_keys=True),
-            prune_summary.status,
-        )
-    else:
-        merge_deploy_status_fields(
-            status_path,
-            {"release_id": release_id, "commit_sha": sha, **prune_fields},
-        )
-
-
-def stage_release(
-    *,
-    archive_path: Path,
-    release_id: str,
-    sha: str,
-    include_bridges: bool,
-    config: RootConfig,
-    run_subprocess: SubprocessRunner,
-    steps: StageSteps | None = None,
-    disk_free_bytes: DiskFreeLookup = default_disk_free_bytes,
-    prune: StagePruneFn | None = None,
-    monotonic: Monotonic | None = None,
-    clock: Clock | None = None,
-) -> StageOutcome:
-    """Extract and stage a release archive; prune online before exit; remove extracted tree."""
-    validated_id = validate_release_id(release_id)
-    validated_sha = _SHA_ADAPTER.validate_python(sha)
-    layout = HostLayout(config.host_home)
-    _check_not_selected(layout, validated_id)
-    # The uploaded archive sits in the staging directory the cleanup empties.
-    ensure_disk_headroom(
-        layout,
-        min_free_mb=config.deploy.min_free_mb,
-        disk_free_bytes=disk_free_bytes,
-        keep=archive_path.name,
-    )
-    active_steps = default_stage_steps() if steps is None else steps
-    extract_dir = layout.deploy_staging_dir / f"root-stage-{validated_id}"
-    shutil.rmtree(extract_dir, ignore_errors=True)
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    t_total = monotonic() if monotonic is not None else None
-    stage_timings: dict[str, float] = {}
-    try:
-        t_extract = monotonic() if monotonic is not None else None
-        source_root = extract_release_archive(archive_path, extract_dir)
-        _mark_elapsed(stage_timings, "extract_s", t_extract, monotonic)
-        _validate_archive_sha(source_root, validated_sha)
-        require_restartable_root(config, source_root)
-        staged_bridges = _run_stage_steps(
-            source_root=source_root,
-            validated_id=validated_id,
-            validated_sha=validated_sha,
-            include_bridges=include_bridges,
-            config=config,
-            run_subprocess=run_subprocess,
-            active_steps=active_steps,
-            monotonic=monotonic,
-            stage_timings=stage_timings,
-        )
-        t_prune = monotonic() if monotonic is not None else None
-        prune_summary = _run_stage_prune(
-            prune,
-            config=config,
-            layout=layout,
-            release_id=validated_id,
-            sha=validated_sha,
-            keep_staging=(archive_path.name, extract_dir.name),
-        )
-        _mark_elapsed(stage_timings, "prune_s", t_prune, monotonic)
-        _record_stage_outcome(
-            status_path=layout.deploy_runs_dir / f"{validated_id}.json",
-            release_id=validated_id,
-            sha=validated_sha,
-            prune_summary=prune_summary,
-            stage_timings=stage_timings,
-            t_total=t_total,
-            monotonic=monotonic,
-            clock=clock,
-        )
-        return StageOutcome(
-            release_id=validated_id,
-            sha=validated_sha,
-            staged_bridges=staged_bridges,
-        )
-    finally:
-        shutil.rmtree(extract_dir, ignore_errors=True)
-
-
 __all__ = [
     "BridgeStageFn",
     "HarnessStageFn",
     "HostStageFn",
     "RustPoolStageFn",
-    "StageOutcome",
-    "StagePruneFn",
     "StagePruneSummary",
     "StageSteps",
     "WebPoolStageFn",
     "default_stage_steps",
-    "extract_release_archive",
     "render_release_units",
     "run_default_prune_steps",
-    "stage_release",
 ]

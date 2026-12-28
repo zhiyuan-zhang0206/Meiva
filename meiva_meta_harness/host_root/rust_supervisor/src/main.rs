@@ -50,6 +50,7 @@ struct CliArgs {
     fake_delay_ms: u64,
     max_archive_bytes: u64,
     stage_command: Option<PathBuf>,
+    bootstrap_python: Option<PathBuf>,
     stage_timeout_s: u64,
     version: bool,
 }
@@ -85,6 +86,7 @@ fn parse_args() -> Result<CliArgs, String> {
         fake_delay_ms: 0,
         max_archive_bytes: DEFAULT_MAX_ARCHIVE_BYTES,
         stage_command: None,
+        bootstrap_python: None,
         stage_timeout_s: DEFAULT_STAGE_TIMEOUT.as_secs(),
         version: false,
     };
@@ -137,6 +139,10 @@ fn parse_args() -> Result<CliArgs, String> {
             "--stage-command" => {
                 parsed.stage_command = Some(PathBuf::from(next_arg(&mut iter, "--stage-command")?));
             }
+            "--bootstrap-python" => {
+                parsed.bootstrap_python =
+                    Some(PathBuf::from(next_arg(&mut iter, "--bootstrap-python")?));
+            }
             "--stage-timeout-s" => {
                 let raw = next_arg(&mut iter, "--stage-timeout-s")?;
                 let secs = raw
@@ -149,7 +155,7 @@ fn parse_args() -> Result<CliArgs, String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "meiva-host-root [--host-home PATH] [--user-home PATH] [--host ADDR] [--port PORT] [--agents-dir PATH] [--supervisor launchd|systemd|fake] [--stage-command PATH] [--stage-timeout-s SECS] [--fake-delay-ms MS] [--max-archive-bytes BYTES] [--version]"
+                    "meiva-host-root [--host-home PATH] [--user-home PATH] [--host ADDR] [--port PORT] [--agents-dir PATH] [--supervisor launchd|systemd|fake] [--stage-command PATH] [--bootstrap-python PATH] [--stage-timeout-s SECS] [--fake-delay-ms MS] [--max-archive-bytes BYTES] [--version]"
                 );
                 std::process::exit(0);
             }
@@ -178,21 +184,20 @@ fn build_backends(
     kind: SupervisorKind,
     config: &RootConfig,
     uid: u32,
-    stage_command: Option<PathBuf>,
-    stage_timeout: Duration,
+    stage_builder: SubprocessStageBuilder,
 ) -> Backends {
     match kind {
         SupervisorKind::Launchd => Backends {
             supervisor: Arc::new(LaunchdSupervisor),
             prober: Arc::new(HttpHostProber),
-            stage_builder: Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
+            stage_builder: Arc::new(stage_builder),
             unit_renderer: Arc::new(SubprocessUnitRenderer::default()),
             helper_converger: Arc::new(LaunchdPermissionsHelperConverger::default()),
         },
         SupervisorKind::Systemd => Backends {
             supervisor: Arc::new(SystemdSupervisor),
             prober: Arc::new(HttpHostProber),
-            stage_builder: Arc::new(SubprocessStageBuilder::new(stage_command, stage_timeout)),
+            stage_builder: Arc::new(stage_builder),
             unit_renderer: Arc::new(SubprocessUnitRenderer::default()),
             helper_converger: Arc::new(NoopPermissionsHelperConverger),
         },
@@ -249,8 +254,11 @@ fn run() -> Result<(), String> {
         args.supervisor,
         &config,
         uid,
-        args.stage_command,
-        Duration::from_secs(args.stage_timeout_s),
+        SubprocessStageBuilder::new(
+            args.stage_command,
+            Duration::from_secs(args.stage_timeout_s),
+        )
+        .with_bootstrap_python(args.bootstrap_python),
     );
     let argv0 = env::args_os().next().map(|raw| {
         let p = PathBuf::from(raw);

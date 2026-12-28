@@ -51,7 +51,7 @@ policy with the one `AtomicWriter` its test builds.
 `meiva_meta_harness/host/system/process_supervisor.py` is the port for publishing a unit definition and
 controlling the service it describes: start, stop, reload, status/pid and remove. A component that performs one of those operations takes a required
 `supervisor: ProcessSupervisor`. `host_deploy` names three deployment implementations, and
-`select_deployment` (`meiva_meta_harness/host_deploy/updater.py`) picks one from explicit
+`select_deployment` (`meiva_meta_harness/host_deploy/deployment.py`) picks one from explicit
 platform and mode inputs; an unknown platform raises `ValueError`:
 
 - `LaunchdSupervisor` (`meiva_meta_harness/host_deploy/launchd.py`) is the implemented macOS

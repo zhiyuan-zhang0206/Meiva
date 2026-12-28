@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
 import plistlib
-import tarfile
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -20,16 +18,13 @@ from base.paths import harness_root
 from meiva_meta_harness.host_deploy import (
     HostLayout,
     atomic_symlink,
-    read_deploy_status,
 )
 from meiva_meta_harness.host_root.bridges import bridge_releases_dir
 from meiva_meta_harness.host_root.config import RootConfig, load_root_config
 from meiva_meta_harness.host_root.staging import (
     StagePruneSummary,
-    StageSteps,
     default_stage_steps,
     run_default_prune_steps,
-    stage_release,
 )
 
 _SHA = "a" * 40
@@ -174,19 +169,6 @@ def _config_with_keep(tmp_path: Path, *, keep_releases: int) -> RootConfig:
     return load_root_config(host, user_home=tmp_path)
 
 
-def _archive(path: Path, sha: str) -> Path:
-    buf = io.BytesIO()
-    record = ReleaseRecord(sha, 1, _T0.isoformat()).to_json().encode("utf-8")
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
-        for name, data in ((RELEASE_RECORD, record), ("pyproject.toml", b"[project]\n")):
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tf.addfile(info, io.BytesIO(data))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _ = path.write_bytes(buf.getvalue())
-    return path
-
-
 def _seed_host_release(
     layout: HostLayout,
     rel: str,
@@ -214,20 +196,6 @@ def _seed_host_release(
     return rel_dir
 
 
-class _Clock:
-    def __init__(self) -> None:
-        self.mono = 0.0
-        self.wall = _T0
-
-    def monotonic(self) -> float:
-        self.mono += 0.5
-        return self.mono
-
-    def clock(self) -> datetime:
-        self.wall += timedelta(seconds=0.5)
-        return self.wall
-
-
 def _seed_online_prune_world(
     config: RootConfig,
     layout: HostLayout,
@@ -236,7 +204,6 @@ def _seed_online_prune_world(
     sha_old: str,
     sha_prev: str,
     sha_cur: str,
-    sha_new: str,
 ) -> tuple[Path, Path, Path, Path]:
     _ = _seed_host_release(
         layout, "rel-old", sha_old, pool="pool-old", rust_pool="rust-old", mtime=1
@@ -282,39 +249,10 @@ def _seed_online_prune_world(
     staging.mkdir(parents=True, exist_ok=True)
     (staging / "root-stage-stale").mkdir()
     _ = (staging / "upload-stale.tar.gz").write_text("stale", encoding="utf-8")
-    archive = _archive(staging / "upload-current.tar.gz", sha_new)
+    archive = staging / "upload-current.tar.gz"
+    archive.touch()
+    (staging / "root-stage-rel-new").mkdir()
     return bridges_dir, harness_releases, staging, archive
-
-
-def _assert_online_prune_status(
-    layout: HostLayout,
-    *,
-    sha_unused: str,
-    sha_old: str,
-) -> None:
-    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
-    assert doc is not None
-    assert doc["prune_pending"] is False
-    prune = _OBJ.validate_python(doc["prune"])
-    assert prune["status"] == "ok"
-    removed = _OBJ.validate_python(prune["removed"])
-    assert removed["releases"] == ["rel-old"]
-    assert set(TypeAdapter(list[str]).validate_python(removed["shared_pools"])) == {
-        "node_modules/pool-old",
-        "node_modules/pool-orphan",
-        "rust-builds/rust-old",
-        "rust-builds/rust-orphan",
-    }
-    assert removed["bridges"] == ["rel-old"]
-    assert set(TypeAdapter(list[str]).validate_python(removed["harness"])) == {sha_unused, sha_old}
-    assert set(TypeAdapter(list[str]).validate_python(removed["staging"])) == {
-        "root-stage-stale",
-        "upload-stale.tar.gz",
-    }
-    stage_timings = _OBJ.validate_python(doc["stage_timings"])
-    assert "prune_s" in stage_timings
-    assert "rust_build_s" in stage_timings
-    assert "total_s" in stage_timings
 
 
 def _assert_pool_dirs(host_home: Path) -> None:
@@ -350,129 +288,7 @@ def _assert_online_prune_fs(
     assert not (staging / "root-stage-stale").exists()
     assert not (staging / "upload-stale.tar.gz").exists()
     assert archive.is_file()
-    assert not (staging / "root-stage-rel-new").exists()
-
-
-def test_stage_release_prunes_online_with_strict_protection_sets(tmp_path: Path) -> None:
-    config = _config_with_keep(tmp_path, keep_releases=1)
-    layout = HostLayout(config.host_home)
-    sha_unused, sha_old, sha_prev, sha_cur, sha_new = (
-        "0" * 40,
-        "1" * 40,
-        "2" * 40,
-        "3" * 40,
-        "4" * 40,
-    )
-    bridges_dir, harness_releases, staging, archive = _seed_online_prune_world(
-        config,
-        layout,
-        sha_unused=sha_unused,
-        sha_old=sha_old,
-        sha_prev=sha_prev,
-        sha_cur=sha_cur,
-        sha_new=sha_new,
-    )
-
-    def fake_harness(_src: Path, sha: str, cfg: RootConfig, _run: object) -> Path | None:
-        rel = harness_root(cfg.meiva_home) / "releases" / sha
-        rel.mkdir(parents=True, exist_ok=True)
-        os.utime(rel, (5, 5))
-        return rel
-
-    def fake_host(_src: Path, rel_id: str, sha: str, cfg: RootConfig, _run: object) -> Path:
-        return _seed_host_release(
-            HostLayout(cfg.host_home), rel_id, sha, pool="pool-cur", rust_pool="rust-new", mtime=5
-        )
-
-    def fake_bridges(
-        _src: Path, rel_id: str, _sha: str, cfg: RootConfig, _run: object
-    ) -> tuple[str, ...]:
-        rel = bridge_releases_dir(cfg.meiva_home) / rel_id
-        rel.mkdir(parents=True, exist_ok=True)
-        os.utime(rel, (5, 5))
-        return ("meiva.bridge.test.1",)
-
-    timer = _Clock()
-    outcome = stage_release(
-        archive_path=archive,
-        release_id="rel-new",
-        sha=sha_new,
-        include_bridges=True,
-        config=config,
-        run_subprocess=_Build(reported_sha=sha_new),
-        steps=StageSteps(
-            stage_harness=fake_harness,
-            stage_web_pools=lambda _s, _c, _r: None,
-            stage_host=fake_host,
-            stage_bridges=fake_bridges,
-            stage_rust_pools=lambda _s, _c, _r: True,
-        ),
-        disk_free_bytes=lambda _p: 10**12,
-        monotonic=timer.monotonic,
-        clock=timer.clock,
-    )
-    assert outcome.release_id == "rel-new"
-    _assert_online_prune_fs(
-        layout,
-        bridges_dir,
-        harness_releases,
-        staging,
-        archive,
-        sha_unused=sha_unused,
-        sha_old=sha_old,
-        sha_prev=sha_prev,
-        sha_cur=sha_cur,
-        sha_new=sha_new,
-    )
-    _assert_online_prune_status(layout, sha_unused=sha_unused, sha_old=sha_old)
-
-
-def test_stage_release_prune_oserror_does_not_fail_stage(tmp_path: Path) -> None:
-    config = _config_with_keep(tmp_path, keep_releases=1)
-    layout = HostLayout(config.host_home)
-    archive = _archive(layout.deploy_staging_dir / "upload-1.tar.gz", _SHA)
-
-    def explode(
-        _cfg: RootConfig,
-        _lay: HostLayout,
-        _rel_id: str,
-        _sha: str,
-        _keep: object,
-    ) -> dict[str, list[str]]:
-        raise OSError("disk read-only")
-
-    timer = _Clock()
-    outcome = stage_release(
-        archive_path=archive,
-        release_id="rel-new",
-        sha=_SHA,
-        include_bridges=False,
-        config=config,
-        run_subprocess=_Build(reported_sha=_SHA),
-        steps=StageSteps(
-            stage_harness=lambda _s, _sha, _c, _r: None,
-            stage_web_pools=lambda _s, _c, _r: None,
-            stage_host=lambda _s, rel_id, sha, cfg, _r: _seed_host_release(
-                HostLayout(cfg.host_home), rel_id, sha, pool="pool", mtime=1
-            ),
-            stage_bridges=lambda _s, _rel, _sha, _c, _r: (),
-            stage_rust_pools=lambda _s, _c, _r: False,
-        ),
-        disk_free_bytes=lambda _p: 10**12,
-        prune=explode,
-        monotonic=timer.monotonic,
-        clock=timer.clock,
-    )
-    assert outcome.release_id == "rel-new"
-    doc = read_deploy_status(layout.deploy_runs_dir / "rel-new.json")
-    assert doc is not None
-    assert doc["prune_pending"] is False
-    prune = _OBJ.validate_python(doc["prune"])
-    assert prune["status"] == "failed"
-    assert "disk read-only" in str(prune["errors"])
-    stage_timings = _OBJ.validate_python(doc["stage_timings"])
-    assert "prune_s" in stage_timings
-    assert "rust_build_s" not in stage_timings
+    assert (staging / "root-stage-rel-new").is_dir()
 
 
 def test_run_default_prune_steps_returns_serializable_summary(tmp_path: Path) -> None:
@@ -492,7 +308,6 @@ def test_run_default_prune_steps_returns_serializable_summary(tmp_path: Path) ->
         sha_old=sha_old,
         sha_prev=sha_prev,
         sha_cur=sha_cur,
-        sha_new=sha_new,
     )
     _ = _seed_host_release(
         layout, "rel-new", sha_new, pool="pool-cur", rust_pool="rust-new", mtime=5
@@ -509,7 +324,7 @@ def test_run_default_prune_steps_returns_serializable_summary(tmp_path: Path) ->
         layout=layout,
         release_id="rel-new",
         sha=sha_new,
-        keep_staging=(archive.name,),
+        keep_staging=(archive.name, "root-stage-rel-new"),
     )
     assert isinstance(summary, StagePruneSummary)
     assert summary.status == "ok"
@@ -519,6 +334,12 @@ def test_run_default_prune_steps_returns_serializable_summary(tmp_path: Path) ->
     assert "errors" not in payload
     removed = _OBJ.validate_python(payload["removed"])
     assert removed["releases"] == ["rel-old"]
+    assert set(TypeAdapter(list[str]).validate_python(removed["shared_pools"])) == {
+        "node_modules/pool-old",
+        "node_modules/pool-orphan",
+        "rust-builds/rust-old",
+        "rust-builds/rust-orphan",
+    }
     assert removed["bridges"] == ["rel-old"]
     assert set(TypeAdapter(list[str]).validate_python(removed["harness"])) == {sha_unused, sha_old}
     assert set(TypeAdapter(list[str]).validate_python(removed["staging"])) == {
@@ -556,7 +377,6 @@ def test_run_default_prune_steps_isolates_single_step_failure(tmp_path: Path) ->
         sha_old=sha_old,
         sha_prev=sha_prev,
         sha_cur=sha_cur,
-        sha_new=sha_new,
     )
     harness_releases.chmod(0o500)
     try:
@@ -565,7 +385,7 @@ def test_run_default_prune_steps_isolates_single_step_failure(tmp_path: Path) ->
             layout=layout,
             release_id="rel-new",
             sha=sha_new,
-            keep_staging=(archive.name,),
+            keep_staging=(archive.name, "root-stage-rel-new"),
         )
     finally:
         harness_releases.chmod(0o755)

@@ -245,11 +245,12 @@ meiva root install
 meiva root status
 ```
 
-The unit runs `<host_home>/current/.venv/bin/python`, so a restart of the root
-loads the selected release. `meiva root install` requires a selected release;
-`--python` names another interpreter that has Meiva installed, and a root on such
-an interpreter does not follow releases. `deploy.python_bin` is the bare toolchain
-interpreter and cannot run the root.
+The unit runs `<host_home>/current/rust-bin/meiva-host-root`, so it follows the selected
+release when restarted. For an empty host home, build the binary and install it with
+`meiva root install --root-bin <absolute-binary-path>` as in
+[Quickstart, Step 4](../../QUICKSTART.md#step-4-deploy-the-host-as-a-service). The checkout's
+Python environment runs the first staging subprocess. Reinstall from `current` after the
+first update.
 
 After a successful activation of a commit other than the one the root loaded, the
 root sends its reply, finishes requests in flight and exits, and launchd starts it

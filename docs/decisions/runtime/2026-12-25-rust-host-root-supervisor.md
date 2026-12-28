@@ -127,3 +127,16 @@ To avoid carrying two resident supervisors long term, cutover follows four finit
    `__main__.py`) in a single cleanup PR while keeping `staging.py` (invoked one-shot by
    `SubprocessStageBuilder`) and thin client/orchestrator modules (`client.py`,
    `orchestrate.py`, `archive.py`, `targets.py`).
+
+## Phase 3 completion
+
+Fleet cutover completed on all four hosts before source retirement. The Python HTTP server,
+activation implementation, root-install fallback and package-rename guard can therefore be
+removed together. The Rust listener owns the resident control plane, and release staging and
+pruning still use one-shot Python helpers. The wire check exercises the compiled binary against
+the canonical Pydantic models and the production Python HTTP client.
+
+On a fresh host, the first root unit points at an explicit Rust binary and gives it the
+installing CLI's Python executable for the first stage. Staging prefers `current/.venv/bin/python`
+as soon as it exists. Reinstalling after initial activation lets the unit follow the selected
+release's Rust binary.

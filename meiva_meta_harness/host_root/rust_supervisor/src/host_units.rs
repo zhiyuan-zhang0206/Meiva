@@ -446,7 +446,7 @@ pub fn remove_replaced(
     Ok(removed)
 }
 
-/// Matches `_HELPER_SUCCESS` in `meiva_meta_harness/host_deploy/node_deploy.py`.
+/// Matches `ReconcileResult.status` in `desktop/permissions_helper/lifecycle.py`.
 const HELPER_SUCCESS_STATUSES: &[&str] = &[
     "current",
     "rebuilt",

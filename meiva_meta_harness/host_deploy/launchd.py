@@ -15,13 +15,12 @@ from base.host.system.launchd import (
 from base.native_process.stop_timing import STOP_UNIT_GRACE_S
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessStatus,
-    ProcessSupervisor,
     ServiceRef,
     ServiceState,
     UnitSpec,
 )
 
-from .contracts import Monotonic, Sleep, SubprocessRunner, UrlProbe
+from .contracts import Monotonic, Sleep, SubprocessRunner
 
 _DEFAULT_POLL_S: Final[float] = 0.25
 # launchd kills a job's process at the unit's `ExitTimeOut`, `STOP_UNIT_GRACE_S` after it asked it to
@@ -168,45 +167,3 @@ class LaunchdSupervisor:
         if unit_path is not None:
             unit_path.unlink(missing_ok=True)
         _ = self.run_subprocess(["launchctl", "bootout", _target(service)], None)
-
-
-def process_release(pid: int, releases_dir: Path, run_subprocess: SubprocessRunner) -> str | None:
-    """The release a process of a service runs from; None before its launch script has chosen one.
-
-    The Host and the sidecars are started with their release's interpreter; Next.js renames its
-    process and works in its release's web tree.
-    """
-    _, command = run_subprocess(["/bin/ps", "-ww", "-o", "command=", "-p", str(pid)], None)
-    _, cwd = run_subprocess(
-        ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-d", "cwd", "-Fn"], None
-    )
-    prefix = re.escape(str(releases_dir.resolve()))
-    match = re.search(rf"{prefix}/([^/\s]+)/", f"{command}\n{cwd}")
-    return None if match is None else match.group(1)
-
-
-def loopback_ports(pid: int, run_subprocess: SubprocessRunner) -> tuple[int, ...]:
-    """The TCP ports on which a process answers this computer."""
-    _, output = run_subprocess(
-        ["/usr/sbin/lsof", "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"], None
-    )
-    return tuple(dict.fromkeys(int(one.group(1)) for one in _LISTENS_RE.finditer(output)))
-
-
-def web_serves_release(
-    service: ServiceRef,
-    *,
-    supervisor: ProcessSupervisor,
-    port: int,
-    release: Path,
-    run_subprocess: SubprocessRunner,
-    probe_url: UrlProbe,
-) -> bool:
-    """Require the supervised job to own the local listener and run from the release."""
-    pid = supervisor.status(service).pid
-    return (
-        pid is not None
-        and process_release(pid, release.parent, run_subprocess) == release.name
-        and port in loopback_ports(pid, run_subprocess)
-        and probe_url(f"http://127.0.0.1:{port}/login", 2.0)
-    )

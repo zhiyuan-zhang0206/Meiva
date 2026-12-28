@@ -103,15 +103,13 @@ struct StageBuilderOutput {
 #[derive(Debug, Clone)]
 pub struct SubprocessStageBuilder {
     command_override: Option<PathBuf>,
+    bootstrap_python: Option<PathBuf>,
     timeout: Duration,
 }
 
 impl Default for SubprocessStageBuilder {
     fn default() -> Self {
-        Self {
-            command_override: None,
-            timeout: DEFAULT_STAGE_TIMEOUT,
-        }
+        Self::new(None, DEFAULT_STAGE_TIMEOUT)
     }
 }
 
@@ -119,8 +117,15 @@ impl SubprocessStageBuilder {
     pub fn new(command_override: Option<PathBuf>, timeout: Duration) -> Self {
         Self {
             command_override,
+            bootstrap_python: None,
             timeout,
         }
+    }
+
+    /// Use the installer's Python environment until the first release provides its own.
+    pub fn with_bootstrap_python(mut self, python: Option<PathBuf>) -> Self {
+        self.bootstrap_python = python;
+        self
     }
 
     fn resolve_program(&self, config: &RootConfig) -> (PathBuf, Vec<String>) {
@@ -129,10 +134,13 @@ impl SubprocessStageBuilder {
         }
         let current = HostLayout::new(config.host_home.clone()).current_link();
         let current_venv_python = current.join(".venv").join("bin").join("python");
-        let python = if current_venv_python.is_file() {
-            current_venv_python
+        let (python, package) = if current_venv_python.is_file() {
+            (current_venv_python, release_package(&current))
         } else {
-            config.python_bin.clone()
+            let python = self.bootstrap_python.as_ref().unwrap_or(&config.python_bin);
+            // Preserve the venv path even when its interpreter is a symlink to the toolchain.
+            let release = python.ancestors().nth(3).unwrap_or(&current);
+            (python.clone(), release_package(release))
         };
         (
             python,
@@ -140,7 +148,7 @@ impl SubprocessStageBuilder {
                 "-I".to_owned(),
                 "-B".to_owned(),
                 "-c".to_owned(),
-                PYTHON_STAGE_ENTRYPOINT.replace("{package}", release_package(&current)),
+                PYTHON_STAGE_ENTRYPOINT.replace("{package}", package),
             ],
         )
     }
@@ -337,6 +345,30 @@ mod tests {
         assert_eq!(saved_keep, keep);
         assert!(PYTHON_STAGE_ENTRYPOINT.contains("steps.stage_rust_pools("));
         assert!(PYTHON_STAGE_ENTRYPOINT.contains("run_default_prune_steps("));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_stage_uses_bootstrap_python_until_current_has_its_own() {
+        let dir = temp_dir("first-stage");
+        let cfg = test_config(&dir);
+        let current = HostLayout::new(cfg.host_home.clone()).current_link();
+        assert!(!current.exists());
+        let bootstrap = write_script(
+            &dir,
+            "bootstrap-python",
+            "#!/bin/sh\ntest \"$1 $2 $3\" = '-I -B -c' && test \"$6\" = rel-first || exit 2\nprintf '%s\n' '{\"staged_bridges\":[],\"prune\":{\"status\":\"ok\",\"removed\":{}},\"prune_s\":0}'\n",
+        );
+        let builder = SubprocessStageBuilder::default().with_bootstrap_python(Some(bootstrap));
+        let result = builder
+            .build(&dir, "rel-first", &"a".repeat(40), false, &[], &cfg)
+            .expect("stage with no current release");
+        assert_eq!(result.prune.expect("prune result").status, "ok");
+
+        let bin = current.join(".venv/bin");
+        fs::create_dir_all(&bin).expect("create current venv bin");
+        let selected = write_script(&bin, "python", "#!/bin/sh\n");
+        assert_eq!(builder.resolve_program(&cfg).0, selected);
         let _ = fs::remove_dir_all(&dir);
     }
 

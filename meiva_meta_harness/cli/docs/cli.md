@@ -14,7 +14,7 @@ User inputs are described in [User database composition](../database/README.md).
 ### Host Commands
 | Command | Function |
 |---------|----------|
-| `meiva root install` / `status` / `uninstall` | Install, inspect, or remove the resident `meiva-root` supervisor daemon (`LimitLoadToSessionType = Aqua` on macOS, `systemd --user` on Linux) |
+| `meiva root install` / `status` / `uninstall` | Install, inspect, or remove the resident Rust supervisor from a logged-in macOS Aqua session |
 | `meiva start` / `stop` / `update` | Control this host, or the `--hosts` / `--all` selection, strictly via `meiva-root` HTTP (`POST /root/v1/start`, `/stop`, `/stage`, `/activate`; zero SSH) |
 | `meiva fleet status` | Health and releases of the local and peer `meiva-root` endpoints configured in `host.json` |
 

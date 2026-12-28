@@ -1,4 +1,4 @@
-"""Discovery, isolated venv staging, and plist retargeting for `meiva.bridge.*` units."""
+"""Discover bridge units, stage their virtual environments, and retain referenced releases."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import plistlib
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from stat import S_IMODE
 from typing import Final, NamedTuple
 from xml.parsers.expat import ExpatError
 
@@ -18,7 +17,6 @@ from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host_deploy import (
     SubprocessRunner,
     install_unit_venv,
-    module_in_release,
     release_distribution,
     select_releases_to_prune,
     validate_release_id,
@@ -36,25 +34,12 @@ class BridgeUnit:
     """One discovered external bridge LaunchAgent definition."""
 
     label: str
-    plist_path: Path
     program_arguments: tuple[str, ...]
-    mode: int
 
 
 def bridge_releases_dir(meiva_home: Path) -> Path:
     """Directory holding isolated bridge release virtualenvs (`<meiva_home>/bridge/releases`)."""
     return meiva_home / "bridge" / "releases"
-
-
-def bridge_release_python(meiva_home: Path, release_id: str) -> Path:
-    """Python interpreter path for one staged bridge release."""
-    return (
-        bridge_releases_dir(meiva_home)
-        / validate_release_id(release_id)
-        / ".venv"
-        / "bin"
-        / "python"
-    )
 
 
 def _bridge_definition(plist_path: Path) -> dict[str, object]:
@@ -83,12 +68,9 @@ def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
     if not isinstance(label, str) or not label or label != plist_path.stem:
         raise ValueError(f"Bridge plist Label {label!r} does not match {plist_path.stem!r}")
     args = _bridge_arguments(loaded, plist_path)
-    mode = S_IMODE(plist_path.stat().st_mode)
     return BridgeUnit(
         label=label,
-        plist_path=plist_path,
         program_arguments=tuple(args),
-        mode=mode,
     )
 
 
@@ -155,20 +137,6 @@ def stage_bridge_venv(
     return python_bin
 
 
-def retarget_bridge_plist(unit: BridgeUnit, *, python_bin: Path) -> bytes:
-    """Return the plist with its interpreter, and the module it runs, those of `python_bin`."""
-    loaded = _bridge_definition(unit.plist_path)
-    args = _bridge_arguments(loaded, unit.plist_path)
-    interpreter = launcher_prefix_length(args)
-    args[interpreter] = str(python_bin)
-    if "-m" in args[interpreter:-1]:
-        module = args.index("-m", interpreter) + 1
-        # `<bridge release>/.venv/bin/python`
-        args[module] = module_in_release(args[module], python_bin.parents[2])
-    loaded["ProgramArguments"] = args
-    return plistlib.dumps(loaded, fmt=plistlib.FMT_XML, sort_keys=False)
-
-
 def referenced_bridge_releases(meiva_home: Path, agents_dir: Path) -> set[str]:
     """Return release names referenced by installed `meiva.bridge.*` plists.
 
@@ -225,11 +193,9 @@ __all__ = [
     "BRIDGE_PLIST_PREFIX",
     "BridgeUnit",
     "DiscoveredBridges",
-    "bridge_release_python",
     "bridge_releases_dir",
     "discover_bridges",
     "prune_bridge_releases",
     "referenced_bridge_releases",
-    "retarget_bridge_plist",
     "stage_bridge_venv",
 ]

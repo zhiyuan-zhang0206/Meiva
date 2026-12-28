@@ -1,22 +1,19 @@
-exports = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_package.py", "staging.py", "tests", "updater.py"]
+exports = ["__init__.py", "config.py", "contracts.py", "deployment.py", "fs_ops.py", "host_units.py", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_package.py", "tests"]
 
 [uses]
-"__init__.py" = ["beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py", "release_package.py", "staging.py", "updater.py"]
-"beside_core.py" = ["contracts.py"]
+"__init__.py" = ["config.py", "contracts.py", "deployment.py", "fs_ops.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_build.py", "release_package.py"]
+"deployment.py" = ["contracts.py", "launchd.py", "release_build.py"]
 "fs_ops.py" = ["contracts.py"]
-"host_check.py" = ["contracts.py", "launchd.py"]
-"host_units.py" = ["beside_core.py", "config.py", "contracts.py", "fs_ops.py", "internal"]
+"host_units.py" = ["config.py", "internal"]
 "internal" = ["config.py", "contracts.py", "fs_ops.py", "release_package.py"]
 "launchd.py" = ["contracts.py"]
 "meiva_entry.py" = ["fs_ops.py", "internal"]
-"node_deploy.py" = ["config.py", "contracts.py", "host_units.py", "launchd.py", "release_package.py"]
+"node_deploy.py" = ["config.py", "contracts.py", "host_units.py", "release_package.py"]
 "plist.py" = ["config.py", "contracts.py", "internal"]
-"staging.py" = ["contracts.py", "fs_ops.py", "internal"]
-"tests" = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_package.py", "staging.py", "updater.py"]
-"updater.py" = ["beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "release_build.py"]
+"tests" = ["__init__.py", "config.py", "fs_ops.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_package.py"]
 
 [roots]
-"node_deploy.py" = { kinds = ["environ", "platform"], why = "The release child launch boundary selects the macOS helper on the running platform and combines the invoking environment with typed host configuration." }
+"node_deploy.py" = { kinds = ["environ"], why = "Release preflight children combine the invoking environment with typed host configuration." }
 
 [purity]
 "config.py" = "strict"
