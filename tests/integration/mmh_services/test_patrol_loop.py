@@ -255,7 +255,7 @@ def test_navigation_files_stay_out_of_the_index(
         "sub/index.md",
         1.0,
         "stale",
-        np.zeros(DIM, dtype=np.float32),
+        np.ones(DIM, dtype=np.float32),
         kind="body",
         chunk_idx=0,
     )

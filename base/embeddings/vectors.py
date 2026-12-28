@@ -56,6 +56,12 @@ def row_vectors(matrix: np.ndarray) -> list[NDArray[np.float32]]:
     return vectors
 
 
+def has_direction(vectors: np.ndarray) -> bool:
+    """Whether every row can be ranked by cosine: its norm is finite and not zero."""
+    norms = np.linalg.norm(vectors, axis=-1)
+    return bool(np.all(np.isfinite(norms) & (norms > 0.0)))
+
+
 class EmbeddingProvider(Protocol):
     """Embedding contract behind the memory index.
 

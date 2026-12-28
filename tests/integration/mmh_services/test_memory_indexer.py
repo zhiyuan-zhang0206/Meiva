@@ -555,3 +555,27 @@ def long_note(paragraphs: int) -> str:
     return "---\ntype: Memory\ndescription: hand off to 402\n---\n\n" + "\n\n".join(
         f"paragraph-{i} " + "word " * 80 for i in range(paragraphs)
     )
+
+
+@pytest.mark.parametrize("name", ["~draft.md", "back\\slash.md", "line\nbreak.md", " a.md"])
+def test_a_file_name_the_index_cannot_address_does_not_stop_the_other_notes(
+    tmp_path: Path, store_backend: StoreBackend, name: str
+) -> None:
+    root = tmp_path / "pool"
+    root.mkdir()
+    (root / name).write_text("unaddressable", encoding="utf-8")
+    (root / "a.md").write_text("content", encoding="utf-8")
+    provider = FakeProvider()
+
+    for _ in range(2):
+        assert daemon.reconcile(
+            store_backend,
+            provider,
+            Liveness(liveness_timeout()),
+            config=MemoryIndexerConfig(),
+            status=daemon.PatrolStatus(retry_limit=3),
+            root=root,
+        )
+    assert store_backend.all_meta()["a.md"][1] == content_hash("content")
+    assert set(store_backend.all_meta()) == {"a.md"}
+    assert provider.embed_batch_count == 1

@@ -307,6 +307,11 @@ def test_space_mismatch_rejects_same_width_search_and_write(
         assert client.get("/stats").json()["rows"] == 0
 
 
+# How long a request may take before it counts as blocked. The writer holds the save for longer, so
+# a read that waits for it still fails.
+_HUNG_S = 30.0
+
+
 def test_reads_keep_serving_the_committed_snapshot_during_save(tmp_path: Path) -> None:
     replacing = Event()
     release = Event()
@@ -314,7 +319,7 @@ def test_reads_keep_serving_the_committed_snapshot_during_save(tmp_path: Path) -
     def slow_replace(source: Path, target: Path) -> None:
         if target.exists():
             replacing.set()
-            if not release.wait(5):
+            if not release.wait(2 * _HUNG_S):
                 raise TimeoutError("test did not release the writer")
         _ = source.replace(target)
 
@@ -334,17 +339,17 @@ def test_reads_keep_serving_the_committed_snapshot_during_save(tmp_path: Path) -
         rows = [_upsert_body("a.md", 1, mtime=2), _upsert_body("b.md", 2)]
         write = requests.submit(client.post, "/v1/upsert_batch", json={"rows": rows})
         try:
-            assert replacing.wait(5)
+            assert replacing.wait(_HUNG_S)
             reads = [requests.submit(client.post, "/v1/search", json=query) for _ in range(24)]
             meta = requests.submit(client.get, "/v1/meta")
             stats = requests.submit(client.get, "/stats")
-            assert all(read.result(timeout=0.5).json() == old_hits for read in reads)
-            assert meta.result(timeout=0.5).json() == {"a.md": [1.0, "hash-0", _FP]}
-            assert stats.result(timeout=0.5).json() == old_stats
+            assert all(read.result(timeout=_HUNG_S).json() == old_hits for read in reads)
+            assert meta.result(timeout=_HUNG_S).json() == {"a.md": [1.0, "hash-0", _FP]}
+            assert stats.result(timeout=_HUNG_S).json() == old_stats
             assert not write.done()
         finally:
             release.set()
-        assert write.result(timeout=5).status_code == 200
+        assert write.result(timeout=_HUNG_S).status_code == 200
         hits = _json_hits(_json_dict(client.post("/v1/search", json=query)))
         assert {hit["path"] for hit in hits} == {"a.md", "b.md"}
         assert client.get("/v1/meta").json()["a.md"] == [2.0, "hash-1", _FP]
@@ -747,3 +752,36 @@ def test_stage2_rerank_endpoint_ordering_auth_and_errors(tmp_path: Path) -> None
     unconfigured = build_app(_store(tmp_path / "u"), _MAX_BATCH_ROWS, embedding_dim=_DIM)
     with TestClient(unconfigured, client=("127.0.0.1", 50000)) as client:
         assert client.post("/v1/rerank", json=req_json).status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("route", "body"),
+    [
+        pytest.param("/v1/search", '{"vector": [], "k": NaN}', id="nan-k"),
+        pytest.param("/v1/search", '{"vector": ["\\ud800"], "k": 1}', id="surrogate"),
+        pytest.param(
+            "/v1/search", '{"vector": [NaN, 0, 0, 0, 0, 0, 0, 0], "k": 1}', id="nan-query"
+        ),
+        pytest.param(
+            "/v1/upsert",
+            '{"path": "b.md", "mtime": Infinity, "content_hash": "h", "kind": "body",'
+            ' "chunk_idx": 0, "vector": [1, 0, 0, 0, 0, 0, 0, 0]}',
+            id="infinite-mtime",
+        ),
+        pytest.param(
+            "/v1/upsert",
+            '{"path": "b.md", "mtime": 1, "content_hash": "h", "kind": "body",'
+            ' "chunk_idx": 0, "vector": [0, 0, 0, 0, 0, 0, 0, 0]}',
+            id="zero-vector",
+        ),
+    ],
+)
+def test_values_that_json_cannot_echo_are_refused_not_a_server_error(
+    tmp_path: Path, route: str, body: str
+) -> None:
+    with _client(tmp_path) as client:
+        assert client.post("/v1/upsert", json=_upsert_body("a.md", 0)).status_code == 200
+        response = client.post(route, content=body, headers={"content-type": "application/json"})
+        assert response.status_code == 422
+        assert _json_dict(response)["detail"]
+        assert client.get("/v1/meta").json() == {"a.md": [1.0, "hash-0", _FP]}

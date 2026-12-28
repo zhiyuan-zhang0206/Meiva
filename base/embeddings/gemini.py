@@ -21,7 +21,7 @@ from pydantic import BaseModel, ValidationError
 from base.api_contracts.harness.model.embedding_space import GEMINI_DIM as DIM
 from base.api_contracts.harness.model.embedding_space import GEMINI_FINGERPRINT, GEMINI_NAME
 from base.api_contracts.harness.model.embedding_space import GEMINI_MODEL_ID as MODEL_ID
-from base.embeddings.vectors import EmbeddingAPIError, row_vectors
+from base.embeddings.vectors import EmbeddingAPIError, has_direction, row_vectors
 from base.host.boundary.json_values import is_object_dict, token_count
 from base.host.boundary.untyped import object_of
 
@@ -42,12 +42,15 @@ def api_key_or_raise(api_key: str | None) -> str:
 
 
 def build_payload(texts: list[str], task_type: str) -> dict[str, object]:
-    """The batchEmbedContents request body — one request per text."""
+    """The batchEmbedContents request body — one request per text.
+
+    A lone surrogate, which a YAML escape can put into a description, has no UTF-8 form and is
+    sent as `?`."""
     return {
         "requests": [
             {
                 "model": f"models/{MODEL_ID}",
-                "content": {"parts": [{"text": t}]},
+                "content": {"parts": [{"text": t.encode("utf-8", "replace").decode("utf-8")}]},
                 "taskType": task_type,
                 "outputDimensionality": DIM,
             }
@@ -83,6 +86,8 @@ def vectors_from_body(body: object, texts: list[str]) -> np.ndarray:
         raise EmbeddingAPIError(f"malformed embed response: {exc!r}") from exc
     if vectors.shape != (len(texts), DIM):
         raise EmbeddingAPIError(f"unexpected shape {vectors.shape}, expected ({len(texts)}, {DIM})")
+    if not has_direction(vectors):
+        raise EmbeddingAPIError("Gemini returned a zero or non-finite vector")
     return vectors
 
 
@@ -94,6 +99,13 @@ def _embedded(body: object, texts: list[str]) -> Embedded:
         token_count(usage.get("promptTokenCount")) if is_object_dict(usage) else None,
         usage,
     )
+
+
+def _json_body(raw: bytes) -> object:
+    try:
+        return object_of(json.loads, raw)
+    except ValueError as exc:
+        raise EmbeddingAPIError(f"malformed embed response: {exc!r}") from exc
 
 
 async def post_attempt_once(
@@ -116,9 +128,9 @@ async def post_attempt_once(
                         request=response.request,
                         response=response,
                     )
-                body = object_of(json.loads, await response.aread())
+                raw = await response.aread()
                 received = True
-                return body
+                return _json_body(raw)
     except (TimeoutError, httpx.HTTPError) as exc:
         if received:
             raise EmbeddingAPIError(
@@ -174,7 +186,7 @@ class GeminiQueryEmbedder:
         self._transport = transport
 
     async def embed_query_async(self, text: str) -> np.ndarray:
-        """Embed one search query and return a finite non-zero (DIM,) float32 vector."""
+        """Embed one search query and return its (DIM,) float32 vector."""
         embedded = await embed_async(
             [text],
             task_type="RETRIEVAL_QUERY",
@@ -183,10 +195,4 @@ class GeminiQueryEmbedder:
             endpoint=self._endpoint,
             transport=self._transport,
         )
-        vectors = embedded.vectors
-        if not np.all(np.isfinite(vectors)):
-            raise EmbeddingAPIError("Gemini query embedding must be finite")
-        vector = row_vectors(vectors)[0]
-        if float(np.linalg.norm(vector)) == 0.0:
-            raise EmbeddingAPIError("Gemini returned a zero query vector")
-        return vector
+        return row_vectors(embedded.vectors)[0]

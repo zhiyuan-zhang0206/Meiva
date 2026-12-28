@@ -18,6 +18,7 @@ from base.api_contracts.memory_search import (
     clean_memory_path,
     pk_of,
 )
+from base.embeddings.vectors import has_direction
 from meiva_meta_harness.derived.memory_search.cache import load_snapshot, save_snapshot, write_npz
 from meiva_meta_harness.derived.memory_search.snapshot import Row, Snapshot
 
@@ -82,6 +83,8 @@ class MemoryStore:
             vector = embedding.astype(np.float32).reshape(-1)
             if vector.shape != (self._dim,):
                 raise ValueError(f"embedding shape {vector.shape} != ({self._dim},)")
+            if not has_direction(vector):
+                raise ValueError(f"embedding of {path!r} is zero or non-finite")
             rel_path = clean_memory_path(path)
             pk = pk_of(rel_path, kind, chunk_idx)
             updates[pk] = (
@@ -113,9 +116,8 @@ class MemoryStore:
             current = self._snapshot
             keep = [index for index, row in enumerate(current.rows) if not remove(row)]
             if len(keep) == len(current.rows):
-                self._commit(current.rows, current.matrix)
-            else:
-                self._commit(tuple(current.rows[index] for index in keep), current.matrix[keep])
+                return  # the file on disk already holds exactly these rows
+            self._commit(tuple(current.rows[index] for index in keep), current.matrix[keep])
 
     def delete(self, path: str) -> None:
         """Delete every chunk of the path."""
