@@ -49,6 +49,9 @@ from meiva_meta_harness.agent_host.invocation.settlement.projection_store import
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
 )
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import WAIT_S, wait_found
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import wait_for as _wait_until
+from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import wait_turn as _wait_turn
 from meiva_meta_harness.domain.inbox.host_write import (
     HostWake,
     InboundRequest,
@@ -127,7 +130,7 @@ class _Host:
         self.stop.set()
         self.wake.set()
         self.delivery.wake_all()
-        await asyncio.wait_for(self.worker, 5)
+        await asyncio.wait_for(self.worker, WAIT_S)
 
     def record_text(self) -> str:
         slug = "".join(c if c.isalnum() else "-" for c in str(self.config.workspace))
@@ -209,14 +212,6 @@ async def _hosted(
 ) -> AsyncGenerator[_Host]:
     async with _process(_rig(tmp_path)) as host:
         yield host
-
-
-async def _wait_until(predicate: Callable[[], bool], message: str) -> None:
-    for _ in range(500):
-        if predicate():
-            return
-        await asyncio.sleep(0.02)
-    pytest.fail(message)
 
 
 def _launches(config: HostHarnessConfig) -> list[tuple[str, str]]:
@@ -302,37 +297,18 @@ async def test_a_record_without_the_last_completed_turn_refuses_the_first_sessio
             assert read_projected_turn_for_inbox(conn, pending) is None
 
 
-async def _wait_turn(
-    writes: HostLocalWrites, inbox_id: int, *, status: ProjectedTurnStatus | None = None
-):
-    for _ in range(500):
-        with AGENT_DB.read(
-            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-        ) as conn:
-            turn = read_projected_turn_for_inbox(conn, inbox_id)
-        if turn is not None and turn.published and (status is None or turn.status is status):
-            return turn
-        await asyncio.sleep(0.02)
-    pytest.fail(f"inbox #{inbox_id} was not projected and published")
-
-
 async def _wait_batch(writes: HostLocalWrites, members: tuple[int, ...]) -> None:
-    for _ in range(500):
+    def recorded() -> bool:
         with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
-            if members in read_delivery_batches(conn).values():
-                return
-        await asyncio.sleep(0.02)
-    pytest.fail(f"batch {members} was never recorded")
+            return members in read_delivery_batches(conn).values()
+
+    await _wait_until(recorded, f"batch {members} was never recorded")
 
 
 async def _wait_record(host: _Host, text: str) -> None:
-    for _ in range(500):
-        if text in host.record_text():
-            return
-        await asyncio.sleep(0.02)
-    pytest.fail(f"record never contained {text!r}")
+    await _wait_until(lambda: text in host.record_text(), f"record never contained {text!r}")
 
 
 async def test_steer_while_idle_starts_the_turn(tmp_path: Path) -> None:
@@ -485,15 +461,16 @@ async def test_linked_workspace_reply_runs_through_local_routes(tmp_path: Path) 
 async def test_unreadable_record_fails_the_turn_and_records_a_gap(tmp_path: Path) -> None:
     async with _hosted(tmp_path) as host:
         inbox_id = host.accept("fixture unreadable record")
-        for _ in range(250):
+
+        def gap_recorded() -> bool:
             with host.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
                 assert read_projected_turn_for_inbox(conn, inbox_id) is None
-                if conn.execute(
+                rows = conn.execute(
                     "SELECT 1 FROM timeline_items WHERE source = 'projection_gap'"
-                ).fetchall():
-                    return
-            await asyncio.sleep(0.02)
-        pytest.fail("The unreadable record did not create a projection gap")
+                ).fetchall()
+            return bool(rows)
+
+        await _wait_until(gap_recorded, "The unreadable record did not create a projection gap")
 
 
 async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) -> None:
@@ -501,7 +478,8 @@ async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) ->
         inbox_id = host.accept("usage fixture")
         turn = await _wait_turn(host.writes, inbox_id)
         assert turn.status is ProjectedTurnStatus.COMPLETED
-        for _ in range(250):  # The usage is booked after the turn is recorded.
+
+        def usage() -> tuple[int, int] | None:
             with AGENT_DB.read(
                 host.writes.node.agent_state_dir / str(AGENT) / "agent.db",
                 timeout_s=2,
@@ -513,11 +491,13 @@ async def test_delivered_turn_updates_host_usage_and_activity(tmp_path: Path) ->
                 )
             match row:
                 case (int() as used, int() as calls):
-                    assert used > 0 and calls > 0
-                    return
+                    return used, calls
                 case _:
-                    await asyncio.sleep(0.02)
-        pytest.fail("The turn did not write canonical usage")
+                    return None
+
+        # The usage is booked after the turn is recorded.
+        used, calls = await wait_found(usage, "The turn did not write canonical usage")
+        assert used > 0 and calls > 0
 
 
 def _booked_calls(writes: HostLocalWrites) -> Sequence[object]:

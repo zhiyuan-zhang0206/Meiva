@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import time
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -32,7 +31,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 
 from . import crash_after_launch
-from .engine_rig import OWNER, T0, Rig, make_rig
+from .engine_rig import OWNER, T0, WAIT_S, Rig, make_rig, settled, wait_until
 
 _TARGET = UUID("0190a000-0000-7000-8000-00000000f002")
 _CALLER = UUID("0190a000-0000-7000-8000-00000000f003")
@@ -264,7 +263,7 @@ def test_a_one_shot_script_whose_host_died_at_its_start_is_over_and_reported(
             moment,
         ],
         capture_output=True,
-        timeout=30,
+        timeout=WAIT_S,
         check=False,
     )
     assert died.returncode == crash_after_launch.DIED, died.stderr.decode()
@@ -294,13 +293,10 @@ def test_a_script_that_was_never_started_is_tried_again(rig: Rig) -> None:
 
 
 def _settled(rig: Rig, schedule_id: int) -> RunRow:
-    for _ in range(500):
-        _ = rig.engine.tick()
-        [run] = rig.engine.runs(OWNER, schedule_id, limit=9)
-        if run.state is not RunState.RUNNING:
-            return run
-        time.sleep(0.02)
-    raise AssertionError("run did not settle")
+    """The only run of the schedule, once it is over."""
+    _ = settled(rig.engine, OWNER, schedule_id)
+    [run] = rig.engine.runs(OWNER, schedule_id, limit=9)
+    return run
 
 
 def test_a_script_stopped_after_its_launch_is_over_and_its_owner_is_told(rig: Rig) -> None:
@@ -478,8 +474,10 @@ def _exited(rig: Rig, schedule_id: int, owner: UUID = OWNER) -> None:
     """Wait, without a tick, until the running script has ended."""
     [run, *_] = rig.engine.runs(owner, schedule_id, limit=1)
     process = psutil.Process(run.pgid)
-    while process.status() != psutil.STATUS_ZOMBIE:
-        time.sleep(0.01)
+    _ = wait_until(
+        lambda: process.status() == psutil.STATUS_ZOMBIE or None,
+        lambda: f"the script did not end: {process}",
+    )
 
 
 @pytest.mark.parametrize("how", ["stopped", "moved"])

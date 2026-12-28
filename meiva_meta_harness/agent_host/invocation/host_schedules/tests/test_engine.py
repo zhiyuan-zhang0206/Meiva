@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import sys
-import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import UUID
@@ -27,14 +26,13 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.engine import (
 from meiva_meta_harness.agent_host.invocation.host_schedules.plan import RunState, ScheduleTrigger
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     NewSchedule,
-    RunRow,
     format_instant,
     read_schedule,
     recent_runs,
     start_run,
 )
 
-from .engine_rig import OWNER, T0, Rig, make_rig
+from .engine_rig import OWNER, T0, Rig, make_rig, settled
 
 _TARGET = UUID("0190a000-0000-7000-8000-00000000f002")
 _EVERY = ScheduleTrigger(kind="every", timezone="Asia/Shanghai", interval_seconds=60)
@@ -70,17 +68,6 @@ def _script(text: str, *, timeout: int = 60) -> NewSchedule:
         created_by="machine-schedule:mini",
         script_text=text,
     )
-
-
-def _settle(rig: Rig, schedule_id: int) -> RunState:
-    for _ in range(200):
-        _ = rig.engine.tick()
-        with rig.databases.host_transaction(write=False) as conn:
-            [run] = recent_runs(conn, schedule_id, limit=1)
-        if run.state is not RunState.RUNNING:
-            return run.state
-        time.sleep(0.02)
-    raise AssertionError("run did not settle")
 
 
 def test_an_agent_schedule_fires_once_per_slot_and_catches_up_without_replay(rig: Rig) -> None:
@@ -141,12 +128,12 @@ def test_a_frozen_agent_is_held_until_the_next_rescan(rig: Rig) -> None:
 
 def test_a_script_runs_in_its_directory_and_settles_by_exit_status(rig: Rig) -> None:
     ok = rig.engine.create(None, _script("print('hello from schedule')"))
-    assert _settle(rig, ok.id) is RunState.SUCCEEDED
+    assert settled(rig.engine, None, ok.id).state is RunState.SUCCEEDED
     log = rig.engine.launch.work_root / str(ok.id) / LOG_FILE
     assert "hello from schedule" in log.read_text()
 
     bad = rig.engine.create(None, _script("raise SystemExit(3)"))
-    assert _settle(rig, bad.id) is RunState.FAILED
+    assert settled(rig.engine, None, bad.id).state is RunState.FAILED
     with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, bad.id, limit=1)
     assert run.error == "exit status 3"
@@ -222,18 +209,7 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
 """
     row = engine.create(None, _script(script))
 
-    def settle() -> RunRow:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            _ = engine.tick()
-            with rig.databases.host_transaction(write=False) as conn:
-                [run] = recent_runs(conn, row.id, limit=1)
-            if run.state is not RunState.RUNNING:
-                return run
-            time.sleep(0.02)
-        raise AssertionError("schedule script run did not settle")
-
-    run = settle()
+    run = settled(engine, None, row.id)
     assert run.state is RunState.SUCCEEDED, run.error
     log = launch.work_root / str(row.id) / LOG_FILE
     line = next(
@@ -281,7 +257,7 @@ with open_schedule_entry(home=resolve_meiva_home()) as inputs:
 def test_a_failed_run_shows_what_its_script_printed(rig: Rig) -> None:
     script = "print('loading arbiter')\nimport memory_arbiter_from_a_deleted_plugin\n"
     row = rig.engine.create(None, _script(script))
-    assert _settle(rig, row.id) is RunState.FAILED
+    assert settled(rig.engine, None, row.id).state is RunState.FAILED
 
     with rig.databases.host_transaction(write=False) as conn:
         [run] = recent_runs(conn, row.id, limit=1)
@@ -306,7 +282,7 @@ def _builtin(name: str) -> NewSchedule:
 
 def test_a_builtin_runs_the_release_script(rig: Rig) -> None:
     row = rig.engine.create(None, _builtin("hello"))
-    assert _settle(rig, row.id) is RunState.SUCCEEDED
+    assert settled(rig.engine, None, row.id).state is RunState.SUCCEEDED
     log = rig.engine.launch.work_root / str(row.id) / LOG_FILE
     assert "hello from the release" in log.read_text()
 
@@ -324,7 +300,7 @@ def test_a_run_past_its_deadline_is_killed(rig: Rig) -> None:
     row = rig.engine.create(None, _script("import time; time.sleep(60)", timeout=1))
     _ = rig.engine.tick()
     rig.clock.at = T0 + timedelta(seconds=2)
-    assert _settle(rig, row.id) is RunState.FAILED
+    assert settled(rig.engine, None, row.id).state is RunState.FAILED
 
 
 def test_a_slot_due_while_the_run_is_running_is_skipped(rig: Rig) -> None:

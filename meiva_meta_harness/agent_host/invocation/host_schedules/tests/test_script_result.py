@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-import time
 from collections.abc import Generator
 from datetime import timedelta
 from pathlib import Path
@@ -39,7 +38,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.script_result impor
 )
 from meiva_meta_harness.agent_host.invocation.host_schedules.store import NewSchedule, RunRow
 
-from .engine_rig import OWNER, T0, Rig, make_rig
+from .engine_rig import OWNER, T0, Rig, make_rig, settled, wait_until
 
 _OTHER = UUID("0190a000-0000-7000-8000-00000000f002")
 _CREATOR = UUID("0190a000-0000-7000-8000-00000000f003")
@@ -75,23 +74,12 @@ def _script(
     )
 
 
-def _settle(rig: Rig, scope: UUID | None, schedule_id: int) -> RunRow:
-    for _ in range(500):
-        _ = rig.engine.tick()
-        runs = rig.engine.runs(scope, schedule_id, limit=1)
-        if runs and runs[0].state is not RunState.RUNNING:
-            return runs[0]
-        time.sleep(0.02)
-    raise AssertionError("script run did not settle")
+def _wait_idle(engine: HostScheduleEngine, scope: UUID | None, schedule_id: int) -> None:
+    def look() -> bool | None:
+        _ = engine.tick()
+        return schedule_id not in engine.snapshot(scope)[1] or None
 
-
-def _wait_idle(rig: Rig, scope: UUID | None, schedule_id: int) -> None:
-    for _ in range(500):
-        _ = rig.engine.tick()
-        if not rig.engine.snapshot(scope)[1] & {schedule_id}:
-            return
-        time.sleep(0.02)
-    raise AssertionError("schedule remained running")
+    _ = wait_until(look, lambda: "the schedule is still running")
 
 
 def _results_files(rig: Rig) -> list[Path]:
@@ -192,7 +180,7 @@ def run():
     return ScheduleRunResult.noop(note="all clear")
 """
     row = rig.engine.create(OWNER, _script(script))
-    run = _settle(rig, OWNER, row.id)
+    run = settled(rig.engine, OWNER, row.id)
     assert run.state is RunState.SUCCEEDED
     assert run.error == "all clear"
     assert run_view_of(run).note == "all clear"
@@ -210,7 +198,7 @@ def run():
     return ScheduleRunResult.wake("threshold hit", stop=True, note="stopping")
 """
     stopping = rig.engine.create(OWNER, _script(stop_script, name="stopper"))
-    run = _settle(rig, OWNER, stopping.id)
+    run = settled(rig.engine, OWNER, stopping.id)
     assert run.state is RunState.SUCCEEDED
     stopped = rig.engine.read(OWNER, stopping.id)
     assert not stopped.enabled and stopped.next_fire_at is None and stopped.last_error is None
@@ -225,7 +213,7 @@ def run():
     return ScheduleRunResult.wake("done now", cancel=True)
 """
     cancelling = rig.engine.create(OWNER, _script(cancel_script, name="canceller"))
-    _wait_idle(rig, OWNER, cancelling.id)
+    _wait_idle(rig.engine, OWNER, cancelling.id)
     with pytest.raises(ScheduleNotFoundError):
         _ = rig.engine.read(OWNER, cancelling.id)
     assert rig.sink.sent[-1] == (
@@ -246,7 +234,7 @@ def test_stop_and_cancel_without_wake_do_not_message(rig: Rig) -> None:
             name="quiet-stop",
         ),
     )
-    assert _settle(rig, OWNER, stop_row.id).state is RunState.SUCCEEDED
+    assert settled(rig.engine, OWNER, stop_row.id).state is RunState.SUCCEEDED
     assert not rig.engine.read(OWNER, stop_row.id).enabled
 
     cancel_row = rig.engine.create(
@@ -258,7 +246,7 @@ def test_stop_and_cancel_without_wake_do_not_message(rig: Rig) -> None:
             created_by="release",
         ),
     )
-    _wait_idle(rig, None, cancel_row.id)
+    _wait_idle(rig.engine, None, cancel_row.id)
     with pytest.raises(ScheduleNotFoundError):
         _ = rig.engine.read(None, cancel_row.id)
     assert rig.sink.sent == []
@@ -272,7 +260,7 @@ def run():
     return ScheduleRunResult.wake("hello target", cancel=True)
 """
     targeted_agent = rig.engine.create(OWNER, _script(wake_script, target=_OTHER, name="a-target"))
-    _wait_idle(rig, OWNER, targeted_agent.id)
+    _wait_idle(rig.engine, OWNER, targeted_agent.id)
     assert rig.sink.sent[-1] == (
         str(OWNER),
         _OTHER,
@@ -283,7 +271,7 @@ def run():
     creator_node = rig.engine.create(
         None, _script(wake_script, created_by=f"external:{_CREATOR}", name="n-creator")
     )
-    _wait_idle(rig, None, creator_node.id)
+    _wait_idle(rig.engine, None, creator_node.id)
     assert rig.sink.sent[-1] == (
         "node",
         _CREATOR,
@@ -292,7 +280,7 @@ def run():
     )
 
     orphan_node = rig.engine.create(None, _script(wake_script, created_by="release", name="orphan"))
-    _wait_idle(rig, None, orphan_node.id)
+    _wait_idle(rig.engine, None, orphan_node.id)
     # Without a target or creator, wake fails without deleting the schedule or sending.
     still_here = rig.engine.read(None, orphan_node.id)
     assert still_here.enabled and "requires a target agent" in (still_here.last_error or "")
@@ -308,7 +296,7 @@ def run():
     return ScheduleRunResult.wake("must not vanish", cancel=True)
 """
     row = rig.engine.create(OWNER, _script(script, target=_OTHER))
-    run = _settle(rig, OWNER, row.id)
+    run = settled(rig.engine, OWNER, row.id)
     assert run.state is RunState.FAILED
     assert "wake delivery failed" in (run.error or "")
     after = rig.engine.read(OWNER, row.id)
@@ -327,7 +315,7 @@ def test_invalid_return_async_run_crash_timeout_and_bad_json_never_wake_or_cance
             name="bad-return",
         ),
     )
-    run = _settle(rig, OWNER, bad_return.id)
+    run = settled(rig.engine, OWNER, bad_return.id)
     assert run.state is RunState.FAILED and "TypeError" in (run.error or "")
     assert "ScheduleRunResult" in (run.error or "")
 
@@ -338,7 +326,7 @@ def test_invalid_return_async_run_crash_timeout_and_bad_json_never_wake_or_cance
             name="async-run",
         ),
     )
-    run = _settle(rig, OWNER, async_run.id)
+    run = settled(rig.engine, OWNER, async_run.id)
     assert run.state is RunState.FAILED and "synchronous" in (run.error or "")
 
     crash_after_write = rig.engine.create(
@@ -352,7 +340,7 @@ def test_invalid_return_async_run_crash_timeout_and_bad_json_never_wake_or_cance
             name="crash-after-write",
         ),
     )
-    run = _settle(rig, OWNER, crash_after_write.id)
+    run = settled(rig.engine, OWNER, crash_after_write.id)
     assert run.state is RunState.FAILED and rig.engine.read(OWNER, crash_after_write.id).enabled
 
     timeout_after_write = rig.engine.create(
@@ -369,7 +357,7 @@ def test_invalid_return_async_run_crash_timeout_and_bad_json_never_wake_or_cance
     )
     _ = rig.engine.tick()
     rig.clock.at = T0 + timedelta(seconds=2)
-    run = _settle(rig, OWNER, timeout_after_write.id)
+    run = settled(rig.engine, OWNER, timeout_after_write.id)
     assert run.state is RunState.FAILED and "timed out" in (run.error or "")
     assert rig.engine.read(OWNER, timeout_after_write.id).enabled
 
@@ -381,7 +369,7 @@ def test_invalid_return_async_run_crash_timeout_and_bad_json_never_wake_or_cance
             name="bad-json",
         ),
     )
-    run = _settle(rig, OWNER, bad_json.id)
+    run = settled(rig.engine, OWNER, bad_json.id)
     assert run.state is RunState.FAILED and "invalid schedule result" in (run.error or "")
     assert rig.engine.read(OWNER, bad_json.id).enabled
     assert not [s for s in rig.sink.sent if s[3] in {"poison", "late"}]
@@ -399,7 +387,7 @@ def test_imperative_script_importing_subprocess_run_and_main_guard(rig: Rig) -> 
             created_by="release",
         ),
     )
-    assert _settle(rig, None, imperative.id).state is RunState.SUCCEEDED
+    assert settled(rig.engine, None, imperative.id).state is RunState.SUCCEEDED
     log = rig.engine.launch.work_root / str(imperative.id) / LOG_FILE
     assert "ignored" in log.read_text()
     assert rig.sink.sent == []
@@ -415,7 +403,7 @@ def test_imperative_script_importing_subprocess_run_and_main_guard(rig: Rig) -> 
             name="guarded",
         ),
     )
-    run = _settle(rig, OWNER, guarded.id)
+    run = settled(rig.engine, OWNER, guarded.id)
     assert run.state is RunState.SUCCEEDED and run.error == "from run"
 
 
@@ -431,7 +419,7 @@ def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
             created_by="release",
         ),
     )
-    pos_run = _settle(rig, None, positional_helper.id)
+    pos_run = settled(rig.engine, None, positional_helper.id)
     assert pos_run.state is RunState.SUCCEEDED and pos_run.error is None
     pos_log = rig.engine.launch.work_root / str(positional_helper.id) / LOG_FILE
     assert "host:echo ok" in pos_log.read_text()
@@ -447,7 +435,7 @@ def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
             created_by="release",
         ),
     )
-    kw_run = _settle(rig, None, kwonly_helper.id)
+    kw_run = settled(rig.engine, None, kwonly_helper.id)
     assert kw_run.state is RunState.SUCCEEDED and kw_run.error is None
     kw_log = rig.engine.launch.work_root / str(kwonly_helper.id) / LOG_FILE
     assert "kw-ok" in kw_log.read_text()
@@ -463,7 +451,7 @@ def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
             created_by="release",
         ),
     )
-    async_run = _settle(rig, None, async_helper.id)
+    async_run = settled(rig.engine, None, async_helper.id)
     assert async_run.state is RunState.SUCCEEDED and async_run.error is None
     async_log = rig.engine.launch.work_root / str(async_helper.id) / LOG_FILE
     assert "async-helper-main" in async_log.read_text()
@@ -479,7 +467,7 @@ def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
             name="default-entry",
         ),
     )
-    default_run = _settle(rig, OWNER, default_entry.id)
+    default_run = settled(rig.engine, OWNER, default_entry.id)
     assert default_run.state is RunState.SUCCEEDED and default_run.error == "opt=1"
 
     last_is_helper = rig.engine.create(
@@ -496,7 +484,7 @@ def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
             created_by="release",
         ),
     )
-    last_helper_run = _settle(rig, None, last_is_helper.id)
+    last_helper_run = settled(rig.engine, None, last_is_helper.id)
     assert last_helper_run.state is RunState.SUCCEEDED and last_helper_run.error is None
     last_helper_log = rig.engine.launch.work_root / str(last_is_helper.id) / LOG_FILE
     assert "last:helper" in last_helper_log.read_text()
@@ -514,7 +502,7 @@ def test_legacy_run_helper_signatures_and_zero_arg_defaults(rig: Rig) -> None:
             name="last-entry",
         ),
     )
-    last_entry_run = _settle(rig, OWNER, last_is_entry.id)
+    last_entry_run = settled(rig.engine, OWNER, last_is_entry.id)
     assert last_entry_run.state is RunState.SUCCEEDED and last_entry_run.error == "last wins"
 
     assert rig.sink.sent == []
@@ -579,13 +567,13 @@ def test_agent_script_circuit_breaker_and_node_exemption(rig: Rig) -> None:
     assert AGENT_FAILURE_BREAKER_THRESHOLD == 5
     agent_row = rig.engine.create(OWNER, _script("raise SystemExit(1)", name="flaky-agent"))
     for attempt in range(1, AGENT_FAILURE_BREAKER_THRESHOLD):
-        assert _settle(rig, OWNER, agent_row.id).state is RunState.FAILED
+        assert settled(rig.engine, OWNER, agent_row.id).state is RunState.FAILED
         assert rig.engine.read(OWNER, agent_row.id).enabled
         rig.clock.at += timedelta(minutes=5)
         assert attempt < 5
 
     # Fifth consecutive failure trips the circuit breaker and sends one :circuit_open notice.
-    assert _settle(rig, OWNER, agent_row.id).state is RunState.FAILED
+    assert settled(rig.engine, OWNER, agent_row.id).state is RunState.FAILED
     disabled = rig.engine.read(OWNER, agent_row.id)
     assert not disabled.enabled and disabled.next_fire_at is None
     assert "circuit breaker tripped" in (disabled.last_error or "")
@@ -601,7 +589,7 @@ def test_agent_script_circuit_breaker_and_node_exemption(rig: Rig) -> None:
     )
     for _ in range(AGENT_FAILURE_BREAKER_THRESHOLD + 1):
         rig.clock.at += timedelta(minutes=5)
-        assert _settle(rig, None, node_row.id).state is RunState.FAILED
+        assert settled(rig.engine, None, node_row.id).state is RunState.FAILED
         assert rig.engine.read(None, node_row.id).enabled
 
 
@@ -643,11 +631,7 @@ def test_runner_accepts_result_path_env_in_isolated_node_mode(tmp_path: Path) ->
                 created_by="release",
             ),
         )
-        for _ in range(500):
-            _ = engine.tick()
-            if not engine.snapshot(None)[1]:
-                break
-            time.sleep(0.02)
+        _wait_idle(engine, None, row.id)
         with pytest.raises(ScheduleNotFoundError):
             _ = engine.read(None, row.id)
         assert made.sink.sent == [("node", _OTHER, operation_key(None, row.id, T0), "isolated ok")]
@@ -667,7 +651,7 @@ def run():
     return ScheduleRunResult.wake("poison-atexit", cancel=True)
 """
     row = rig.engine.create(OWNER, _script(script, name="atexit-crash"))
-    run = _settle(rig, OWNER, row.id)
+    run = settled(rig.engine, OWNER, row.id)
     assert run.state is RunState.FAILED
     assert rig.engine.read(OWNER, row.id).enabled
     assert not [s for s in rig.sink.sent if s[3] == "poison-atexit"]
@@ -746,20 +730,22 @@ def test_concurrency_cap_releases_slot_when_mixed_node_and_agent_script_crashes(
             assert deferred.next_fire_at == later and deferred.last_error is None
 
         _ = gate.write_text("go", encoding="utf-8")
-        for _ in range(500):
+
+        def crash_released_its_slot() -> bool | None:
             _ = engine.tick()
             crash_runs = engine.runs(None, node_crash.id, limit=1)
             next_runs = engine.runs(None, node_deferred.id, limit=1)
-            if (
-                crash_runs
+            return (
+                bool(crash_runs)
                 and crash_runs[0].state is RunState.FAILED
-                and next_runs
+                and bool(next_runs)
                 and next_runs[0].state is RunState.SUCCEEDED
-            ):
-                break
-            time.sleep(0.02)
-        else:
-            raise AssertionError("deferred node script did not run after crash released slot")
+            ) or None
+
+        _ = wait_until(
+            crash_released_its_slot,
+            lambda: "deferred node script did not run after crash released slot",
+        )
 
         assert engine.runs(None, node_deferred.id, limit=1)[0].error == "node-ran"
         # After node_deferred finishes and releases its slot again, agent_deferred takes it.
@@ -773,7 +759,7 @@ def _fail_next_slot(rig: Rig, schedule_id: int) -> None:
     upcoming = rig.engine.read(OWNER, schedule_id).next_fire_at
     assert upcoming is not None
     rig.clock.at = upcoming
-    assert _settle(rig, OWNER, schedule_id).state is RunState.FAILED
+    assert settled(rig.engine, OWNER, schedule_id).state is RunState.FAILED
 
 
 def _assert_breaker_tripped(rig: Rig, schedule_id: int) -> None:
@@ -817,20 +803,20 @@ def test_stop_terminates_script_process_group_without_orphan_grandchild(
     row = rig.engine.create(OWNER, _script(script, name="spawns-child"))
     _ = rig.engine.tick()
     [run] = rig.engine.runs(OWNER, row.id, limit=1)
-    deadline = time.monotonic() + 10
-    while not pid_file.exists():
-        if time.monotonic() >= deadline:
-            raise AssertionError("grandchild pid file was not created")
-        time.sleep(0.02)
-    grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    # The file exists before its text does.
+    grandchild_pid = int(
+        wait_until(
+            lambda: (pid_file.exists() and pid_file.read_text(encoding="utf-8")) or None,
+            lambda: "grandchild pid file was not written",
+        )
+    )
     assert psutil.pid_exists(grandchild_pid)
 
     rig.engine.stop()
 
-    end = time.monotonic() + 10
-    while psutil.pid_exists(run.pgid) or psutil.pid_exists(grandchild_pid):
-        if time.monotonic() >= end:
-            raise AssertionError("script leader or grandchild survived engine.stop()")
-        time.sleep(0.02)
+    _ = wait_until(
+        lambda: not (psutil.pid_exists(run.pgid) or psutil.pid_exists(grandchild_pid)) or None,
+        lambda: "script leader or grandchild survived engine.stop()",
+    )
     [ended] = rig.engine.runs(OWNER, row.id, limit=1)
     assert (ended.state, ended.error) == (RunState.INTERRUPTED, "host stopped")

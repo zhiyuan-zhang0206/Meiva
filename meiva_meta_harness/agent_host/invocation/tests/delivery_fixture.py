@@ -23,6 +23,7 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
+from base.clock import SYSTEM_TIMERS, Deadline
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
@@ -37,7 +38,10 @@ from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.d
     Terminal,
 )
 from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from meiva_meta_harness.agent_host.invocation.projected_turn import (
+    ProjectedTurn,
+    ProjectedTurnStatus,
+)
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
@@ -56,6 +60,10 @@ from meiva_meta_harness.domain.upload_delivery.host_attachments import (
     stored_file,
 )
 from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+
+# How long a test waits for the delivery before it counts as stuck. One test can start a real CLI
+# several times in a row, and on a busy machine each start takes seconds.
+WAIT_S = 60.0
 
 
 class QueuedWake:
@@ -135,26 +143,36 @@ def accept_with_files(
     return writes.accept(request).receipt.inbox_id
 
 
-async def wait_for(predicate: Callable[[], bool], message: str) -> None:
-    for _ in range(500):
-        if predicate():
-            return
+async def wait_found[T](look: Callable[[], T | None], message: str) -> T:
+    """What `look` finds, once it is not None; fails with `message` after `WAIT_S`."""
+    deadline = Deadline.after(SYSTEM_TIMERS, WAIT_S)
+    while True:
+        over = deadline.left() is None
+        found = look()
+        if found is not None:
+            return found
+        if over:
+            raise AssertionError(f"after {WAIT_S:g}s: {message}")
         await asyncio.sleep(0.02)
-    raise AssertionError(message)
+
+
+async def wait_for(predicate: Callable[[], bool], message: str) -> None:
+    _ = await wait_found(lambda: predicate() or None, message)
 
 
 async def wait_turn(
     writes: HostLocalWrites, inbox_id: int, *, status: ProjectedTurnStatus | None = None
-):
-    for _ in range(500):
+) -> ProjectedTurn:
+    def look() -> ProjectedTurn | None:
         with AGENT_DB.read(
             writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
         ) as conn:
             turn = read_projected_turn_for_inbox(conn, inbox_id)
-        if turn is not None and turn.published and (status is None or turn.status is status):
-            return turn
-        await asyncio.sleep(0.02)
-    raise AssertionError(f"inbox #{inbox_id} was not projected and published")
+        if turn is None or not turn.published or (status is not None and turn.status is not status):
+            return None
+        return turn
+
+    return await wait_found(look, f"inbox #{inbox_id} was not projected and published")
 
 
 class GapSession:

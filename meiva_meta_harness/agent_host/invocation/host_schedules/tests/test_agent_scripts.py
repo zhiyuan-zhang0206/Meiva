@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
-import time
 from collections.abc import Generator
 from dataclasses import replace
 from datetime import timedelta
@@ -30,7 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     start_run,
 )
 
-from .engine_rig import OWNER, T0, Rig, make_rig
+from .engine_rig import OWNER, T0, Rig, make_rig, settled
 
 _EVERY = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300)
 _OK = "pass"
@@ -62,13 +61,7 @@ def _directory(rig: Rig, schedule_id: int) -> Path:
 
 
 def _settle(rig: Rig, schedule_id: int) -> RunRow:
-    for _ in range(500):
-        _ = rig.engine.tick()
-        [run, *_] = rig.engine.runs(OWNER, schedule_id, limit=1)
-        if run.state is not RunState.RUNNING:
-            return run
-        time.sleep(0.02)
-    raise AssertionError("run did not settle")
+    return settled(rig.engine, OWNER, schedule_id)
 
 
 def _next_round(rig: Rig, schedule_id: int) -> RunRow:

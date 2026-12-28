@@ -40,7 +40,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     start_run,
 )
 
-from .engine_rig import OWNER, T0, Rig, make_rig
+from .engine_rig import OWNER, T0, Rig, make_rig, settled
 
 _EVERY = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300)
 _SLOT = timedelta(minutes=5)
@@ -133,17 +133,6 @@ def _ticked(rig: Rig, seconds: float = 0) -> None:
     _ = rig.engine.tick()
 
 
-def _settled(rig: Rig, scope: UUID | None, schedule_id: int) -> RunRow:
-    """The latest run once it is over."""
-    for _ in range(500):
-        _ticked(rig)
-        latest = _runs(rig, scope, schedule_id)[0]
-        if latest.state is not RunState.RUNNING:
-            return latest
-        time.sleep(0.01)
-    raise AssertionError("the run goes on")
-
-
 def _assert_held(rig: Rig, scope: UUID | None, schedule_id: int, pid: int) -> None:
     trouble = rig.engine.trouble()
     assert trouble is not None and f"run of schedule {schedule_id} of" in trouble
@@ -170,14 +159,14 @@ def test_a_run_a_restarted_host_cannot_end_keeps_its_claim_and_its_schedule_wait
     assert "does not end" in (rig.engine.read(scope, row.id).last_error or "")
     with pytest.raises(ValueError, match="already running"):
         _ = rig.engine.run_now(scope, row.id)
-    assert _settled(rig, scope, other.id).state is RunState.SUCCEEDED
+    assert settled(rig.engine, scope, other.id).state is RunState.SUCCEEDED
 
     # The next Host finds it too, and it is stopped as soon as a signal arrives.
     again = home.host(OWNER)
     again.clock.at = rig.clock.at
     _assert_held(again, scope, row.id, run.pgid)
     home.control.on = False
-    ended = _settled(again, scope, row.id)
+    ended = settled(again.engine, scope, row.id)
     assert (ended.state, ended.error) == (RunState.INTERRUPTED, "host restarted")
     assert not home.claimed(scope, row.id) and again.engine.trouble() is None
 
@@ -221,7 +210,7 @@ def test_a_run_past_its_time_that_does_not_end_holds_its_schedule(home: _Home) -
     assert _runs(rig, OWNER, row.id) == (run,) and home.claimed(OWNER, row.id)
 
     home.control.on = False
-    ended = _settled(rig, OWNER, row.id)
+    ended = settled(rig.engine, OWNER, row.id)
     assert ended.state is RunState.FAILED and (ended.error or "").startswith("timed out")
     [notice] = rig.sink.sent
     assert "timed out" in notice[3]
@@ -243,7 +232,7 @@ def test_a_script_that_could_not_be_registered_and_does_not_end_holds_its_schedu
     assert _runs(rig, OWNER, row.id) == (run,)
 
     home.control.on = False
-    ended = _settled(rig, OWNER, row.id)
+    ended = settled(rig.engine, OWNER, row.id)
     assert ended.state is RunState.FAILED and "not registered" in (ended.error or "")
 
 
@@ -283,7 +272,7 @@ def test_a_one_shot_script_waits_for_the_recovery_however_late_it_is(home: _Home
 
     rename("schedule_runs_away", "schedule_runs")
     _ticked(rig, 1800)
-    assert _settled(rig, None, row.id).state is RunState.SUCCEEDED
+    assert settled(rig.engine, None, row.id).state is RunState.SUCCEEDED
     _ticked(rig, 1800)
     assert len(_runs(rig, None, row.id)) == 1
     assert not rig.engine.read(None, row.id).enabled
@@ -331,12 +320,12 @@ def test_a_claim_that_cannot_be_read_holds_its_schedule_until_it_can(
         assert CLAIM_FILE in (rig.engine.trouble() or "")
         assert _runs(rig, scope, row.id) == (run,) and home.claimed(scope, row.id)
         assert psutil.pid_exists(run.pgid)
-        assert _settled(rig, scope, other.id).state is RunState.SUCCEEDED
+        assert settled(rig.engine, scope, other.id).state is RunState.SUCCEEDED
         if scope is not None:
             with pytest.raises(RunsNotEndedError, match=CLAIM_FILE):
                 rig.engine.release(scope)
 
-    assert _settled(rig, scope, row.id).state is RunState.INTERRUPTED
+    assert settled(rig.engine, scope, row.id).state is RunState.INTERRUPTED
     assert rig.engine.trouble() is None and not home.claimed(scope, row.id)
 
 
@@ -354,7 +343,7 @@ def test_a_damaged_claim_holds_its_schedule_until_it_is_removed(home: _Home) -> 
     assert "remove the file if that process is gone" in (rig.engine.trouble() or "")
     assert _runs(rig, OWNER, row.id) == (run,) and psutil.pid_exists(run.pgid)
     claim.unlink()
-    assert _settled(rig, OWNER, row.id).state is RunState.INTERRUPTED
+    assert settled(rig.engine, OWNER, row.id).state is RunState.INTERRUPTED
     assert rig.engine.trouble() is None
 
 
@@ -430,7 +419,7 @@ def test_a_one_shot_does_not_run_twice_while_its_run_record_cannot_be_read(
     before = home.host(OWNER)
     row = before.engine.create(OWNER, _script(text, trigger=once))
     _ticked(before)
-    assert _settled(before, OWNER, row.id).state is RunState.SUCCEEDED
+    assert settled(before.engine, OWNER, row.id).state is RunState.SUCCEEDED
     with before.databases.agent_transaction(OWNER, write=True) as conn:
         advance_schedule(conn, row.id, next_fire_at=T0, fired_at=None, error=None, now=T0)
 
