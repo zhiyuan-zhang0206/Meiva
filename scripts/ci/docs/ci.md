@@ -24,6 +24,8 @@ the scheduled audit workflow: [Weekly dependency audit](dependency-audit.md).
     - Quick smoke (20 agents, 100 mesh msgs + 20 steers): `.venv/bin/python scripts/ci/scale_benchmark.py --quick`
     - Full baseline (100 agents, 600 mesh msgs + 100 steers, roster `N=50, 250, 1000`):
       `.venv/bin/python scripts/ci/scale_benchmark.py --full --json-out report.json --markdown-out report.md`
+  - `--write-pool-max-connections N` sets the `agent.db` write pool of the mesh. With fewer
+    connections than busy agents (`--full` with 64) it shows what an undersized pool costs.
   - Reports phased RSS, peak RSS, RSS delta per message, FD counts/delta, `SQLITE_BUSY`
     errors (only waits that outlast the 5 s busy timeout, so `0` does not mean no lock waits),
     end-to-end delivery latency (`p50/p95/p99/max`), and `read_roster` cold/warm scaling slopes.

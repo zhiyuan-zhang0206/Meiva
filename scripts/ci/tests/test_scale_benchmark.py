@@ -15,6 +15,7 @@ def _assert_mesh_report(report: dict[str, object]) -> None:
     assert report["mode"] == "quick"
     assert report["failures"] == []
     mesh = cast("dict[str, object]", report["mesh"])
+    assert mesh["write_pool_max_connections"] == 12
     inv = cast("dict[str, object]", mesh["invariants"])
     assert inv["message_loss"] == 0
     assert inv["duplicate_deliveries"] == 0
@@ -42,7 +43,15 @@ def test_scale_benchmark_quick_mode_outputs_valid_json_and_markdown(tmp_path: Pa
     json_out = tmp_path / "bench.json"
     md_out = tmp_path / "bench.md"
     code = scale_benchmark.main(
-        ["--quick", "--json-out", str(json_out), "--markdown-out", str(md_out)]
+        [
+            "--quick",
+            "--write-pool-max-connections",
+            "12",
+            "--json-out",
+            str(json_out),
+            "--markdown-out",
+            str(md_out),
+        ]
     )
     assert code == 0
     report = cast("dict[str, object]", json.loads(json_out.read_text(encoding="utf-8")))

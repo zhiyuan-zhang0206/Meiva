@@ -308,7 +308,12 @@ class _PooledWrite:
     timeout_s: float
 
 
-DEFAULT_POOL_MAX_CONNECTIONS = 128
+# Why 256: once more databases are written to at the same time than the pool may hold, nearly every
+# write closes one connection and opens another, and closing the last connection of a database
+# checkpoints and fsyncs its WAL. With a limit of 128, 200 busy Agents got about half the
+# throughput they get with 256. A connection holds up to 3 files (the database, `-wal` and `-shm`):
+# 200 busy Agents peaked near 850 open files, under 9% of the Host's `DAEMON_FD_LIMIT` (10240).
+DEFAULT_POOL_MAX_CONNECTIONS = 256
 
 
 class SqliteWritePool:

@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal
 
+from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
+
 
 @dataclass(frozen=True, slots=True)
 class ScaleProfile:
@@ -17,6 +19,7 @@ class ScaleProfile:
     roster_sizes: tuple[int, ...]
     hidden_fraction: float = 0.95
     turn_delay_s: float = 0.004
+    write_pool_max_connections: int = DEFAULT_POOL_MAX_CONNECTIONS
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +45,7 @@ class LatencySummary:
 @dataclass(frozen=True, slots=True)
 class MeshReport:
     agents: int
+    write_pool_max_connections: int
     messages_unique: int
     messages_mesh: int
     concurrent_steers_sent: int
@@ -160,6 +164,7 @@ def render_markdown(report: BenchmarkReport) -> str:
         "| Metric | Value |",
         "| --- | ---: |",
         f"| Agents | {mesh.agents} |",
+        f"| Write pool limit (connections) | {mesh.write_pool_max_connections} |",
         (
             f"| Unique messages (incl. concurrent steers) | {mesh.messages_unique} "
             f"({mesh.concurrent_steers_sent} steers, {mesh.steers_attempted} attempted, "
