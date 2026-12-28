@@ -15,7 +15,7 @@ import random
 import socket
 import sys
 import threading
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
@@ -35,7 +35,7 @@ from meiva_meta_harness.desktop.browser.macos_readiness import StartupReadiness
 from meiva_meta_harness.desktop.browser.mcp_companion import McpCompanion
 from meiva_meta_harness.desktop.browser.mcp_daemon import parse_args as parse_mcp_args
 from meiva_meta_harness.desktop.sidecar_launch import SidecarLaunch
-from meiva_meta_harness.host.system.tests.fake_commands import DARWIN_ARM64, fake_host
+from meiva_meta_harness.host.system.tests.fake_commands import DARWIN_ARM64, LINUX_X86, fake_host
 
 _COMPANION_CHILD = Path(__file__).with_name("companion_child.py")
 _LAUNCH = SidecarLaunch("desk")
@@ -386,3 +386,303 @@ def test_adopt_launch_hosts_the_mcp_child_on_the_derived_socket(tmp_path: Path) 
     assert parsed.socket == chrome_mcp_socket(tmp_path, port)
     assert parsed.cdp_port == port
     assert parsed.machine_name == "desk"
+
+
+@pytest.mark.parametrize(
+    ("binary", "expected"),
+    [
+        (
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            Path("/Applications/Google Chrome.app"),
+        ),
+        (
+            "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+            Path("/Applications/Google Chrome Canary.app"),
+        ),
+        (
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            Path("/Applications/Chromium.app"),
+        ),
+        ("/usr/bin/google-chrome", None),
+        ("/opt/browsers/chrome", None),
+        ("/.app/Contents/MacOS/x", None),
+        ("/Applications/Google Chrome.app/Contents/Frameworks/Helper", None),
+        ("/Applications/Google Chrome.app/MacOS/Google Chrome", None),
+        ("/Applications/Google Chrome.app/Contents/MacOS/", None),
+        ("", None),
+    ],
+)
+def test_macos_app_bundle(binary: str, expected: Path | None) -> None:
+    assert bd.macos_app_bundle(binary) == expected
+
+
+def test_launch_services_argv_preserves_flags_and_omits_binary(tmp_path: Path) -> None:
+    app_bundle = Path("/Applications/Google Chrome.app")
+    log_path = tmp_path / "browser.log"
+    flags = bd.chrome_args(
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        9222,
+        tmp_path / "prof",
+    )[1:]
+    argv = bd.launch_services_argv(app_bundle, flags, log_path=log_path)
+    assert argv == [
+        "/usr/bin/open",
+        "-n",
+        "-g",
+        "-a",
+        str(app_bundle),
+        "--stdin",
+        os.devnull,
+        "--stdout",
+        str(log_path),
+        "--stderr",
+        str(log_path),
+        "--args",
+        *flags,
+    ]
+    assert "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" not in argv
+
+
+class _SteppingTimers:
+    def __init__(self, step_s: float = 0.5) -> None:
+        self.now = 0.0
+        self.step_s = step_s
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+    async def asleep(self, seconds: float) -> None:
+        self.sleep(seconds)
+
+
+def test_wait_for_cluster_chrome_hits_immediately_retries_and_times_out(tmp_path: Path) -> None:
+    immediate = _SteppingTimers()
+    assert bd.wait_for_cluster_chrome(
+        tmp_path,
+        timers=immediate,
+        timeout_s=2.0,
+        poll_interval_s=0.5,
+        find_chrome=lambda _p: [101],
+    ) == [101]
+    assert immediate.sleeps == []
+
+    retries = _SteppingTimers()
+    attempts = 0
+
+    def _appear_on_third(_p: Path) -> list[int]:
+        nonlocal attempts
+        attempts += 1
+        return [202] if attempts == 3 else []
+
+    assert bd.wait_for_cluster_chrome(
+        tmp_path,
+        timers=retries,
+        timeout_s=2.0,
+        poll_interval_s=0.5,
+        find_chrome=_appear_on_third,
+    ) == [202]
+    assert attempts == 3
+    assert retries.sleeps == [0.5, 0.5]
+
+    timeout = _SteppingTimers()
+    assert (
+        bd.wait_for_cluster_chrome(
+            tmp_path,
+            timers=timeout,
+            timeout_s=1.2,
+            poll_interval_s=0.5,
+            find_chrome=lambda _p: [],
+        )
+        == []
+    )
+    assert timeout.sleeps == [0.5, 0.5, pytest.approx(0.2)]
+
+
+def _make_fake_app_binary(tmp_path: Path) -> tuple[Path, Path]:
+    app_bundle = tmp_path / "Google Chrome.app"
+    exe = app_bundle / "Contents" / "MacOS" / "Google Chrome"
+    exe.parent.mkdir(parents=True)
+    _ = exe.write_text(f"#!{sys.executable}\nraise SystemExit(0)\n", encoding="utf-8")
+    exe.chmod(0o755)
+    return app_bundle, exe
+
+
+def test_darwin_app_bundle_launches_via_launch_services_and_watches_by_profile(
+    tmp_path: Path,
+) -> None:
+    app_bundle, exe = _make_fake_app_binary(tmp_path)
+    port = _closed_port()
+    profile = tmp_path / "prof"
+    launched: list[tuple[Path, tuple[str, ...], Path, Mapping[str, str]]] = []
+    captured: list[str] = []
+    started: list[bool] = []
+    stopped: list[bool] = []
+
+    def _fake_launch(
+        bundle: Path,
+        flags: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        log_path: Path,
+    ) -> None:
+        launched.append((bundle, tuple(flags), log_path, env))
+
+    # First call is wait_for_cluster_chrome (returns PID); second call is watch_chrome (exits).
+    poll_results: list[list[int]] = [[4242], []]
+
+    def _find_chrome(_profile: Path) -> list[int]:
+        return poll_results.pop(0) if poll_results else []
+
+    with pytest.raises(SystemExit) as exc:
+        bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+            host=_capable_host(exe),
+            cdp_port=port,
+            chrome_binary=str(exe),
+            home=tmp_path,
+            profile=profile,
+            logs=tmp_path,
+            clock=system_clock(),
+            launch=_LAUNCH,
+            readiness_sequence=[StartupReadiness(True)],
+            poll_interval_s=0.01,
+            companion_factory=_recording_companion(captured, started, stopped),
+            launch_app_bundle=_fake_launch,
+            find_chrome=_find_chrome,
+        )
+    assert exc.value.code == 1
+    assert started == [True]
+    assert stopped == [True]
+    assert len(launched) == 1
+    got_bundle, got_flags, got_log, _got_env = launched[0]
+    assert got_bundle == app_bundle
+    assert got_log == tmp_path / "browser.log"
+    assert str(exe) not in got_flags
+    assert f"--remote-debugging-port={port}" in got_flags
+    assert f"--user-data-dir={profile}" in got_flags
+
+
+def test_darwin_app_bundle_exits_nonzero_when_launch_services_fails(tmp_path: Path) -> None:
+    _app_bundle, exe = _make_fake_app_binary(tmp_path)
+
+    def _failing_launch(
+        _bundle: Path,
+        _flags: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        log_path: Path,
+    ) -> None:
+        raise SystemExit(127)
+
+    with pytest.raises(SystemExit) as exc:
+        bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+            host=_capable_host(exe),
+            cdp_port=_closed_port(),
+            chrome_binary=str(exe),
+            home=tmp_path,
+            profile=tmp_path / "prof",
+            logs=tmp_path,
+            clock=system_clock(),
+            launch=_LAUNCH,
+            readiness_sequence=[StartupReadiness(True)],
+            poll_interval_s=0.01,
+            companion_factory=_sleeping_companion,
+            launch_app_bundle=_failing_launch,
+        )
+    assert exc.value.code == 127
+
+
+def test_darwin_app_bundle_exits_one_when_chrome_never_appears(tmp_path: Path) -> None:
+    _app_bundle, exe = _make_fake_app_binary(tmp_path)
+    timers = _SteppingTimers()
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers)
+    launched: list[Path] = []
+    started: list[bool] = []
+    stopped: list[bool] = []
+
+    def _noop_launch(
+        bundle: Path,
+        _flags: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        log_path: Path,
+    ) -> None:
+        launched.append(bundle)
+
+    with pytest.raises(SystemExit) as exc:
+        bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+            host=_capable_host(exe),
+            cdp_port=_closed_port(),
+            chrome_binary=str(exe),
+            home=tmp_path,
+            profile=tmp_path / "prof",
+            logs=tmp_path,
+            clock=clock,
+            launch=_LAUNCH,
+            readiness_sequence=[StartupReadiness(True)],
+            poll_interval_s=2.0,
+            companion_factory=_recording_companion([], started, stopped),
+            launch_app_bundle=_noop_launch,
+            find_chrome=lambda _profile: [],
+        )
+    assert exc.value.code == 1
+    assert len(launched) == 1
+    assert started == []
+    assert stopped == []
+
+
+def test_linux_skips_launch_services_even_for_app_bundle_path(tmp_path: Path) -> None:
+    _app_bundle, exe = _make_fake_app_binary(tmp_path)
+    argv_out = tmp_path / "linux-argv.json"
+    _ = exe.write_text(
+        f"#!{sys.executable}\n"
+        "import json, pathlib, sys\n"
+        f"pathlib.Path({str(argv_out)!r}).write_text(json.dumps(sys.argv), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+    exe.chmod(0o755)
+    linux_host = fake_host(
+        platform=LINUX_X86,
+        programs={"npx": "/usr/local/bin/npx"},
+        environ={"DISPLAY": ":0"},
+    )
+    called_open: list[Path] = []
+
+    def _unexpected_open(
+        bundle: Path,
+        _flags: Sequence[str],
+        *,
+        env: Mapping[str, str],
+        log_path: Path,
+    ) -> None:
+        called_open.append(bundle)
+
+    with pytest.raises(SystemExit) as exc:
+        bd.run_browser_daemon(
+            homes=ProcessHomes(tmp_path, tmp_path, tmp_path),
+            host=linux_host,
+            cdp_port=_closed_port(),
+            chrome_binary=str(exe),
+            home=tmp_path,
+            profile=tmp_path / "prof",
+            logs=tmp_path,
+            clock=system_clock(),
+            launch=_LAUNCH,
+            readiness_sequence=[StartupReadiness(True)],
+            poll_interval_s=0.01,
+            companion_factory=_sleeping_companion,
+            launch_app_bundle=_unexpected_open,
+        )
+    assert exc.value.code == 1
+    assert called_open == []
+    assert argv_out.exists()
+    raw_args = object_of(json.loads, argv_out.read_text(encoding="utf-8"))
+    assert is_object_list(raw_args)
+    assert raw_args[0] == str(exe)
