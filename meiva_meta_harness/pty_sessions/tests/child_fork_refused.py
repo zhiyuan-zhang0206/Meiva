@@ -6,6 +6,7 @@ A process of its own, because the limit is the whole process's. Prints one line 
 from __future__ import annotations
 
 import errno
+import os
 import resource
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 from meiva_meta_harness.pty_sessions import session
 
 _ATTEMPTS = 5
+_NOBODY = 65534
 
 
 def _open_descriptors() -> int:
@@ -20,6 +22,8 @@ def _open_descriptors() -> int:
 
 
 def main(home: str) -> None:
+    if os.geteuid() == 0:  # the limit does not hold root
+        os.setuid(_NOBODY)
     _, hard = resource.getrlimit(resource.RLIMIT_NPROC)
     resource.setrlimit(resource.RLIMIT_NPROC, (1, hard))
     before = _open_descriptors()

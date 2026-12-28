@@ -45,7 +45,6 @@ def test_a_signal_to_a_shell_that_is_still_starting_does_not_stop_the_service(
     assert (result.returncode, result.stdout) == (0, "0\n"), result.stderr
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="the process limit does not hold root")
 def test_a_refused_fork_leaves_no_descriptor_open(tmp_path: Path) -> None:
     result = subprocess.run(  # noqa: S603 — fixed interpreter and test child script
         [sys.executable, str(_REFUSED_CHILD), str(tmp_path)],
