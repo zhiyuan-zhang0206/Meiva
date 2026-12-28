@@ -341,7 +341,7 @@ def load_tier_config(path: Path) -> TierConfig:
     }
 
     environments: dict[str, dict[str, DiagnosticLevel]] = {}
-    raw_environments = pyright["executionEnvironments"]
+    raw_environments = pyright.get("executionEnvironments", [])
     if not _is_object_list(raw_environments):
         raise TypeError("tool.pyright.executionEnvironments must be an array of tables")
     for index, raw_environment in enumerate(raw_environments):

@@ -24,6 +24,7 @@ from meiva_harness.features.code.tests.surface_support import (
     authority_with,
     catalog_answering,
     install_code_surface,
+    is_object_set,
 )
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.sdk.understand import wiring as understand_wiring
@@ -198,7 +199,9 @@ def test_read_wrap_injects_agents_md(tmp_path: Path):
         agents_path = str((repo / "AGENTS.md").resolve())
         assert f"Project AGENTS.md from {agents_path}:" == notes[0]["prefix"]
         # injected_paths adds this AGENTS.md
-        assert agents_path in meiva.state_update["meiva_code__injected_paths"]
+        injected_paths = meiva.state_update["meiva_code__injected_paths"]
+        assert is_object_set(injected_paths)
+        assert agents_path in injected_paths
     finally:
         unbind_exec_turn()
 
@@ -295,7 +298,9 @@ def test_read_wrap_target_is_agents_md_marks_but_not_prints(tmp_path: Path):
         assert (
             "Project AGENTS.md from" not in buf.getvalue()
         )  # no longer print marker (avoid double surface)
-        assert str(agents_md.resolve()) in meiva.state_update["meiva_code__injected_paths"]
+        injected_paths = meiva.state_update["meiva_code__injected_paths"]
+        assert is_object_set(injected_paths)
+        assert str(agents_md.resolve()) in injected_paths
     finally:
         unbind_exec_turn()
 

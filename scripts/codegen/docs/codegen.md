@@ -5,7 +5,7 @@
 the `android-latest.json` update manifest), `dump_capability_reference.py`
 (capability operation table → [capability reference](../../../meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference.md)),
 `android_notification_contract.py` (shared notifications fixture → Android click plugin payload/storage constants),
-`dump_frontend_constants.py`, `dump_openapi.py`, `gen_event_registry.py`, `gen_pyright_test_environments.py` (test hosts from pytest `testpaths`; the `executionEnvironments` entries of `pyproject.toml` that keep a tests directory out of its covering entry's Any rules while its root is listed in the data file `pyright_tests_owing_any.txt`, which stays in byte order without repeats (a new prefix goes in its sorted position; the generator refuses a line out of order or listed twice) and which `.gitattributes` union-merges locally so parallel additions do not conflict; written between its GENERATED markers) — one generator per artifact, each with a matching `check-*-fresh.sh` or pre-commit drift gate.
+`dump_frontend_constants.py`, `dump_openapi.py` — one generator per artifact, each with a matching `check-*-fresh.sh` or pre-commit drift gate.
 
 `build_android_release.py` also owns the shared Android update-manifest fixture
 `tests/fixtures/android_update_manifest.json`, which pins the Rust updater's

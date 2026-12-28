@@ -11,7 +11,7 @@ from meiva_harness.agent.execution.child import import_runtime
 from meiva_harness.agent.state import BaseAgentState
 
 # meiva:note
-# The `meiva` module as the exec child reads it: the module declares `state: Any`, this view `object`.
+# The `meiva` module as the exec child reads it, through the child's own view of the two slots.
 sdk = import_runtime(0.0).meiva
 
 

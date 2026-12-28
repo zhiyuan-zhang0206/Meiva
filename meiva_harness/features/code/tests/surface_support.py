@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TypeGuard
 
 from langchain_core.language_models.chat_models import BaseChatModel
 
@@ -63,6 +64,10 @@ def catalog_answering(
     prefix = max((p for p in catalog.bindings if model.startswith(p)), key=len)
     binding = replace(catalog.bindings[prefix], build=build)
     return replace(catalog, bindings={**catalog.bindings, prefix: binding})
+
+
+def is_object_set(value: object) -> TypeGuard[set[object] | frozenset[object]]:
+    return isinstance(value, (set, frozenset))
 
 
 def code_registry() -> ExtensionRegistry:
