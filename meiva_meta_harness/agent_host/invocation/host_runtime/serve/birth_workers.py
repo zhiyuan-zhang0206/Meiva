@@ -37,8 +37,10 @@ class BirthWorkers:
     delivery_service: DeliveryService
     roster: dict[UUID, Harness]
     bridge_agents: MutableSet[UUID]
-    # Ends an Agent's schedules here; the Host sets it once its schedule engine exists.
+    # End an Agent's schedules here, and read every schedule again; the Host sets both once its
+    # schedule engine exists.
     release_schedules: Callable[[UUID], None] = field(default=lambda _agent: None, repr=False)
+    reload_schedules: Callable[[], None] = field(default=lambda: None, repr=False)
     lanes: dict[UUID, asyncio.Task[None]] = field(default_factory=dict[UUID, asyncio.Task[None]])
 
     def start_active(self, client_run: frozenset[UUID]) -> None:
@@ -63,13 +65,14 @@ class BirthWorkers:
         _ = self.inbox.pending.pop(agent, None)
         return self.delivery_service.forget(agent)
 
-    def resume(self, agent: UUID) -> None:
-        """Run an Agent again after a move that did not happen."""
+    async def resume(self, agent: UUID) -> None:
+        """Run an Agent, and its schedules, again after a move that did not happen."""
         if agent in self.writes.unstarted:
             return
         self.active.add(agent)
         if agent not in self.lanes:
             self.start_managed(agent)
+        await asyncio.to_thread(self.reload_schedules)
 
     def forget(self, agent: UUID) -> None:
         """Drop an Agent that now lives on another Host."""
