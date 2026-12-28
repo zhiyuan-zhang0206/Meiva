@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from http.client import HTTPException, HTTPResponse
 from pathlib import Path
@@ -280,15 +280,14 @@ def _rpc_request(
 
 
 def _rpc_object(method: str, content: bytes) -> dict[str, object]:
-    raw = content.decode("utf-8")
-    parsed: object = object_of(json.loads, raw) if raw.strip() else {}
+    try:
+        raw = content.decode("utf-8")
+        parsed: object = object_of(json.loads, raw) if raw.strip() else {}
+    except (ValueError, RecursionError) as exc:
+        raise RuntimeError(f"Antigravity {method} returned invalid JSON: {exc}") from exc
     if not is_object_dict(parsed):
         raise RuntimeError(f"Antigravity {method} returned non-object JSON")
     return parsed
-
-
-class AgyPreSubmitError(RuntimeError):
-    """The RPC did not establish a connection on which to submit the request."""
 
 
 async def _bounded_rpc_body(
@@ -349,10 +348,10 @@ async def _post_rpc_bytes(
                 response = await owned.post(url, content=body, headers=headers)
                 _ = response.raise_for_status()
                 return response.content
-    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-        raise AgyPreSubmitError(f"Antigravity {method} HTTP request failed: {exc}") from exc
+    except TimeoutError as exc:
+        raise RuntimeError(f"Antigravity {method}: no answer in {timeout:g} s") from exc
     except httpx.HTTPError as exc:
-        raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc}") from exc
+        raise RuntimeError(f"Antigravity {method} HTTP request failed: {exc!r}") from exc
 
 
 async def antigravity_rpc_async(
@@ -540,7 +539,7 @@ def _resolve_subagent_label(
             / "subagents"
             / f"{child_id}.json"
         )
-        if meta_path.is_file():
+        with contextlib.suppress(OSError, ValueError, RecursionError):
             child = parse_child(object_of(json.loads, meta_path.read_text(encoding="utf-8")))
             if child is not None and child.label:
                 return child.label
@@ -592,49 +591,11 @@ def extract_subagents_from_summaries(
     return tuple(results)
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class HttpAgyConversationPort:
-    server: AntigravityServer | None = None
+    server: AntigravityServer
     http_client: httpx.AsyncClient | None = None
     timeout_s: float = LIVE_SUBMIT_TIMEOUT_SECONDS
-    home_dir: Path | None = None
-    discover_server: Callable[[float], AntigravityServer] | None = None
-    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
-    _cached_server: AntigravityServer | None = field(default=None, init=False)
-    _discovery: asyncio.Lock = field(default_factory=asyncio.Lock, init=False)
-
-    async def _resolve_server(self) -> AntigravityServer:
-        if self.server is not None:
-            return self.server
-        async with self._discovery:
-            if self._cached_server is None:
-                self._cached_server = await wait_for_antigravity_server(
-                    self._discover, sleep=self.sleep
-                )
-            return self._cached_server
-
-    async def _discover(self) -> AntigravityServer:
-        if self.discover_server is not None:
-            return await asyncio.to_thread(self.discover_server, self.timeout_s)
-        return await asyncio.to_thread(
-            discover_antigravity_server, timeout=self.timeout_s, home_dir=self.home_dir
-        )
-
-    async def _call[T](
-        self,
-        operation: Callable[[AntigravityServer], Awaitable[T]],
-    ) -> T:
-        target = await self._resolve_server()
-        try:
-            return await operation(target)
-        except AgyInterfaceError:
-            raise
-        except RuntimeError:
-            if self.server is not None:
-                raise
-            if self._cached_server is target:
-                self._cached_server = None
-            return await operation(await self._resolve_server())
 
     async def send_user_message(
         self,
@@ -652,13 +613,10 @@ class HttpAgyConversationPort:
             payload["items"] = [{"text": text}]
         if media:
             payload["media"] = [entry.to_wire() for entry in media]
-        # Keep the desktop bridge's in-process retry on the same client message ID.
-        return await self._call(
-            lambda target: antigravity_rpc_async(
-                "SendUserCascadeMessage",
-                payload,
-                server=target,
-                timeout=self.timeout_s,
-                client=self.http_client,
-            ),
+        return await antigravity_rpc_async(
+            "SendUserCascadeMessage",
+            payload,
+            server=self.server,
+            timeout=self.timeout_s,
+            client=self.http_client,
         )

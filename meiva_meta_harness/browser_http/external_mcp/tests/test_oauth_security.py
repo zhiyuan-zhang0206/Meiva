@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -67,6 +68,13 @@ async def _register_and_authorize(
         "javascript:alert(1)",
         "ftp://example.com/cb",
         "https:///no-host",
+        # Each of these shows the user another destination than the browser goes to, or none at all.
+        "https://claude.ai@evil.example/cb",
+        "http://evil.example\\@localhost/cb",
+        "https://claude.ai/cb#fragment",
+        "https://claude.ai:99999/cb",
+        "https://claude\n.ai/cb",
+        "https://claude.ai/a b",
     ],
 )
 async def test_oauth_rejects_disallowed_redirect_uris(uri: str) -> None:
@@ -117,6 +125,64 @@ async def test_oauth_accepts_loopback_http_and_rejects_unregistered_redirect(uri
             },
         )
         assert post_bad.status_code == 400
+
+
+async def test_the_consent_page_and_the_grant_name_the_access_that_is_given() -> None:
+    """Every token opens the whole surface, so a narrower scope must not be shown or granted."""
+    app, _now, _backend = make_unit_app()
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        reg = await client.post(
+            "/oauth/register", json={"client_name": "Reader", "redirect_uris": [_REDIRECT]}
+        )
+        grant = {
+            "client_id": str(OBJ.validate_python(reg.json())["client_id"]),
+            "redirect_uri": _REDIRECT,
+        }
+        asked = {**grant, "scope": "read-only", "code_challenge": _s256(_VERIFIER)}
+        page = await client.get("/oauth/authorize", params=asked)
+        assert "read-only" not in page.text
+        assert "Scope: <code>mcp:cluster</code>" in page.text
+        approved = await client.post(
+            "/oauth/authorize", data={**asked, "gateway_token": TEST_TOKEN}, follow_redirects=False
+        )
+        code = parse_qs(urlparse(approved.headers["location"]).query)["code"][0]
+        tokens = await client.post(
+            "/oauth/token",
+            data={
+                **grant,
+                "grant_type": "authorization_code",
+                "code": code,
+                "code_verifier": _VERIFIER,
+            },
+        )
+    assert OBJ.validate_python(tokens.json())["scope"] == "mcp:cluster"
+
+
+async def test_a_caller_without_a_login_cannot_write_log_lines(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    forged = "x\nWARNING forged line " + "y" * 5000
+    app, _now, _backend = make_unit_app()
+    caplog.set_level(logging.INFO, logger="meiva_meta_harness.browser_http.external_mcp.auth")
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        _ = await client.post(
+            "/oauth/register",
+            json={"client_name": forged[:100], "redirect_uris": [_REDIRECT]},
+        )
+        unknown = {"client_id": forged, "redirect_uri": forged, "code_challenge": "c" * 43}
+        _ = await client.get("/oauth/authorize", params=unknown)
+        _ = await client.post("/oauth/authorize", data=unknown)
+        for grant in ("authorization_code", "refresh_token", forged):
+            fields = {"code": "c", "code_verifier": "v", "refresh_token": "r"}
+            _ = await client.post("/oauth/token", data={**unknown, **fields, "grant_type": grant})
+            _ = await client.post("/oauth/token", data={**unknown, "grant_type": grant})
+    lines = [record.getMessage() for record in caplog.records]
+    assert len(lines) == 9
+    assert [line for line in lines if "\n" in line or len(line) > 1000] == []
 
 
 async def test_oauth_pkce_rejections_and_non_ascii_verifier() -> None:

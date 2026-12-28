@@ -19,8 +19,14 @@ use their Host bearer on `/mcp`.
 Registration needs no login, so the Host keeps at most 100 clients that nobody
 approved yet; while that many wait, `/oauth/register` answers 503. Each
 registration first removes the ones that have waited for a day. Approved clients
-are neither counted nor removed. A `redirect_uri` is ASCII and at most 2048
-characters long.
+are neither counted nor removed. A `redirect_uri` is printable ASCII, at most 2048
+characters long, and has no user name, password or fragment. Metadata that cannot
+be used gets 400 with `invalid_client_metadata`. A body that is not
+`application/json` gets 422, and `OPTIONS` gets 405, so a page of another origin
+cannot register a client.
+
+`mcp:cluster` is the only scope. The consent page shows it and the token response
+names it, whatever scope the client asked for.
 
 A refresh token is worth one new pair of tokens; a second request with it gets
 `invalid_grant`, also while the first is still being answered.
@@ -46,12 +52,17 @@ subscription, also when the callback's host no longer resolves.
 The Host resolves a callback host before each verification and delivery, refuses
 it when any address is not public, and connects only to the addresses it just
 checked. `Host`, the TLS name and the certificate check keep the callback's own
-name. One exchange takes at most 30 seconds. A delivery ends with the reply's
+name. One exchange takes at most 30 seconds. A delivery makes up to three
+attempts, also when the name server gives no address, and ends with the reply's
 status line; of a verification's reply the Host reads the first 64 KiB, and only
 when it is not compressed. `external_mcp_allow_fake_ip_webhooks` is for a Host behind a local proxy
 that answers DNS with fake addresses from `198.18.0.0/15`. The Host then
 sees only the fake address, and the proxy picks the real one: **with this
 option, a domain that points into a private network is not filtered.**
+
+The webhooks of one subscription are delivered in order, and subscriptions do not
+wait for each other. At most 100 wait behind the one under way; further ones are
+dropped, and their messages stay in the Inbox.
 
 A consumption ACK writes to the Agent's Inbox. A successful webhook or pull
 leaves the item pending for ACK.

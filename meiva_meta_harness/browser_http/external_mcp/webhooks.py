@@ -7,6 +7,7 @@ import hmac
 import inspect
 import json
 import logging
+from collections import deque
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -20,16 +21,20 @@ from base.api_contracts.host.self_capability import (
     INBOX_MESSAGE_EVENT_TYPE,
     INBOX_MESSAGE_RECEIVED_EVENT_NAME,
 )
+from base.db.sqlite.schema import SchemaVersionError
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 
 from ._validation import McpEventParams
-from .webhook_target import WebhookTarget, resolve_webhook_target
+from .webhook_target import UnresolvedWebhookHostError, WebhookTarget, resolve_webhook_target
 
 _log = logging.getLogger(__name__)
 _VERIFY_CACHE_TTL = timedelta(seconds=300)
 # The reply to a verification only echoes the challenge.
 _VERIFY_REPLY_BYTES = 64 << 10
+# Webhooks of one subscription that wait for the one under way. An event can hold 256 KiB, and a
+# receiver that hangs takes 90 seconds for each; the Inbox keeps what is dropped here.
+_MAX_WAITING_WEBHOOKS = 100
 
 
 def safe_url_host(raw_url: object) -> str:
@@ -39,6 +44,9 @@ def safe_url_host(raw_url: object) -> str:
         return urlparse(raw_url.strip()).hostname or "<unknown>"
     except ValueError:
         return "<invalid>"
+
+
+type _WaitingWebhooks = dict[str, deque[tuple[WebhookEvent, SubscriptionTarget]]]
 
 
 class CallbackEndpointError(RuntimeError):
@@ -196,12 +204,40 @@ class EventHub:
         return event
 
     async def run_webhook_worker(self, stop: asyncio.Event) -> None:
-        while not stop.is_set():
+        """Deliver what is queued: in order for one subscription, side by side for different ones."""
+        waiting: _WaitingWebhooks = {}
+        async with asyncio.TaskGroup() as deliveries:
+            while not stop.is_set():
+                try:
+                    event, targets = await asyncio.wait_for(
+                        self._pending_webhooks.get(), timeout=0.5
+                    )
+                except TimeoutError:
+                    continue
+                for target in targets:
+                    if not _matches_target(target, event):
+                        continue
+                    behind = waiting.get(target.id)
+                    if behind is None:
+                        waiting[target.id] = deque([(event, target)])
+                        _ = deliveries.create_task(self._deliver_waiting(target.id, waiting, stop))
+                    elif len(behind) < _MAX_WAITING_WEBHOOKS:
+                        behind.append((event, target))
+                    else:
+                        _log.warning("Webhook dropped sub_id=%s: too many wait", target.id)
+
+    async def _deliver_waiting(
+        self, subscription_id: str, waiting: _WaitingWebhooks, stop: asyncio.Event
+    ) -> None:
+        mine = waiting[subscription_id]
+        while mine and not stop.is_set():
+            event, target = mine.popleft()
             try:
-                event, targets = await asyncio.wait_for(self._pending_webhooks.get(), timeout=0.5)
-            except TimeoutError:
-                continue
-            await self.dispatch_webhooks(event, targets)
+                await self._deliver_one_target(event, target)
+            # Raised out of here, either one would cancel the deliveries of every other subscription.
+            except (Exception, SchemaVersionError):
+                _log.exception("Webhook delivery broke off sub_id=%s", subscription_id)
+        del waiting[subscription_id]
 
     def _require_mint_secret(self) -> str:
         if self.mint_secret is None:
@@ -348,30 +384,34 @@ class EventHub:
         if inspect.isawaitable(res):
             await res
 
-    async def _prepare_delivery(
-        self, event: WebhookEvent, target: SubscriptionTarget
-    ) -> tuple[WebhookTarget, str, str, bytes, str | None] | None:
-        now = self.clock().astimezone(UTC)
-        expires_dt = _parse_iso_utc(target.expires_at)
-        if expires_dt is not None and expires_dt <= now:
-            return None
-        if not target.hmac_secret or not target.webhook_url:
-            return None
+    async def _delivery_endpoint(
+        self, subscription_id: str, url: str
+    ) -> WebhookTarget | Literal["stop", "retry"]:
         try:
-            endpoint = await asyncio.to_thread(
+            return await asyncio.to_thread(
                 resolve_webhook_target,
-                target.webhook_url,
+                url,
                 allow_loopback=self.allow_loopback_webhooks,
                 allow_fake_ip=self.allow_fake_ip_webhooks,
                 resolve_host=self.resolve_host,
             )
         except ValueError as exc:
             _log.warning(
-                "Skipping webhook sub_id=%s host=%s due to SSRF check: %s",
-                target.id,
-                safe_url_host(target.webhook_url),
+                "Webhook delivery has no address sub_id=%s host=%s: %s",
+                subscription_id,
+                safe_url_host(url),
                 exc,
             )
+            return "retry" if isinstance(exc, UnresolvedWebhookHostError) else "stop"
+
+    def _prepare_delivery(
+        self, event: WebhookEvent, target: SubscriptionTarget
+    ) -> tuple[str, str, str, bytes, str | None] | None:
+        now = self.clock().astimezone(UTC)
+        expires_dt = _parse_iso_utc(target.expires_at)
+        if expires_dt is not None and expires_dt <= now:
+            return None
+        if not target.hmac_secret or not target.webhook_url:
             return None
         event_id = f"evt_{self._require_mint_secret()}"
         body = McpEventParams.build_webhook_body(
@@ -383,7 +423,7 @@ class EventHub:
             if target.prev_hmac_secret and prev_until is not None and prev_until > now
             else None
         )
-        return endpoint, target.hmac_secret, event_id, body, active_prev
+        return target.webhook_url, target.hmac_secret, event_id, body, active_prev
 
     async def _post_attempt(
         self,
@@ -459,23 +499,27 @@ class EventHub:
         return "retry"
 
     async def _deliver_one_target(self, event: WebhookEvent, target: SubscriptionTarget) -> None:
-        prepared = await self._prepare_delivery(event, target)
+        prepared = self._prepare_delivery(event, target)
         if prepared is None:
             return
-        endpoint, secret, event_id, body, active_prev = prepared
+        url, secret, event_id, body, active_prev = prepared
         # Not shared between targets: a pool knows a connection by its address, and two names at one
         # address must not share the TLS session that was checked for one of them.
         async with self._client_session() as client:
             for attempt in range(3):
-                outcome = await self._post_attempt(
-                    client,
-                    target_id=target.id,
-                    endpoint=endpoint,
-                    secret=secret,
-                    event_id=event_id,
-                    body=body,
-                    active_prev=active_prev,
-                )
+                endpoint = await self._delivery_endpoint(target.id, url)
+                if isinstance(endpoint, WebhookTarget):
+                    outcome = await self._post_attempt(
+                        client,
+                        target_id=target.id,
+                        endpoint=endpoint,
+                        secret=secret,
+                        event_id=event_id,
+                        body=body,
+                        active_prev=active_prev,
+                    )
+                else:
+                    outcome = endpoint
                 if outcome != "retry":
                     return
                 if attempt < 2:

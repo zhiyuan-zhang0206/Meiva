@@ -14,7 +14,6 @@ import httpx
 
 _TIMEOUT_S = 10.0
 _FAKE_IP_NET = ipaddress.ip_network("198.18.0.0/15")
-_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
 
 
 async def _start_of(reply: httpx.Response, limit: int) -> bytes:
@@ -23,6 +22,10 @@ async def _start_of(reply: httpx.Response, limit: int) -> bytes:
     if limit == 0 or reply.headers.get("content-encoding", "identity") != "identity":
         return b""
     return await anext(reply.aiter_bytes(limit), b"")
+
+
+class UnresolvedWebhookHostError(ValueError):
+    """The name server gave no address; it may give one later."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,15 +93,10 @@ def _is_disallowed_ip(raw_ip: str, *, allow_loopback: bool, allow_fake_ip: bool 
         return not allow_loopback
     if allow_fake_ip and isinstance(addr, ipaddress.IPv4Address) and addr in _FAKE_IP_NET:
         return False
-    return (
-        addr.is_private
-        or addr.is_link_local
-        or addr.is_multicast
-        or addr.is_reserved
-        or addr.is_unspecified
-        or (isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NET)
-        or not addr.is_global
-    )
+    if isinstance(addr, ipaddress.IPv6Address) and addr.is_site_local:
+        return True
+    # Private, link-local, unspecified and carrier-grade NAT addresses are not global.
+    return addr.is_multicast or addr.is_reserved or not addr.is_global
 
 
 def _default_resolve_host(hostname: str) -> Sequence[str]:
@@ -120,6 +118,7 @@ def _checked_url(url: str, *, allow_loopback: bool) -> tuple[str, str]:
     """`url` without surrounding space, and its host name, when its text alone allows a webhook."""
     cleaned = url.strip()
     parsed = urlparse(cleaned)
+    _ = parsed.port  # Raises ValueError when no connection can have it.
     scheme = parsed.scheme.casefold()
     hostname = parsed.hostname
     if not hostname:
@@ -161,9 +160,9 @@ def resolve_webhook_target(
     try:
         resolved = resolver(hostname)
     except OSError as exc:
-        raise ValueError(f"Unable to resolve webhook host {hostname!r}") from exc
+        raise UnresolvedWebhookHostError(f"Unable to resolve webhook host {hostname!r}") from exc
     if not resolved:
-        raise ValueError(f"Webhook host resolved to no addresses: {hostname!r}")
+        raise UnresolvedWebhookHostError(f"Webhook host resolved to no addresses: {hostname!r}")
     for candidate in resolved:
         if _is_disallowed_ip(candidate, allow_loopback=allow_loopback, allow_fake_ip=allow_fake_ip):
             raise ValueError(f"Webhook host {hostname!r} resolved to forbidden IP {candidate}")

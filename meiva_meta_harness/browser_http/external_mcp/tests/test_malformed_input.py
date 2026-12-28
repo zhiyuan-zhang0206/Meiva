@@ -62,6 +62,82 @@ async def test_registration_refuses_a_redirect_uri_that_can_never_work(uri: str)
     assert reply.status_code in {400, 422}
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        rb'{"client_name":"\ud83d","redirect_uris":["https://claude.ai/cb"]}',
+        b'{"client_name":NaN,"redirect_uris":["https://claude.ai/cb"]}',
+        b'{"client_name":"  ","redirect_uris":["https://claude.ai/cb"]}',
+        b"{not json",
+    ],
+    ids=["half-emoji", "not-a-number", "blank-name", "not-json"],
+)
+async def test_registration_answers_metadata_it_cannot_use(body: bytes) -> None:
+    async with _client() as client:
+        reply = await client.post(
+            "/oauth/register", content=body, headers={"Content-Type": "application/json"}
+        )
+    assert reply.status_code == 400
+    assert reply.json() == {"error": "invalid_client_metadata"}
+
+
+@pytest.mark.parametrize("content_type", [None, "text/plain", "application/x-www-form-urlencoded"])
+async def test_registration_takes_only_what_a_foreign_page_cannot_send(
+    content_type: str | None,
+) -> None:
+    app, _now, backend = make_unit_app()
+    async with httpx.AsyncClient(
+        base_url="https://net.ts.net", transport=httpx.ASGITransport(app=app)
+    ) as client:
+        reply = await client.post(
+            "/oauth/register",
+            content=b'{"client_name":"x","redirect_uris":["https://claude.ai/cb"]}',
+            headers={} if content_type is None else {"Content-Type": content_type},
+        )
+    assert reply.status_code == 422
+    assert backend.oauth.clients == {}
+
+
+async def test_the_token_endpoint_refuses_a_broken_multipart_form() -> None:
+    async with _client() as client:
+        reply = await client.post(
+            "/oauth/token",
+            content=b"not a form",
+            headers={"Content-Type": "multipart/form-data; boundary=x"},
+        )
+    assert reply.status_code == 400
+    assert reply.json() == {"error": "invalid_request"}
+
+
+@pytest.mark.parametrize("rpc_id", ["1e999", "NaN", "null", "true", "1.5", '{"a":1}'])
+async def test_a_call_whose_id_no_reply_can_carry_does_not_run(rpc_id: str) -> None:
+    _app, _now, backend = make_unit_app()
+    runs: list[object] = []
+
+    async def act(args: object, _context: McpToolContext) -> dict[str, object]:
+        runs.append(args)
+        return {}
+
+    async def admits(_token: str) -> bool:
+        return True
+
+    app = FastAPI()
+    service = McpService(backend, tools=(McpTool("act", {}, act),))
+    app.include_router(create_local_mcp_router(service, admits=admits))
+    call = f'{{"jsonrpc":"2.0","id":{rpc_id},"method":"tools/call","params":{{"name":"act"}}}}'
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1",
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        headers={"Authorization": "Bearer fixture"},
+    ) as client:
+        reply = await client.post("/mcp/local", content=call)
+    assert reply.status_code == 200
+    answer = OBJ.validate_python(reply.json())
+    assert answer["id"] is None
+    assert OBJ.validate_python(answer["error"])["code"] == -32600
+    assert runs == []
+
+
 async def test_a_code_challenge_outside_ascii_never_matches() -> None:
     async with _client() as client:
         registered = await client.post(

@@ -1,2 +1,4 @@
 [uses]
+"failing_stdio.py" = ["load_stdio.py"]
+"test_failures.py" = ["failing_stdio.py"]
 "test_transport.py" = ["load_stdio.py"]
