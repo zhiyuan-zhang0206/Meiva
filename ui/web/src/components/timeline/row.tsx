@@ -53,6 +53,7 @@ export function cardConfigFor(item: BackendTimelineItem): CardConfig | null {
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
 export const TimelineRow = memo(function TimelineRow({
   item,
+  parentCall,
   config,
   expanded,
   copyable,
@@ -61,6 +62,8 @@ export const TimelineRow = memo(function TimelineRow({
   onUnknownKind,
 }: {
   item: BackendTimelineItem;
+  // The call a tool output answers, which its header names; absent while that call is not loaded.
+  parentCall?: BackendTimelineItem;
   config: CardConfig | null;
   expanded: boolean;
   // meiva:note
@@ -254,6 +257,7 @@ export const TimelineRow = memo(function TimelineRow({
         <MessageCard config={config}>
           <CardHeader
             item={item}
+            parentCall={parentCall}
             config={config}
             expanded={expanded}
             onToggle={handleToggle}

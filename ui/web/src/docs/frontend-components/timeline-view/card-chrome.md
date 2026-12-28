@@ -5,6 +5,22 @@
 2. **Agent reply** (`agent_chat` with `user_facing !== false`): unboxed Markdown prose directly on the canvas (`data-testid="agent-message-prose"`) and a right-aligned hover chrome band (`CARD_FOOTER_CLS`) below it (primary timestamps and Copy align uniformly on the right).
 3. **Secondary work item** (thinking, tool call, tool output, system prompt, attach, inter-agent / categorized system inbound such as `Shell`, `Watcher`, `Schedule`, `System`, all non-silent `system_marker` cards including notes, memory, lifecycle, `Background task`, `System notice`, `Error`, and non-user-facing `agent_chat` with `user_facing === false`): a borderless `MessageCard` + `CardHeader` (icon, title or summary, and inline chevron) inside an inline `TurnBlock` (`ml-1.5 pl-2` indentation), with its expanded body flush with the card header (`px-1 pt-0.5 pb-1.5`, or `pb-4` when mounting a message footer, no nested body indentation) and `code_output` / non-human items rendering their full payload without splitting a separate first-line header. Inside an opened `TurnBlock`, only `agent_chat` opens by default; every other secondary card starts collapsed. Non-message secondary items omit below-card chrome, while expanded copyable secondary messages (inter-agent / external-agent messages and non-user-facing `agent_chat`) mount the same borderless right-aligned `CARD_FOOTER_CLS` hover chrome band (timestamp + compact Copy, outside `[data-quote-body]`) as primary messages.
 
+## Tool output headers
+
+A tool output's header names the tool of the call it answers after its own
+status: `Running for 3s · Bash`, `Ran in 1.2s · search_web`, `Output · Read`.
+Parallel calls are listed together before their outputs, so a row's position
+does not say which call it belongs to. The name reads as it does in the call's
+header: the tool of an external harness, or the SDK calls of an `execute_code`
+block (`files.read × 3`), which reads `execute_code` when it recorded none.
+`TimelineGroupList` finds the call by the output's `parent_item_id` among all
+loaded items. An output without a parent, or whose call is on an older page that
+is not loaded, shows its status alone. The icon is `Terminal` for every output:
+it tells an output from a call, whose icon follows its tool, and does not change
+when the older page brings the call.
+
+## Uploads, message times and Copy
+
 Delivered upload rows (`system:upload`) display the original message body.
 Structured files appear above it as image thumbnails or file links. A
 thumbnail opens the image viewer. Images whose preview fails show a file link.

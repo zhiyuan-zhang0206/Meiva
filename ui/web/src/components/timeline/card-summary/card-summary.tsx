@@ -115,10 +115,12 @@ function renderToolIcon(source: string | null | undefined, className: string): R
 
 export function Summary({
   item,
+  parentCall,
   now,
   live,
 }: {
   item: BackendTimelineItem;
+  parentCall?: BackendTimelineItem;
   now: number;
   live: boolean;
 }) {
@@ -128,7 +130,7 @@ export function Summary({
     case "tool_call":
       return <CodeSummary item={item} now={now} live={live} />;
     case "tool_call_output":
-      return <OutputSummary item={item} now={now} live={live} />;
+      return <OutputSummary item={item} parentCall={parentCall} now={now} live={live} />;
     default:
       return null;
   }
@@ -162,6 +164,34 @@ function ThinkingSummary({
   );
 }
 
+// The tool behind a call, as both the call's row and its output's row name it: an external
+// harness's tool by its name, an `execute_code` block by the SDK calls it made, if any.
+function calledTool(call: BackendTimelineItem): { external: string | null; label: ReactNode } {
+  const name = call.tool_name ?? call.source;
+  if (name && name !== "execute_code") return { external: name, label: name };
+  const { calls } = summarizeCode(call.sdk_calls);
+  if (calls.length === 0) return { external: null, label: null };
+  return {
+    external: null,
+    label: calls.map((c, i) => (
+      <span key={c.method}>
+        {i > 0 ? <span className="opacity-40"> · </span> : null}
+        <CallBadge call={c} />
+      </span>
+    )),
+  };
+}
+
+function SummaryTitle({ status, tool }: { status: string | null; tool: ReactNode }) {
+  return (
+    <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>
+      {status}
+      {status && tool ? <span className="opacity-60">{" · "}</span> : null}
+      {tool}
+    </span>
+  );
+}
+
 function CodeSummary({
   item,
   now,
@@ -171,8 +201,7 @@ function CodeSummary({
   now: number;
   live: boolean;
 }) {
-  const isExternalTool = Boolean(item.source && item.source !== "execute_code");
-  const { calls } = summarizeCode(isExternalTool ? null : item.sdk_calls);
+  const { external, label } = calledTool(item);
 
   let timing: string | null = null;
   const startedAt = itemStartedAtMs(item);
@@ -183,36 +212,10 @@ function CodeSummary({
     timing = `Wrote tool call for ${formatDuration(duration)}`;
   }
 
-  if (isExternalTool) {
-    return (
-      <>
-        {renderToolIcon(item.source, "size-3.5 shrink-0")}
-        <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>
-          {timing ? <>{timing}<span className="opacity-60">{" · "}</span></> : null}
-          {item.source}
-        </span>
-      </>
-    );
-  }
-
   return (
     <>
-      <Code2 className="size-3.5 shrink-0" />
-      <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>
-        {calls.length > 0 ? (
-          <>
-            {timing ? <>{timing}<span className="opacity-60">{" · "}</span></> : null}
-            {calls.map((c, i) => (
-              <span key={c.method}>
-                {i > 0 ? <span className="opacity-40"> · </span> : null}
-                <CallBadge call={c} />
-              </span>
-            ))}
-          </>
-        ) : (
-          timing ?? "Tool call"
-        )}
-      </span>
+      {external ? renderToolIcon(external, "size-3.5 shrink-0") : <Code2 className="size-3.5 shrink-0" />}
+      <SummaryTitle status={timing ?? (label ? null : "Tool call")} tool={label} />
     </>
   );
 }
@@ -228,10 +231,12 @@ export function CallBadge({ call }: { call: SdkCall }) {
 
 function OutputSummary({
   item,
+  parentCall,
   now,
   live,
 }: {
   item: BackendTimelineItem;
+  parentCall?: BackendTimelineItem;
   now: number;
   live: boolean;
 }) {
@@ -246,7 +251,10 @@ function OutputSummary({
   return (
     <>
       <Terminal className="size-3.5 shrink-0" />
-      <span className={cn(DISCLOSURE_TITLE_CLS, "tabular-nums")}>{ran ?? "Output"}</span>
+      <SummaryTitle
+        status={ran ?? "Output"}
+        tool={parentCall ? calledTool(parentCall).label ?? "execute_code" : null}
+      />
     </>
   );
 }

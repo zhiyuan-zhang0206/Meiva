@@ -186,6 +186,7 @@ export function makeItem(
     kind: overrides.kind,
     status: overrides.status,
     turn_id: overrides.turn_id,
+    parent_item_id: overrides.parent_item_id,
     note_type: overrides.note_type,
     note_harness: overrides.note_harness,
     input_sender_alias: overrides.input_sender_alias,

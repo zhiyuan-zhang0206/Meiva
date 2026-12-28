@@ -185,11 +185,13 @@ function cardTitle(config: CardConfig): string {
 
 export const CardHeader = memo(function CardHeader({
   item,
+  parentCall,
   config,
   expanded,
   onToggle,
 }: {
   item: BackendTimelineItem;
+  parentCall?: BackendTimelineItem;
   config: CardConfig;
   expanded: boolean;
   onToggle: () => void;
@@ -223,7 +225,7 @@ export const CardHeader = memo(function CardHeader({
         data-expanded={expanded}
       >
         <span className={cn("items-center gap-1.5", FLEX, MIN_W_0)}>
-          {config.rich ? <Summary item={item} now={now} live={live} /> : (
+          {config.rich ? <Summary item={item} parentCall={parentCall} now={now} live={live} /> : (
             <>
               {Icon ? <Icon className="size-3.5 shrink-0 opacity-80" /> : null}
               <span className={DISCLOSURE_TITLE_CLS}>{cardTitle(config)}</span>
