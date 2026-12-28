@@ -135,6 +135,14 @@ def check_invariants(inv: MeshInvariants) -> list[str]:
     return [message for failed, message in checks if failed]
 
 
+def check_steer_coverage(mesh: MeshReport) -> list[str]:
+    """Report a run whose steers did not reach a running turn of every steered agent."""
+    expected = min(mesh.agents, mesh.concurrent_steers_sent)
+    if mesh.steers_accepted_live >= expected:
+        return []
+    return [f"steers_accepted_live={mesh.steers_accepted_live} (expected at least {expected})"]
+
+
 def render_markdown(report: BenchmarkReport) -> str:
     """Render a BenchmarkReport into a Markdown summary table."""
     mesh, inv, lat, rss, fds = (
@@ -170,7 +178,7 @@ def render_markdown(report: BenchmarkReport) -> str:
             f"{fds['agents_booted']} / {fds['mesh_complete']} / {fds['post_shutdown']} "
             f"({mesh.fd_delta_after_shutdown}) |"
         ),
-        f"| `SQLITE_BUSY` retries | {mesh.sqlite_busy_count} |",
+        f"| `SQLITE_BUSY` errors after the 5 s busy timeout | {mesh.sqlite_busy_count} |",
         (
             f"| Loss / duplicate deliveries / `projection_gap` rows | "
             f"{inv.message_loss} / {inv.duplicate_deliveries} / {inv.projection_gaps} |"

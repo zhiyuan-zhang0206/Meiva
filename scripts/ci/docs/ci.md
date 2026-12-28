@@ -24,12 +24,16 @@ the scheduled audit workflow: [Weekly dependency audit](dependency-audit.md).
     - Quick smoke (20 agents, 100 mesh msgs + 20 steers): `.venv/bin/python scripts/ci/scale_benchmark.py --quick`
     - Full baseline (100 agents, 600 mesh msgs + 100 steers, roster `N=50, 250, 1000`):
       `.venv/bin/python scripts/ci/scale_benchmark.py --full --json-out report.json --markdown-out report.md`
-  - Reports phased RSS, peak RSS, RSS delta per message, FD counts/delta, `SQLITE_BUSY` retries,
+  - Reports phased RSS, peak RSS, RSS delta per message, FD counts/delta, `SQLITE_BUSY`
+    errors (only waits that outlast the 5 s busy timeout, so `0` does not mean no lock waits),
     end-to-end delivery latency (`p50/p95/p99/max`), and `read_roster` cold/warm scaling slopes.
   - Enforces hard correctness invariants: `0` message loss, `0` duplicate deliveries, `0` missed
     `operation_key` deduplications, and `0` `projection_gap` rows (in `agent.db` schema v7+,
     `timeline_items WHERE source = 'projection_gap'` replaced the legacy `host_projection_gaps`
     table).
+  - Holds the first fake turn of each steered agent open until a steer lands (at most 20 s), and
+    fails when fewer live steers were accepted than agents were steered. Latency therefore
+    includes that hold as well as the 0.4 s fake turn.
 - **Tier-3 scheduled run:** the report-only `scale-benchmark` job in
   `.github/workflows/scheduled-audits.yml` (daily cron `23 3 * * *` UTC + `workflow_dispatch`)
   runs `scripts/ci/scale_benchmark.py --full`, appends the Markdown table to

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -21,7 +23,7 @@ def _assert_mesh_report(report: dict[str, object]) -> None:
     assert inv["messages_projected"] == inv["messages_expected"]
     lat = cast("dict[str, float]", mesh["latency_ms"])
     assert 0.0 < lat["p50"] <= lat["p95"] <= lat["p99"]
-    assert int(cast("int", mesh["steers_attempted"])) > 0
+    assert cast("int", mesh["steers_accepted_live"]) >= cast("int", mesh["agents"])
 
 
 def _assert_roster_report(report: dict[str, object]) -> None:
@@ -67,3 +69,17 @@ def test_check_invariants_rejects_projection_gap_and_loss() -> None:
     assert any("message_loss=1" in item for item in failures)
     assert any("projection_gaps=1" in item for item in failures)
     assert any("messages_projected=9" in item for item in failures)
+
+
+def test_steers_land_live_even_when_they_outlast_the_fake_turn() -> None:
+    """With no turn delay, only the hold for the paired steer keeps the turn open."""
+    profile = scale_benchmark.ScaleProfile("quick", 6, 12, 6, 3, (), turn_delay_s=0.0)
+    mesh = asyncio.run(scale_benchmark.run_mesh_benchmark(profile))
+    assert mesh.steers_accepted_live >= 6
+    assert scale_benchmark.check_invariants(mesh.invariants) == []
+    assert scale_benchmark.check_steer_coverage(mesh) == []
+
+    missed = replace(mesh, steers_accepted_live=0)
+    assert scale_benchmark.check_steer_coverage(missed) == [
+        "steers_accepted_live=0 (expected at least 6)"
+    ]
