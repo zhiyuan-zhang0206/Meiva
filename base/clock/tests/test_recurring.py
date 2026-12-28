@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from base.clock.recurring import next_fire
+from base.clock.recurring import cron_fire_after, next_fire
 
 
 def _fires(expr: str, zone: str, day: date) -> list[str]:
@@ -48,3 +48,8 @@ def test_an_hourly_expression_goes_on_through_the_repeated_hour(expr: str) -> No
     fires = _fires(expr, "America/New_York", date(2026, 11, 1))
     assert len(fires) == 25
     assert fires[:4] == ["00:00-0400", "01:00-0400", "01:00-0500", "02:00-0500"]
+
+
+@pytest.mark.parametrize("expr", ["0 0 30 2 *", "not a cron"])
+def test_a_cron_of_another_program_that_never_fires_has_no_next_fire(expr: str) -> None:
+    assert cron_fire_after(expr, datetime(2026, 12, 28, tzinfo=UTC).timestamp(), UTC) is None
