@@ -249,17 +249,36 @@ def _repair_private_mode(database: Path) -> None:
 
 def copy_database(source: Path, target: Path, *, timeout_s: float = 5.0) -> None:
     """Copy a database into the new file `target` through SQLite's backup API, which includes
-    what is still in its WAL. The source's schema and version are copied as they are."""
+    what is still in its WAL. The source's schema and version are copied as they are. Raises when
+    the source stays locked for longer than `timeout_s`."""
     verify_sqlite_version(sqlite3.sqlite_version_info)
     origin = f"{source.absolute().as_uri()}?mode=rw"
     with (
         closing(sqlite3.connect(origin, uri=True, timeout=timeout_s, autocommit=True)) as read,
         closing(sqlite3.connect(target, timeout=timeout_s, autocommit=True)) as write,
     ):
+        # `backup` retries a locked source without end. A read waits `timeout_s`, and the lock it
+        # takes lasts until the copy is done.
+        _ = read.execute("BEGIN")
+        _ = object_of(read.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone)
         read.backup(write)
 
 
+def _await_wal_switch(conn: sqlite3.Connection) -> None:
+    """Wait while another connection makes this new database a WAL database.
+
+    `PRAGMA journal_mode` then fails at once, whatever the timeout. A transaction does wait."""
+    try:
+        _ = conn.execute("PRAGMA journal_mode=wal")
+    except sqlite3.OperationalError as error:
+        if error.sqlite_errorcode & 0xFF != sqlite3.SQLITE_BUSY:
+            raise
+        _ = conn.execute("BEGIN IMMEDIATE")
+        _ = conn.execute("COMMIT")
+
+
 def _verify_write_pragmas(conn: sqlite3.Connection, *, darwin: bool) -> None:
+    _await_wal_switch(conn)
     readback: dict[str, object] = {}
     for name, wanted in required_pragmas(darwin=darwin).items():
         _ = conn.execute(f"PRAGMA {name}={wanted}")
@@ -362,11 +381,14 @@ class SqliteWritePool:
         checked_in = False
         try:
             before_changes = conn.total_changes
+            changed = False
             body_ok = False
             try:
                 _ = conn.execute("BEGIN IMMEDIATE")
                 _verify_version(conn, database, self._schema)
                 yield conn
+                # Read here: a COMMIT that raises closes the connection, which then has no count.
+                changed = conn.total_changes != before_changes
                 body_ok = True
             except BaseException:
                 if conn.in_transaction:
@@ -387,7 +409,7 @@ class SqliteWritePool:
                     raise
                 finally:
                     # Match `_write_transaction`: a COMMIT that raises may still have reached disk.
-                    if conn.total_changes != before_changes:
+                    if changed:
                         committed(database)
                 if commit_ok:
                     self._checkin(
@@ -550,9 +572,24 @@ def _write_transaction(
                 committed(database)
 
 
+def _roll_back_killed_install(database: Path, *, timeout_s: float) -> None:
+    """Undo what an install wrote before it was killed on its way to WAL mode.
+
+    Until then SQLite keeps a rollback journal, and it refuses every read-only connection to a file
+    whose journal was left behind. The journal of an install that still runs is left alone."""
+    try:
+        _ = Path(f"{database}-journal").stat()
+    except OSError:
+        return  # None is there, or the open that follows says why the database cannot be read.
+    uri = f"{database.absolute().as_uri()}?mode=rw"
+    with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as conn:
+        _ = object_of(conn.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone)
+
+
 @contextmanager
 def _read_transaction(database: Path, *, timeout_s: float) -> Generator[sqlite3.Connection]:
     verify_sqlite_version(sqlite3.sqlite_version_info)
+    _roll_back_killed_install(database, timeout_s=timeout_s)
     uri = f"{database.absolute().as_uri()}?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=timeout_s, autocommit=True)) as conn:
         _ = conn.execute("PRAGMA query_only=ON")

@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import sqlite3
 import stat
-from contextlib import closing
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import AbstractContextManager, closing
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,8 @@ from base.db.sqlite.commit_signal import on_commit
 from base.db.sqlite.schema import (
     SchemaVersionError,
     SqliteSchema,
+    SqliteWritePool,
+    copy_database,
     discard_uninstalled,
     ensure_database,
 )
@@ -57,14 +61,26 @@ def test_ensure_installs_exact_schema_and_private_modes(tmp_path: Path) -> None:
             assert _mode(sidecar) == 0o600
 
 
-def test_a_change_is_reported_though_the_commit_raises(tmp_path: Path) -> None:
+type _Write = Callable[[Path], AbstractContextManager[sqlite3.Connection]]
+
+
+def _plain_write(database: Path) -> AbstractContextManager[sqlite3.Connection]:
+    return _SCHEMA.write(database, darwin=False, timeout_s=0)
+
+
+def _pooled_write(database: Path) -> AbstractContextManager[sqlite3.Connection]:
+    return SqliteWritePool(_SCHEMA).write(database, darwin=False, timeout_s=0)
+
+
+@pytest.mark.parametrize("write", [_plain_write, _pooled_write])
+def test_a_change_is_reported_though_the_commit_raises(tmp_path: Path, write: _Write) -> None:
     database = tmp_path / "owner.db"
     _SCHEMA.ensure(database, darwin=False, timeout_s=0)
     heard: list[Path] = []
     with (
         on_commit(heard.append),
-        pytest.raises(sqlite3.OperationalError),
-        _SCHEMA.write(database, darwin=False, timeout_s=0) as conn,
+        pytest.raises(sqlite3.OperationalError, match="cannot commit"),
+        write(database) as conn,
     ):
         _ = conn.execute("INSERT INTO items (name) VALUES ('kept')")
         _ = conn.execute("COMMIT")  # so that the one after this block raises
@@ -344,3 +360,80 @@ def test_migrate_existing_rejects_undeclared_or_empty_versions_without_modifying
     assert database.read_bytes() == before
     assert not Path(f"{database}-wal").exists()
     assert not Path(f"{database}-shm").exists()
+
+
+def _seed_killed_install(origin: Path, database: Path) -> None:
+    """The files of an install that was killed while a rollback journal still covered them."""
+    source = origin / "source.db"
+    with closing(sqlite3.connect(source, autocommit=True)) as conn:
+        _ = conn.execute("PRAGMA cache_size=1")  # so that pages reach the file before the COMMIT
+        _ = conn.execute("BEGIN")
+        _ = conn.execute("CREATE TABLE items (body BLOB)")
+        _ = conn.executemany("INSERT INTO items VALUES (zeroblob(4000))", [()] * 20)
+        _ = database.write_bytes(source.read_bytes())
+        _ = Path(f"{database}-journal").write_bytes(Path(f"{source}-journal").read_bytes())
+    assert database.stat().st_size > 0
+
+
+def test_ensure_installs_over_what_an_install_killed_before_wal_left(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    _seed_killed_install(tmp_path, database)
+    _SCHEMA.ensure(database, darwin=False, timeout_s=0)
+    with _SCHEMA.read(database, timeout_s=0) as conn:
+        assert conn.execute("SELECT name FROM items").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    assert not Path(f"{database}-journal").exists()
+
+
+def test_an_install_killed_before_wal_reads_as_absent_and_is_discarded(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    _seed_killed_install(tmp_path, database)
+    with _SCHEMA.read_if_installed(database, timeout_s=0) as conn:
+        assert conn is None
+    _seed_killed_install(tmp_path, database)
+    assert discard_uninstalled(database, timeout_s=0)
+    assert list(tmp_path.glob("owner.db*")) == []
+
+
+def test_a_database_in_a_closed_directory_raises_the_error_of_sqlite(tmp_path: Path) -> None:
+    folder = tmp_path / "closed"
+    folder.mkdir()
+    _SCHEMA.ensure(folder / "owner.db", darwin=False, timeout_s=0)
+    folder.chmod(0)
+    try:
+        with (
+            pytest.raises(sqlite3.OperationalError, match="unable to open"),
+            _SCHEMA.read(folder / "owner.db", timeout_s=0),
+        ):
+            pytest.fail("read a database in a directory that cannot be entered")
+    finally:
+        folder.chmod(0o700)
+
+
+def test_ensure_waits_for_another_install_of_the_same_new_database(tmp_path: Path) -> None:
+    database = tmp_path / "owner.db"
+    with (
+        closing(sqlite3.connect(database, autocommit=True)) as other,
+        ThreadPoolExecutor(1) as threads,
+    ):
+        _ = other.execute("BEGIN IMMEDIATE")
+        install = threads.submit(_SCHEMA.ensure, database, darwin=False, timeout_s=60)
+        # Without the wait it has failed by now. The pause decides nothing when it does wait.
+        _ = wait([install], timeout=0.5)
+        _ = other.execute("COMMIT")
+        install.result()
+    with _SCHEMA.read(database, timeout_s=0) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+def test_copy_database_gives_up_on_a_source_that_stays_locked(tmp_path: Path) -> None:
+    source = tmp_path / "source.db"
+    with closing(sqlite3.connect(source, autocommit=True)) as conn:
+        _ = conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+        _ = conn.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            copy_database(source, tmp_path / "locked.db", timeout_s=0)
+        _ = conn.execute("ROLLBACK")
+    copy_database(source, tmp_path / "copy.db", timeout_s=0)
+    with closing(sqlite3.connect(tmp_path / "copy.db")) as conn:
+        assert conn.execute("SELECT name FROM sqlite_schema").fetchall() == [("items",)]
