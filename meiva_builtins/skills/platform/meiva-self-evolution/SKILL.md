@@ -43,19 +43,31 @@ Pick your entry point based on `triggered_by` in `activity-summary.json`:
 
 - **Triggered by `user_messages`:** read all raw rows in `user-messages.jsonl`
   directly (**do not rely on keyword filters** that can drop real corrections
-  or terse follow-ups), then cross-check `activity-summary.json` and inspect
-  the source agent timelines to confirm root cause.
+  or terse follow-ups), then cross-check `activity-summary.json`.
 - **Triggered by non-message metrics (`turns`, `spawned_agents`, `cost_usd`,
   `output_tokens`, `active_work_hours`, or `elapsed_hours`) with sparse or zero
   user messages:** start from `failed_turn_samples` and `top_agents` in
-  `activity-summary.json`, then inspect timelines for the highest-cost and
-  highest-failure agents to diagnose autonomous spinning, retry loops, tool
-  breakage, or wasted spawning.
+  `activity-summary.json` to find possible retry loops, tool breakage, or
+  wasted spawning.
 
-Every round, check `question_answers` in `activity-summary.json` for the overall
-and per-category recommended-without-comment rate and answer counts. Use a high
-rate to find repeated requests for approval and confirm prior authorization in
-the source timelines.
+Use `activity-summary.json` as a signal and sampling index. For message,
+failure, and speed findings, read the original agent timelines, associated PRs
+(diffs, review exchanges, CI timings), and run artifacts where available.
+Establish the semantic task and what verified completion required before
+combining signals to diagnose root cause.
+
+Every round, check both:
+
+- **Approval friction.** Read `question_answers` for the overall and per-category
+  recommended-without-comment rate and answer counts. Use high rates to find
+  repeated approval requests and confirm prior authorization in the timelines.
+- **Speed-of-Light audit.** Sample representative trajectories and recent PRs,
+  including agents with high `active_work_seconds` or `turns` in `top_agents` and
+  successful tasks or PRs with low active work but long elapsed time. Use the
+  [Speed-of-Light method](references/rl-bias-heuristics.md#5-wall-clock--speed-of-light-insensitivity-bias)
+  to derive the task's time floor and separate irreducible work, binding
+  external constraints, and removable friction. Check alternative explanations
+  before routing a concrete fix through Step 3.
 
 ### 3. Improve (fix the system)
 

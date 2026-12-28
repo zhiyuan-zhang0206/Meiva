@@ -59,6 +59,41 @@ waste. Record completion and cleanup separately, with ownership and safe
 eligibility conditions. Repeated misses suggest a mechanism beyond inline
 reminders.
 
+### 5. Wall-Clock / Speed-of-Light Insensitivity Bias
+
+The working hypothesis is that RL with a terminal success reward can give the
+same return to a successful trajectory that takes 5–10 times as long as one
+near the physical time floor. That can leave agents insensitive to speed and
+end-to-end waiting even when they reliably finish.
+
+- **Serialized independent work.** File reads, probes, reviews, or independent
+  PRs run in sequence despite available capacity to overlap them.
+- **Unconstrained waits.** An agent defers to tomorrow or a self-imposed
+  low-load window, adds an unexplained buffer, or polls with fixed sleeps when
+  a completion event could wake it.
+- **Heavy defaults.** An agent uses a heavier model, full suite, or multi-hop
+  tool chain when a lighter model, targeted test, or direct CLI/API check could
+  meet the same evidence requirement.
+- **Fragmented approvals.** An agent blocks on several human exchanges for one
+  decision that could be made once from a complete evidence package.
+- **Quiet inefficiency.** A task succeeds without a user nudge, yet its
+  end-to-end elapsed time is far above the floor for that task.
+
+Use [Speed of Light](../../../practice/meiva-first-principles/speed-of-light/SKILL.md)
+(`meiva.skills.meiva_first_principles.speed_of_light` in the runtime).
+Fields such as `active_work_seconds` in `activity-summary.json` help select
+cases. Read the timeline, PR, and artifacts to establish the semantic task and
+its verified finish. Derive a floor from the critical path under real physical,
+dependency, capacity, and authorization constraints. Ten minutes with a required
+full build and CI may be close to the floor, while three minutes on a task with
+an 18-second floor is ten times that floor.
+
+Use timestamps to separate irreducible work, binding external constraints, and
+removable friction. Check alternative explanations such as contention or a
+required approval, and record unknowns when the evidence cannot establish the
+floor or cause. Take the smallest sufficient mitigation through the same
+five-level hierarchy below.
+
 ## 5-Level Escalation Hierarchy for Mitigating RL Biases - Never Pollute Core
 
 Evaluate strictly top-down. Select the first sufficient level, documenting why
