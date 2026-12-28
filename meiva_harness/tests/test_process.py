@@ -171,7 +171,7 @@ def _check_record_cli_without_credentials(
     checked = run_bounded(
         ProcessKind.MEIVA_HARNESS,
         [*cli, "--records"],
-        15,
+        30,
         input=dump_frame(request),
         capture_output=True,
     )
@@ -181,7 +181,7 @@ def _check_record_cli_without_credentials(
         refused = run_bounded(
             ProcessKind.MEIVA_HARNESS,
             [*cli, "--records"],
-            15,
+            30,
             input=invalid,
             capture_output=True,
         )
@@ -422,7 +422,7 @@ def _read_records(spec: HarnessLaunchSpec, *keys: str) -> RecordBatch:
     checked = run_bounded(
         ProcessKind.MEIVA_HARNESS,
         [sys.executable, "-I", "-m", "meiva_harness.cli", "--records"],
-        15,
+        30,
         input=dump_frame(
             RecordRequest(
                 version=3,

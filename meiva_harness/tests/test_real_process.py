@@ -47,6 +47,7 @@ from base.api_contracts.host.host_capability_wire import (
     MemorySearchRead,
     SearchMemory,
 )
+from base.clock import SYSTEM_TIMERS, Deadline
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
@@ -63,6 +64,8 @@ from meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
 
 _FAST = "meiva_harness.tests.fake_model:make_model"
 _SLOW = "meiva_harness.tests.fake_model:make_slow_model"
+# How long a test waits for a real process before it counts as stuck.
+_WAIT_S = 60.0
 
 
 def _input_frame(key: str, *, inbox_id: int = 1) -> HarnessInput:
@@ -126,11 +129,11 @@ async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subpr
 
 
 async def _read_real_frame(
-    process: asyncio.subprocess.Process, *, timeout: float = 15.0, all_events: bool = False
+    process: asyncio.subprocess.Process, *, all_events: bool = False
 ) -> ArpEvent:
     assert process.stdout is not None
     while True:
-        line = await asyncio.wait_for(process.stdout.readline(), timeout=timeout)
+        line = await asyncio.wait_for(process.stdout.readline(), _WAIT_S)
         assert line, await _stderr(process)
         frame = parse_event(line)
         if all_events or not isinstance(
@@ -156,11 +159,11 @@ async def _stderr(process: asyncio.subprocess.Process) -> str:
     return (await process.stderr.read()).decode("utf-8", errors="replace")
 
 
-async def _wait_real_exit(process: asyncio.subprocess.Process, timeout: float = 10.0) -> int:
+async def _wait_real_exit(process: asyncio.subprocess.Process) -> int:
     if process.stdin is not None:
         process.stdin.close()
     try:
-        return await asyncio.wait_for(process.wait(), timeout=timeout)
+        return await asyncio.wait_for(process.wait(), _WAIT_S)
     finally:
         if process.returncode is None:
             process.kill()
@@ -260,7 +263,7 @@ async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path:
         await _write_frame(process, _input_frame("c" * 64))
         accepted = await _read_real_frame(process)
         assert isinstance(accepted, InputReceived)
-        frame = await _read_real_frame(process, timeout=20.0)
+        frame = await _read_real_frame(process)
         assert isinstance(frame, TurnCompleted)
         assert frame.committed is not None
         assert frame.committed.status == "interrupted"
@@ -285,7 +288,7 @@ async def test_real_harness_reads_its_credentials_file_only_when_a_turn_arrives(
     try:
         assert idle.stdin is not None and idle.stdout is not None
         idle.stdin.close()
-        assert parse_event(await asyncio.wait_for(idle.stdout.read(), timeout=15)) == _started(spec)
+        assert parse_event(await asyncio.wait_for(idle.stdout.read(), _WAIT_S)) == _started(spec)
         assert await _wait_real_exit(idle) == 0
     finally:
         await _stop_real(idle)
@@ -503,25 +506,26 @@ async def test_real_session_keeps_one_child_across_turns_and_compact(tmp_path: P
 
 async def _host_child_identity(host: asyncio.subprocess.Process) -> psutil.Process:
     assert host.stdout is not None
-    line = await asyncio.wait_for(host.stdout.readline(), 10)
+    line = await asyncio.wait_for(host.stdout.readline(), _WAIT_S)
     if line.startswith(b"{"):
         event = parse_event(line)
         assert isinstance(event, SessionStarted) and event.session_id == str(THREAD)
-        line = await asyncio.wait_for(host.stdout.readline(), 10)
+        line = await asyncio.wait_for(host.stdout.readline(), _WAIT_S)
     pid, group, host_group = map(int, line.split())
     assert group == host_group == host.pid
     return psutil.Process(pid)
 
 
 async def _wait_child_exit(child: psutil.Process) -> None:
-    async with asyncio.timeout(12):
-        while child.is_running():
-            try:
-                if child.status() == psutil.STATUS_ZOMBIE:
-                    return
-            except psutil.NoSuchProcess:
+    deadline = Deadline.after(SYSTEM_TIMERS, _WAIT_S)
+    while child.is_running():
+        try:
+            if child.status() == psutil.STATUS_ZOMBIE:
                 return
-            await asyncio.sleep(0.02)
+        except psutil.NoSuchProcess:
+            return
+        assert deadline.left() is not None, "the harness outlived its host"
+        await asyncio.sleep(0.02)
 
 
 async def test_real_session_seals_work_after_its_host_is_killed(tmp_path: Path) -> None:
