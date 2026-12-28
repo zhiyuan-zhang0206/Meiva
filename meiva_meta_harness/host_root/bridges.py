@@ -14,6 +14,7 @@ from xml.parsers.expat import ExpatError
 from pydantic import TypeAdapter
 
 from base.host.env.processes import ProcessHomes
+from base.host.system.launchd import launcher_prefix_length
 from base.native_process.loaded_commit import read_release_record
 from meiva_meta_harness.host_deploy import (
     SubprocessRunner,
@@ -56,25 +57,32 @@ def bridge_release_python(meiva_home: Path, release_id: str) -> Path:
     )
 
 
-def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
+def _bridge_definition(plist_path: Path) -> dict[str, object]:
     raw = plist_path.read_bytes()
     try:
-        loaded = _PLIST_DICT.validate_python(plistlib.loads(raw))
+        return _PLIST_DICT.validate_python(plistlib.loads(raw))
     except (ExpatError, ValueError) as exc:
         raise ValueError(f"Bridge plist is not a dictionary: {plist_path}") from exc
-    label = loaded.get("Label")
-    if not isinstance(label, str) or not label or label != plist_path.stem:
-        raise ValueError(f"Bridge plist Label {label!r} does not match {plist_path.stem!r}")
+
+
+def _bridge_arguments(loaded: dict[str, object], plist_path: Path) -> list[str]:
     try:
-        args = _STR_LIST.validate_python(loaded.get("ProgramArguments"))
+        args = _STR_LIST.validate_python(loaded.get("ProgramArguments"), strict=True)
     except ValueError as exc:
         raise ValueError(
             f"Bridge plist ProgramArguments must be a non-empty string list: {plist_path}"
         ) from exc
-    if not args:
-        raise ValueError(
-            f"Bridge plist ProgramArguments must be a non-empty string list: {plist_path}"
-        )
+    if len(args) <= launcher_prefix_length(args):
+        raise ValueError(f"Bridge plist ProgramArguments must contain an executable: {plist_path}")
+    return args
+
+
+def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
+    loaded = _bridge_definition(plist_path)
+    label = loaded.get("Label")
+    if not isinstance(label, str) or not label or label != plist_path.stem:
+        raise ValueError(f"Bridge plist Label {label!r} does not match {plist_path.stem!r}")
+    args = _bridge_arguments(loaded, plist_path)
     mode = S_IMODE(plist_path.stat().st_mode)
     return BridgeUnit(
         label=label,
@@ -138,24 +146,12 @@ def stage_bridge_venv(
 
 
 def retarget_bridge_plist(unit: BridgeUnit, *, python_bin: Path) -> bytes:
-    """Return `unit`'s plist bytes with `ProgramArguments[0]` pointed at `python_bin`."""
-    try:
-        loaded = _PLIST_DICT.validate_python(plistlib.loads(unit.plist_path.read_bytes()))
-    except (ExpatError, ValueError) as exc:
-        raise ValueError(f"Bridge plist is not a dictionary: {unit.plist_path}") from exc
-    try:
-        args = _STR_LIST.validate_python(loaded.get("ProgramArguments"))
-    except ValueError as exc:
-        raise ValueError(
-            f"Bridge plist ProgramArguments must be a non-empty string list: {unit.plist_path}"
-        ) from exc
-    if not args:
-        raise ValueError(
-            f"Bridge plist ProgramArguments must be a non-empty string list: {unit.plist_path}"
-        )
-    updated = dict(loaded)
-    updated["ProgramArguments"] = [str(python_bin), *args[1:]]
-    return plistlib.dumps(updated, fmt=plistlib.FMT_XML, sort_keys=False)
+    """Return the plist with its bridge interpreter pointed at `python_bin`."""
+    loaded = _bridge_definition(unit.plist_path)
+    args = _bridge_arguments(loaded, unit.plist_path)
+    args[launcher_prefix_length(args)] = str(python_bin)
+    loaded["ProgramArguments"] = args
+    return plistlib.dumps(loaded, fmt=plistlib.FMT_XML, sort_keys=False)
 
 
 def referenced_bridge_releases(meiva_home: Path, agents_dir: Path) -> set[str]:
@@ -166,11 +162,12 @@ def referenced_bridge_releases(meiva_home: Path, agents_dir: Path) -> set[str]:
     for line in found.unreadable:
         _log.warning("Unreadable bridge plist during prune check: %s", line)
     for unit in found.units:
-        if not unit.program_arguments:
-            continue
-        exe = Path(unit.program_arguments[0])
+        args = unit.program_arguments
+        exe = Path(args[launcher_prefix_length(args)])
         try:
-            rel = exe.resolve(strict=False).relative_to(releases)
+            # A virtualenv interpreter often symlinks to the shared toolchain.
+            # The directory through which the bridge runs is the release we retain.
+            rel = (exe.parent.resolve() / exe.name).relative_to(releases)
         except ValueError:
             continue
         if rel.parts:

@@ -15,7 +15,9 @@ use serde::Deserialize;
 
 use crate::config::{reload_root_config, RootConfig};
 use crate::fs_ops::{atomic_symlink, resolve_path, write_bytes_atomic, HostLayout};
-use crate::plist::{find_installed, parse_plist_dict, service_kind, InstalledServices};
+use crate::plist::{
+    find_installed, parse_plist_dict, service_kind, uses_permissions_launcher, InstalledServices,
+};
 use crate::stage_builder::{
     format_failure_detail, read_bounded_stream, spawn_with_etxtbsy_retry, wait_with_timeout,
     DEFAULT_STAGE_TIMEOUT,
@@ -105,6 +107,13 @@ impl HostUnits {
             ));
         }
         Ok(())
+    }
+
+    pub fn host_uses_permissions_launcher(&self) -> bool {
+        self.units
+            .iter()
+            .find(|unit| unit.kind == "host")
+            .is_some_and(|unit| uses_permissions_launcher(unit.plist.as_bytes()))
     }
 
     pub fn problem_lines(&self) -> Vec<String> {
@@ -479,7 +488,7 @@ const HELPER_SUCCESS_STATUSES: &[&str] = &[
     "skipped_unprovisioned",
 ];
 
-/// Strategy for converging `MeivaPermissionsHelper.app` after the Host serves.
+/// Strategy for converging `MeivaPermissionsHelper.app` during service startup.
 pub trait PermissionsHelperConverger: Send + Sync {
     fn converge(&self, release_dir: &Path, config: &RootConfig) -> Result<(), String>;
 }

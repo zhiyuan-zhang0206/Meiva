@@ -17,6 +17,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from base.host.system.launchd import launcher_prefix_length
 from meiva.support.credentials import read_host_credentials
 from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
@@ -36,6 +37,7 @@ from meiva_meta_harness.host_deploy.plist import (
 
 __all__ = [
     "run_host_preflight",
+    "validate_rendered_unit",
     "web_plist_label",
 ]
 
@@ -60,10 +62,13 @@ _PLIST_ARGS = TypeAdapter(list[str])
 def _program_arguments(raw: bytes) -> list[str]:
     try:
         loaded = _PLIST_OBJECT.validate_python(plistlib.loads(raw))
-        args = _PLIST_ARGS.validate_python(loaded.get("ProgramArguments"))
+        args = _PLIST_ARGS.validate_python(loaded.get("ProgramArguments"), strict=True)
     except (plistlib.InvalidFileException, ValueError) as exc:
         raise ValueError(f"Rendered plist has invalid ProgramArguments: {exc}") from None
-    return args
+    payload = args[launcher_prefix_length(args) :]
+    if not payload:
+        raise ValueError("Rendered plist ProgramArguments must contain an executable")
+    return payload
 
 
 def _parse_or_fail(kind: str, parse: Callable[[], object]) -> None:
@@ -127,7 +132,8 @@ def _validate_sidecar(kind: str, argv: list[str], context: UnitSpecContext, *, u
         raise ValueError(f"Unknown sidecar kind: {kind}")
 
 
-def _validate_rendered_unit(kind: str, raw: bytes, context: UnitSpecContext, *, uid: int) -> None:
+def validate_rendered_unit(kind: str, raw: bytes, context: UnitSpecContext, *, uid: int) -> None:
+    """Check the service payload against its daemon parser."""
     argv = _program_arguments(raw)
     if kind == "host":
         _host_parser_check(argv[2:])
@@ -142,7 +148,7 @@ def _validate_rendered_unit(kind: str, raw: bytes, context: UnitSpecContext, *, 
 def _render(kind: str, context: UnitSpecContext, *, uid: int) -> RenderedUnit:
     _validate_interpreters(context, kind)
     content = render_unit_content(kind, context)
-    _validate_rendered_unit(kind, content, context, uid=uid)
+    validate_rendered_unit(kind, content, context, uid=uid)
     return RenderedUnit(kind=kind, label=unit_label(kind, context), plist=content.decode())
 
 

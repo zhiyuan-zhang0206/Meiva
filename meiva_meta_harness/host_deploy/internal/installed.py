@@ -17,6 +17,7 @@ from xml.parsers.expat import ExpatError
 
 from pydantic import TypeAdapter
 
+from base.host.system.launchd import launcher_prefix_length
 from meiva_meta_harness.host.system.process_supervisor import (
     ProcessSupervisor,
     ServiceRef,
@@ -40,11 +41,20 @@ def parse_definition(raw: bytes) -> Definition:
         raise ValueError("it is not a property list of a service") from None
 
 
-def service_arguments(definition: Definition) -> tuple[str, ...]:
+def _program_arguments(definition: Definition) -> tuple[str, ...]:
     try:
-        return tuple(_ARGUMENTS.validate_python(definition.get("ProgramArguments")))
+        return tuple(_ARGUMENTS.validate_python(definition.get("ProgramArguments"), strict=True))
     except ValueError:
         return ()
+
+
+def service_arguments(definition: Definition) -> tuple[str, ...]:
+    argv = _program_arguments(definition)
+    return argv[launcher_prefix_length(argv) :]
+
+
+def uses_permissions_launcher(raw: bytes) -> bool:
+    return launcher_prefix_length(_program_arguments(parse_definition(raw))) != 0
 
 
 def service_kind(definition: Definition, home: Path) -> str | None:
@@ -140,4 +150,5 @@ __all__ = [
     "require_free_labels",
     "service_arguments",
     "service_kind",
+    "uses_permissions_launcher",
 ]

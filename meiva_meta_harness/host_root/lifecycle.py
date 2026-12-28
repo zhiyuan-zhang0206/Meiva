@@ -39,6 +39,7 @@ from meiva_meta_harness.host_deploy import (
     read_last_stop,
     read_symlink_target,
     remove_replaced,
+    uses_permissions_launcher,
     validate_release_id,
 )
 from meiva_meta_harness.host_deploy.host_check import require_release, require_updated
@@ -286,6 +287,24 @@ def _start_order(units: Mapping[str, UnitSpec]) -> list[str]:
     return ["host", *beside, *(["web"] if "web" in units else [])]
 
 
+def _converge_helper(
+    host: RootHost, read: PreparedRelease, release: Path, effects: RootEffects
+) -> None:
+    config = read.config
+    result = effects.converge_helper(
+        release,
+        homes=ProcessHomes(config.user_home, config.host_home, config.meiva_home),
+        agents_dir=host.agents_dir,
+        supervisor=effects.supervisor,
+        path_env=config.deploy.extra_path,
+        network=config.deploy.env,
+        run_subprocess=effects.run_subprocess,
+    )
+    if isinstance(result, str):
+        failure = RuntimeError(result)
+        raise failure
+
+
 def _start_units_and_bridges(
     host: RootHost,
     read: PreparedRelease,
@@ -301,6 +320,9 @@ def _start_units_and_bridges(
     config = read.config
     units = read.units.specs(host.agents_dir, uid=effects.uid)
     core = units["host"].service
+    wrapped = uses_permissions_launcher(units["host"].content)
+    if wrapped:
+        _converge_helper(host, read, release, effects)
     t_host = effects.monotonic()
     _start_host(host, units["host"], commit, timeout_s=req.health_timeout_s, effects=effects)
     read.settings.require_used_by(answering(host, core, effects))
@@ -309,19 +331,9 @@ def _start_units_and_bridges(
     beside.expect("host", partial(host_services_down, host, core, effects))
     started.append(core.label)
     t_beside = effects.monotonic()
-    with beside.step("permissions-helper"):
-        result = effects.converge_helper(
-            release,
-            homes=ProcessHomes(config.user_home, config.host_home, config.meiva_home),
-            agents_dir=host.agents_dir,
-            supervisor=effects.supervisor,
-            path_env=config.deploy.extra_path,
-            network=config.deploy.env,
-            run_subprocess=effects.run_subprocess,
-        )
-        if isinstance(result, str):
-            failure = RuntimeError(result)
-            raise failure
+    if not wrapped:
+        with beside.step("permissions-helper"):
+            _converge_helper(host, read, release, effects)
     for kind in _start_order(units)[1:]:
         unit = units[kind]
         with beside.step(kind):

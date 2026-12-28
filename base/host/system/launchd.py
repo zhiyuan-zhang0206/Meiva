@@ -4,12 +4,37 @@ from __future__ import annotations
 
 import plistlib
 from collections.abc import Mapping, Sequence
+from itertools import takewhile
 from pathlib import Path
 
 from base.host.atomic_io import write_bytes_atomic, write_text_atomic
 
 # User-owned LaunchAgents default to a mode the permissions helper can safely retire.
 LAUNCHD_PLIST_MODE = 0o644
+_HELPER_EXECUTABLE = "MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper"
+
+
+def launcher_prefix_length(argv: Sequence[str]) -> int:
+    """The length of the optional permissions helper launcher prefix."""
+    if len(argv) >= 3 and tuple(argv[1:3]) == ("--run", "--"):
+        executable = argv[0]
+        if executable == _HELPER_EXECUTABLE or executable.endswith("/" + _HELPER_EXECUTABLE):
+            return 3
+    return 0
+
+
+def launchd_program_arguments(print_output: str) -> tuple[str, ...]:
+    """Arguments whose first entry names the loaded job's executable."""
+    fields = tuple(map(str.strip, print_output.splitlines()))
+    program = next(
+        (line.removeprefix("program = ") for line in fields if line.startswith("program = ")), None
+    )
+    lines = iter(fields)
+    for line in lines:
+        if line == "arguments = {":
+            args = tuple(takewhile(lambda arg: arg != "}", lines))
+            return args if program is None or args[:1] == (program,) else ()
+    return ()
 
 
 def write_launchd_plist(path: Path, body: bytes | str, *, mode: int = LAUNCHD_PLIST_MODE) -> None:

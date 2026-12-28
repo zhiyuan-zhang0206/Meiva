@@ -658,8 +658,10 @@ fn start_beside_and_bridges(
         .collect();
     beside_units.extend(specs.iter().filter(|(k, _)| k == "web"));
     let t_beside = rt.clock.monotonic_s();
-    if let Err(err) = rt.helper_converger.converge(release, &prepared.config) {
-        degraded.push(format!("permissions-helper: {err}"));
+    if !prepared.units.host_uses_permissions_launcher() {
+        if let Err(err) = rt.helper_converger.converge(release, &prepared.config) {
+            degraded.push(format!("permissions-helper: {err}"));
+        }
     }
     for (kind, unit) in &beside_units {
         if rt.supervisor.status(&unit.service).state != ServiceState::Running {
@@ -776,6 +778,11 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
             .spec_for("host", &rt.config.agents_dir, rt.uid, default_unit_mode())
             .ok_or_else(|| "no host service unit rendered".to_owned())?;
 
+        if prepared.units.host_uses_permissions_launcher() {
+            rt.helper_converger
+                .converge(&release, &prepared.config)
+                .map_err(|err| format!("permissions-helper: {err}"))?;
+        }
         let t_host = rt.clock.monotonic_s();
         if rt.supervisor.status(&host_unit.service).state != ServiceState::Running {
             let _ = rt.supervisor.reload(&host_unit)?;

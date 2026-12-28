@@ -7,7 +7,8 @@ import re
 import shutil
 import subprocess
 import sys
-from contextlib import ExitStack
+from collections.abc import Callable
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -42,6 +43,7 @@ from meiva_meta_harness.desktop.permissions_helper.launchd_job import (
     helper_job_loaded,
     helper_job_plist_path,
     inspect_helper_job,
+    pause_wrapped_jobs,
     repair_job_plist_mode,
     require_retired_helper,
     wait_for_helper_exit,
@@ -112,6 +114,7 @@ class BuildEnv:
     clock: Clock
     rng: signing_identity.SigningRandom
     sources: HelperSources = _DEFAULT_SOURCES
+    caller_pids: Callable[[], frozenset[int]] = frozenset
 
     # meiva:note
     # The installed helper's directory under this home.
@@ -554,7 +557,19 @@ def _reconcile_installed(
         )
         sock.parent.mkdir(parents=True, exist_ok=True)
         _ = logs_dir(home=home)
-        job.activate(definition, previous=old, stage=stage, rebuilt=not current)
+        pause = (
+            nullcontext()
+            if current
+            else pause_wrapped_jobs(
+                app_executable(app),
+                facts=facts,
+                run=build.run,
+                timers=build.timers,
+                caller_pids=build.caller_pids(),
+            )
+        )
+        with pause:
+            job.activate(definition, previous=old, stage=stage, rebuilt=not current)
     return ReconcileResult("reloaded" if current else "rebuilt", expected, preserved)
 
 
@@ -593,7 +608,7 @@ class _HelperJob:
         build = self.env.build
         return helper_job_loaded(build.home, facts=build.facts, run=build.run)
 
-    def retire(self) -> None:
+    def retire(self, *, replacing: bool) -> None:
         build = self.env.build
         job = inspect_helper_job(build.home, facts=build.facts, run=build.run)
         if job is not None:
@@ -605,8 +620,11 @@ class _HelperJob:
                     raise
         self.path.unlink(missing_ok=True)
         exe = app_executable(self.app)
-        wait_for_helper_exit(exe, app_dir=build.app_dir, timers=build.timers, job=job)
-        _require_retired(exe, build)
+        wait_for_helper_exit(
+            exe, app_dir=build.app_dir, timers=build.timers, job=job, replacing=replacing
+        )
+        if replacing:
+            _require_retired(exe, build)
 
     def bootstrap(self) -> None:
         build = self.env.build
@@ -636,7 +654,7 @@ class _HelperJob:
         undo = ExitStack()
         attempted = False
         try:
-            self.retire()
+            self.retire(replacing=rebuilt)
             if rebuilt:
                 self.swap(stage, backup, undo)
             write_launchd_plist(self.path, definition, mode=_HELPER_PLIST_MODE)
@@ -647,7 +665,7 @@ class _HelperJob:
                 # Even a failed bootstrap can leave a loaded job. Never move
                 # its executable until retirement is proved a second time.
                 if attempted:
-                    self.retire()
+                    self.retire(replacing=rebuilt)
                 undo.close()
                 self.restore(previous, loaded=loaded)
             except Exception as recovery:

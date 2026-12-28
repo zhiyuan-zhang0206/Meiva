@@ -13,6 +13,6 @@ exports = ["__init__.py", "launchd_job.py", "lifecycle.py", "onboarding.py", "si
 "hardened_runtime.py" = "strict"
 
 [roots]
-"__init__.py" = { kinds = ["clock", "environ", "home", "platform", "random"], why = "The guarded helper command binds the native toolchain, login session, clock and signing randomness for CLI and deployment." }
+"__init__.py" = { kinds = ["clock", "environ", "home", "pid", "platform", "random"], why = "The guarded helper command binds the native toolchain, login session, process ancestry, clock and signing randomness for CLI and deployment." }
 "__main__.py" = { kinds = ["argv"], why = "The target release parses the homes and provisioning policy passed by the deployer." }
 "signing_identity.py" = { kinds = ["random"], why = "names the operating system's generator as the type of the keychain password's source (SigningRandom); the entry that provisions the identity builds the generator and hands it down" }

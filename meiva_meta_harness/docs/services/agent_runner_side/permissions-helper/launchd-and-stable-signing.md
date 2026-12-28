@@ -18,7 +18,10 @@ and exits 1 on failure.
 ## Target release command
 
 The supervisor creates a private temporary directory under the host's deploy
-staging directory and invokes the release directly.
+staging directory and invokes the release directly. When the rendered Host
+definition uses the permissions launcher, this step completes before the
+supervisor starts the Host and verifies its health. A direct Host definition
+retains the post-start convergence step.
 
 ```sh
 "$release/.venv/bin/python" -I -B -X utf8 -m meiva_meta_harness.desktop.permissions_helper \
@@ -58,17 +61,33 @@ whether the designated requirement stayed the same.
    Verify the candidate signature and compare its designated requirement
    with the previous certificate requirement. Failure here leaves the old
    job running.
-2. Boot out only the job named by the home under the user's GUI domain.
-   Remove its plist and wait for the old executable to exit. Only a lingering
-   PID identified by that job and the exact executable may receive SIGTERM.
+2. For a rebuild, temporarily boot out loaded user LaunchAgents whose
+   installed and loaded arguments invoke this exact bundle in launcher mode.
+   Convergence from within one of those job trees fails before any job stops.
+   Boot out the helper's own job, remove its plist and wait for the old
+   executable to exit. A job-only repair waits for the helper's own job to
+   exit while launcher jobs keep running.
 3. Back up the previous app, build record and plist. Install the staged app
    and build record by rename, write the plist with mode 0600, bootstrap the
    job and wait for a ping. The signing keychain stays in place.
 4. On failure, retire any newly registered job before restoring the saved
-   files and restarting the previously loaded job. If recovery itself fails,
-   the error includes the recovery directory. Check that job and the saved
-   files before retrying. Keep the original signing keychain.
+   files and restarting the previously loaded job. After either a successful
+   replacement or rollback, restore the temporarily unloaded LaunchAgents using
+   their installed definitions. If bundle recovery itself fails, the error
+   includes the recovery directory. Check that job and the saved files before
+   retrying. Keep the original signing keychain.
 
 The low-level `build_and_sign`, `install_and_load` and `converge` operations
 retain their original refusal rules for an installed helper that is still
 in use. A separate reviewed artifact directory remains immutable.
+
+## LaunchAgent launcher mode
+
+A LaunchAgent can use the signed helper as an attributed parent by supplying
+`[helper_executable, "--run", "--", executable, ...args]` as its
+`ProgramArguments`. The child receives the job's standard streams, environment
+and working directory. The helper forwards termination signals to the direct
+child and returns its exit status. The launchd job owns the wrapper PID, while
+service probes use the direct child's PID to find its release and listeners.
+Both supervisors read direct and wrapped definitions. Bridge retargeting keeps
+the prefix and changes the interpreter inside it.

@@ -10,6 +10,8 @@ from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 
+import psutil
+
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import write_text_atomic
 from base.host.env.port_table import FIXED_PORTS
@@ -27,6 +29,11 @@ def converge(*, helper: HelperFactory, env: InstallEnv) -> None:
     lifecycle.converge(helper=helper, env=env)
 
 
+def _caller_pids() -> frozenset[int]:
+    caller = psutil.Process()
+    return frozenset((caller.pid, *(parent.pid for parent in caller.parents())))
+
+
 def update_helper(
     *, home: Path, host_home: Path, allow_provision: bool, as_json: bool, out: Path | None = None
 ) -> int:
@@ -41,6 +48,7 @@ def update_helper(
             timers=SYSTEM_TIMERS,
             clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
             rng=random.SystemRandom(),
+            caller_pids=_caller_pids,
         )
         port = FIXED_PORTS["permissions_helper"]
     except Exception as exc:

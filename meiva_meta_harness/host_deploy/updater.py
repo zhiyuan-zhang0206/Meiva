@@ -60,7 +60,7 @@ from .fs_ops import (
 )
 from .host_check import AnsweringHost, SettingsRead, answering_host, require_updated
 from .host_units import HostUnits, remove_replaced
-from .internal.installed import InstalledServices
+from .internal.installed import InstalledServices, uses_permissions_launcher
 from .launchd import (
     LaunchdSupervisor,
     web_serves_release,
@@ -293,6 +293,9 @@ class _Activation:
     def start_units(self, release: Path) -> tuple[str, ...]:
         """Start the Host, then restart everything beside it. Raises when the Host's core does not
         serve; returns what else does not work."""
+        wrapped = uses_permissions_launcher(self.host.content)
+        if wrapped:
+            self.converge_permissions_helper(release)
         t_start_host = self.monotonic()
         self.spec.units.install_launchers(self.layout)
         _ = self.supervisor.reload(self.host)
@@ -305,23 +308,9 @@ class _Activation:
         self.spec.settings.require_used_by(self.answering(self.host.service))
         self.beside.expect("host", self.host_services_down)
         t_beside = self.monotonic()
-        with self.beside.step("permissions-helper"):
-            user = Path(self.spec.user_home)
-            deploy = self.spec.deploy
-            result = self.converge_helper(
-                release,
-                homes=ProcessHomes(
-                    user, self.layout.host_home, deploy.meiva_home_for(user_home=user).resolve()
-                ),
-                agents_dir=self.agents_dir(),
-                supervisor=self.supervisor,
-                path_env=deploy.extra_path,
-                network=deploy.env,
-                run_subprocess=self.run,
-            )
-            if isinstance(result, str):
-                failure = RuntimeError(result)
-                raise failure
+        if not wrapped:
+            with self.beside.step("permissions-helper"):
+                self.converge_permissions_helper(release)
         for kind, unit in self.units.items():
             if kind == "host":
                 continue
@@ -335,6 +324,24 @@ class _Activation:
         self.timings["start_beside_s"] = elapsed_seconds(t_beside, self.t_services_ready)
         health = require_updated(self.host_health(), self.spec.commit_sha)
         return (*self.spec.units.problem_lines(), *degraded, *health.agents_left_out())
+
+    def converge_permissions_helper(self, release: Path) -> None:
+        user = Path(self.spec.user_home)
+        deploy = self.spec.deploy
+        result = self.converge_helper(
+            release,
+            homes=ProcessHomes(
+                user, self.layout.host_home, deploy.meiva_home_for(user_home=user).resolve()
+            ),
+            agents_dir=self.agents_dir(),
+            supervisor=self.supervisor,
+            path_env=deploy.extra_path,
+            network=deploy.env,
+            run_subprocess=self.run,
+        )
+        if isinstance(result, str):
+            failure = RuntimeError(result)
+            raise failure
 
     def _quiesce_running(self, running: list[ServiceRef]) -> None:
         t_quiesce = self.monotonic()

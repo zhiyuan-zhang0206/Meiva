@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::fs_ops::{resolve_path, write_bytes_atomic};
+use crate::plist::launcher_prefix_length;
 use crate::wire::STOP_UNIT_GRACE_S;
 
 const DEFAULT_POLL: Duration = Duration::from_millis(250);
@@ -120,6 +121,45 @@ pub fn parse_launchctl_pid(output: &str) -> Option<u32> {
         }
     }
     None
+}
+
+fn launchd_uses_permissions_launcher(output: &str) -> bool {
+    let mut lines = output.lines().map(str::trim);
+    if lines.find(|line| *line == "arguments = {").is_none() {
+        return false;
+    }
+    let args: Vec<&str> = lines.take_while(|line| *line != "}").take(3).collect();
+    let program = output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("program = "));
+    launcher_prefix_length(&args) != 0 && program.is_none_or(|path| path == args[0])
+}
+
+#[cfg(test)]
+#[test]
+fn launchd_wrapper_detection_checks_which_program_launchd_executes() {
+    let helper = "/home/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper";
+    let args = format!("arguments = {{\n{helper}\n--run\n--\n/bin/true\n}}");
+    assert!(launchd_uses_permissions_launcher(&format!(
+        "program = {helper}\n{args}"
+    )));
+    assert!(!launchd_uses_permissions_launcher(&format!(
+        "program = /bin/false\n{args}"
+    )));
+}
+
+fn launchd_service_pid(output: &str) -> Option<u32> {
+    let pid = parse_launchctl_pid(output)?;
+    if !launchd_uses_permissions_launcher(output) {
+        return Some(pid);
+    }
+    // Only the wrapper is managed by launchd. The direct child owns the
+    // listeners and release cwd that the supervisor probes.
+    let (code, children) = run_cmd("/usr/bin/pgrep", &["-P", &pid.to_string()]).ok()?;
+    if code != 0 {
+        return None;
+    }
+    children.trim().parse::<u32>().ok().filter(|pid| *pid > 0)
 }
 
 fn is_launchctl_not_running(output: &str) -> bool {
@@ -322,7 +362,7 @@ impl ServiceSupervisor for LaunchdSupervisor {
         if is_launchctl_not_running(&output) {
             return ProcessStatus::stopped();
         }
-        match parse_launchctl_pid(&output) {
+        match launchd_service_pid(&output) {
             Some(pid) => ProcessStatus::running(pid),
             None => ProcessStatus::unknown(),
         }

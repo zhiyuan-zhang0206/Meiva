@@ -297,8 +297,10 @@ fn reload_beside_services(
     state: &mut ActivationState,
 ) {
     let t_beside = rt.clock.monotonic_s();
-    if let Err(err) = rt.helper_converger.converge(release_dir, &prepared.config) {
-        state.degraded.push(format!("permissions-helper: {err}"));
+    if !prepared.units.host_uses_permissions_launcher() {
+        if let Err(err) = rt.helper_converger.converge(release_dir, &prepared.config) {
+            state.degraded.push(format!("permissions-helper: {err}"));
+        }
     }
     let specs = prepared
         .units
@@ -613,6 +615,11 @@ pub fn activate_release(rt: &RootRuntime, req: &RootActivateRequest) -> RootActi
             rt.supervisor.as_ref(),
             &mut state.degraded,
         )?;
+        if prepared.units.host_uses_permissions_launcher() {
+            rt.helper_converger
+                .converge(&release_dir, &prepared.config)
+                .map_err(|err| format!("permissions-helper: {err}"))?;
+        }
         let host_svc =
             reload_and_verify_host(rt, &layout, req, &prepared, &commit_sha, &mut state)?;
         reload_beside_services(rt, req, &prepared, &release_dir, &mut state);

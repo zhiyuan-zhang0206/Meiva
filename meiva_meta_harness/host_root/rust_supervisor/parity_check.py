@@ -69,6 +69,11 @@ _NODE = "demo"
 _HOST_LABEL = "meiva.host.demo"
 _WEB_LABEL = "meiva.web.demo"
 _BRIDGE_LABEL = "meiva.bridge.sample"
+_HELPER_PREFIX = (
+    "/test/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper",
+    "--run",
+    "--",
+)
 _REMOVED_HEALTH_PATH = "/root/v1/health"
 _REMOVED_ROLLBACK_PATH = "/root/v1/rollback"
 
@@ -176,6 +181,7 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
         agents_dir,
         _HOST_LABEL,
         [
+            *_HELPER_PREFIX,
             "/opt/toolchain/bin/interpreter",
             str(host_home / "bin" / "node_entry.py"),
             "--home",
@@ -186,6 +192,7 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
         agents_dir,
         _WEB_LABEL,
         [
+            *_HELPER_PREFIX,
             "/opt/toolchain/bin/interpreter",
             str(host_home / "bin" / "web_entry.py"),
             "--home",
@@ -194,7 +201,9 @@ def _setup_temp_home(tmp_path: Path) -> tuple[Path, Path, Path, Path, HostLayout
             "8290",
         ],
     )
-    _write_plist(agents_dir, _BRIDGE_LABEL, ["/old/bridge/bin/interpreter", "--unit", "1"])
+    _write_plist(
+        agents_dir, _BRIDGE_LABEL, [*_HELPER_PREFIX, "/old/bridge/bin/interpreter", "--unit", "1"]
+    )
     return user_home, host_home, meiva_home, agents_dir, layout
 
 
@@ -431,7 +440,8 @@ def _check_activate_and_rollback(
     _require("bridge restart mismatch", ok=act_reply.restarted_bridges == (_BRIDGE_LABEL,))
     _require(
         "bridge plist not retargeted",
-        ok=discover_bridges(agents_dir).units[0].program_arguments[0] == str(bridge_py),
+        ok=discover_bridges(agents_dir).units[0].program_arguments
+        == (*_HELPER_PREFIX, str(bridge_py), "--unit", "1"),
     )
     run_doc = read_deploy_status(layout.deploy_runs_dir / f"{_REL_B}.json")
     _require("deploy run not active", ok=run_doc is not None and run_doc.get("status") == "active")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import plistlib
 import stat
 import subprocess
 from collections.abc import Sequence
@@ -51,6 +52,9 @@ class Login:
         self.loaded = installed
         self.failure = ""
         self.events: list[str] = []
+        self.wrapped: dict[Path, tuple[list[str], int | None]] = {}
+        self.loaded_programs: dict[Path, str] = {}
+        self.wrapped_events: list[tuple[str, str, bytes]] = []
         self.started: list[tuple[bytes, bytes, bytes]] = []
         self.staged: Path | None = None
         if installed:
@@ -97,10 +101,49 @@ class Login:
             dr = certificate_dr() + (" changed" if changed else "")
             result.stdout = f"designated => {dr}\n".encode()
 
+    def wrap(self, label: str, executable: Path, *, pid: int, loaded: bool = True) -> None:
+        path = self.plist.with_name(f"{label}.plist")
+        argv = [str(executable), "--run", "--", "/bin/sh", "-c", "exit 0"]
+        _ = path.write_bytes(plistlib.dumps({"Label": label, "ProgramArguments": argv}))
+        if loaded:
+            self.wrapped[path] = (argv, pid)
+
+    def wrapped_launchd(
+        self, cmd: list[str], result: subprocess.CompletedProcess[bytes]
+    ) -> subprocess.CompletedProcess[bytes]:
+        step = cmd[1]
+        path = self.plist.parent / f"{cmd[2].split('/')[-1]}.plist"
+        if step == "bootstrap":
+            path = Path(cmd[3])
+        if step == "print":
+            if path not in self.wrapped:
+                query = launchctl_reply(cmd, loaded=False)
+                assert query is not None
+                return query
+            argv, pid = self.wrapped[path]
+            block = "".join(f"\t\t{arg}\n" for arg in argv)
+            program = self.loaded_programs.get(path, argv[0])
+            lines = f"\tprogram = {program}\n\targuments = {{\n{block}\t}}\n"
+            if pid is not None:
+                lines += f"\tpid = {pid}\n"
+            result.stdout = lines.encode()
+            return result
+        self.wrapped_events.append((step, path.stem, self.exe.read_bytes()))
+        if step == "bootout":
+            del self.wrapped[path]
+        if step == "bootstrap":
+            argv = [str(self.exe), "--run", "--", "/bin/sh", "-c", "exit 0"]
+            self.wrapped[path] = (argv, None)
+        return result
+
     def launchd(
         self, cmd: list[str], result: subprocess.CompletedProcess[bytes]
     ) -> subprocess.CompletedProcess[bytes]:
         target = f"{self.facts.domain}/{self.plist.stem}"
+        if cmd[2] not in (self.facts.domain, target) or (
+            cmd[1] == "bootstrap" and Path(cmd[3]) != self.plist
+        ):
+            return self.wrapped_launchd(cmd, result)
         self.events.append(cmd[1])
         if cmd[1] == "print":
             assert cmd[2] in (self.facts.domain, target)
@@ -170,6 +213,62 @@ def test_signed_stage_precedes_retirement(unit_home: Path) -> None:
     assert login.events[-1] == "ping"
     assert login.staged and not login.staged.parent.exists()
     assert not list(login.bundle.app_dir.glob(".stage-*"))
+
+
+@pytest.mark.parametrize("bootstrap_fails", [False, True])
+def test_rebuild_restarts_wrapped_jobs_only_while_replacing_image(
+    unit_home: Path, *, bootstrap_fails: bool
+) -> None:
+    login = Login(unit_home)
+    old_image = login.exe.read_bytes()
+    bridge = "meiva.bridge.test"
+    web = "meiva.web.test"
+    login.wrap(bridge, login.exe, pid=1234)
+    login.wrap(web, login.exe, pid=1235)
+    login.wrap(
+        "meiva.bridge.foreign",
+        unit_home / "other" / login.exe.relative_to(login.bundle.app_dir),
+        pid=1236,
+    )
+    login.wrap("meiva.bridge.stopped", login.exe, pid=1237, loaded=False)
+    login.wrap("meiva.bridge.program-override", login.exe, pid=1238)
+    login.loaded_programs[login.plist.with_name("meiva.bridge.program-override.plist")] = (
+        "/bin/false"
+    )
+    if bootstrap_fails:
+        login.failure = "bootstrap"
+        with pytest.raises(lifecycle.PermissionsHelperBuildError, match="helper activation failed"):
+            _ = login.reconcile()
+    else:
+        assert login.reconcile().status == "rebuilt"
+    restored_image = old_image if bootstrap_fails else b"new helper"
+    assert login.exe.read_bytes() == restored_image
+    assert login.wrapped_events == [
+        ("bootout", bridge, old_image),
+        ("bootout", web, old_image),
+        ("bootstrap", web, restored_image),
+        ("kickstart", web, restored_image),
+        ("bootstrap", bridge, restored_image),
+        ("kickstart", bridge, restored_image),
+    ]
+    if not bootstrap_fails:
+        login.wrapped_events.clear()
+        assert login.reconcile().status == "current"
+        assert not login.wrapped_events
+
+
+def test_rebuild_refuses_to_stop_its_own_wrapped_ancestor(unit_home: Path) -> None:
+    login = Login(unit_home)
+    old_image = login.exe.read_bytes()
+    login.wrap("meiva.host.test", login.exe, pid=1234)
+    login.env = replace(
+        login.env, build=replace(login.env.build, caller_pids=lambda: frozenset({1234}))
+    )
+    with pytest.raises(RuntimeError, match="outside that tree"):
+        _ = login.reconcile()
+    assert login.exe.read_bytes() == old_image
+    assert not login.wrapped_events
+    assert "bootout" not in login.events
 
 
 def test_next_pass_checks_once_and_keeps_the_running_job(unit_home: Path) -> None:
