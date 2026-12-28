@@ -43,20 +43,21 @@ async def recall_memory(
     if not query or settings.memory_recall_inject_max == 0 or not breaker.admits():
         return None
     started = breaker.timers.monotonic()
-    hits = await memory.search(
-        query,
-        k=settings.memory_recall_inject_max,
-        exclude=tuple(sorted(seen.memory)),
-        context_blocks=_context_blocks(seen.memory),
-        deadline_s=settings.memory_recall_deadline_seconds,
-    )
-    elapsed = breaker.timers.monotonic() - started
-    if not hits and elapsed >= settings.memory_recall_deadline_seconds:
+    try:
+        hits = await memory.search(
+            query,
+            k=settings.memory_recall_inject_max,
+            exclude=tuple(sorted(seen.memory)),
+            context_blocks=_context_blocks(seen.memory),
+            deadline_s=settings.memory_recall_deadline_seconds,
+        )
+    except TimeoutError:
         breaker.timed_out()
+        hits = ()
     else:
         breaker.answered()
     picked = [hit for hit in hits if hit.score >= settings.memory_recall_inject_threshold]
-    search_ms = round(elapsed * 1000)
+    search_ms = round((breaker.timers.monotonic() - started) * 1000)
     logger.info(
         "[passive-recall] search {}ms, {} result(s) -> {} injected",
         search_ms,

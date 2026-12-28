@@ -8,6 +8,7 @@ from threading import Lock
 from uuid import UUID
 
 import httpx
+import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
@@ -134,5 +135,6 @@ async def test_inputs_stop_waiting_for_an_unreachable_service_and_searches_on_de
     searched = len(requests)
     assert 0 < searched < inputs
 
-    assert await search_memory_with_deadline(access, "on demand", k=3, deadline_s=0.02) == []
+    with pytest.raises(TimeoutError):
+        _ = await search_memory_with_deadline(access, "on demand", k=3, deadline_s=0.02)
     assert len(requests) == searched + 1

@@ -14,8 +14,7 @@ from base.api_contracts.memory_search import MemoryContextBlock
 class RecallSearch(Protocol):
     """A recall-purpose search of shared memory.
 
-    Unavailable search answers with no hits, and one that times out does so once `deadline_s` has
-    passed. Memory Recall tells an outage by that wait.
+    Unavailable search answers with no hits. One that reaches `deadline_s` raises `TimeoutError`.
     """
 
     async def __call__(

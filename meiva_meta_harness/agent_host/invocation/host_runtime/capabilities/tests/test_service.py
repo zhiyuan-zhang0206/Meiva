@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -13,9 +14,14 @@ import pytest
 
 from base.api_contracts.host.agent_roster import RosterAgent
 from base.api_contracts.host.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
+from base.api_contracts.host.host_capability_wire import MemorySearchRead, SearchMemory
 from meiva_meta_harness.agent_host.invocation.host_local import inbound_schedule_id
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.callers import (
+    AgentCaller,
     ScheduleProcessCaller,
+)
+from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.handlers import (
+    search_memory_sdk,
 )
 from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.schedules.decisions import (
     ScheduleSpec,
@@ -337,6 +343,27 @@ async def test_memory_search_excludes_paths_and_skips_when_unconfigured(
             "shared memory", k=5, exclude=frozenset({"beta.md"})
         )
     assert [row["path"] for row in rows] == ["alpha.md"]
+
+
+async def test_a_search_on_demand_that_reaches_its_deadline_has_no_hits(tmp_path: Path) -> None:
+    requests: list[str] = []
+
+    async def unreachable(request: httpx.Request) -> httpx.Response:
+        requests.append(request.url.path)
+        _ = await asyncio.Event().wait()
+        raise AssertionError(request)
+
+    root = tmp_path / "memory"
+    root.mkdir()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unreachable)) as client:
+        host = capability_host(
+            tmp_path, memory=MemoryAccess(root, "http://mem.local:19531", http_client=client)
+        )
+        request = SearchMemory(query="shared memory", purpose="search", deadline_seconds=0.02)
+        for _ in range(4):
+            reply = await search_memory_sdk(host.service, AgentCaller(ROOT), request)
+            assert reply == MemorySearchRead(hits=())
+    assert requests == ["/v1/search_text"] * 4
 
 
 async def test_memory_read_returns_one_note_and_refuses_escaping_paths(tmp_path: Path) -> None:

@@ -31,7 +31,7 @@ async def _no_ancestors() -> AncestorChain:
 
 @dataclass
 class _Service:
-    """The Host's `memory-search`: it answers with `hits`, or is `down` and uses up the deadline."""
+    """The Host's `memory-search`: it answers with `hits`, or is `down` and times out."""
 
     timers: ManualTimers
     down: bool = True
@@ -53,7 +53,7 @@ class _Service:
         self.during()
         if self.down:
             self.timers.advance(deadline_s)
-            return ()
+            raise TimeoutError
         return self.hits
 
 
@@ -120,6 +120,28 @@ async def test_a_probe_that_times_out_starts_another_cooldown(recall: _Recall) -
     assert recall.service.searches == TIMEOUTS_TO_OPEN + 1
     recall.timers.advance(1)
     assert await recall.ask()
+
+
+# meiva:note
+# The search says whether it timed out. The clock does not: a timer may fire a moment before the
+# deadline, and an answer may arrive a moment after it.
+async def test_a_timeout_counts_whatever_the_clock_reads(recall: _Recall) -> None:
+    def fires_early() -> None:
+        raise TimeoutError
+
+    recall.service.during = fires_early
+    await recall.outage()
+    assert recall.timers.monotonic() == 0
+    assert not await recall.ask()
+    assert recall.service.searches == TIMEOUTS_TO_OPEN
+
+
+async def test_a_slow_answer_without_hits_is_not_a_timeout(recall: _Recall) -> None:
+    recall.service.down, recall.service.hits = False, ()
+    recall.service.during = lambda: recall.timers.advance(6)
+    for _ in range(TIMEOUTS_TO_OPEN + 1):
+        assert not await recall.ask()
+    assert recall.service.searches == TIMEOUTS_TO_OPEN + 1
 
 
 async def test_only_one_input_probes_at_a_time(recall: _Recall) -> None:
