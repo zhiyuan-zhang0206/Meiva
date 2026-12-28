@@ -10,7 +10,7 @@
 #
 # One event loop does the I/O: it accepts requests, reads every master and feeds
 # its session's screen, ring and transcript, and ends sessions. Everything that can
-# block (forking a shell, a kill, a closure, a screen render) is a request handler
+# block (forking a shell, typing, a kill, a closure, a screen render) is a request handler
 # run on the executor, so `ping` is answered on the loop and never queues behind
 # them: the ownership probe times out at three seconds.
 #
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import math
 import os
 import re
 import signal
@@ -68,8 +69,9 @@ from meiva_meta_harness.pty_sessions import session
 # meiva/shell/sessions.py enforces for its names.
 _NAME_RE = re.compile(r"[a-z][a-z0-9-]*")
 
-# Reading one request must not hold a connection forever.
+# Neither reading one request nor delivering its answer may hold a connection forever.
 _REQUEST_READ_TIMEOUT_S = 30.0
+_RESPONSE_WRITE_TIMEOUT_S = 30.0
 
 # How often the loop looks for a shell that exited without closing its pty (a
 # background child still holds the slave, so no EOF reaches the master).
@@ -109,9 +111,25 @@ def _count(req: dict[str, object], key: str, default: int, *, low: int, high: in
 
 def _seconds(req: dict[str, object], key: str) -> float:
     value = req.get(key)
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
-        raise RequestError(protocol.BAD_REQUEST, f"{key} must be a non-negative number")
+    # JSON as Python reads it spells NaN and Infinity: as a budget, either one never runs out.
+    if isinstance(value, bool) or not isinstance(value, int | float) or not 0 <= value < math.inf:
+        raise RequestError(protocol.BAD_REQUEST, f"{key} must be a finite non-negative number")
     return float(value)
+
+
+def _flag(req: dict[str, object], key: str, *, default: bool) -> bool:
+    value = req.get(key, default)
+    if not isinstance(value, bool):
+        raise RequestError(protocol.BAD_REQUEST, f"{key} must be a boolean")
+    return value
+
+
+def _forwardable(text: str) -> bool:
+    """Whether an environment can carry `text`: no NUL, no surrogate that stands for no byte."""
+    try:
+        return b"\0" not in os.fsencode(text)
+    except UnicodeEncodeError:
+        return False
 
 
 def _is_object_dict(value: object) -> TypeGuard[dict[object, object]]:
@@ -130,7 +148,7 @@ def child_env(
     for key, value in overlay.items():
         if not isinstance(key, str) or not isinstance(value, str):
             raise RequestError(protocol.BAD_REQUEST, "env must be an object of strings")
-        if not key or "=" in key or "\0" in key or "\0" in value:
+        if not key or "=" in key or not _forwardable(key) or not _forwardable(value):
             raise RequestError(protocol.BAD_REQUEST, f"env entry {key!r} cannot be forwarded")
         if key in os_keys:
             environ[key] = value
@@ -168,7 +186,8 @@ class PtyService:
         self._sessions: dict[str, session.PtySession] = {}
         self._lock = threading.Lock()
         self._allocation_lock = threading.Lock()
-        self._closing = False
+        # Closures under way; `serve` adds one it never gives back when it stops.
+        self._closures = 0
         # Set once `serve` runs: the loop and its task group, and the stop request.
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: asyncio.TaskGroup | None = None
@@ -187,6 +206,10 @@ class PtyService:
         }
 
     # -- table ---------------------------------------------------------------
+
+    @property
+    def _closing(self) -> bool:
+        return self._closures > 0
 
     def _live(self, name: str) -> session.PtySession | None:
         """The named session while its shell runs; None otherwise."""
@@ -221,9 +244,7 @@ class PtyService:
         prefix = req.get("prefix", "")
         if not isinstance(prefix, str):
             raise RequestError(protocol.BAD_REQUEST, "prefix must be a string")
-        include_command = req.get("include_initial_command", False)
-        if not isinstance(include_command, bool):
-            raise RequestError(protocol.BAD_REQUEST, "include_initial_command must be a boolean")
+        include_command = _flag(req, "include_initial_command", default=False)
         with self._lock:
             candidates = [s for n, s in sorted(self._sessions.items()) if n.startswith(prefix)]
         rows = [
@@ -252,8 +273,13 @@ class PtyService:
         if not Path(cwd).is_dir():
             raise RequestError(protocol.ERROR, f"cwd is not a directory: {cwd}")
         cmd = req.get("cmd")
-        if cmd is not None and not isinstance(cmd, str):
-            raise RequestError(protocol.BAD_REQUEST, "cmd must be a string")
+        if cmd is not None:
+            if not isinstance(cmd, str):
+                raise RequestError(protocol.BAD_REQUEST, "cmd must be a string")
+            try:
+                _ = cmd.encode()
+            except UnicodeEncodeError as exc:
+                raise RequestError(protocol.BAD_REQUEST, f"cmd cannot be typed: {exc}") from exc
         env = child_env(req.get("env", {}), base_environ=self._base_environ, homes=self._homes)
         with self._allocation_lock:
             existing = self._live(name)
@@ -314,9 +340,14 @@ class PtyService:
             raise
         created.initial_command = cmd
         with self._lock:
+            replaced = self._sessions.get(name)
             self._sessions[name] = created
         logger.info("pty session started: {name} (pid={pid})", name=name, pid=pid)
         assert self._loop is not None  # noqa: S101 — requests only arrive once `serve` runs
+        if replaced is not None:
+            # Its shell is gone but the exit check, which reads the table, had not come round
+            # to it: with a background job on the slave nothing else would ever end it.
+            self._loop.call_soon_threadsafe(self._end, replaced)
         self._loop.call_soon_threadsafe(self._attach, created, cmd)
         return created
 
@@ -327,7 +358,9 @@ class PtyService:
         except (ValueError, TypeError):
             raise RequestError(protocol.BAD_REQUEST, "send requires base64 text as data") from None
         try:
-            found.write(data)
+            found.write(data, timers=self._timers)
+        except TimeoutError as exc:
+            raise RequestError(protocol.ERROR, f"session {found.name}: {exc}") from exc
         except OSError as exc:
             raise RequestError(protocol.ERROR, f"session {found.name} is gone: {exc}") from exc
 
@@ -335,16 +368,20 @@ class PtyService:
         found = self._require(req)
         # Protective clamp: CAPTURE_MAX_LINES (why it is a constant lives there).
         lines = _count(req, "lines", 200, low=1, high=CAPTURE_MAX_LINES)
-        text = found.screen().render(lines, scrollback=bool(req.get("scrollback", True)))
-        return {"text": text}
+        scrollback = _flag(req, "scrollback", default=True)
+        return {"text": found.screen().render(lines, scrollback=scrollback)}
 
     def _resize(self, req: dict[str, object]) -> None:
         found = self._require(req)
         cols = _count(req, "cols", 0, low=1, high=RESIZE_MAX)
         rows = _count(req, "rows", 0, low=1, high=RESIZE_MAX)
-        found.resize(cols, rows)
+        try:
+            found.resize(cols, rows)
+        except OSError as exc:
+            raise RequestError(protocol.ERROR, f"session {found.name} is gone: {exc}") from exc
 
     def _kill(self, req: dict[str, object]) -> dict[str, object]:
+        graceful = _flag(req, "graceful", default=False)
         found = self._live(_text(req, "name"))
         if found is None:
             return {"mode": "noop", "interrupted": False}
@@ -352,7 +389,7 @@ class PtyService:
             interrupted = found.capture_foreground()
             return session.kill_session(
                 found,
-                graceful=bool(req.get("graceful", False)),
+                graceful=graceful,
                 interrupted=interrupted,
                 process_control=self._process_control,
                 own_pid=self._pid,
@@ -375,8 +412,10 @@ class PtyService:
         (a stop) verifies afterwards that nothing was born meanwhile.
         """
         with self._lock:
-            self._closing = True
+            self._closures += 1
         try:
+            with self._allocation_lock:
+                pass  # an allocation admitted before the refusal is in the table from here on
             with self._lock:
                 closing = list(self._sessions.values())
                 for s in closing:
@@ -407,7 +446,7 @@ class PtyService:
                     raise RuntimeError(f"session {s.name}: PTY teardown did not finish")
         finally:
             with self._lock:
-                self._closing = False
+                self._closures -= 1
         return outcome
 
     # -- the event loop ------------------------------------------------------
@@ -416,6 +455,8 @@ class PtyService:
 
     def _attach(self, created: session.PtySession, cmd: str | None) -> None:
         """Start reading a new session's master; drive its initial command, if any."""
+        if created.ending:
+            return  # its descriptor is closed, or another session's by now
         assert self._loop is not None  # noqa: S101
         self._loop.add_reader(created.master_fd, self._on_readable, created)
         if cmd is not None:
@@ -424,16 +465,32 @@ class PtyService:
 
     def _tick_initial(self, created: session.PtySession) -> None:
         pending = created.initial
-        if pending is None or pending.done or created.ending:
+        if pending is None or created.ending:
             return
-        assert self._loop is not None  # noqa: S101
-        pending.step(now=self._loop.time())
-        if not pending.done:
+        assert self._loop is not None and self._tasks is not None  # noqa: S101
+        command = pending.step(now=self._loop.time())
+        if command is None:
             self._loop.call_later(session.InitialCommand.TICK_S, self._tick_initial, created)
+        else:
+            _ = self._tasks.create_task(self._type_initial(created, command))
+
+    async def _type_initial(self, created: session.PtySession, command: bytes) -> None:
+        # Off the loop: a shell that is not reading yet makes the write wait, and the shell in
+        # turn waits for the loop to read its echo.
+        try:
+            await asyncio.to_thread(created.write, command, timers=self._timers)
+        except OSError as exc:
+            logger.warning(
+                "pty {name}: the initial command was not delivered: {exc}",
+                name=created.name,
+                exc=exc,
+            )
 
     def _on_readable(self, created: session.PtySession) -> None:
         try:
             data = os.read(created.master_fd, created.read_size())
+        except BlockingIOError:
+            return
         except OSError as exc:
             logger.debug("pty {name}: read ended: {exc}", name=created.name, exc=exc)
             self._end(created)
@@ -493,36 +550,43 @@ class PtyService:
             logger.exception("pty service method {method} failed", method=method)
             return protocol.err(req_id, protocol.ERROR, f"internal error in {method}: {exc}")
 
+    async def _answer(self, reader: asyncio.StreamReader) -> dict[str, object] | None:
+        """The response to the one request on a connection; None when it closed without one."""
+        try:
+            line = await asyncio.wait_for(reader.readline(), _REQUEST_READ_TIMEOUT_S)
+            if not line:
+                return None
+            req = protocol.decode_object(line)
+        except (ValueError, TypeError, RecursionError, TimeoutError, OSError) as exc:
+            return protocol.err(None, protocol.ERROR, f"bad request: {exc}")
+        if req.get("method") == "ping":
+            return self.handle(req)  # on the loop: never queued behind a blocked op
+        return await asyncio.get_running_loop().run_in_executor(None, self.handle, req)
+
     async def _connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Answer the one request on a connection, then close it."""
         try:
-            try:
-                line = await asyncio.wait_for(reader.readline(), _REQUEST_READ_TIMEOUT_S)
-                if not line:
-                    return
-                req = protocol.decode_object(line)
-            except (ValueError, TypeError, UnicodeDecodeError, TimeoutError, OSError) as exc:
-                response = protocol.err(None, protocol.ERROR, f"bad request: {exc}")
-            else:
-                if req.get("method") == "ping":
-                    response = self.handle(req)  # on the loop: never queued behind a blocked op
-                else:
-                    response = await asyncio.get_running_loop().run_in_executor(
-                        None, self.handle, req
-                    )
-            writer.write(protocol.encode(response))
-            with contextlib.suppress(OSError):
+            response = await self._answer(reader)
+            if response is None:
+                return
+            async with asyncio.timeout(_RESPONSE_WRITE_TIMEOUT_S):
+                writer.write(protocol.encode(response))
                 await writer.drain()
-        finally:
-            writer.close()
-            with contextlib.suppress(OSError):
+                writer.close()
                 await writer.wait_closed()
+        except OSError as exc:
+            logger.debug("pty client left before its answer was delivered: {exc}", exc=exc)
+        finally:
+            # Closing would wait for a peer that never reads, and the service's exit with it.
+            writer.transport.abort()
 
     async def serve(self, path: Path) -> None:
         """Serve on `path` until SIGTERM or SIGINT, then close every session still alive.
 
         The caller holds the home's instance lock, so a socket file already at
-        `path` belongs to a service that is gone: it is replaced.
+        `path` belongs to a service that is gone: it is replaced. The socket gets
+        that name only once it listens. Bound under it directly, it would refuse
+        for a moment the client that waited for the file to appear.
         """
         loop = asyncio.get_running_loop()
         self._loop = loop
@@ -530,15 +594,17 @@ class PtyService:
         loop.set_default_executor(ThreadPoolExecutor(_OP_THREADS, thread_name_prefix="pty-op"))
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self._request_stop, sig)
-        path.unlink(missing_ok=True)
+        starting = path.with_suffix(".new")  # no longer than `path`, which fits `sun_path`
+        starting.unlink(missing_ok=True)
         server = await asyncio.start_unix_server(
             self._connection,
-            path=str(path),
+            path=str(starting),
             limit=protocol.MAX_REQUEST_BYTES,
             backlog=_LISTEN_BACKLOG,
         )
-        path.chmod(0o600)
-        bound = path.stat().st_ino
+        starting.chmod(0o600)
+        bound = starting.stat().st_ino
+        _ = starting.replace(path)
         logger.info("pty-sessions serving {path}", path=path)
         async with asyncio.TaskGroup() as tasks:
             self._tasks = tasks
@@ -549,6 +615,8 @@ class PtyService:
                 # Never unlink a later occupant's socket: only the inode this process bound.
                 if path.stat().st_ino == bound:
                     path.unlink()
+            with self._lock:
+                self._closures += 1  # a connection accepted earlier can still ask for a session
             await asyncio.to_thread(self.close_everything, plan=pty_stop_plan(PtyStop.SERVICE))
             self._finished = True
 

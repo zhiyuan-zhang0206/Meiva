@@ -59,7 +59,29 @@ def test_ping_echoes_the_request_id(pty_service: PtyServiceProcess, unit_home: P
             b'{"id": 4, "method": "new", "name": "Bad_Name", "cwd": "/tmp"}\n',
             "invalid session name",
         ),
+        (b"[" * 200_000 + b"\n", "bad request"),
+        (
+            b'{"id": 5, "method": "close_all", "grace_s": NaN, "kill_s": 1}\n',
+            "grace_s must be a finite non-negative number",
+        ),
+        (
+            b'{"id": 6, "method": "close_all", "grace_s": 1, "kill_s": Infinity}\n',
+            "kill_s must be a finite non-negative number",
+        ),
+        (
+            b'{"id": 7, "method": "kill", "name": "nobody", "graceful": "no"}\n',
+            "graceful must be a boolean",
+        ),
+        (
+            b'{"id": 8, "method": "new", "name": "lost", "cwd": "/tmp", "cmd": "cat \\udc80"}\n',
+            "cmd cannot be typed",
+        ),
+        (
+            b'{"id": 9, "method": "new", "name": "lost", "cwd": "/tmp", "env": {"LANG": "\\ud800"}}\n',
+            "cannot be forwarded",
+        ),
     ],
+    ids=["method", "name", "nesting", "nan", "infinity", "flag", "cmd", "env"],
 )
 def test_a_bad_request_is_answered_and_the_service_keeps_serving(
     unit_home: Path, payload: bytes, needle: str
