@@ -37,10 +37,22 @@ pub fn open_external<R: tauri::Runtime>(
         }
         log::info!("external link -> system browser");
         if let Err(err) = app.opener().open_url(url.as_str(), None::<&str>) {
-            log::error!("failed to open {url} in the system browser: {err}");
+            log::error!(
+                "could not open a {} link in the system browser: {}",
+                url.scheme(),
+                failure_kind(&err)
+            );
         }
     });
     Ok(())
+}
+
+/// What went wrong, without the opener's own text: it quotes the link, which may carry a secret.
+fn failure_kind(err: &tauri_plugin_opener::Error) -> String {
+    match err {
+        tauri_plugin_opener::Error::Io(err) => err.kind().to_string(),
+        _ => "the opener refused it".to_string(),
+    }
 }
 
 fn allowed_external_url(raw: &str) -> Option<Url> {
@@ -243,7 +255,7 @@ fn response_ok(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::allowed_external_url;
+    use super::{allowed_external_url, failure_kind};
 
     #[cfg(all(unix, not(target_os = "android"), not(target_os = "ios")))]
     use std::path::{Path, PathBuf};
@@ -253,6 +265,19 @@ mod tests {
         browser_mcp_socket_candidates, chrome_mcp_socket_path, host_home_digest, new_page_request,
         response_ok,
     };
+
+    #[test]
+    fn a_failed_link_is_logged_without_its_address() {
+        let quoted = "Launcher \"open\" \"https://example.com/?key=fixture\" failed";
+        let io = std::io::Error::new(std::io::ErrorKind::NotFound, quoted);
+        assert_eq!(failure_kind(&io.into()), "entity not found");
+
+        let forbidden = tauri_plugin_opener::Error::ForbiddenUrl {
+            url: "https://example.com/?key=fixture".to_string(),
+            with: None,
+        };
+        assert_eq!(failure_kind(&forbidden), "the opener refused it");
+    }
 
     #[test]
     fn external_links_are_confined_to_user_agent_schemes() {

@@ -68,6 +68,32 @@ The manifest-driven update path — build-number ordering, digest and signer
 verification, the installer hand-off, and both entry points — has its own node:
 [Android updates](android-updates.md).
 
+## Diagnostics
+
+`src-tauri/src/logging.rs` receives the native code's log records and those of its
+dependencies. To see why the app did not sign in, open a window, notify or update, read:
+
+| Platform | Where |
+|---|---|
+| macOS | `~/Library/Logs/com.meiva.app/meiva-app.log` |
+| Linux | `~/.local/share/com.meiva.app/logs/meiva-app.log` |
+| Android | `adb logcat -s RustStdoutStderr` |
+
+A line holds the UTC time, the level, the module and the message. Released builds log
+`Info` and above. A debug build adds the app's own `Debug` records and copies every line
+to stderr. Dependencies never log below `Info`, because HTTP clients can log the bytes of
+their requests there.
+
+On desktop, a file that would pass 2 MiB becomes `meiva-app.log.1` and replaces the one
+before it, so the log takes at most 4 MiB. The app writes a few lines of about 150 bytes
+per launch or failure, so 2 MiB holds months of use and is still small enough to attach to
+a bug report. Android's system buffer bounds its own size. A line that cannot be written
+is dropped, and the next one tries the file again; logging never stops the app.
+
+No record holds an access token, a session cookie, an `Authorization` header or the
+address of an external link. Errors that may quote one are logged without their text. The
+console's own messages stay in the webview and are not part of this log.
+
 ## Build and release
 
 `Cargo.toml` is version `1.0.0` and mirrors the product version in

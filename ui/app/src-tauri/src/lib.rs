@@ -16,6 +16,7 @@ mod desktop;
 mod external;
 #[cfg(desktop)]
 mod host_home;
+mod logging;
 mod notify;
 mod origins;
 mod settings;
@@ -35,7 +36,10 @@ use crate::state::AppState;
 /// library entry `tauri::mobile_entry_point` generates.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default()
+        // First, so that the plugins after it can log.
+        .plugin(logging::plugin())
+        .plugin(tauri_plugin_opener::init());
 
     #[cfg(desktop)]
     let builder = builder
@@ -76,6 +80,7 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle();
+            log::info!("Meiva {} started", handle.package_info().version);
             let config_dir = settings::config_dir(handle);
             let settings = Settings::load(&config_dir);
             app.manage(AppState::new(config_dir, settings));

@@ -111,7 +111,7 @@ pub async fn take_pending_click<R: Runtime>(app: &AppHandle<R>) -> Option<Pendin
                 && !result.is_null()
                 && !result.as_object().is_some_and(|object| object.is_empty())
             {
-                log::error!("notification click plugin returned an invalid payload: {result}");
+                log::error!("notification click plugin returned an invalid payload");
             }
             pending
         }
@@ -170,8 +170,9 @@ pub async fn load_stored_secret<R: Runtime>(app: &AppHandle<R>) -> Option<String
         .await
     {
         Ok(stored) => stored.secret,
-        Err(err) => {
-            log::warn!("could not read the stored access token: {err}");
+        // The error may quote the reply, which holds the token.
+        Err(_) => {
+            log::warn!("could not read the stored access token");
             None
         }
     }
