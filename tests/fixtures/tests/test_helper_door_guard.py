@@ -22,12 +22,12 @@ from inspect import unwrap
 
 import pytest
 
-DOOR = "meiva_meta_harness.desktop.permissions_helper"
+DOOR = "mmhr.desktop.permissions_helper"
 
 
 def test_00_the_first_import_inside_the_body_is_wrapped():
     assert DOOR not in sys.modules
-    from meiva_meta_harness.desktop import permissions_helper
+    from mmhr.desktop import permissions_helper
 
     real = unwrap(permissions_helper.converge)
     assert permissions_helper.converge is not real
@@ -37,7 +37,7 @@ def test_00_the_first_import_inside_the_body_is_wrapped():
 
 def test_10_a_loaded_door_stays_wrapped_through_the_name_a_test_binds():
     assert DOOR in sys.modules
-    from meiva_meta_harness.desktop.permissions_helper import converge
+    from mmhr.desktop.permissions_helper import converge
 
     assert converge is not unwrap(converge)
     assert unwrap(converge).__module__ == DOOR
@@ -45,13 +45,13 @@ def test_10_a_loaded_door_stays_wrapped_through_the_name_a_test_binds():
 
 @pytest.mark.native_permissions_helper
 def test_20_a_native_proof_preserves_the_wrapped_door_metadata():
-    from meiva_meta_harness.desktop import permissions_helper
+    from mmhr.desktop import permissions_helper
 
     assert permissions_helper.converge.__module__ == DOOR
 
 
 def test_30_the_next_test_keeps_the_wrapper():
-    from meiva_meta_harness.desktop import permissions_helper
+    from mmhr.desktop import permissions_helper
 
     assert permissions_helper.converge is not unwrap(permissions_helper.converge)
 """
@@ -222,8 +222,8 @@ def test_wraps_package_when_pytest_passes_package_dir(
 
 
 def test_wraps_real_door_path_without_executing_it() -> None:
-    package_dir = REPO_ROOT / "meiva_meta_harness" / "desktop" / "permissions_helper"
-    door_name = "meiva_meta_harness.desktop.permissions_helper"
+    package_dir = REPO_ROOT / "mmhr" / "desktop" / "permissions_helper"
+    door_name = "mmhr.desktop.permissions_helper"
 
     guard = HelperDoorGuard(door_name)
     try:

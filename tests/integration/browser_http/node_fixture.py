@@ -20,34 +20,34 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.tests.port_lease import lease_ports
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
+from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     read_config,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
+from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_json import HOST_BOOTSTRAP_FIELDS
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+from mmhr.agent_host.invocation.host_runtime.host_json import HOST_BOOTSTRAP_FIELDS
+from mmhr.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
     agent_row,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry_store import (
+from mmhr.agent_host.invocation.host_runtime.registry_store import (
     RegistryRow,
     registry_database,
     upsert_rows,
 )
-from meiva_meta_harness.deploy_tools.composition.tests.watched_host import (
+from mmhr.deploy_tools.composition.tests.watched_host import (
     assert_opened_off_the_loop,
     watched_host,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import (
+from mmhr.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
     OTHER_AGENT,
 )
-from meiva_meta_harness.fleet.config import read_fleet_bootstrap
-from meiva_meta_harness.host.host_bootstrap import host_config_path, meiva_token_file
+from mmhr.fleet.config import read_fleet_bootstrap
+from mmhr.host.host_bootstrap import host_config_path, meiva_token_file
 
 HOST_TOKEN = "fixture-host-token-host-fixture-token"  # noqa: S105
 _RECEIPT = TypeAdapter(dict[str, object])
@@ -70,9 +70,7 @@ def user_key(label: str) -> str:
 
 def _claude_executable(home: Path) -> Path:
     fixture = home / "claude_fixture.py"
-    source = files("meiva_meta_harness.agent_host.invocation.provider.tests").joinpath(
-        "host_claude_cli.py"
-    )
+    source = files("mmhr.agent_host.invocation.provider.tests").joinpath("host_claude_cli.py")
     _ = fixture.write_text(source.read_text(encoding="utf-8"), encoding="utf-8")
     executable = home / "claude"
     _ = executable.write_text(
@@ -308,7 +306,7 @@ async def user_cli(home: Path, *args: str) -> tuple[int, str, str]:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "meiva_meta_harness.cli",
+        "mmhr.cli",
         *args,
         env={
             "HOME": str(home),

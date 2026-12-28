@@ -34,7 +34,7 @@ def unit_home(tmp_path: Path) -> Path:
     rest stay green while quietly testing a different world.
 
     The opt-in for the installed meaning is `installed_machine_identity` in
-    `meiva_meta_harness/cli/database/tests/cli_tests.py` — a module takes it with one line:
+    `mmhr/cli/database/tests/cli_tests.py` — a module takes it with one line:
     `pytestmark = pytest.mark.usefixtures("installed_machine_identity")`.
     """
     return tmp_path

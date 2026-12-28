@@ -4,7 +4,7 @@ An ancestor shares standing content with its descendants by writing it as pure
 Markdown into `<workspace>/memory/INHERIT.md` — no fences or special tags. Every
 descendant within `memory_inherit_depth` hops up its effective parent chain
 (nearest first) receives the body of each ancestor's `INHERIT.md` as part of its
-[standing context](../../../../meiva_meta_harness/docs/agents/harness/recall.md): at the start of a
+[standing context](../../../../mmhr/docs/agents/harness/recall.md): at the start of a
 session and after a compaction, on every harness. Only `INHERIT.md` is
 injected; optional detail files under `memory/inherit/<slug>.md` stay on disk for
 descendants to read on demand.
@@ -112,7 +112,7 @@ content renders the same bytes. Each section header names its source file:
 `## ancestor #alias uuid (label) — host:path`. Nothing is rendered when
 `memory_inherit_depth` is 0 or no ancestor declared anything.
 
-`meiva_meta_harness/agent_host/invocation/composer/inherited_blocks.py` decides from plain values
+`mmhr/agent_host/invocation/composer/inherited_blocks.py` decides from plain values
 how the body of one entry is clipped and the text rendered with both caps applied.
 `composer/memory_notes.py` beside it renders the inherited note from layers and adds the note
 that names unreadable ancestors. `host_runtime/serve/inherited_memory.py` records what a context

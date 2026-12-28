@@ -7,17 +7,17 @@ from scripts.structure import service_units
 
 def test_service_discovery_lists_host_services(tmp_path: Path) -> None:
     for path in (
-        "meiva_meta_harness/desktop/browser/daemon.py",
-        "meiva_meta_harness/desktop/docs/browser.md",
-        "meiva_meta_harness/desktop/tests/test_x.py",
-        "meiva_meta_harness/external_bridge/cli.py",
-        "meiva_meta_harness/derived/memory_indexer/daemon.py",
+        "mmhr/desktop/browser/daemon.py",
+        "mmhr/desktop/docs/browser.md",
+        "mmhr/desktop/tests/test_x.py",
+        "mmhr/external_bridge/cli.py",
+        "mmhr/derived/memory_indexer/daemon.py",
         "meiva_harness/agent/execution/child.py",
     ):
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text("")
     assert service_units.build(tmp_path) == {
-        "meiva_meta_harness.desktop.browser",
-        "meiva_meta_harness.external_bridge",
-        "meiva_meta_harness.derived.memory_indexer",
+        "mmhr.desktop.browser",
+        "mmhr.external_bridge",
+        "mmhr.derived.memory_indexer",
     }

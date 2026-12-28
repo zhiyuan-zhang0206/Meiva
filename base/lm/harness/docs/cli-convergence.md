@@ -14,13 +14,13 @@ CLIs are installed at latest and installed CLIs are updated with their native
 `<binary> update` command monotonically (`new_version >= old_version`) so
 automatic maintenance never downgrades a host:
 
-1. **Catalog owner:** `meiva_meta_harness/host/env/harness/catalog.py` defines the
+1. **Catalog owner:** `mmhr/host/env/harness/catalog.py` defines the
    canonical specifications (`CATALOG`), the default daily auto-update set
    (`AUTO_UPDATE_CLIS = ("claude", "codex", "agy")`), latest-install fallback
    commands (`install_command`), native update arguments (`native_update_args`),
    required Claude CLI flags (`CLAUDE_REQUIRED_FLAGS`), and pure version ordering
    helpers (`is_upgrade_or_equal`, `version_key`).
-2. **Local convergence engine:** `meiva_meta_harness/host/env/harness/convergence.py`
+2. **Local convergence engine:** `mmhr/host/env/harness/convergence.py`
    runs one update at a time under a file lock
    (`$MEIVA_HOME/run/harness-cli-update.lock`). It does not look at running sessions; see
    [Updates under a running session](#updates-under-a-running-session). When `claude`, `codex`, or `agy`

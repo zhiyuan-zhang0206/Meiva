@@ -7,12 +7,12 @@
 ## Problem
 
 Computer Use has no per-application authorization layer at all. The current
-safety surface is [`computer-mcp.md`](../../../meiva_meta_harness/docs/services/agent_runner_side/computer-mcp/computer-mcp.md):
+safety surface is [`computer-mcp.md`](../../../mmhr/docs/services/agent_runner_side/computer-mcp/computer-mcp.md):
 a platform-capability gate (the signed helper must be enabled and capable), a
 single-holder screen lease, one `computer_action` audit event per call, the
-top-left-corner [fail-safe](../../../meiva_meta_harness/docs/services/agent_runner_side/computer-mcp/native-input.md)
+top-left-corner [fail-safe](../../../mmhr/docs/services/agent_runner_side/computer-mcp/native-input.md)
 and the system capture badge on the operated window
-([observation frames](../../../meiva_meta_harness/docs/services/agent_runner_side/computer-mcp/observation-frames.md)).
+([observation frames](../../../mmhr/docs/services/agent_runner_side/computer-mcp/observation-frames.md)).
 The same node records that the whitelist, quota and denied-app gates were
 removed on 2026-08-10, leaving "permission division" as a peer convention.
 

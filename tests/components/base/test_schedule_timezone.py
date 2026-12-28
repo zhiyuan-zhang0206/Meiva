@@ -6,7 +6,7 @@ from zoneinfo import available_timezones
 
 import pytest
 
-from meiva_meta_harness.agent_host.daemon.schedules.builtin_schedules import (
+from mmhr.agent_host.daemon.schedules.builtin_schedules import (
     BuiltinSchedule,
     load_manifest,
 )

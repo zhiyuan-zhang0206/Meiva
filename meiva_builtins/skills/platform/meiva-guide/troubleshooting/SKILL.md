@@ -52,7 +52,7 @@ Go to the machine the agent lives on.
 - Exec subprocess output: `$MEIVA_HOME/logs/agent-<uuid>.log`. Launchd stdout and
   stderr for the host, web server and sidecars live under `<host home>/logs/`.
 - `meiva logs rotate` and `meiva logs retention` maintain these files
-  (`meiva_meta_harness/cli/commands/observability/docs/log-maintenance.md`).
+  (`mmhr/cli/commands/observability/docs/log-maintenance.md`).
 
 ## Deeper
 

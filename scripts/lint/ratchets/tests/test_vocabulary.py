@@ -45,9 +45,9 @@ def test_other_meanings_of_the_words_are_not_counted() -> None:
 def test_tests_plans_and_the_lint_itself_are_not_governed() -> None:
     assert not _lint.governed("scripts/lint/ratchets/vocabulary.py")
     assert not _lint.governed("future/plan.py")
-    assert not _lint.governed("meiva_meta_harness/cli/tests/helpers.py")
+    assert not _lint.governed("mmhr/cli/tests/helpers.py")
     assert not _lint.governed("ui/web/node.ts")
-    assert _lint.governed("meiva_meta_harness/cli/database/host_node.py")
+    assert _lint.governed("mmhr/cli/database/host_node.py")
 
 
 def test_a_new_use_fails(tmp_path: Path) -> None:

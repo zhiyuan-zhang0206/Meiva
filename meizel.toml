@@ -3,14 +3,14 @@
 "meiva" = ["base"]
 "meiva_builtins" = ["base", "meiva"]
 "meiva_harness" = ["base", "meiva", "meiva_builtins"]
-"meiva_meta_harness" = ["base", "meiva"]
-"schedules" = ["base", "meiva", "meiva_harness", "meiva_meta_harness"]
-"scripts" = ["base", "meiva", "meiva_meta_harness"]
-"tests" = ["base", "meiva", "meiva_builtins", "meiva_harness", "meiva_meta_harness", "scripts", "ui"]
+"mmhr" = ["base", "meiva"]
+"schedules" = ["base", "meiva", "meiva_harness", "mmhr"]
+"scripts" = ["base", "meiva", "mmhr"]
+"tests" = ["base", "meiva", "meiva_builtins", "meiva_harness", "mmhr", "scripts", "ui"]
 
 [roles]
 # The shipped packages: the wheel, the framework scans.
-application = ["meiva_meta_harness", "meiva_harness", "meiva", "meiva_builtins", "base"]
+application = ["mmhr", "meiva_harness", "meiva", "meiva_builtins", "base"]
 # Version-controlled runnable templates: Python that ships as files, not as packages.
 templates = ["schedules"]
 # The repository's own tooling.

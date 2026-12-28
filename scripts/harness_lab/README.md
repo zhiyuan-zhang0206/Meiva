@@ -33,7 +33,7 @@ against a programmable Fake LLM API server.
 - `fixtures/`: Compact sanitized Golden Replay Fault Matrix bundles (23 scenarios across
   `claude/`, `codex/`, and `antigravity/`, total < 200 KB) replayed offline in real SQLite
   `agent.db` by
-  `meiva_meta_harness/agent_host/invocation/tests/record_recovery/test_golden_fault_matrix.py`.
+  `mmhr/agent_host/invocation/tests/record_recovery/test_golden_fault_matrix.py`.
 - `sanitize.py`: Deterministic sanitizer and leak detector (`find_leaks`) that remaps UUIDs
   (including prefixed `retained_<uuid>`), provider IDs (`msg_`, `toolu_`, `call_`, `resp_`,
   `rs_`, `fc_`, `ctc_`, `ctco_`), ISO-8601 and epoch timestamps, signatures, emails, API keys
@@ -148,4 +148,4 @@ sanitization.
 - Never record against a real provider or copy un-sanitized transcripts into the repository.
 - Always pass `--verify` and review any `--output` directory before committing a fixture.
 - Keep `record_cli.py` out of PR CI; CI runs only offline unit tests and the real-DB Golden
-  Replay suite (`meiva_meta_harness/agent_host/invocation/tests/record_recovery/test_golden_replay_db.py`).
+  Replay suite (`mmhr/agent_host/invocation/tests/record_recovery/test_golden_replay_db.py`).

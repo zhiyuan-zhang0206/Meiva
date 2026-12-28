@@ -6,7 +6,7 @@
 validator, and the memory skills. What an Agent is told about its memory comes from the Multi-Harness Runtime on
 every harness: the shared and personal indexes, [inherited memory](memory-inheritance.md), the rules for
 writing notes, and [Memory Recall](memory-recall.md)
-([Standing context and Recall](../../../../meiva_meta_harness/docs/agents/harness/recall.md)).
+([Standing context and Recall](../../../../mmhr/docs/agents/harness/recall.md)).
 
 There is no write-time hook: `meiva.files` stores a note exactly as written, and the pool's rules are checked by the validator at commit and Dream time ([Memory Pool Scaffold and Validator](memory-pool-scaffold.md)).
 
@@ -34,7 +34,7 @@ There is no writer: an agent writes notes with `meiva.files.write` (see [Memory 
 
 ## Key dependencies
 
-- [Memory-Indexer — Memory Pool Vector Index](../../../../meiva_meta_harness/docs/services/gateway_side/memory_indexer/memory-indexer.md) — background indexing service
+- [Memory-Indexer — Memory Pool Vector Index](../../../../mmhr/docs/services/gateway_side/memory_indexer/memory-indexer.md) — background indexing service
 - [Language Model Provider Layer](../../../../meiva_harness/docs/lm/lm/lm.md) — semantic search uses LLM embeddings
 
 ## Configuration

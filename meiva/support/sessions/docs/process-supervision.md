@@ -1,6 +1,6 @@
 # Process supervision
 
-The [process table](../../../../meiva_meta_harness/host/env/docs/registry.md) defines process
+The [process table](../../../../mmhr/host/env/docs/registry.md) defines process
 environments and lifecycle plans. Launchd owns the host, web and sidecar units
 on macOS. Host deployment renders those units from their process specifications
 and manages them through `ProcessSupervisor`.

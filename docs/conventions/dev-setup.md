@@ -53,7 +53,7 @@ worktree its own in seconds.
 `scripts/setup-worktree.sh <task>` is the one command that makes a worktree. It
 fetches `origin/main`, adds `.worktrees/<task>` on branch `dev/meiva-<task>`
 (`--branch` and `--base` override; a branch you push must still start with `dev/`), creates the worktree's own real `.venv` and installs the
-locked Python graph in one uncompiled pass (`meiva_meta_harness/cli/python_install.py --locked --inexact --no-compile-bytecode --no-offline-export`),
+locked Python graph in one uncompiled pass (`mmhr/cli/python_install.py --locked --inexact --no-compile-bytecode --no-offline-export`),
 runs `pnpm install --frozen-lockfile` (cloning hoisted `ui/web/node_modules` from the
 host's content-addressed pnpm store), and verifies the shared git hooks and the
 editable-install guard (an inherited `VIRTUAL_ENV` is cleared) — without creating a
@@ -87,13 +87,13 @@ uv sync --frozen --dry-run    # "Would make no changes" = in sync; a "Would inst
 
 The development workspace is virtual. It installs editable MMHR, MH, and SDK
 packages into this checkout's venv. Deployment selects one runtime package
-from the same lock with `--package meiva-meta-harness` or `--package meiva-harness`,
+from the same lock with `--package mmhr` or `--package meiva-harness`,
 `--no-default-groups`, and `--no-editable`. Build production wheels from a Git
 worktree with `uv build --wheel --package <name>`. A release venv is built at the
 permanent destination used by its generated console script.
 
 
-`python meiva_meta_harness/cli/python_install.py --locked --inexact` installs the same pins through the
+`python mmhr/cli/python_install.py --locked --inexact` installs the same pins through the
 machine's configured index, and `scripts/setup-worktree.sh` runs it for a worktree. The
 main clone is not covered by that script: only running one of these commands in it
 refreshes its venv.
@@ -160,7 +160,7 @@ polluting the host `.venv`.
 
 ## Machine Python indexes
 
-Dependency acquisition and updates share `meiva_meta_harness.cli.python_install`: users invoke
+Dependency acquisition and updates share `mmhr.cli.python_install`: users invoke
 its standalone script; the updater retains its imported functions before switching
 source and passes the target repo explicitly. Historical canonical targets need
 not contain the new helper. All updater uv steps share one process-tree deadline.

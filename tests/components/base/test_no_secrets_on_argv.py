@@ -9,7 +9,7 @@ launcher that reaches for `redis-cli -a`, an env-var argv splice, or an
 argv-carried JSON blob fails here rather than in a `ps` listing.
 
 The schedule launcher contract lives with the schedule-manager tests and shares
-the sentinel environment and real PTY argv harness from meiva_meta_harness.pty_sessions.tests.client.secret_argv.
+the sentinel environment and real PTY argv harness from mmhr.pty_sessions.tests.client.secret_argv.
 
 Agent shells receive their launch environment in the request body of the
 PTY service's owner-only Unix socket. Both the service and its shells keep
@@ -23,14 +23,14 @@ from pathlib import Path
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.paths.tests.homes import short_unit_home as short_unit_home
 from meiva.support.context.tests.agents import agent_uuid
-from meiva_meta_harness.pty_sessions.tests.client.pty_shells import output_until, type_line
-from meiva_meta_harness.pty_sessions.tests.client.secret_argv import (
+from mmhr.pty_sessions.tests.client.pty_shells import output_until, type_line
+from mmhr.pty_sessions.tests.client.secret_argv import (
     SECRET_ENV,
     SECRET_VALUES,
     assert_service_tree_clean,
 )
-from meiva_meta_harness.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
-from meiva_meta_harness.pty_sessions.tests.pty_service import pty_service as pty_service
+from mmhr.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
+from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service
 
 
 def _shell_env_report(home: Path, name: str) -> str:

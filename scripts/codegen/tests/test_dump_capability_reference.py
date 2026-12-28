@@ -4,11 +4,11 @@ from dataclasses import replace
 
 import pytest
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
     AgentSdkBinding,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.user.table import (
     OperationBinding,
 )
 from scripts.codegen import dump_capability_reference as reference

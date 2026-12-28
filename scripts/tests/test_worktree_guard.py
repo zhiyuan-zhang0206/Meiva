@@ -1,4 +1,4 @@
-"""Tests for meiva_meta_harness/operations/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
+"""Tests for mmhr/operations/toolchain/git/worktree_guard.py — the `git worktree remove` guard."""
 
 from __future__ import annotations
 
@@ -15,8 +15,8 @@ from pathlib import Path
 import psutil
 
 from meiva.support.sessions.pty import client
-from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
-from meiva_meta_harness.pty_sessions.tests.pty_service import (
+from mmhr.host.tests.short_tmp import short_tmp as short_tmp
+from mmhr.pty_sessions.tests.pty_service import (
     FakePtyService,
     PtyServiceProcess,
     service_socket,

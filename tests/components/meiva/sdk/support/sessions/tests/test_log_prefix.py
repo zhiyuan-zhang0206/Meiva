@@ -1,7 +1,7 @@
 import os
 from pathlib import Path
 
-from meiva_meta_harness.pty_sessions import log_writer
+from mmhr.pty_sessions import log_writer
 
 
 def test_existing_log_is_unchanged_and_appends(tmp_path: Path) -> None:

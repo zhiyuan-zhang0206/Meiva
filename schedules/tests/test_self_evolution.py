@@ -20,7 +20,7 @@ from base.api_contracts.harness.values import (
     parse_question,
 )
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
-from meiva_meta_harness.host.host_bootstrap import LocalHostConnection
+from mmhr.host.host_bootstrap import LocalHostConnection
 from schedules.jobs.self_evolution import self_evolution as job
 from schedules.plans.self_evolution.config import (
     SelfEvolutionConfig,

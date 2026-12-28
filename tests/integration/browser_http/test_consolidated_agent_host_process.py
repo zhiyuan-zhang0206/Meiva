@@ -13,12 +13,12 @@ import pytest
 from pydantic import JsonValue, TypeAdapter
 
 from base.native_process.stop_timing import STOP_UNIT_GRACE_S
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.host_stop import (
+from mmhr.agent_host.invocation.host_runtime.serve.host_stop import (
     HARNESS_KILL_S,
     HOST_EXIT_S,
 )
-from meiva_meta_harness.deploy_tools.composition.tests.watched_host import SLOW_OPENS, watched_host
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from mmhr.deploy_tools.composition.tests.watched_host import SLOW_OPENS, watched_host
+from mmhr.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     LIVE_LIST,

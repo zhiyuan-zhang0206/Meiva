@@ -60,7 +60,7 @@ which forwards `/api` to the Host and names the address the browser used in
 `X-Forwarded-Host`.
 
 **The door.** Who a request is from is decided once, by `admit`
-(`meiva_meta_harness/host/net/browser_origins.py`):
+(`mmhr/host/net/browser_origins.py`):
 
 | Kind | How it is recognized | Login | What it opens |
 |---|---|---|---|
@@ -75,7 +75,7 @@ present: that is how the web server's rewrite arrives. A client of a public name
 cannot claim another name with that header.
 
 A route is open to this computer only unless the line that mounts it says
-otherwise (`Doors.mount`, `meiva_meta_harness/browser_http/doors.py`); any other
+otherwise (`Doors.mount`, `mmhr/browser_http/doors.py`); any other
 kind gets 404 for it. So `/mcp/local`, the Bridge, `/bridge/admin/revoke`,
 `/healthz` and whatever is added without a declaration are closed to every
 public name, and a tunnel or reverse proxy needs no list of paths.
@@ -207,7 +207,7 @@ keys are read through the [host credentials reader](../../../meiva/support/crede
 
 | Key / file | Default | What the open value allows | Check |
 |---|---|---|---|
-| unified token file (`meiva.token`) | created at host setup | any local process able to read the file acts as the user and cluster peer | file mode is `0600`; always `MEIVA_TOKEN_FILE_NAME` (`meiva_meta_harness/host/host_bootstrap.py`) in `~/.meiva/host/`; identical on every host in the Fleet |
+| unified token file (`meiva.token`) | created at host setup | any local process able to read the file acts as the user and cluster peer | file mode is `0600`; always `MEIVA_TOKEN_FILE_NAME` (`mmhr/host/host_bootstrap.py`) in `~/.meiva/host/`; identical on every host in the Fleet |
 | launchd plists and deploy staging | written by the deployer | a plist keeps its job's `EnvironmentVariables`, so any credential mistakenly placed there can be read by local processes; the process owner never copies credential names into a child, and the final migration removes credential-named plist lines | the deployer writes every plist it stages or installs as mode `0600` (a new file renamed over the old one); copies an earlier deployer left under `~/.meiva/host/state/deploy-staging/` and `state/backups/` keep their old mode until removed |
 | Tailscale ACL | the tailnet default admits every device | any tailnet device can reach the peer listener (`peer.port`) | restrict it to the cluster's hosts, then verify each pair |
 | host credentials file (`host.json` `credentials_file`) | none (no credentials) | any local process that can read the file holds every credential line in it | path relative to the host home; mode `0600`, owned by the host user; raw `NAME=value` lines from the allowlist (see the accepted syntax above); host boot refuses a missing named file, a symlink, a BOM, quotes or inline comments, a bad owner or mode, an unknown name or a duplicate. |

@@ -9,7 +9,7 @@ function-local and `TYPE_CHECKING` imports.
 A fixture that needs a package for a few consumers lives in the owner's `tests/` and reaches
 them through the consumer's conftest import or its directory's `path_scopes.toml`:
 
-- the CLI health-port guard, `meiva_meta_harness/cli/commands/tests/health_port_guard.py`
+- the CLI health-port guard, `mmhr/cli/commands/tests/health_port_guard.py`
 
 A global guard that must protect a package it may not import names the package by
 string. The permissions-helper door is guarded that way. `tests/fixtures/guards.py` puts a

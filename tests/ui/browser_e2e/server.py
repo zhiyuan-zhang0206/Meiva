@@ -41,26 +41,26 @@ from base.api_contracts.web.submissions import LabelSubmission, QuestionSubmissi
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.net.auth import new_session_id
-from meiva_meta_harness.browser_http.contracts import routes
-from meiva_meta_harness.browser_http.contracts.receipts import CancelTurnReceipt
-from meiva_meta_harness.browser_http.doors import Doors
-from meiva_meta_harness.browser_http.file_preview import preview_router
-from meiva_meta_harness.browser_http.session import NodeSessions
-from meiva_meta_harness.domain.to_user.file_hold import FileHold
-from meiva_meta_harness.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
-from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
-from meiva_meta_harness.domain.to_user.host_workspace import (
+from mmhr.browser_http.contracts import routes
+from mmhr.browser_http.contracts.receipts import CancelTurnReceipt
+from mmhr.browser_http.doors import Doors
+from mmhr.browser_http.file_preview import preview_router
+from mmhr.browser_http.session import NodeSessions
+from mmhr.domain.to_user.file_hold import FileHold
+from mmhr.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
+from mmhr.domain.to_user.host_links import LinkedFilePolicy
+from mmhr.domain.to_user.host_workspace import (
     FileMediaQuery,
     HostWorkspaceRead,
     WorkspaceDirectoryError,
     open_host_file,
     read_host_workspace,
 )
-from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+from mmhr.domain.upload_delivery.host_attachments import (
     AttachmentChunk,
     AttachmentDiscarded,
 )
-from meiva_meta_harness.host.net.browser_origins import (
+from mmhr.host.net.browser_origins import (
     Admission,
     Door,
     admit,

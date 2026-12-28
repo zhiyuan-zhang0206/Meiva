@@ -1,0 +1,60 @@
+from pathlib import Path
+from uuid import UUID
+
+from mmhr.agent_host.invocation.host_runtime.birth import BirthRequest
+from mmhr.agent_host.invocation.host_runtime.config import (
+    AgentConfig,
+    HostConfig,
+    read_config,
+)
+from mmhr.agent_host.invocation.host_runtime.registry.host_registry import (
+    agent_row,
+)
+from mmhr.agent_host.invocation.host_runtime.registry_store import upsert_rows
+from mmhr.deploy_tools.composition.tests.host.birth_fixture import (
+    birth_fixture,
+    fixture_fleet,
+    fixture_registry,
+)
+from mmhr.domain.peer_contract.tests.ids import AGENT
+
+
+def bulk_agent(index: int) -> UUID:
+    return UUID(f"0191a000-0000-7000-8000-{index:012x}")
+
+
+def seeded_home(tmp_path: Path, *, agents: int, active: int = 0) -> tuple[BirthRequest, HostConfig]:
+    """A home whose bootstrap `host.json` sits beside a seeded host.db roster."""
+    request, original = birth_fixture(tmp_path)
+    base = read_config(request.config, home=request.home)
+    workspaces = request.home / "bulk-workspaces"
+    workspaces.mkdir()
+    configured: list[AgentConfig] = [original]
+    for index in range(agents):
+        agent = bulk_agent(index)
+        workspace = workspaces / str(agent)
+        workspace.mkdir()
+        configured.append(
+            AgentConfig(
+                agent=agent,
+                workspace=workspace,
+                activate=index < active,
+                model="claude-fixture",
+            )
+        )
+    if configured[1:]:
+        with fixture_registry(request.home).write() as conn:
+            _ = upsert_rows(conn, [agent_row(entry) for entry in configured[1:]])
+    _ = fixture_fleet(
+        request.home / "state",
+        (AGENT, 42),
+        *((bulk_agent(index), 1000 + index) for index in range(agents)),
+    )
+    expected = HostConfig.model_validate(
+        {
+            **base.model_dump(exclude_unset=True),
+            "agents": configured,
+        }
+    )
+    assert request.config.stat().st_size < 2048
+    return request, expected

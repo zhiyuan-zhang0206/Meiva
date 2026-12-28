@@ -6,7 +6,7 @@ consumes events on stdout, and projects committed evidence into its own database
 
 - **Launch spec.** The host writes a closed, private JSON spec ([launch contract](../base/api_contracts/harness/launch.py)) with the
   Agent identity, workspace, resolved settings, the environment from the
-  [process table](../meiva_meta_harness/host/env/docs/registry.md), and the path of the host
+  [process table](../mmhr/host/env/docs/registry.md), and the path of the host
   credentials file named by `host.json`. The harness opens that file when the first chat or compact command needs the model and keeps the
   bound model for the session. The launch spec carries the file path and never embeds secrets. The process reads no `.env` and opens neither `host.db`
   nor `agent.db`; its SDK boot resolves web keys and every catalog `ProviderKeys` alias lazily

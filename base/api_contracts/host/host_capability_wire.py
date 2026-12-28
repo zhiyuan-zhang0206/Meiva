@@ -5,7 +5,7 @@
 # `/mcp` tools of an external agent call the same service; this module is only the socket
 # shape of its requests and answers. `host_sdk.py` folds these into the one request and result
 # union its client and server speak.
-# meiva:link meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md
+# meiva:link mmhr/agent_host/invocation/host_runtime/capabilities/README.md
 
 from __future__ import annotations
 

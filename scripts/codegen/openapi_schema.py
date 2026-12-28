@@ -69,13 +69,13 @@ from base.api_contracts.web.submissions import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     ForkResult,
     LabelResult,
 )
-from meiva_meta_harness.browser_http.contracts.attention import AttentionFocusIn
-from meiva_meta_harness.browser_http.contracts.commands import CommandItem, CommandsResponse
-from meiva_meta_harness.browser_http.contracts.receipts import (
+from mmhr.browser_http.contracts.attention import AttentionFocusIn
+from mmhr.browser_http.contracts.commands import CommandItem, CommandsResponse
+from mmhr.browser_http.contracts.receipts import (
     AttachedSendReceipt,
     CancelTurnReceipt,
     ChatViewReceipt,
@@ -83,7 +83,7 @@ from meiva_meta_harness.browser_http.contracts.receipts import (
     QuestionAnswerReceipt,
     SendReceipt,
 )
-from meiva_meta_harness.browser_http.contracts.schedules import (
+from mmhr.browser_http.contracts.schedules import (
     HostScheduleEntry,
     HostScheduleScopeIssue,
     HostSchedulesSnapshot,
@@ -92,10 +92,10 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
 )
-from meiva_meta_harness.browser_http.contracts.session import AuthAck, AuthCheck, BrowserError
-from meiva_meta_harness.browser_http.notification_wire import Notification, NotificationSnapshot
-from meiva_meta_harness.domain.upload_delivery.browser_submission import InboxSubmission
-from meiva_meta_harness.domain.upload_delivery.host_attachments import (
+from mmhr.browser_http.contracts.session import AuthAck, AuthCheck, BrowserError
+from mmhr.browser_http.notification_wire import Notification, NotificationSnapshot
+from mmhr.domain.upload_delivery.browser_submission import InboxSubmission
+from mmhr.domain.upload_delivery.host_attachments import (
     AttachmentDiscarded,
     AttachmentStaged,
     AttachmentWindow,

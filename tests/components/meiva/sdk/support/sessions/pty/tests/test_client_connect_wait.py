@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from meiva.support.sessions.pty import client, protocol
-from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
+from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 
 
 def test_a_zero_wait_gives_up_at_the_first_refusal(short_tmp: Path) -> None:

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from pydantic import BaseModel
 
-from meiva_meta_harness.entrypoints import node_entry, web_entry
+from mmhr.entrypoints import node_entry, web_entry
 
 _DEPLOY = Path(web_entry.__file__).resolve().parent
 _NODE_ENTRY = Path(node_entry.__file__).resolve()
@@ -19,7 +19,7 @@ _WEB_ENTRY = _DEPLOY / "web_entry.py"
 _ENTRIES = (_NODE_ENTRY, _WEB_ENTRY)
 _RELEASE_FIXTURE = (
     Path(__file__).resolve().parents[3]
-    / "meiva_meta_harness"
+    / "mmhr"
     / "host"
     / "tests"
     / "fixtures"
@@ -64,14 +64,14 @@ def test_web_entry_requires_the_selected_release_build(tmp_path: Path) -> None:
 def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
     home = tmp_path / "home"
     release = home / "releases" / "r"
-    (release / "meiva_meta_harness" / "demo").mkdir(parents=True)
-    (release / "meiva_meta_harness" / "demo" / "daemon.py").write_text("")
+    (release / "mmhr" / "demo").mkdir(parents=True)
+    (release / "mmhr" / "demo" / "daemon.py").write_text("")
     (release / ".venv" / "bin").mkdir(parents=True)
     (release / ".venv" / "bin" / "python").write_text("")
     (release / ".venv" / "pyvenv.cfg").touch()
     (home / "current").symlink_to(release)
     _py, cmd, root = node_entry.resolve_entry_target(
-        home, module="meiva_meta_harness.demo.daemon", extra_args=["--cdp-port", "9222"]
+        home, module="mmhr.demo.daemon", extra_args=["--cdp-port", "9222"]
     )
     assert cmd[1:] == [
         "-I",
@@ -79,7 +79,7 @@ def test_node_entry_module_and_web_entry_current_tree(tmp_path: Path) -> None:
         "-X",
         "utf8",
         "-m",
-        "meiva_meta_harness.demo.daemon",
+        "mmhr.demo.daemon",
         "--cdp-port",
         "9222",
     ]
@@ -115,7 +115,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
 ) -> None:
     home = tmp_path / "host"
     release = home / "releases" / "r1"
-    module = release / "meiva_meta_harness" / "agent_host" / "invocation" / "host_runtime"
+    module = release / "mmhr" / "agent_host" / "invocation" / "host_runtime"
     module.mkdir(parents=True)
     (module / "__init__.py").write_text("", encoding="utf-8")
     (home / "releases").mkdir(parents=True, exist_ok=True)
@@ -151,9 +151,7 @@ def test_node_entry_sets_release_path_and_host_home_without_overloading_meiva_ho
     assert lines[0] == str(home.resolve())
     assert lines[1] == str(tmp_path / "meiva")
     assert lines[2] == ""
-    assert lines[3].startswith(
-        "-I -B -X utf8 -m meiva_meta_harness.deploy_tools.composition.host_runtime"
-    )
+    assert lines[3].startswith("-I -B -X utf8 -m mmhr.deploy_tools.composition.host_runtime")
 
 
 def test_web_entry_keeps_the_recipe_environment_and_adds_the_release_fact(

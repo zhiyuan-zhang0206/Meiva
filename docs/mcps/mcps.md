@@ -2,10 +2,10 @@
 
 This node covers Meiva's agents as MCP clients. The inbound direction (external
 clients driving the cluster) is each host's `/mcp` endpoint:
-[External model MCP](../../meiva_meta_harness/browser_http/external_mcp/README.md).
+[External model MCP](../../mmhr/browser_http/external_mcp/README.md).
 
 ## What It Is
-MCP (Model Context Protocol) integrations let agents call external tool servers. Agents invoke tools as `meiva.mcps.<server>.<tool>(...)` — calls serialize into **custom newline-delimited JSON** (`{id,method,params}` → `{id,ok,result|error}`, `meiva_meta_harness/entrypoints/mcp_server.py`) over a Unix socket to the **shared per-machine MCP daemon** (the Host's `mcp-daemon` sidecar) managing connections to each server. **Standard JSON-RPC is only used for the daemon↔MCP server hop** — over stdio for local servers (`command`) or Streamable HTTP for remote ones (`url`).
+MCP (Model Context Protocol) integrations let agents call external tool servers. Agents invoke tools as `meiva.mcps.<server>.<tool>(...)` — calls serialize into **custom newline-delimited JSON** (`{id,method,params}` → `{id,ok,result|error}`, `mmhr/entrypoints/mcp_server.py`) over a Unix socket to the **shared per-machine MCP daemon** (the Host's `mcp-daemon` sidecar) managing connections to each server. **Standard JSON-RPC is only used for the daemon↔MCP server hop** — over stdio for local servers (`command`) or Streamable HTTP for remote ones (`url`).
 
 ## Core Responsibilities
 - **Tool discovery**: config **lazy reloaded** on every call (`_load_config`); tool lists lazy-loaded on first access (daemon → 24h disk cache for metadata only), `__all_for_meiva__` prioritizes cache so `help()` triggers no connections — **not a one-time startup load**
@@ -30,7 +30,7 @@ The `.mcp.json` layers, `~/.meiva/mcp_enabled.json` enable control, `requires` p
 Native vs installed (mirroring skills), the relative-path `.mcp.json` startup form, per-layer `server_cwd`, and why not `uv run`: [MCP Installation & Startup Form](installation-startup.md).
 
 ## Key Dependencies
-- [External model MCP](../../meiva_meta_harness/browser_http/external_mcp/README.md) — the inbound direction: this cluster as an MCP server (`/mcp`)
+- [External model MCP](../../mmhr/browser_http/external_mcp/README.md) — the inbound direction: this cluster as an MCP server (`/mcp`)
 - [MCP Daemon](../../meiva_harness/agent/docs/mcp-daemon.md) — MCP daemon subprocess management
 - [Agent State](../../meiva_harness/agent/docs/state.md) — agent identity for socket path
 
@@ -38,9 +38,9 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 - `meiva/mcps/__init__.py` — agent-facing tool invocation interface
 - `meiva/mcps/config.py` — config loading, two-layer merging
 - `meiva/mcps/oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
-- `meiva_meta_harness/entrypoints/mcp_server.py` — **shared daemon process main loop** (`python -m meiva_meta_harness.entrypoints.mcp_server`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
+- `mmhr/entrypoints/mcp_server.py` — **shared daemon process main loop** (`python -m mmhr.entrypoints.mcp_server`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
 - `meiva/mcps/browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path)
-- `meiva_meta_harness/cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
+- `mmhr/cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
 - `meiva/support/packages/mcp_enabled.py` — enable/disable configuration management
 - `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` selects a direct dial in the MCP daemon)
 - `meiva-mcp-bridge` — desktop stdio bridge mounted by external harness providers

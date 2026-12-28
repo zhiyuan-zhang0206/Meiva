@@ -25,7 +25,7 @@ An eval without a Host gets the system prompt alone.
 
 The memory indexes, inherited memory, timezone, Agent id, working rules, preloaded and project skills,
 the handoff after a harness switch, and Recall all arrive with the input
-([Standing context and Recall](../../../../../meiva_meta_harness/docs/agents/harness/recall.md)). On the
+([Standing context and Recall](../../../../../mmhr/docs/agents/harness/recall.md)). On the
 wire they are the `blocks` of a `HarnessInput`, next to its `prompt`. `claim` turns them into one
 message in front of the chat (`InboundKind.CONTEXT`). They have no inbox row and settle nothing.
 

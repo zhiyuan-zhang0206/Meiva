@@ -22,9 +22,9 @@ This doc answers (2) as a standing principle and records (1) as an inventory.
 
 The general working rules (Keep It Simple, memory, replying to the user, tone, reply length, action
 caution, temporal awareness, future signals) hold whichever harness runs an Agent. The Multi-Harness Runtime
-writes them (`meiva_meta_harness/agent_host/invocation/composer/guidelines.py`) and
+writes them (`mmhr/agent_host/invocation/composer/guidelines.py`) and
 delivers them to all four harnesses with the
-[standing context](../../../meiva_meta_harness/docs/agents/harness/recall.md). Meiva Harness's system
+[standing context](../../../mmhr/docs/agents/harness/recall.md). Meiva Harness's system
 prompt holds only what is about its own tools and loop. "Core" below means the first group for a general
 rule and the second for a rule about `execute_code` or the SDK.
 
@@ -128,7 +128,7 @@ Capabilities rather than standing as its own section.
   The section tells the agent to match every task against the index before
   rebuilding something it already has. It does not ask for a skill-selection
   report in the final answer.
-- **Core communication policy** — `meiva_meta_harness/agent_host/invocation/composer/guidelines.py` writes the visibility
+- **Core communication policy** — `mmhr/agent_host/invocation/composer/guidelines.py` writes the visibility
   syntax and the shared user-attention policy: what woke the Agent decides, and after any wake but a
   human's only three kinds of message are shown. `fast_acknowledgement` (cluster default `False`,
   per-agent `config_overlay` override) adds a short confirmation. Load `reduce-context-switch-for-human` for detailed procedures.

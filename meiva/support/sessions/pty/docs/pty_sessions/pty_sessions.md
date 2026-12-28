@@ -5,7 +5,7 @@
 [Liveness](../liveness.md) excludes matching but unreaped zombie PIDs.
 
 Every agent interactive shell and background job runs in the machine's `pty-sessions`
-service (`meiva_meta_harness/pty_sessions/`), the launchd sidecar
+service (`mmhr/pty_sessions/`), the launchd sidecar
 `meiva.host.<node>.sidecar.pty-sessions` where its plist is installed
 (`host_deploy` renders and installs the plist from the unit-spec table and
 reloads the unit). It has no database. It holds each session's pty master and an in-memory
@@ -46,7 +46,7 @@ Client side, in this package:
 - `screen.py` — the pyte wrapper: incremental UTF-8 decode,
   screen-parity capture rendering.
 
-Service side, in `meiva_meta_harness/pty_sessions/`: `service.py` (the session table, the
+Service side, in `mmhr/pty_sessions/`: `service.py` (the session table, the
 request handlers, the event loop), `session.py` (one session: the `pty.fork()`
 login shell, its screen, ring and transcript, its kill), and `daemon.py` (the
 entry point and instance lock).
@@ -110,7 +110,7 @@ state lives in `$MEIVA_HOME/state/shells.sqlite3` (`agent_shells` and
 
 `meiva/support/sessions/backend.py:PtySessionBackend` (`get_shell_backend(home=...)` on POSIX).
 Above it: `meiva.shell.sessions` and the
-worktree-removal guard (`meiva_meta_harness/operations/toolchain/git/worktree_guard.py`,
+worktree-removal guard (`mmhr/operations/toolchain/git/worktree_guard.py`,
 read-only: it never creates a home). Every creation path crosses the same
 service allocation lock.
 

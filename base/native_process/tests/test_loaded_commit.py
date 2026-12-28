@@ -167,7 +167,7 @@ def test_an_unreadable_record_is_an_unknown_commit_not_a_guess(tmp_path: Path) -
 # reader; this owner test keeps the checked-in fixture derived from `ReleaseRecord`.
 _RECORD_FIXTURE = (
     Path(__file__).resolve().parents[3]
-    / "meiva_meta_harness/host"
+    / "mmhr/host"
     / "tests"
     / "fixtures"
     / "release_record_cases.json"

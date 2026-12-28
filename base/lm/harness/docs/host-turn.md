@@ -34,7 +34,7 @@ The agent database stores settled identities and consumed input links in
 range that cannot be read appears as a `projection_gap` timeline item. A turn and its
 visible reply commit together. When the timeline refuses the reply, the turn is settled all the
 same and the Host shows it later
-([projection](../../../../meiva_meta_harness/agent_host/invocation/docs/projected-turns.md#the-timeline-is-downstream)).
+([projection](../../../../mmhr/agent_host/invocation/docs/projected-turns.md#the-timeline-is-downstream)).
 Quiet turns create no unread publication. History, last reply, unread and notification preview follow the same
 publication reference.
 

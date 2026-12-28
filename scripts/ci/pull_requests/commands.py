@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from base.clock import Clock
 from base.host.boundary.options import options
 from base.host.system.hostport import Host
-from meiva_meta_harness.host.net.ports import UrlOpener
+from mmhr.host.net.ports import UrlOpener
 from scripts.ci.pull_requests import monitor
 from scripts.ci.pull_requests.status import DEFAULT_REPO, POLL_INTERVAL
 

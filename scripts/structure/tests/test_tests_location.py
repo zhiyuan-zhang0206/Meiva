@@ -32,9 +32,9 @@ _SOURCES = {
     "meiva_harness/__init__.py": "",
     "meiva_harness/own/__init__.py": "",
     "meiva_harness/own/hosted.py": "def admit():\n    return 1\n",
-    "meiva_meta_harness/__init__.py": "",
-    "meiva_meta_harness/wake/__init__.py": "",
-    "meiva_meta_harness/wake/spawn.py": "def spawn():\n    return 1\n",
+    "mmhr/__init__.py": "",
+    "mmhr/wake/__init__.py": "",
+    "mmhr/wake/spawn.py": "def spawn():\n    return 1\n",
     "tests/components/base/test_x.py": "def test_x():\n    pass\n",
 }
 

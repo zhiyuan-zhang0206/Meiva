@@ -47,7 +47,7 @@ Three doc trees get exemptions:
 
 1. **CLI flags.** Every `--flag` written as part of a command invocation,
    checked against the live source of truth: command options from
-   `meiva_meta_harness.cli.parsers.command_options` and
+   `mmhr.cli.parsers.command_options` and
    each `scripts/*.sh`'s own case arms.
 
    Three things this gets right that the obvious version does not, each a false
@@ -119,7 +119,7 @@ REPO = Path(
     ).stdout.strip()
 )
 sys.path.insert(0, str(REPO))
-from meiva_meta_harness.host.env.boot_actions import enter_scratch_home  # noqa: E402
+from mmhr.host.env.boot_actions import enter_scratch_home  # noqa: E402
 
 if __name__ == "__main__":
     enter_scratch_home()
@@ -144,7 +144,7 @@ def meiva_flags() -> dict[tuple[str, ...], set[str]]:
     Keyed rather than unioned: a flat set would accept `meiva stop --machine-name`
     because `--machine-name` exists on `start`, which is the false negative this
     tool exists to avoid."""
-    from meiva_meta_harness.cli.parsers import command_options
+    from mmhr.cli.parsers import command_options
 
     return command_options()
 

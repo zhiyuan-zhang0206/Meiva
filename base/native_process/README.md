@@ -89,9 +89,9 @@ commits when a release is built.
 A release tree has no `.git`. Its root carries `.meiva-release.json`
 (`loaded_commit.RELEASE_RECORD`: commit, first-parent count, UTC commit time),
 and `capture()` reads the commit from that record instead of running Git. A record that does not
-parse is an unknown capture. The stdlib-only `meiva_meta_harness/entrypoints/web_entry.py`
+parse is an unknown capture. The stdlib-only `mmhr/entrypoints/web_entry.py`
 reader validates the same record shape; both readers are pinned by
-`meiva_meta_harness/host/tests/fixtures/release_record_cases.json`.
+`mmhr/host/tests/fixtures/release_record_cases.json`.
 
 ## Clock-epoch test construction
 

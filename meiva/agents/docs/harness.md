@@ -61,4 +61,4 @@ stored credential file: it starts no session and spends no quota. A sign-in it
 cannot prove is reported as `unknown`, never as a guess.
 
 The stored column and the birth rule:
-[agent harness identity](../../../meiva_meta_harness/docs/agents/harness/harness.md).
+[agent harness identity](../../../mmhr/docs/agents/harness/harness.md).

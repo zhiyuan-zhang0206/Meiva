@@ -15,7 +15,7 @@ once the login shell is ready. See [PTY sessions](../pty/docs/pty_sessions/pty_s
 `SessionRecord` carries process identity and launch metadata between the
 service and clients. The service's ledger tracks identities for crash
 cleanup. The permissions helper owns its separate child table, described in
-[Permissions Helper](../../../../meiva_meta_harness/docs/services/agent_runner_side/permissions-helper/permissions-helper.md).
+[Permissions Helper](../../../../mmhr/docs/services/agent_runner_side/permissions-helper/permissions-helper.md).
 
 ## Allocation and health
 

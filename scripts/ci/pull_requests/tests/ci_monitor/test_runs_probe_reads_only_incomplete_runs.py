@@ -12,8 +12,8 @@ from base.clock import Clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.system.hostport import Host
-from meiva_meta_harness.host.net.tests.fake_url_opener import FakeUrlOpener
-from meiva_meta_harness.host.system.tests.fake_commands import fake_host
+from mmhr.host.net.tests.fake_url_opener import FakeUrlOpener
+from mmhr.host.system.tests.fake_commands import fake_host
 from scripts.ci.pull_requests import commands as ci_utils
 from scripts.ci.pull_requests import status
 from scripts.ci.pull_requests.tests.test_ci_monitor import (

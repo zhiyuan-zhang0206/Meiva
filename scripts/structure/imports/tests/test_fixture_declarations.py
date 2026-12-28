@@ -11,7 +11,7 @@ from scripts.structure.imports.fixture_scopes import (
 def test_declarations_preserve_each_source_before_scopes_are_merged(tmp_path: Path) -> None:
     for directory, path in [
         ("meiva_harness/agent", "tests/test_one.py"),
-        ("meiva_meta_harness", "tests/base/test_two.py"),
+        ("mmhr", "tests/base/test_two.py"),
     ]:
         target = tmp_path / directory / "path_scopes.toml"
         target.parent.mkdir(parents=True)
@@ -23,13 +23,13 @@ def test_declarations_preserve_each_source_before_scopes_are_merged(tmp_path: Pa
             ("meiva_harness/agent/tests/test_one.py",),
         ),
         Declaration(
-            "meiva_meta_harness/path_scopes.toml",
+            "mmhr/path_scopes.toml",
             "tests.fixtures.shared",
-            ("meiva_meta_harness/tests/base/test_two.py",),
+            ("mmhr/tests/base/test_two.py",),
         ),
     )
     assert discover_scopes(tmp_path) == {
         "tests.fixtures.shared": Scope(
-            ("meiva_harness/agent/tests/test_one.py", "meiva_meta_harness/tests/base/test_two.py")
+            ("meiva_harness/agent/tests/test_one.py", "mmhr/tests/base/test_two.py")
         )
     }

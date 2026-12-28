@@ -40,4 +40,4 @@ exponential-backoff retry (`meiva_harness/lm/call.py`, `meiva_harness/agent/grap
 - [Agent Context (DI Container)](../../graph/docs/context.md) — per-turn dependency injection
 - [Tool Calls & Code Execution](../../graph/docs/tool-calls.md) — isolated code execution
 
-Checkpoint test evidence: [Checkpoint and maintenance test evidence](../../../../meiva_meta_harness/docs/services/agent_runner_side/checkpoint-test-evidence.md).
+Checkpoint test evidence: [Checkpoint and maintenance test evidence](../../../../mmhr/docs/services/agent_runner_side/checkpoint-test-evidence.md).

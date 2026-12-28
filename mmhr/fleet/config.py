@@ -1,0 +1,65 @@
+"""Enrollment and peer listener configuration from the Host bootstrap."""
+
+from ipaddress import IPv4Address, IPv4Network, IPv6Address, IPv6Network, ip_address
+from pathlib import Path
+from typing import Self
+
+from pydantic import model_validator
+
+from mmhr.agent_host.invocation.host_runtime.config import (
+    NodeConfig,
+    Port,
+    StrictJSON,
+    read_host_json,
+)
+from mmhr.agent_host.invocation.host_runtime.host_json import (
+    host_json_document,
+    host_json_model,
+)
+from mmhr.host_deploy.config import rule
+
+
+class PeerConfig(StrictJSON):
+    host: str = "127.0.0.1"
+    port: Port
+    endpoints: dict[str, str]
+    protected_peer_network: IPv4Network | IPv6Network | None = None
+
+    def admits_plaintext(self, address: IPv4Address | IPv6Address) -> bool:
+        network = self.protected_peer_network
+        return address.is_loopback or (
+            network is not None
+            and address in network
+            and not (address.is_global or address.is_multicast or address.is_unspecified)
+        )
+
+    @model_validator(mode="after")
+    def validate_bind(self) -> Self:
+        if not self.admits_plaintext(ip_address(self.host)):
+            raise rule(
+                "Plaintext peer listener must bind to loopback or its protected peer network"
+            )
+        return self
+
+
+class FleetBootstrap(NodeConfig):
+    peer: PeerConfig | None = None
+
+    @model_validator(mode="after")
+    def validate_peer_port(self) -> Self:
+        if self.peer is not None and self.peer.port == self.port:
+            raise rule("local and peer listeners must have distinct ports")
+        if self.deploy is not None:
+            if self.deploy.root_port == self.port:
+                raise rule("deploy.root_port must be distinct from local port")
+            if self.peer is not None and self.deploy.root_port == self.peer.port:
+                raise rule("deploy.root_port must be distinct from peer.port")
+        return self
+
+    def local(self) -> NodeConfig:
+        return NodeConfig.model_validate(self.model_dump(exclude={"peer"}, exclude_unset=True))
+
+
+def read_fleet_bootstrap(path: Path, *, home: Path) -> FleetBootstrap:
+    raw = read_host_json(path, home=home)
+    return host_json_model(FleetBootstrap, host_json_document(raw, home=home), path=path)

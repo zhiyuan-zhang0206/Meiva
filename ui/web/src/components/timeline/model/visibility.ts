@@ -1,5 +1,5 @@
 // Pure stateless read-time visibility classification mirroring
-// `base/agents/messages/reply_intent.py` and `meiva_meta_harness/domain/timeline/visibility.py`.
+// `base/agents/messages/reply_intent.py` and `mmhr/domain/timeline/visibility.py`.
 // Stored `timeline_items.payload` holds the raw text emitted by the model or harness;
 // display stripping and primary vs. secondary routing happen exclusively here at read time.
 

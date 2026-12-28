@@ -17,11 +17,11 @@ Each names which rows are a person's input and the id our input was sent with: C
 input key), Codex's `client_id` on the `UserMessage` item, which is the input key itself. Antigravity's `EntryParser`
 and desktop bridge share the parser that advances over complete rows in file order. Managed CLI records use the CLI's
 brain directory and the desktop bridge uses the app's brain directory.
-`meiva_meta_harness/agent_host/history/transcript_timeline/record/harness.py` is where the harness is chosen, by enum,
+`mmhr/agent_host/history/transcript_timeline/record/harness.py` is where the harness is chosen, by enum,
 for the parser and the wire id. Sub-agent files are not read: a CLI sub-agent is one tool call and its result in the
 main record. [What the Codex rollout holds](../codex/docs/rollout.md) is stated beside the adapter.
 
-`meiva_meta_harness/agent_host/history/transcript_timeline/` is the shared half: `project_record_rows`
+`mmhr/agent_host/history/transcript_timeline/` is the shared half: `project_record_rows`
 (`record/read.py`) projects one span of rows. `RecordProjector` runs the one `Projector` over those entries and turns
 each draft into an item (`items.py`, which also holds reply visibility and the tool-call rendering) named
 `h<offset>.<n>`; unmatched input is hidden. A row of a kind a CLI's reader does not know is skipped and reported once

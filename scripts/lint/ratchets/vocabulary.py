@@ -112,7 +112,7 @@ OTHER_SENSES: dict[str, tuple[str, ...]] = {
         "scripts/audit/",
         "scripts/ci/",
         "scripts/lint/",
-        "meiva_meta_harness/desktop/computer/",
+        "mmhr/desktop/computer/",
     ),
     "unknown_node": ("scripts/ci/",),
     "call_node": ("scripts/audit/", "scripts/rules/"),

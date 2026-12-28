@@ -133,7 +133,7 @@ verify_helper_ping() {
         cd "$repo_root"
         "$python_bin" - 2>&1 <<'PY'
 from base.paths import meiva_home
-from meiva_meta_harness.host.permissions_helper.client import helper_client
+from mmhr.host.permissions_helper.client import helper_client
 
 reply = helper_client(home=meiva_home()).ping()
 print(

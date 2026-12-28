@@ -374,7 +374,7 @@ jobs:
               run_helper_smoke = any(
                   p.startswith(
                       (
-                          "meiva_meta_harness/desktop/permissions_helper/",
+                          "mmhr/desktop/permissions_helper/",
                           "scripts/ci/helper_smoke/",
                       )
                   )
@@ -1468,17 +1468,17 @@ jobs:
           has_bridge=false
           has_supervisor_parity=false
           for dir in \
-            meiva_meta_harness/desktop/rust_bridge \
-            meiva_meta_harness/cli/rust_client \
-            meiva_meta_harness/host_root/rust_supervisor; do
+            mmhr/desktop/rust_bridge \
+            mmhr/cli/rust_client \
+            mmhr/host_root/rust_supervisor; do
             if [[ -f "$dir/Cargo.toml" ]]; then
               crates+=("$dir")
             fi
           done
-          if [[ -f meiva_meta_harness/desktop/rust_bridge/Cargo.toml ]]; then
+          if [[ -f mmhr/desktop/rust_bridge/Cargo.toml ]]; then
             has_bridge=true
           fi
-          if [[ -f meiva_meta_harness/host_root/rust_supervisor/parity_check.py ]]; then
+          if [[ -f mmhr/host_root/rust_supervisor/parity_check.py ]]; then
             has_supervisor_parity=true
           fi
           if (( ${#crates[@]} == 0 )); then
@@ -1544,11 +1544,11 @@ jobs:
 
       - name: Run host-root Rust parity check
         if: steps.crates.outputs.has_supervisor_parity == 'true'
-        run: .venv/bin/python meiva_meta_harness/host_root/rust_supervisor/parity_check.py
+        run: .venv/bin/python mmhr/host_root/rust_supervisor/parity_check.py
 
       - name: Run mcp-bridge Rust-Python parity check
         if: steps.crates.outputs.has_bridge == 'true'
-        run: .venv/bin/python scripts/ci/rust_bridge_parity_check.py --binary meiva_meta_harness/desktop/rust_bridge/target/release/meiva-mcp-bridge
+        run: .venv/bin/python scripts/ci/rust_bridge_parity_check.py --binary mmhr/desktop/rust_bridge/target/release/meiva-mcp-bridge
 
   pr-result:
     name: PR CI result

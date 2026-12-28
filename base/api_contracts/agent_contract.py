@@ -17,7 +17,7 @@ from typing import Literal, Protocol
 # the built-in runtime, the others run the loop on an external CLI. The model is a
 # separate choice, `spawn(harness=...)` picks it, and `meiva harness status`
 # reports what this machine can run.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 class Harness(StrEnum):
     MEIVA = "meiva"
     CLAUDE_CODE = "claude_code"
@@ -32,7 +32,7 @@ class Harness(StrEnum):
 # The frontend hides rates for `subscription` harnesses and shows them for `api`
 # ones. Per harness, not per model: the same model costs differently depending on
 # which loop runs it.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 class HarnessBilling(StrEnum):
     API = "api"
     SUBSCRIPTION = "subscription"
@@ -55,7 +55,7 @@ if set(HARNESS_BILLING) != set(Harness):
 # The billing mode of one `llm_usage.source`. A subscription harness pays nothing per token; every
 # other source — the Meiva Harness loop, compaction, `web.fetch`, `understand`, a decision model, a batch
 # or embedding caller — is metered API work, and an absent source is the Meiva Harness loop's own call.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 def harness_billing_of_source(source: str | None) -> HarnessBilling:
     if source is None:
         return HarnessBilling.API
@@ -89,7 +89,7 @@ def coerce_harness(value: object) -> Harness:
 # Adapter facts live here; prompt-profile facts (file tool, prompt tone
 # variant, built-in timeout note) live in `base/agents/prompt/profile.py` (`INPUT_PROFILES`).
 # The harness doc names the remaining gates that still compare harness names.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 class HarnessAdapterKind(StrEnum):
     BUILT_IN = "built_in"
     EXTERNAL_CLI = "external_cli"
@@ -135,7 +135,7 @@ def harness_adapter_facts(harness: Harness | str | None) -> HarnessAdapterFacts:
 # meiva:note
 # Whether a named harness runs on the built-in in-process runtime. Unlike the fact lookup, None
 # here means no harness is named and is not built in.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 def is_built_in(harness: Harness | str | None) -> bool:
     return (
         harness is not None and harness_adapter_facts(harness).kind is HarnessAdapterKind.BUILT_IN
@@ -147,7 +147,7 @@ def is_built_in(harness: Harness | str | None) -> bool:
 # installed and signed in, `unavailable` is missing or not signed in, and
 # `unknown` is installed with a sign-in state this process cannot read — reported
 # as unknown rather than guessed in either direction.
-# meiva:link meiva_meta_harness/docs/agents/harness/harness.md
+# meiva:link mmhr/docs/agents/harness/harness.md
 HarnessStatus = Literal["available", "unavailable", "unknown"]
 
 
@@ -157,7 +157,7 @@ HarnessStatus = Literal["available", "unavailable", "unknown"]
 # model accepts no effort control (`reasoning_effort_default` is then `None`).
 # `service_tier_options` and `service_tier_default` carry optional service tier
 # ids reported by the probe (e.g. Codex `0.180.0` `serviceTiers`).
-# meiva:link meiva_meta_harness/docs/agents/harness/harness-models.md
+# meiva:link mmhr/docs/agents/harness/harness-models.md
 @dataclass(frozen=True)
 class ProbedHarnessModel:
     id: str

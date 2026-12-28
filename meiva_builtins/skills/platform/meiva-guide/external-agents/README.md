@@ -15,14 +15,14 @@
 
 ## Published copies
 
-The installed Agent Host (`MEIVA_HOME` is `~/.meiva`) converges every built-in skill, this guide included, into the skill directory of each external harness it runs (Claude Code, Codex, Antigravity). It does this on startup and whenever it prepares a harness (`meiva_meta_harness/agent_host/invocation/external/harness_skills.py`), so a harness session can read the skills without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and get no copy. `references/supported-clients.md` lists those directories with their evidence, the duplicate visibility, and the homes left out.
+The installed Agent Host (`MEIVA_HOME` is `~/.meiva`) converges every built-in skill, this guide included, into the skill directory of each external harness it runs (Claude Code, Codex, Antigravity). It does this on startup and whenever it prepares a harness (`mmhr/agent_host/invocation/external/harness_skills.py`), so a harness session can read the skills without the Meiva checkout. Cloud clients (Claude Duet, ChatGPT) have no skill directory and get no copy. `references/supported-clients.md` lists those directories with their evidence, the duplicate visibility, and the homes left out.
 
 ## Key dependencies
 
 - `meiva_builtins/skills/README.md` — full skills catalog
 - `meiva_builtins/skills/platform/meiva-guide/agents/SKILL.md` — agent lifecycle verbs, config overlays, and harness switching / handoff contract
 - `base/api_contracts/agent_contract.py` — the `Harness` values `agent-host` can run
-- `meiva_meta_harness/browser_http/external_mcp/` — the `/mcp` protocol, tool schemas, OAuth, and event hub
-- `meiva_meta_harness/agent_host/invocation/host_runtime/` — the host-local agent host and its SQLite `host_db`
-- `meiva_meta_harness/domain/birth/harness.py` — harness availability probe and status model
-- `meiva_meta_harness/agent_host/invocation/external/harness_skills.py` — the host's built-in skill convergence into its own home and the harness homes
+- `mmhr/browser_http/external_mcp/` — the `/mcp` protocol, tool schemas, OAuth, and event hub
+- `mmhr/agent_host/invocation/host_runtime/` — the host-local agent host and its SQLite `host_db`
+- `mmhr/domain/birth/harness.py` — harness availability probe and status model
+- `mmhr/agent_host/invocation/external/harness_skills.py` — the host's built-in skill convergence into its own home and the harness homes

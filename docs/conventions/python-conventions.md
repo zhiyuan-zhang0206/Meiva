@@ -27,7 +27,7 @@ subpackage with a narrow `meizel.toml` exports door. Mechanical `_part2` or
 `_helpers` splits change file size without improving the boundary.
 
 The budget covers the application packages (`meiva`, `meiva_harness`,
-`meiva_meta_harness`, `meiva_builtins`, `base`) plus `tests/` and `scripts/`.
+`mmhr`, `meiva_builtins`, `base`) plus `tests/` and `scripts/`.
 The TYPE_CHECKING ban follows the checked repository's application, standalone, tooling, template and
 test roles, including helper modules and root/package `conftest.py`; direct `test_*.py`
 modules are excluded. Its reviewed allowances come from that repository's own policy.
@@ -145,8 +145,8 @@ What this means for common edits:
   migrate consumers through the actual authority contract. Private members remain
   file-local before and after the move.
 - **A new CLI command** binds its `_h_*` handler directly in
-  `meiva_meta_harness/cli/parsers/<domain>.py` (`set_defaults(func=_h_x)` referring to the
-  function defined in that same module) — `meiva_meta_harness.cli.main` is not a handler
+  `mmhr/cli/parsers/<domain>.py` (`set_defaults(func=_h_x)` referring to the
+  function defined in that same module) — `mmhr.cli.main` is not a handler
   registry; its tests patch the parser module before `build_parser()` runs.
 
 ### Self-describing signatures and local contract tests
@@ -242,7 +242,7 @@ refactoring options; the measured thresholds and scan scope remain the rules.
 ## No `print()` in framework code
 
 Framework code logs via `base.log.logger`. `print()` is banned in framework
-code by ruff `T20`. Exempt: `meiva_meta_harness/cli/` (terminal output), `meiva/` + `meiva_builtins/features/`
+code by ruff `T20`. Exempt: `mmhr/cli/` (terminal output), `meiva/` + `meiva_builtins/features/`
 (agent-facing dump), `scripts/` (tooling).
 One-off legitimate cases use inline `# noqa: T201` with a reason.
 
@@ -338,7 +338,7 @@ framework its own internal function.
 A missing or malformed `meiva` argument is refused at parse time (stderr, exit
 code 2), before any command code runs: `required=True` or a required exclusive
 group; a conditional requirement in the `_h_*` handler under
-`meiva_meta_harness/cli/parsers/`; a value contract as a `type=` callable that
+`mmhr/cli/parsers/`; a value contract as a `type=` callable that
 reuses the owning validator. No environment variable satisfies an argument that
 was not passed. Lifecycle verbs have no defaults and infer nothing
 ([decision](../decisions/runtime/updates/release/2026-10-20-explicit-lifecycle-choices.md)).
@@ -455,7 +455,7 @@ spawned process is a launcher for the real work (git, ssh): orphaned `git` +
 `ssh` + `sh` processes accumulate below a killed launcher. Anything with a
 shell in the middle (`shell=True`, a `-lc` wrapper) has the same shape.
 
-Git specifically: apply `meiva_meta_harness.host.git.gitenv.git_env(environ)` to the built child environment so a credential prompt
+Git specifically: apply `mmhr.host.git.gitenv.git_env(environ)` to the built child environment so a credential prompt
 errors instead of blocking on a terminal that does not exist, and ssh neither
 asks nor dials unbounded. Note that `ConnectTimeout` is not the bound — an
 `ssh` process can reach a state where its own timeout never fires, so the
@@ -546,10 +546,10 @@ falls back to `os.environ`.
 | A directory for one call that no caller holds (a per-request unpack, a per-install staging tree, a probe's two files) | A `ScratchSpace` port (`base/paths/scratch.py`: `make`, and `root` for the space itself), handed in from the entry that has one — `SYSTEM_SCRATCH` at a process entry, `FakeScratch` from `base/paths/tests` in a test. A caller that already holds a directory passes it as `parent` and the space's own root is never read. The one file that names where the host keeps temporary space is the port's own, declared `[roots]`; a `tempfile` call in a module above it is an `ambient-read` the module has to record. |
 | An atomic file write, or a filesystem call whose failure a test must cause (`replace`, `fsync`, `fchmod`) | `base/host/atomic_io.AtomicWriter(Fs(...))`. Commit, cleanup and durability faults are injected only in `atomic_io`'s own tests, through the `Fs` a test builds. A caller whose own policy warns, suppresses or never syncs may take a required `AtomicWriter` to test that policy, as specified by the `atomic_io` authority; it does not retest the writer's mechanisms. Other components call `write_text_atomic` or `write_bytes_atomic` and their tests use real files under `tmp_path`; a fault the disk can produce (a target that is a directory, a read-only directory) is made on disk. A test never patches `os.replace`, `Path.replace`, `os.fsync` or `os.fchmod`. |
 | Time | Reading the clock is a value: `now` is a parameter of the function that decides on it, and backoff, due-slot and deadline logic are pure functions of `now` and the previous state (form 2). Waiting is an effect that stays in the shell loop. A loop whose behavior is the interleaving itself (liveness, heartbeat rounds, a deadline racing a child) takes a required `Timers` (`monotonic`, `sleep`, `asleep`) or `Clock` from `base/clock` (form 4), built by a root as `Clock(config, timers=SYSTEM_TIMERS)`; a test passes `ManualTimers` from `base/clock/tests` (`Clock(config, timers=manual, now=manual.now)`), which never waits and records each sleep in `sleeps`. A test never patches `time`, `asyncio.sleep` or `datetime`. |
-| A socket or a server | A real local service: a listener on port 0, a unix socket under `tmp_path`. Only fault injection (a refused or half-open connect) goes through a `connect` parameter, and only in the clients of `meiva_meta_harness/host/permissions_helper`. |
-| An HTTP request whose answer a test controls | A real listener on port 0 that the test serves, used through the system opener (form 3). The required `UrlOpener` port (`meiva_meta_harness/host/net/ports.py`, `urlopen`'s shape) with `FakeUrlOpener` from `meiva_meta_harness/host/net/tests` (it answers by URL prefix, raises `HTTPError` for a status outside 2xx like `urlopen`, and refuses an unscripted URL) is for an answer a listener cannot script (form 4); a root passes `SYSTEM_URL_OPENER`. A test never patches `urllib.request.urlopen`. |
+| A socket or a server | A real local service: a listener on port 0, a unix socket under `tmp_path`. Only fault injection (a refused or half-open connect) goes through a `connect` parameter, and only in the clients of `mmhr/host/permissions_helper`. |
+| An HTTP request whose answer a test controls | A real listener on port 0 that the test serves, used through the system opener (form 3). The required `UrlOpener` port (`mmhr/host/net/ports.py`, `urlopen`'s shape) with `FakeUrlOpener` from `mmhr/host/net/tests` (it answers by URL prefix, raises `HTTPError` for a status outside 2xx like `urlopen`, and refuses an unscripted URL) is for an answer a listener cannot script (form 4); a root passes `SYSTEM_URL_OPENER`. A test never patches `urllib.request.urlopen`. |
 | A logger, a meter, a tracer | Production may use the global facade, because it is write-only and decides nothing. A test does not patch it; it reads what was recorded through the capture fixture the facade's authority exports from its `tests/`. |
-| Processes, programs, the platform | The platform, the uid and a resolved program path are values a root reads once (form 1). Building argv, env and cwd is a pure function that returns them (form 2); the shell runs them with `proc.run_bounded`, and a shell test runs a real child (form 3). A required `Host` (`base/host/system/hostport.py`: `run`, `which`, `platform`, `uid`, `environ`, nothing else) with `FakeCommands` from `meiva_meta_harness/host/tests` as `run` (it records argv, answers by prefix and fails on an unscripted command) is for a fault a real child cannot produce (form 4); a root builds `Host.system(environ=...)` from the environment it already holds. A test never patches `subprocess`, `shutil.which`, `os.access`, `sys.platform` or `platform.system()`. |
+| Processes, programs, the platform | The platform, the uid and a resolved program path are values a root reads once (form 1). Building argv, env and cwd is a pure function that returns them (form 2); the shell runs them with `proc.run_bounded`, and a shell test runs a real child (form 3). A required `Host` (`base/host/system/hostport.py`: `run`, `which`, `platform`, `uid`, `environ`, nothing else) with `FakeCommands` from `mmhr/host/tests` as `run` (it records argv, answers by prefix and fails on an unscripted command) is for a fault a real child cannot produce (form 4); a root builds `Host.system(environ=...)` from the environment it already holds. A test never patches `subprocess`, `shutil.which`, `os.access`, `sys.platform` or `platform.system()`. |
 | Signalling a process or a group, reading a pid's group or session | A required `ProcessControl` (`base/native_process/process_control.py`: `kill`, `killpg`, `getpgid`, `getsid`). A root passes `SYSTEM_PROCESS_CONTROL`; a test passes `FakeProcessControl` from `base/native_process/tests` (it records each signal in order, sends none, refuses chosen targets and answers group and session reads from a table), or the system one for a real child it started. A test never patches `os.kill`, `os.killpg`, `os.getpgid` or `os.getsid`. |
 
 A fake lives in the `tests/` of the component that defines the port and is exported by

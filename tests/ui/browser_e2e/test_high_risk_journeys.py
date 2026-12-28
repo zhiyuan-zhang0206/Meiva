@@ -19,7 +19,7 @@ from base.api_contracts.harness.values import (
     TextQuestion,
 )
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.browser_http.session import SESSION_IDLE_TTL_S
+from mmhr.browser_http.session import SESSION_IDLE_TTL_S
 
 from .fixture_files import (
     CHART_PNG_SIZE,

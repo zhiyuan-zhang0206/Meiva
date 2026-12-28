@@ -1,6 +1,6 @@
 # Shared notification fixture
 
-`notifications.json` is owned by `meiva_meta_harness/browser_http/tests/test_notification.py` and generated
+`notifications.json` is owned by `mmhr/browser_http/tests/test_notification.py` and generated
 from the contract models and tag builders. The owner test compares this file byte for byte and
 applies the Python models to every case; the web validators test reads the same file.
 
@@ -31,7 +31,7 @@ timeline, SSE events, questions and receipts, command catalogs, activity, Status
 workspace reads, and attachment upload, read and discard.
 
 From the repository root, regenerate the file with
-`.venv/bin/python -m meiva_meta_harness.tests.domain.test_web_wire_fixtures`. The Python owner test
+`.venv/bin/python -m mmhr.tests.domain.test_web_wire_fixtures`. The Python owner test
 compares the generated JSON byte for byte and validates both cases with the owner model.
 The [web transport test](../../../../ui/web/src/lib/transport/host/tests/web-wire.test.ts)
 applies the running client's readers to the same cases.
@@ -40,7 +40,7 @@ applies the running client's readers to the same cases.
 
 [harness_handoff_pages.json](harness_handoff_pages.json) holds the timeline page that a Host serves
 after a harness switch, with and without a letter to the successor. Regenerate it with
-`.venv/bin/python -m meiva_meta_harness.agent_host.invocation.host_runtime.tests.managed.test_handoff_rows`.
+`.venv/bin/python -m mmhr.agent_host.invocation.host_runtime.tests.managed.test_handoff_rows`.
 The Python test runs the switch and compares the result byte for byte; the
 [web test](../../../../ui/web/src/app/live-conversation/timeline/harness-handoff.test.tsx) draws the
 same rows.

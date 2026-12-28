@@ -10,7 +10,7 @@ Descendant tests inherit those fixtures from their nearest shared test directory
 Directories already at their entry budget use the same existing scope reader
 for a directory-level capability declaration instead of adding a conftest.
 Indirect consumers count too: scoped CLI and PTY fixtures keep their home
-dependency. `meiva_meta_harness.tests.domain.units` retains explicitly imported
+dependency. `mmhr.tests.domain.units` retains explicitly imported
 agent allocation and environment-file helpers.
 
 Model consumers import the immutable catalog fixtures from `model_catalog`.

@@ -21,7 +21,7 @@ from meiva.support.sessions.pty.socket_dir import (
     ensure_private_socket_dir,
     socket_error,
 )
-from meiva_meta_harness.host.tests.short_tmp import short_tmp as short_tmp
+from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 
 UID = os.getuid()
 OTHER_UID = UID + 1

@@ -11,7 +11,7 @@ the app imports.
 
 Route paths and prefixes come from
 `lib/contracts/constants-generated.ts` (owned by
-`meiva_meta_harness/browser_http/contracts/routes.py`), and the decoders validate with the generated
+`mmhr/browser_http/contracts/routes.py`), and the decoders validate with the generated
 AJV validators compiled from the same OpenAPI components as `types-generated.ts`.
 They keep only semantic reducers (uniqueness, ordering, row skipping and
 endpoint-specific scope); the owner table is

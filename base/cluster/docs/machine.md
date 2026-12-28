@@ -8,7 +8,7 @@ peer: none carries a role.
 - **`MachineIdentityReader.name()`** — the stable identifier. Deliberately **not**
   `socket.gethostname()`, which drifts on macOS when switching wifi.
 
-Source: the host's `host.json` `node`, read by `meiva_meta_harness/cli/database/host_node.py` and
+Source: the host's `host.json` `node`, read by `mmhr/cli/database/host_node.py` and
 supplied by `base.cluster.configured_machine.ConfiguredMachineIdentity(source)`.
 
 There is **no TTY prompt**: a missing value fails loud with `MachineNameMissing`. An agent calling
@@ -56,10 +56,10 @@ Launchd owns the deployed host and its web and sidecar units;
 `host_deploy` renders every unit spec from one table, installs the specs through
 `ProcessSupervisor`, copies the release entrypoints, and reloads the installed
 units. See
-[Background services](../../../meiva_meta_harness/docs/services/services.md).
+[Background services](../../../mmhr/docs/services/services.md).
 
 ## Key Dependencies
 
-- [Background services](../../../meiva_meta_harness/docs/services/services.md) — host, web, sidecar and bridge units
+- [Background services](../../../mmhr/docs/services/services.md) — host, web, sidecar and bridge units
 - [`$MEIVA_HOME` Layout](../../../base/paths/docs/paths.md) — Meiva home and host home paths
-- [CLI](../../../meiva_meta_harness/cli/docs/cli.md) — the `meiva` user commands
+- [CLI](../../../mmhr/cli/docs/cli.md) — the `meiva` user commands

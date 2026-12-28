@@ -94,4 +94,4 @@ the same identifiers on every run. A component does not take an id callable; it 
 `base/clock/__init__.py` is `strict`: the system wall clock, which reads the local zone, is built
 in `system_zone.py`, the clock root a composition root asks for it.
 
-Parent: [base library](../../meiva_meta_harness/docs/base/base.md).
+Parent: [base library](../../mmhr/docs/base/base.md).

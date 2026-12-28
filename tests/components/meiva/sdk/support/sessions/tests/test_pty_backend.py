@@ -27,15 +27,15 @@ from meiva.support.sessions.backend import PtySessionBackend
 from meiva.support.sessions.pty import client
 from meiva.support.sessions.pty.client import PtyClientConfig
 from meiva.support.sessions.pty.tests.job_wait import wait_for_job
-from meiva_meta_harness.pty_sessions.tests.client.pty_shells import (
+from mmhr.pty_sessions.tests.client.pty_shells import (
     gone,
     output_until,
     shell_process,
     type_line,
     wait_for,
 )
-from meiva_meta_harness.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
-from meiva_meta_harness.pty_sessions.tests.pty_service import pty_service as pty_service
+from mmhr.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
+from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service
 
 _NAME = "meiva-agent-1-shell-2"
 

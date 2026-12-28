@@ -67,4 +67,4 @@ refreshed by this bridge.
 
 - `docs/skills/external-agent-user-bridge.md` — built-in skills in external harness homes and their ownership
 - `meiva_builtins/skills/README.md` — built-in catalog
-- `meiva_meta_harness/cli/docs/cli.md` — CLI owner
+- `mmhr/cli/docs/cli.md` — CLI owner

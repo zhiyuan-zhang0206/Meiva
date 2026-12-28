@@ -7,9 +7,9 @@ import pytest
 
 from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
 from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
-from meiva_meta_harness.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
-from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
-from meiva_meta_harness.storage.schemas.shells import SHELLS_DB
+from mmhr.storage.schemas.browser_sessions import BROWSER_SESSIONS_DB
+from mmhr.storage.schemas.runtime_overrides import RUNTIME_OVERRIDES_DB
+from mmhr.storage.schemas.shells import SHELLS_DB
 
 
 @pytest.mark.parametrize(

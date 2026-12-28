@@ -12,7 +12,7 @@ from scripts.structure import placement
 from scripts.structure.imports import cache
 from scripts.structure.tests.patch_repo import make_repo, write
 
-ARGS = "meiva_meta_harness/cli/parsers/args.py"
+ARGS = "mmhr/cli/parsers/args.py"
 _versions = itertools.count(1)
 
 
@@ -27,7 +27,7 @@ def root(tmp_path: pathlib.Path) -> pathlib.Path:
     return make_repo(
         tmp_path,
         {
-            "meiva_meta_harness/cli/parsers/__init__.py": "",
+            "mmhr/cli/parsers/__init__.py": "",
             ARGS: "def parse():\n    return None\n",
         },
     )
@@ -55,14 +55,14 @@ def cache_root(tmp_path: pathlib.Path) -> pathlib.Path:
     return make_repo(
         tmp_path,
         {
-            "meiva_meta_harness/cli/commands/run.py": (
-                "import os\nfrom meiva_meta_harness.cli.commands import _util\n\n\n"
+            "mmhr/cli/commands/run.py": (
+                "import os\nfrom mmhr.cli.commands import _util\n\n\n"
                 "def main():\n    from base.net import retry\n\n    return retry\n"
             ),
-            "meiva_meta_harness/cli/commands/tests/test_run.py": "from meiva_meta_harness.cli.commands import run\n",
-            "meiva_meta_harness/cli/commands/docs/example.py": "from meiva_meta_harness.cli.commands import run\n",
-            "meiva_meta_harness/cli/commands/sub/__init__.py": "from . import worker\nfrom .. import run\n",
-            "meiva_meta_harness/cli/commands/sub/worker.py": "",
+            "mmhr/cli/commands/tests/test_run.py": "from mmhr.cli.commands import run\n",
+            "mmhr/cli/commands/docs/example.py": "from mmhr.cli.commands import run\n",
+            "mmhr/cli/commands/sub/__init__.py": "from . import worker\nfrom .. import run\n",
+            "mmhr/cli/commands/sub/worker.py": "",
         },
     )
 
@@ -75,15 +75,15 @@ def _statements(cache_root: pathlib.Path) -> dict[str, str]:
 
 def test_it_keeps_the_absolute_first_party_import_statements(cache_root: pathlib.Path) -> None:
     found = _statements(cache_root)
-    assert found["meiva_meta_harness/cli/commands/run.py"].splitlines() == [
-        "from meiva_meta_harness.cli.commands import _util",
+    assert found["mmhr/cli/commands/run.py"].splitlines() == [
+        "from mmhr.cli.commands import _util",
         "from base.net import retry",
     ]
-    assert set(found["meiva_meta_harness/cli/commands/sub/__init__.py"].splitlines()) == {
-        "from meiva_meta_harness.cli.commands.sub import worker",
-        "from meiva_meta_harness.cli.commands import run",
+    assert set(found["mmhr/cli/commands/sub/__init__.py"].splitlines()) == {
+        "from mmhr.cli.commands.sub import worker",
+        "from mmhr.cli.commands import run",
     }
-    assert found["meiva_meta_harness/cli/commands/sub/worker.py"] == ""
+    assert found["mmhr/cli/commands/sub/worker.py"] == ""
 
 
 def test_a_damaged_cache_is_rebuilt(cache_root: pathlib.Path) -> None:
@@ -96,16 +96,14 @@ def test_a_damaged_cache_is_rebuilt(cache_root: pathlib.Path) -> None:
 def test_a_cache_hit_still_resolves_against_the_current_tree(cache_root: pathlib.Path) -> None:
     _edit(
         cache_root,
-        "meiva_meta_harness/cli/commands/run.py",
-        "from meiva_meta_harness.cli.commands import helper\n",
+        "mmhr/cli/commands/run.py",
+        "from mmhr.cli.commands import helper\n",
     )
-    before = _edges(cache_root)["meiva_meta_harness/cli/commands/run.py"]
-    assert before == {"meiva_meta_harness.cli.commands"}
+    before = _edges(cache_root)["mmhr/cli/commands/run.py"]
+    assert before == {"mmhr.cli.commands"}
 
-    _edit(cache_root, "meiva_meta_harness/cli/commands/helper.py", "VALUE = 1\n")
+    _edit(cache_root, "mmhr/cli/commands/helper.py", "VALUE = 1\n")
     warm = _edges(cache_root)
     (cache_root / cache.CACHE_PATH).unlink()
     assert warm == _edges(cache_root)
-    assert warm["meiva_meta_harness/cli/commands/run.py"] == {
-        "meiva_meta_harness.cli.commands.helper"
-    }
+    assert warm["mmhr/cli/commands/run.py"] == {"mmhr.cli.commands.helper"}

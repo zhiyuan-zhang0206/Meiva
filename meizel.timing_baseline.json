@@ -7,7 +7,7 @@
       "comparison": "time.monotonic() - started < N"
     },
     {
-      "path": "meiva_meta_harness/tests/domain/test_turn_resources.py",
+      "path": "mmhr/tests/domain/test_turn_resources.py",
       "function": "test_uncooperative_completion_returns_bounded_without_joining",
       "comparison": "loop.time() - started < N"
     },
@@ -17,7 +17,7 @@
       "comparison": "remaining > N"
     },
     {
-      "path": "meiva_meta_harness/host/tests/daemon_shutdown.py",
+      "path": "mmhr/host/tests/daemon_shutdown.py",
       "function": "wait_bounded_exit",
       "comparison": "elapsed < EXIT_BOUND_S"
     },
@@ -27,7 +27,7 @@
       "comparison": "time.monotonic() - started >= N"
     },
     {
-      "path": "meiva_meta_harness/tests/base/config/env/test_file_lock_bounded.py",
+      "path": "mmhr/tests/base/config/env/test_file_lock_bounded.py",
       "function": "test_a_second_process_waits_for_the_first",
       "comparison": "waited >= N"
     },
@@ -47,52 +47,52 @@
       "comparison": "time.monotonic() - started < N"
     },
     {
-      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "path": "mmhr/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
       "function": "test_embed_compressed_trickle_deadline",
       "comparison": "elapsed < N"
     },
     {
-      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "path": "mmhr/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
       "function": "test_embed_framing_drip_deadline",
       "comparison": "elapsed < N"
     },
     {
-      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "path": "mmhr/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
       "function": "test_embed_slow_error_body_preserves_status",
       "comparison": "elapsed < N"
     },
     {
-      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "path": "mmhr/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
       "function": "test_embed_trickle_total_deadline",
       "comparison": "elapsed < N"
     },
     {
-      "path": "meiva_meta_harness/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
+      "path": "mmhr/derived/memory_indexer/embeddings/tests/embeddings/test_worst_case_single_attempt_has_no_sleep.py",
       "function": "test_sync_embed_slow_resolver_deadline",
       "comparison": "N <= elapsed < N"
     },
     {
-      "path": "tests/integration/mmh_services/test_memory_indexer.py",
+      "path": "tests/integration/mmhr_services/test_memory_indexer.py",
       "function": "test_cold_start_reconcile_beats_liveness_across_chunks",
       "comparison": "elapsed > N"
     },
     {
-      "path": "meiva_meta_harness/desktop/browser/tests/test_browser_mcp_daemon_stop.py",
+      "path": "mmhr/desktop/browser/tests/test_browser_mcp_daemon_stop.py",
       "function": "test_sigterm_during_hung_connect_interrupts_immediately",
       "comparison": "time.monotonic() - start < N"
     },
     {
-      "path": "meiva_meta_harness/desktop/browser/tests/test_browser_mcp_daemon_tab_groups.py",
+      "path": "mmhr/desktop/browser/tests/test_browser_mcp_daemon_tab_groups.py",
       "function": "test_a_stuck_grouping_neither_delays_new_page_nor_holds_the_daemon_lock",
       "comparison": "time.monotonic() - started < N"
     },
     {
-      "path": "meiva_meta_harness/desktop/browser/tests/test_profile_seed_exit.py",
+      "path": "mmhr/desktop/browser/tests/test_profile_seed_exit.py",
       "function": "_expect",
       "comparison": "remaining > N"
     },
     {
-      "path": "tests/integration/mmh_services/test_daemon_shutdown_bound.py",
+      "path": "tests/integration/mmhr_services/test_daemon_shutdown_bound.py",
       "function": "wait_bounded_exit",
       "comparison": "elapsed < _EXIT_BOUND_S"
     }

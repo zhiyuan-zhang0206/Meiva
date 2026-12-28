@@ -129,10 +129,10 @@ paths:
 |---|---|
 | Agent lifecycle / crash-resurrect | `meiva_harness/agent/docs/agent.md` |
 | SDK surface (`meiva/__init__.py`, new namespaces) | `meiva/docs/meiva.md` |
-| CLI commands / cluster lifecycle | `meiva_meta_harness/cli/docs/cli.md` |
+| CLI commands / cluster lifecycle | `mmhr/cli/docs/cli.md` |
 | Frontend | `ui/web/docs/web.md` |
-| Base library / LM providers / config / migrations | `meiva_meta_harness/docs/base/base.md` |
-| Background services | `meiva_meta_harness/docs/services/services.md` |
+| Base library / LM providers / config / migrations | `mmhr/docs/base/base.md` |
+| Background services | `mmhr/docs/services/services.md` |
 | GitHub Actions / CI workflows | `.github/README.md` |
 | Extension mechanisms (MCP servers + skills) | `docs/extensions/extensions.md` |
 | Built-in features | `meiva_builtins/features/README.md` |

@@ -95,7 +95,7 @@ def browser_incapability(
     watchdog / warmup skip logs, and the RuntimeError the browser daemon raises
     at launch -- so each reason names the fix, not just the missing prong.
 
-    ``meiva_meta_harness.desktop.browser.daemon.assert_browser_capable()`` (the raising preflight)
+    ``mmhr.desktop.browser.daemon.assert_browser_capable()`` (the raising preflight)
     derives from this, so the capability logic lives in exactly one place.
     """
     effective_display = display_available(host=host) if has_display is None else has_display

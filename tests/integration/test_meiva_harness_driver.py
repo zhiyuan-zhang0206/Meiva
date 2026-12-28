@@ -53,51 +53,51 @@ from meiva_harness.process import load_launch_spec
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import BEFORE_COMPACTION, COMPACTED_AWAY
-from meiva_meta_harness.agent_host.invocation.composer.tests.input_contexts import input_context
-from meiva_meta_harness.agent_host.invocation.composer.tests.recall_fixture import (
+from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
+from mmhr.agent_host.invocation.composer.tests.recall_fixture import (
     DecisionServer,
     no_hits,
     write_skill,
 )
-from meiva_meta_harness.agent_host.invocation.external.meiva_harness import (
+from mmhr.agent_host.invocation.external.meiva_harness import (
     MeivaHarnessSessions,
     clean_stale_run_files,
 )
-from meiva_meta_harness.agent_host.invocation.external.meiva_harness_config import (
+from mmhr.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
-from meiva_meta_harness.agent_host.invocation.external.meiva_harness_session import (
+from mmhr.agent_host.invocation.external.meiva_harness_session import (
     MeivaHarnessSession,
 )
-from meiva_meta_harness.agent_host.invocation.host_local import (
+from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import (
+from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     MeivaHarnessProfile,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.meiva_harness import (
+from mmhr.agent_host.invocation.host_runtime.serve.meiva_harness import (
     meiva_harness_configs,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from meiva_meta_harness.agent_host.invocation.hosted_memory import (
+from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from mmhr.agent_host.invocation.hosted_memory import (
     AncestorChain,
     HostedMemory,
 )
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProjectedTurnStatus
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import combined_input_key
-from meiva_meta_harness.agent_host.invocation.settlement.model_calls import book_model_calls
-from meiva_meta_harness.agent_host.invocation.tests.delivery_fixture import WAIT_S
-from meiva_meta_harness.domain.inbox.host_write import (
+from mmhr.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from mmhr.agent_host.invocation.settlement.delivery_store import combined_input_key
+from mmhr.agent_host.invocation.settlement.model_calls import book_model_calls
+from mmhr.agent_host.invocation.tests.delivery_fixture import WAIT_S
+from mmhr.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.domain.inbox.sqlite_store import read_inbound_fact
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from mmhr.domain.inbox.sqlite_store import read_inbound_fact
+from mmhr.domain.peer_contract.tests.ids import AGENT, CLUSTER
 
 _MODEL = "claude-haiku-4-5-20251001"
 _FAST = "meiva_harness.tests.fake_model:make_model"
@@ -833,7 +833,7 @@ async def test_autonomous_commit_crosses_the_real_session_parser(tmp_path: Path)
         CommittedTurn,
         TurnRef,
     )
-    from meiva_meta_harness.agent_host.invocation.projected_turn import observe_meiva_turn
+    from mmhr.agent_host.invocation.projected_turn import observe_meiva_turn
 
     home = tmp_path.resolve()
     executable = home / "mh-autonomous-fixture"

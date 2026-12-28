@@ -31,7 +31,7 @@ use tauri::WebviewWindow;
 use crate::host_home::host_home;
 use crate::origins::Endpoints;
 
-/// Unified name of the host's bearer token file, owned by `meiva_meta_harness/host/host_bootstrap.py`.
+/// Unified name of the host's bearer token file, owned by `mmhr/host/host_bootstrap.py`.
 #[cfg(desktop)]
 const MEIVA_TOKEN_FILE_NAME: &str = "meiva.token";
 

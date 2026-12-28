@@ -8,13 +8,13 @@ from __future__ import annotations
 import pytest
 
 from base.cluster.tests.machine_identity import as_machine as as_machine
-from meiva_meta_harness.cli.commands.tests.health_port_guard import (
+from mmhr.cli.commands.tests.health_port_guard import (
     guard_health_port_gate as guard_health_port_gate,
 )
-from meiva_meta_harness.cli.database.tests.cli_tests import (
+from mmhr.cli.database.tests.cli_tests import (
     installed_machine_identity as installed_machine_identity,
 )
-from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
+from mmhr.cli.database.tests.command_inputs import command_runtime as command_runtime
 
 
 @pytest.fixture(autouse=True)

@@ -11,7 +11,7 @@ address, and the console page never receives the list. The first candidate whose
 redirect counts as unavailable. The deployment facts
 (default web server port and default entry) and the address
 normalization cases come from the shared fixture
-`meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json`, owned by the
+`mmhr/host_deploy/tests/fixtures/app_origins.json`, owned by the
 host deploy owner and embedded by `src-tauri/src/origins/app_origins.rs`. The app chooses when it
 connects: at launch, on Retry and after a settings change. When the configured entry
 does not answer it probes the other candidates in order and opens the first healthy one.
@@ -62,13 +62,13 @@ New-window links leave through `src-tauri/src/external.rs`: local headed
 cluster Chrome first on supported Unix desktops, then the system browser. Only HTTP(S), `mailto:`, and `tel:` may cross
 that OS-opening boundary. Cluster Chrome is located through the shared host-home
 resolver (`src-tauri/src/host_home.rs`, `MEIVA_NODE_HOME` else
-`~/.meiva/host`, parity-tested against `meiva_meta_harness/host/tests/fixtures/host_home_cases.json`):
+`~/.meiva/host`, parity-tested against `mmhr/host/tests/fixtures/host_home_cases.json`):
 `<host_home>/run/chrome-mcp.<port>.sock`, or the deterministic
 `/tmp/meiva-mcp-<uid>/chrome-<port>-<digest>.sock` fallback for long homes,
 where `<digest>` is the first 12 hex digits of the SHA-256 of the resolved host
 home. The path cases and the request/response line protocol are shared fixtures
 with the Python owners (`base/paths/tests/fixtures/chrome_mcp_socket_cases.json`,
-`meiva_meta_harness/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json`).
+`mmhr/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json`).
 
 The bundled origin gets settings commands through `capabilities/local.json`.
 The configured remote console gets a narrower runtime capability with no
@@ -115,17 +115,17 @@ Parent node: [Meiva App](app.md).
 The desktop shell keeps its cross-language contracts pinned to the owning Python
 or Rust source through checked-in fixtures:
 
-- `meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json` — default
+- `mmhr/host_deploy/tests/fixtures/app_origins.json` — default
   browser port, default entry and address normalization cases from
   the host deploy owner; consumed by `origins/mod.rs`, `settings.rs`,
   `origins/endpoint_candidates.rs` and the onboarding page rule.
 - `scripts/codegen/tests/fixtures/android_update_manifest.json` — producer and
   rejection cases from `build_android_release.py`; consumed by `update/mod.rs`.
-- `meiva_meta_harness/host/tests/fixtures/release_record_cases.json` — release
+- `mmhr/host/tests/fixtures/release_record_cases.json` — release
   record cases from `loaded_commit.ReleaseRecord`; consumed by the stdlib-only
-  `meiva_meta_harness/entrypoints/web_entry.py` reader.
+  `mmhr/entrypoints/web_entry.py` reader.
 - `base/paths/tests/fixtures/chrome_mcp_socket_cases.json` and
-  `meiva_meta_harness/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json` — browser
+  `mmhr/desktop/browser/tests/browser_mcp_daemon/fixtures/browser_mcp_protocol.json` — browser
   MCP socket paths and line protocol; consumed by `external.rs` and the Python
   protocol/route tests.
 - `src-tauri/tests/fixtures/app_ipc_payloads.json` — `AppConfig`,

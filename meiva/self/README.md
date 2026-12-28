@@ -22,7 +22,7 @@ own an independent identity or borrow and restore the prior context's exact one.
 - `restart(message, config_overlay=...)` — Queue a switch to a different harness at your current
   turn's end. Give the next harness a catch-up letter in `message` and set `harness`,
   `llm_model` and optionally `reasoning_effort` in the overlay. The Agent Host SDK validates
-  the target before it queues the request. See [Switching harnesses](../../meiva_meta_harness/docs/agents/harness/harness.md#switching-harnesses).
+  the target before it queues the request. See [Switching harnesses](../../mmhr/docs/agents/harness/harness.md#switching-harnesses).
 
 Change the model, harness or reasoning effort for subsequent turns with
 `meiva agents configure <id> --model <model> [--harness <harness>] [--reasoning-effort <effort>]`;

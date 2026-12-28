@@ -35,9 +35,9 @@ peer-request-owners = "names"
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = "executes skill reference scripts up to a marker assignment"
 "tests/components/meiva/sdk/test_sdk_telemetry.py" = "wraps builtins.__import__ so one import raises"
 "meiva_harness/lm/factory.py" = "imports the module named by MEIVA_LLM_OVERRIDE"
-"meiva_meta_harness/cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
+"mmhr/cli/commands/harness.py" = "runs the Python file or stdin the user names, inside a harness attachment: the user-authored program is run content, not a dependency of this repository"
 "scripts/audit/module_moves.py" = "imports the old and new module names the user passes on the command line"
-"meiva_meta_harness/agent_host/invocation/host_schedules/script_runner.py" = "executes one scheduled Python script file and optionally invokes its top-level run()"
+"mmhr/agent_host/invocation/host_schedules/script_runner.py" = "executes one scheduled Python script file and optionally invokes its top-level run()"
 "tests/ci/test_structure_codegen.py" = "executes the codegen selection script embedded in the CI workflow"
 
 [dynamic-attrs]
@@ -61,7 +61,7 @@ peer-request-owners = "names"
 "scripts/audit/module_moves.py" = "checks that every name a module-move map references exists on the moved module; the names are the data being audited"
 
 [loads]
-"tests/integration/mmh_mh/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
+"tests/integration/mmhr_mh/test_minimal_dispatch.py" = ["meiva_builtins/skills"]
 "meiva_builtins/skills/tests/skill_script.py" = ["meiva_builtins/skills"]
 "meiva_builtins/tests/test_watcher_wake_delivery.py" = ["meiva_builtins/skills"]
 "schedules/tests/children/run_scripts.py" = ["schedules"]
@@ -100,8 +100,8 @@ peer-request-owners = "names"
 # stale. What belongs here, and what is not followed:
 # https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/ambient-readers.md. Changing the list is a rule change.
 [ambient-readers.environ]
-"meiva_meta_harness.host.env.registry.process_environment()" = "returns the live os.environ"
-"meiva_meta_harness.host.git.gitenv.git_env()" = { why = "copies the live os.environ when no mapping is passed", unless = "environ" }
+"mmhr.host.env.registry.process_environment()" = "returns the live os.environ"
+"mmhr.host.git.gitenv.git_env()" = { why = "copies the live os.environ when no mapping is passed", unless = "environ" }
 "meiva.boot.is_launched_process()" = "judges the launch facts from the live os.environ"
 "meiva.boot.process_disable_entries()" = "reads the SDK disable entries from the live os.environ"
 
@@ -261,19 +261,19 @@ family-modules = [
 "meiva_harness/lm/providers/anthropic/provider.py::_CLAUDE_EXTENDED_THINKING_DEFAULT_BUDGET" = "LLM thinking-token budget, not a wall-clock constant"
 "base/host/proc.py::_REAP_TIMEOUT_S" = "independent: single wait_procs bound when reaping a process tree, no lattice neighbour"
 "base/host/proc.py::_TERMINATE_GRACE_S" = "independent: TERM->KILL ladder wait in the terminate step, no lattice neighbour"
-"meiva_meta_harness/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"
+"mmhr/desktop/computer/config.py::computer_use_loop_stall_s" = "independent: the computer-use daemon's own run-loop watchdog window (floored by effective_stall_s), no lattice neighbour"
 "base/api_contracts/harness/model/model_catalog.py::claude_thinking_budget_tokens" = "token/character budget, not a time value"
 "meiva_harness/agent/execution/domain.py::KILL_GRACE_S" = "independent: SIGINT/SIGTERM -> SIGKILL grace ladder for the exec child, no lattice neighbour"
-"meiva_meta_harness/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the loop-stall window (COMPUTER_USE_CONFIG.computer_use_loop_stall_s) — it only keeps a below-floor window from restart-looping a healthy daemon, no lattice neighbour"
+"mmhr/desktop/computer/config.py::_MIN_STALL_S" = "not a clock: a sanity floor on the loop-stall window (COMPUTER_USE_CONFIG.computer_use_loop_stall_s) — it only keeps a below-floor window from restart-looping a healthy daemon, no lattice neighbour"
 
 # single-owner (scripts.rules.owners.decisions): modules that bypass a decision's one owner, per decision.
 [single-owner]
 sqlite-connect-owners = ["base/db/sqlite/schema.py"]
-peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fleet/agents/agent_message_http.py"]
+peer-request-owners = ["mmhr/fleet/ask.py", "mmhr/fleet/agents/agent_message_http.py"]
 
 [single-owner.peer-request]
-"meiva_meta_harness/fleet/user/conversation.py" = "holds a live conversation stream from the one Host that runs the Agent"
-"meiva_meta_harness/fleet/user/file_stream.py" = "holds the file stream open on the Host that claimed it, found through ask.find_owner"
+"mmhr/fleet/user/conversation.py" = "holds a live conversation stream from the one Host that runs the Agent"
+"mmhr/fleet/user/file_stream.py" = "holds the file stream open on the Host that claimed it, found through ask.find_owner"
 
 # type-checking (meizel.language.type_checking): files allowed an `if TYPE_CHECKING:` block.
 [type-checking.files]
@@ -291,7 +291,7 @@ peer-request-owners = ["meiva_meta_harness/fleet/ask.py", "meiva_meta_harness/fl
 "meiva_harness/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_harness/lm/content.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_harness/lm/factory.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
-"meiva_meta_harness/cli/main.py" = "Settings-free entry: importing meiva_meta_harness.cli.main must not import base.log or boot the host configuration (the meiva_meta_harness/cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
+"mmhr/cli/main.py" = "Settings-free entry: importing mmhr.cli.main must not import base.log or boot the host configuration (the mmhr/cli/tests/bootstrap defer_logging probe); the producer-factory types of run_command are annotation-only here."
 
 # approved-patches (meizel.contracts.analysis): test-support files that patch on purpose, none of whose
 # patches is recorded. Only fixture infrastructure qualifies: a guard that keeps the suite off the host, the

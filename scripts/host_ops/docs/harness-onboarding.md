@@ -27,7 +27,7 @@ Hosts are `~/.ssh/config` names; `local` is the machine running the script.
 
 | Module | Owns |
 |---|---|
-| `catalog.py` | re-exports the vendor install command and harness specs from `meiva_meta_harness/host/env/harness/catalog.py`, plus the rotation verdict `sync` gates on |
+| `catalog.py` | re-exports the vendor install command and harness specs from `mmhr/host/env/harness/catalog.py`, plus the rotation verdict `sync` gates on |
 | `hostfs.py` | the file half of a remote machine, executed there as one JSON request on stdin |
 | `transport.py` | one command line on one named machine, under one pinned PATH |
 
@@ -39,7 +39,7 @@ own, so no command is re-parsed by a second shell.
 
 ## What the probe decides, and what this tool adds
 
-`doctor` asks the platform probe (`meiva_meta_harness/domain/birth/harness.py`) on every
+`doctor` asks the platform probe (`mmhr/domain/birth/harness.py`) on every
 machine. That probe asks the CLI for its login state (`claude auth status` with
 `--json`, `codex login status`, `agy models`) and live model/effort catalogue
 (`claude --input-format stream-json`, `codex app-server` `model/list`,

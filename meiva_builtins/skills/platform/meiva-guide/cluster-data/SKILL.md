@@ -63,8 +63,8 @@ How to use it:
   output, a message or a file.
 - **Bound every query** with a time window and a `LIMIT`.
 - **Do not browse `sqlite_master` to find tables.** The next section lists the useful
-  ones; definitions are in `meiva_meta_harness/storage/schemas/` (`host.py`) and
-  `meiva_meta_harness/agent_host/invocation/` (`host_turn_store.py`) of the running release
+  ones; definitions are in `mmhr/storage/schemas/` (`host.py`) and
+  `mmhr/agent_host/invocation/` (`host_turn_store.py`) of the running release
   (`<host_home>/current`, default `~/.meiva/host/current`).
 
 ## 3. Tables worth knowing

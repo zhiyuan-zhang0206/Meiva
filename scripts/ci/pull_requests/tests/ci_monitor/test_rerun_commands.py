@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from meiva_meta_harness.host.net.tests.fake_url_opener import FakeUrlOpener
+from mmhr.host.net.tests.fake_url_opener import FakeUrlOpener
 from scripts.ci.pull_requests import commands as ci_utils
 from scripts.ci.pull_requests.tests.ci_evidence import rerun_host
 from scripts.ci.pull_requests.tests.test_ci_monitor import (

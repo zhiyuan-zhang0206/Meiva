@@ -19,11 +19,11 @@ import httpx
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import read_local_token
-from meiva_meta_harness.browser_http.contracts import routes
-from meiva_meta_harness.browser_http.contracts.routes import BROWSER_ROUTES, LOCAL_ONLY_ROUTES
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
+from mmhr.agent_host.invocation.host_runtime.config import read_local_token
+from mmhr.browser_http.contracts import routes
+from mmhr.browser_http.contracts.routes import BROWSER_ROUTES, LOCAL_ONLY_ROUTES
+from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.host.host_bootstrap import local_mcp_token_file
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     configure_node,

@@ -26,7 +26,7 @@ continue to supervise outstanding work.
    busy ([why](../../../docs/decisions/agents/messages/2026-08-01-one-send-is-one-inbound.md)).
 4. **Standing memory injection** — the memory index (`MEMORY.md`) is injected at
    cold start and after every compact, so long-lived rules stay in front of the
-   agent ([Standing context and Recall](../../../meiva_meta_harness/docs/agents/harness/recall.md)).
+   agent ([Standing context and Recall](../../../mmhr/docs/agents/harness/recall.md)).
 5. **Prompt-layer discipline** — agents give scope and trade-offs, never time
    estimates, and describe current behavior
    ([`communicating-with-user.md`](../../../docs/conventions/communicating-with-user.md)).

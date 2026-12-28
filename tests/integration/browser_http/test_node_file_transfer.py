@@ -16,10 +16,10 @@ from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
 from base.api_contracts.conversation.quote import HostChatQuote, HostMessageQuote
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
-from meiva_meta_harness.domain.timeline.visibility import evaluate_assistant_payload_visibility
-from meiva_meta_harness.domain.upload_delivery.host_attachments import CHUNK_BYTES
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
+from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
+from mmhr.domain.upload_delivery.host_attachments import CHUNK_BYTES
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,

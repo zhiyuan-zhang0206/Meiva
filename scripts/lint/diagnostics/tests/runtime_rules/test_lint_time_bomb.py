@@ -85,7 +85,7 @@ def test_unthreaded_split_inside_clocked_function_is_rejected(scratch: _Scratch)
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "meiva_meta_harness/events_maintenance.py",
+        "mmhr/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -99,7 +99,7 @@ def test_unthreaded_split_inside_clocked_function_is_rejected(scratch: _Scratch)
             return split_index_label_window(day, day)
         """,
     )
-    errors = scan([root / "meiva_meta_harness"])
+    errors = scan([root / "mmhr"])
     assert len(errors) == 1
     assert "compute_rollup" in errors[0]
     assert "now_utc" in errors[0]
@@ -111,7 +111,7 @@ def test_threaded_split_is_allowed(scratch: _Scratch) -> None:
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "meiva_meta_harness/events_maintenance.py",
+        "mmhr/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -125,7 +125,7 @@ def test_threaded_split_is_allowed(scratch: _Scratch) -> None:
             return split_index_label_window(now, now, now=now)
         """,
     )
-    errors = scan([root / "meiva_meta_harness"])
+    errors = scan([root / "mmhr"])
     assert errors == []
 
 
@@ -170,7 +170,7 @@ def test_rollup_bomb_unpinned_callee_derivation_is_rejected(scratch: _Scratch) -
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "meiva_meta_harness/events_maintenance.py",
+        "mmhr/events_maintenance.py",
         """
         from base.lint_fixture.fixed_window import split_index_label_window
 
@@ -189,7 +189,7 @@ def test_rollup_bomb_unpinned_callee_derivation_is_rejected(scratch: _Scratch) -
         """
         from base.lint_fixture.fixed_window import INDEX_LABEL_CUTOVER_AT
 
-        from meiva_meta_harness.events_maintenance import compute_rollup
+        from mmhr.events_maintenance import compute_rollup
 
 
         def test_nonzero_rewrites_day():
@@ -324,7 +324,7 @@ def test_changed_test_keeps_repository_callee_analysis(
     _write(root, "base/lint_fixture/fixed_window.py", FIXED_FAMILY)
     _write(
         root,
-        "meiva_meta_harness/window.py",
+        "mmhr/window.py",
         """
         from base.lint_fixture.fixed_window import retention_floor
 
@@ -337,7 +337,7 @@ def test_changed_test_keeps_repository_callee_analysis(
         "tests/test_window.py",
         """
         from base.lint_fixture.fixed_window import INDEX_LABEL_CUTOVER_AT
-        from meiva_meta_harness.window import plan
+        from mmhr.window import plan
 
         def test_window():
             result = plan(now=INDEX_LABEL_CUTOVER_AT)

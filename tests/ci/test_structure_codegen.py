@@ -95,7 +95,7 @@ def test_closure_follows_new_and_moved_definitions_without_name_collisions(tmp_p
         ),
         "gateway/schemas/__init__.py": "from gateway.schemas.probe import WireModel\n",
         "gateway/schemas/probe.py": "class WireModel: pass\n",
-        "meiva_meta_harness/derived/labeler/types.py": "class WireModel: pass\n",
+        "mmhr/derived/labeler/types.py": "class WireModel: pass\n",
         "base/new_model.py": "class NewModel: pass\n",
     }
     for name, content in files.items():
@@ -184,11 +184,11 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "scripts/codegen/check-types-fresh.sh",
         "scripts/codegen/dump_openapi.py",
         "scripts/codegen/openapi_schema.py",
-        "meiva_meta_harness/browser_http/contracts/schedules.py",
+        "mmhr/browser_http/contracts/schedules.py",
         "base/api_contracts/agent_contract.py",
-        "meiva_meta_harness/browser_http/contracts/receipts.py",
+        "mmhr/browser_http/contracts/receipts.py",
         "meiva_harness/history/timeline.py",
-        "meiva_meta_harness/browser_http/contracts/schedules.py",
+        "mmhr/browser_http/contracts/schedules.py",
         "base/api_contracts/harness/timeline_item.py",
         "ui/web/src/lib/contracts/types-generated.ts",
         "ui/web/openapi.json",
@@ -221,7 +221,7 @@ def test_irrelevant_and_empty_diffs_skip_visibly() -> None:
     for paths in (
         (),
         (
-            "meiva_meta_harness/storage/schemas/agent.py",
+            "mmhr/storage/schemas/agent.py",
             "docs/conventions/runbook.md",
             "ui/web/src/app/page.tsx",
         ),

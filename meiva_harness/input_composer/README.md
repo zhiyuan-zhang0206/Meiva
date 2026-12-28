@@ -5,4 +5,4 @@ Builds the text that Meiva Harness itself writes for its model: the system promp
 messages of claimed inputs (`chat_inbound.py`, `message.py`).
 
 Everything that holds for an Agent on any harness is written by the Multi-Harness Runtime and arrives with the
-input: [Standing context and Recall](../../meiva_meta_harness/docs/agents/harness/recall.md).
+input: [Standing context and Recall](../../mmhr/docs/agents/harness/recall.md).

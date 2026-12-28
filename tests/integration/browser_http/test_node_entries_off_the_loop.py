@@ -15,18 +15,18 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.host.boundary.untyped import object_of
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
+from mmhr.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.capabilities.user.table import (
+from mmhr.agent_host.invocation.host_runtime.capabilities.user.table import (
     USER_SCOPED_PATH,
 )
-from meiva_meta_harness.browser_http.contracts import routes as entry
-from meiva_meta_harness.deploy_tools.composition.tests.host.boot_fixture import signed_in_codex
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.host.host_bootstrap import local_mcp_token_file
-from meiva_meta_harness.host.net.peer_exchange import HOST_QUIESCE_PATH
+from mmhr.browser_http.contracts import routes as entry
+from mmhr.deploy_tools.composition.tests.host.boot_fixture import signed_in_codex
+from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.host.host_bootstrap import local_mcp_token_file
+from mmhr.host.net.peer_exchange import HOST_QUIESCE_PATH
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     get_when,

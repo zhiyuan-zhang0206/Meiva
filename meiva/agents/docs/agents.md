@@ -61,6 +61,6 @@ A creation is not keyed: retrying after an uncertain response can create a secon
 
 **Harness.** Spawn selects the initial runtime loop. Restart can switch it. A message wakes an idle agent on its current harness. Details, value set and the local availability probe:
 [Harness](harness.md). The column contract is
-[agent harness identity](../../../meiva_meta_harness/docs/agents/harness/harness.md).
+[agent harness identity](../../../mmhr/docs/agents/harness/harness.md).
 
 Launch recovery for an accepted agent is handled by the host.

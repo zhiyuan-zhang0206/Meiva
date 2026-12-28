@@ -223,7 +223,7 @@ def mcp_daemon_shared_socket(home: Path) -> str:
     """Filesystem path of the per-machine shared MCP daemon socket — one
     socket under `<home>/run` (or `mcp_socket_fallback_dir()` when `<home>/run/mcp_daemon.sock`
     exceeds `MCP_SUN_PATH_MAX`) serving every agent on the machine (the daemon
-    isolates sessions per client connection; see meiva_meta_harness/entrypoints/mcp_server.py). The
+    isolates sessions per client connection; see mmhr/entrypoints/mcp_server.py). The
     single source of truth for the naming convention: the daemon binds here and
     the client (meiva.mcps) connects here. Lives in base/ so the agent kernel
     can import it without going through the agent-facing `meiva.mcps`, which

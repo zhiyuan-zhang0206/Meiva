@@ -9,7 +9,8 @@ from pathlib import Path
 
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import launched_identity
-from meiva_meta_harness.agent_host.daemon.schedules.inputs import ScheduleInputs
+from mmhr.agent_host.daemon.schedules.inputs import ScheduleInputs
+from base.host.boundary.untyped import object_of
 from base.log import prepare_process_logging
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths.home import user_home
@@ -45,7 +46,7 @@ def fresh_schedule_entry(
     process_env = dict(environment) if environment is not None else dict(os.environ)
     host_identity = launched_host_identity(process_env)
     clock = launched_clock(process_env)
-    prior = getattr(meiva, "context", None)
+    prior = object_of(getattr, meiva, "context", None)
     rng = random.SystemRandom()
     account_home = user_home()
     clients = process_clients(inputs=ClientInputs.launched(), home=home)

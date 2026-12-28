@@ -190,7 +190,7 @@ for the whole bound.
 When a test needs control over one operation's clock or transport, pass that
 capability through the product's actual input boundary. Verify the public result
 or capture the submitted operation. A public readiness call such as
-`meiva_meta_harness.cli.commands.probe.probe_service` belongs to its definition owner; replacing a
+`mmhr.cli.commands.probe.probe_service` belongs to its definition owner; replacing a
 shared imported module affects every consumer in the process.
 
 The approved [component public contract](../docs/decisions/engineering/design/simplification/2026-10-10-component-public-contracts.md)

@@ -112,7 +112,7 @@ fill an existing credential. The server field's placeholder is a neutral
 `host or http://host:port` — the cluster address is never a bundled default. Both platforms normalize the address on save and resolve. A worktree cluster uses
 its own `host:port` origin. Desktop uses the same page without a secret field.
 The deploy default browser port and the normalization cases live in the shared
-fixture `meiva_meta_harness/host_deploy/tests/fixtures/app_origins.json`.
+fixture `mmhr/host_deploy/tests/fixtures/app_origins.json`.
 Android's optional access token is logged in natively, saved to Android Keystore only after that login
 succeeds, and exposed to the webview only as the resulting HTTP-only session
 cookie. Android writes that cookie through a Kotlin `CookieManager` bridge,

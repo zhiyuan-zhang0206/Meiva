@@ -12,18 +12,18 @@ import httpx
 import psutil
 from pydantic import JsonValue, TypeAdapter
 
-from meiva_meta_harness.agent_host.invocation.host_schedules.plan import ScheduleTrigger
-from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
+from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger
+from mmhr.agent_host.invocation.host_schedules.store import (
     NewSchedule,
     insert_schedule,
 )
-from meiva_meta_harness.deploy_tools.composition.tests.watched_host import (
+from mmhr.deploy_tools.composition.tests.watched_host import (
     HELD_PLACE,
     HOLD_PLACE,
     assert_opened_off_the_loop,
 )
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.storage.schemas.agent import AGENT_DB
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     agent_list_when,
@@ -172,7 +172,7 @@ async def _exchange(host: _Host, prompt: str) -> None:
 
 async def _move(host: _Host, *how: str) -> tuple[int, str]:
     """`meiva agents transfer` on `host`: its exit status and what it said."""
-    command = (sys.executable, "-m", "meiva_meta_harness.cli", "agents", "transfer", str(AGENT))
+    command = (sys.executable, "-m", "mmhr.cli", "agents", "transfer", str(AGENT))
     process = await asyncio.create_subprocess_exec(
         *command,
         *how,

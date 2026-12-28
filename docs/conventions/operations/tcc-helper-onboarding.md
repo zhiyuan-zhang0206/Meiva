@@ -19,15 +19,15 @@ meiva permissions onboard   # request what is missing, then re-check
 
 A host must not discover a missing grant in the middle of a task.
 
-- **One catalog.** `meiva_meta_harness/host/permissions_helper/grants/catalog.py` describes every
+- **One catalog.** `mmhr/host/permissions_helper/grants/catalog.py` describes every
   authorization Meiva can need: which process holds it, what it unlocks, whether
   a dialog can still grant it, which System Settings pane holds it, and how to
   confirm it. The CLI and the host permission gate all read it; no
   other file spells a TCC service or a "why" line.
-- **One probe.** `meiva_meta_harness/host/permissions_helper/grants/probe.py` reads the matrix through a
+- **One probe.** `mmhr/host/permissions_helper/grants/probe.py` reads the matrix through a
   helper-spawned child (`children/preflight.py`). Every surface calls that
   function, so no two of them can disagree about a host.
-- **One state machine.** `meiva_meta_harness/host/permissions_helper/grants/gate.py` turns one probe into
+- **One state machine.** `mmhr/host/permissions_helper/grants/gate.py` turns one probe into
   `complete` / `action_required` / `deferred` / `unavailable` /
   `not_applicable` plus the per-item evidence. `denied` and `not_determined`
   block completion; `unknown` (an Automation row nothing has attempted yet) does
@@ -139,7 +139,7 @@ them only because it inventories the whole TCC database.
   first, then onboard.
 - **AppleEvents rows need the helper's AppleEvents entitlement.** The helper
   is signed with `com.apple.security.automation.apple-events` (input:
-  `meiva_meta_harness/desktop/permissions_helper/helper/helper.entitlements`), and only then
+  `mmhr/desktop/permissions_helper/helper/helper.entitlements`), and only then
   can tccd build an attribution chain for the spawned `osascript` child:
   each target reaches a normal Automation dialog, one at a time. Without it
   the request dies silently (`-1712` / `-609`) -- if the rows never prompt,

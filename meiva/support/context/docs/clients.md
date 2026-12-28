@@ -21,4 +21,4 @@ cached under another key, that cache entry retains responsibility for closing it
 A ClientSet closes every client it builds; its constructors' builders are the only way a client
 enters it.
 
-Parent: [agent contracts](../../../../meiva_meta_harness/docs/agents/agents.md).
+Parent: [agent contracts](../../../../mmhr/docs/agents/agents.md).

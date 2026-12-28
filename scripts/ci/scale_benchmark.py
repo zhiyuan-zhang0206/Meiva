@@ -46,54 +46,54 @@ from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundWork
-from meiva_meta_harness.agent_host.invocation.host_local import (
+from mmhr.agent_host.invocation.host_local import (
     CommitGate,
     HarnessTurn,
     HostLocalNode,
     HostLocalWrites,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.config import AgentConfig
-from meiva_meta_harness.agent_host.invocation.host_runtime.host_local_api import (
+from mmhr.agent_host.invocation.host_runtime.config import AgentConfig
+from mmhr.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     roster_rows,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.interactions.host_shells import (
+from mmhr.agent_host.invocation.host_runtime.interactions.host_shells import (
     HostShells,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.registry.host_registry import (
+from mmhr.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.routes import user_worker_identities
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
+from mmhr.agent_host.invocation.host_runtime.routes import user_worker_identities
+from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
     RecordDrain,
     Terminal,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.agent_label import (
+from mmhr.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
+from mmhr.agent_host.invocation.host_runtime.user_views.agent_label import (
     birth_displays,
     birth_labels,
 )
-from meiva_meta_harness.agent_host.invocation.host_runtime.user_views.user_activity import (
+from mmhr.agent_host.invocation.host_runtime.user_views.user_activity import (
     UserActivity,
 )
-from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
-from meiva_meta_harness.agent_host.invocation.projected_turn import (
+from mmhr.agent_host.invocation.hosted.rows import Runner
+from mmhr.agent_host.invocation.projected_turn import (
     ProjectedTurnResult,
     ProjectedTurnStatus,
     TurnObservation,
 )
-from meiva_meta_harness.agent_host.invocation.settlement.delivery_projection import (
+from mmhr.agent_host.invocation.settlement.delivery_projection import (
     TurnEvidencePlan,
     write_projection,
 )
-from meiva_meta_harness.domain.inbox.host_write import (
+from mmhr.domain.inbox.host_write import (
     DeliveryResult,
     InboundRequest,
     OperationKey,
     OriginPrincipal,
 )
-from meiva_meta_harness.storage.schemas.agent import AGENT_DB
+from mmhr.storage.schemas.agent import AGENT_DB
 from scripts.ci.scale_benchmark_report import (
     FULL_PROFILE,
     QUICK_PROFILE,

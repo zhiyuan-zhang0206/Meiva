@@ -135,31 +135,31 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "drives the Host process, its SQLite schedule store and the live browser roster endpoint",
     ),
-    "tests/integration/mmh_services/test_connect_backend.py": (
+    "tests/integration/mmhr_services/test_connect_backend.py": (
         "integration",
         "connects the memory indexer service to the memory search service",
     ),
-    "tests/integration/mmh_services/test_daemon_shutdown_bound.py": (
+    "tests/integration/mmhr_services/test_daemon_shutdown_bound.py": (
         "integration",
         "runs fresh memory indexer and memory search processes to prove bounded teardown",
     ),
-    "tests/integration/mmh_mh/test_logging_entry.py": (
+    "tests/integration/mmhr_mh/test_logging_entry.py": (
         "contract",
         "executes source and installed entrypoints from both applications in fresh processes",
     ),
-    "tests/integration/mmh_mh/test_minimal_dispatch.py": (
+    "tests/integration/mmhr_mh/test_minimal_dispatch.py": (
         "integration",
         "loads a built-in skill and uses the installed SDK to drive its Host dispatch protocol",
     ),
-    "tests/integration/mmh_services/test_numpy_backend_memory_search.py": (
+    "tests/integration/mmhr_services/test_numpy_backend_memory_search.py": (
         "integration",
         "exercises the memory indexer NumPy backend over HTTP against the memory search service",
     ),
-    "tests/integration/mmh_services/test_reconcile_embed_error_truncates_and_returns_false.py": (
+    "tests/integration/mmhr_services/test_reconcile_embed_error_truncates_and_returns_false.py": (
         "integration",
         "checks indexer failure against the memory search store fixtures",
     ),
-    "tests/integration/mmh_services/test_service_entries_httpx_import.py": (
+    "tests/integration/mmhr_services/test_service_entries_httpx_import.py": (
         "contract",
         "checks dependency availability in fresh service entrypoint processes",
     ),
@@ -177,7 +177,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/components/base/test_uvicorn_stdlib_intercept.py": (
         "integration",
-        "stdlib logging of a real uvicorn server reaches the base handler through the gateway and the memory-search service: spans base, gateway, meiva_meta_harness.derived.memory_search, no one of which may import all the others",
+        "stdlib logging of a real uvicorn server reaches the base handler through the gateway and the memory-search service: spans base, gateway, mmhr.derived.memory_search, no one of which may import all the others",
     ),
     "tests/ci/test_backend_test_gate.py": (
         "contract",
@@ -353,7 +353,7 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     ),
     "tests/contracts/test_desktop_mcp_launcher_environment.py": (
         "contract",
-        "audits launcher source in both meiva/ and meiva_meta_harness/ for explicit process environments",
+        "audits launcher source in both meiva/ and mmhr/ for explicit process environments",
     ),
     "tests/contracts/test_lint_contextvars_allowlist.py": (
         "contract",

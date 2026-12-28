@@ -60,7 +60,7 @@ below:
   Below the grid, under `Your attention`, a second 2-column grid shows the
   user's own attention over the same window: `Switches`, `Glances`,
   `Mean look` and `Quiet-hours looking` (`LiveHostUsage.attention`; see the
-  [attention README](../../../../../meiva_meta_harness/domain/inbox/attention/README.md)).
+  [attention README](../../../../../mmhr/domain/inbox/attention/README.md)).
   These are facts beside the usage numbers, not a quota meter and not a reminder;
   the hourly report carries the same numbers to the agents subscribed to it.
   Usage and attention stat cards render without hover tooltips.

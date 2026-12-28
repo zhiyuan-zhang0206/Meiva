@@ -214,7 +214,7 @@ def terminate_owned_tree(
 # that outlives `timeout` raises `subprocess.TimeoutExpired`, and a program that cannot start raises
 # `OSError`. A component that must be testable takes one of these (inside a `Host`) and a test passes a
 # fake; a fake that answers in one shape wraps itself with
-# `meiva_meta_harness.host.system.tests.fake_commands.runner_from`. `input` mirrors `subprocess.run`'s own name.
+# `mmhr.host.system.tests.fake_commands.runner_from`. `input` mirrors `subprocess.run`'s own name.
 class PopenOptions(TypedDict, total=False):
     cwd: str | os.PathLike[str] | None
     env: Mapping[str, str] | None

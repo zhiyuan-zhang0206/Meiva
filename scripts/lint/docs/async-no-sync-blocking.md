@@ -11,6 +11,6 @@ helpers and sync ops, process/session backend calls, filesystem calls,
 and any bare `*_blocking`-suffixed helper (those exist to be wrapped in
 `asyncio.to_thread`). Inline opt-out: `# async-blocking-ok: <reason>`.
 
-Scope: `meiva_meta_harness/browser_http/` (the event-loop surface).
+Scope: `mmhr/browser_http/` (the event-loop surface).
 
 Parent: [scripts/lint](lint.md).

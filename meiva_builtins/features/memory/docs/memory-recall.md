@@ -4,14 +4,14 @@ Memory Recall searches shared memory with the recent conversation and puts the b
 an Agent's input, so that an Agent does not have to think of calling `meiva.memory.search()`. The
 Multi-Harness Runtime (MMHR) runs it for every harness. Its trigger, its per-window record and its
 failure rules are in
-[Standing context and Recall](../../../../meiva_meta_harness/docs/agents/harness/recall.md).
+[Standing context and Recall](../../../../mmhr/docs/agents/harness/recall.md).
 
 It is off by default (`passive_memory_recall_enabled`).
 
 ## Search
 
 The Host runs its two-stage `memory-search` pipeline
-([Host capabilities](../../../../meiva_meta_harness/agent_host/invocation/host_runtime/capabilities/README.md)):
+([Host capabilities](../../../../mmhr/agent_host/invocation/host_runtime/capabilities/README.md)):
 
 1. `POST /v1/search_text` embeds the query with `gemini-embedding-2` and returns up to 20 candidate
    notes, without the notes this window was already given and without `MEMORY.md` and `index.md`.
@@ -53,4 +53,4 @@ Telemetry: each completed pass logs `event=passive_recall` with `search_ms` and 
 ## See also
 
 - [meiva.memory](memory-api.md): searching on demand
-- [Memory-Indexer](../../../../meiva_meta_harness/docs/services/gateway_side/memory_indexer/memory-indexer.md): the vector index
+- [Memory-Indexer](../../../../mmhr/docs/services/gateway_side/memory_indexer/memory-indexer.md): the vector index

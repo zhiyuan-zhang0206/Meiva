@@ -14,25 +14,25 @@ _SOURCE = Path(__file__).resolve().parents[3]
     ("unit", "script"),
     [
         (
-            "meiva-meta-harness",
+            "mmhr",
             """
-from meiva_meta_harness.external_bridge import __main__
+from mmhr.external_bridge import __main__
 assert not any(name.startswith((
-    'meiva_meta_harness.agent_host', 'meiva_meta_harness.browser_http',
-    'meiva_meta_harness.host.', 'meiva_meta_harness.host_deploy',
+    'mmhr.agent_host', 'mmhr.browser_http',
+    'mmhr.host.', 'mmhr.host_deploy',
 )) for name in sys.modules)
-from meiva_meta_harness.deploy_tools.composition import host_runtime
-from meiva_meta_harness import browser_http
-from meiva_meta_harness.browser_http.external_mcp import router
-from meiva_meta_harness.deploy_tools import cli
+from mmhr.deploy_tools.composition import host_runtime
+from mmhr import browser_http
+from mmhr.browser_http.external_mcp import router
+from mmhr.deploy_tools import cli
 from importlib.util import find_spec
-assert find_spec('meiva_meta_harness.harness') is None
+assert find_spec('mmhr.harness') is None
 assert all(find_spec(package) is None for package in (
     'meiva_harness', 'langgraph', 'langchain_core', 'anthropic', 'openai', 'google',
 ))
 assert not any(name.startswith(('langchain', 'langgraph', 'anthropic', 'openai', 'google-genai'))
                or name == 'meiva-harness' for name in distributions)
-assert 'meiva-meta-harness' in distributions
+assert 'mmhr' in distributions
 assert resources.joinpath('schedules/manifest.json').is_file()
 """,
         ),
@@ -43,8 +43,8 @@ import meiva_harness.process
 import meiva_harness.record_wire
 import meiva_harness.agent.execution.child
 from importlib.util import find_spec
-assert find_spec('meiva_meta_harness') is None
-assert 'meiva-meta-harness' not in distributions
+assert find_spec('mmhr') is None
+assert 'mmhr' not in distributions
 assert {'meiva-harness', 'langgraph', 'anthropic', 'openai', 'google-genai'} <= distributions
 """,
         ),

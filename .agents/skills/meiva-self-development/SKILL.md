@@ -57,7 +57,7 @@ the local Host last. Without `--all` or `--hosts` only the local Host is updated
 fails stays where it stopped; nothing is rolled back. Each Host keeps
 `~/.meiva/host/` with `host.json`, `state/host.db`, `state/agents/<uuid>/agent.db`
 and `state/deploy-runs/<release_id>.json`; the process is
-`meiva_meta_harness.agent_host`. All Hosts are equal. Do not substitute raw
+`mmhr.agent_host`. All Hosts are equal. Do not substitute raw
 signals, source resets or hand-built per-host installation sequences for the
 command. launchd keeps a job's `ProgramArguments` from load time. The updater
 compares the loaded arguments and applies a changed plist with `launchctl bootout`

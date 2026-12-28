@@ -2,7 +2,7 @@
 
 `base.log` supplies the lightweight shared logger without importing telemetry or changing sinks. Fresh roots call
 `prepare_process_logging()` before configuration. The CLI console script and
-both `python -m` paths use `meiva_meta_harness.cli.main.entry`; embedded `main()` retains caller
+both `python -m` paths use `mmhr.cli.main.entry`; embedded `main()` retains caller
 logging. The exec-child executable branch prepares before SDK/configuration,
 while direct calls to its `main()` retain the enclosing process sinks.
 `base.log.process` owns the process-level sinks and their idempotency guard;
@@ -27,7 +27,7 @@ Logs stay on the machine that wrote them. A structured event (`base.telemetry.em
 - `init_subprocess_logger(agent_id, home)` (`base.log.process`) — exec subprocess: **only** file sink, no stderr (subprocess stderr is captured by the parent and injected as exec_output fed to the LLM; framework logs on stderr would pollute the agent context). Writes `agent-{N}.log`.
 - `init_gateway_process(name, *, machine_reader, image, home)` (`base.telemetry.process_logging`) — every long-running daemon (ops, watchdog, the desktop sidecars, ...): stderr + `<name>.log`, then one `service_started` line naming the pid, the loaded commit and the machine; each daemon has its own `<name>.log` for easier postmortem. The image is any object with a `sha` (`LoadedImage`); production passes `base/native_process/loaded_commit.py`'s `LoadedCommit`.
 - Every entry passes the `home` it resolved; the file sinks write under `<home>/logs/`.
-- The agent host (`meiva_meta_harness/deploy_tools/composition/host_runtime.py`) uses none of these: it opens one [flat JSON file](sinks.md#the-flat-json-file), `<host home>/logs/host.jsonl`, plus the stdlib intercept, and writes no log record to stderr. An error that ends it is also one line on stderr (`agent_host/lifecycle/fatal.py`).
+- The agent host (`mmhr/deploy_tools/composition/host_runtime.py`) uses none of these: it opens one [flat JSON file](sinks.md#the-flat-json-file), `<host home>/logs/host.jsonl`, plus the stdlib intercept, and writes no log record to stderr. An error that ends it is also one line on stderr (`agent_host/lifecycle/fatal.py`).
 - All are **idempotent** (`init_done` guard): `logger.add` is not, and repeated calls (a watchdog reusing healthcheck every 60s) would accumulate sinks until fd exhaustion (errno 24).
 
 ### Sink types

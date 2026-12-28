@@ -103,7 +103,7 @@ def resolve_antigravity_cli_model(model: str, reasoning_effort: str | None = Non
 # meiva:note
 # The balance probe's full argv, owned beside the ACP launch command so production and fakes read
 # the same invocation.
-# meiva:link meiva_meta_harness/agent_host/invocation/docs/subscription-balances.md
+# meiva:link mmhr/agent_host/invocation/docs/subscription-balances.md
 def antigravity_usage_command(executable: Path, *, log_file: Path | None = None) -> tuple[str, ...]:
     prefix = (
         (str(executable),) if log_file is None else (str(executable), "--log-file", str(log_file))

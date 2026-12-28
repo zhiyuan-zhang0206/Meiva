@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from base.host.env.agent_env import GATEWAY_URL_ENV
-from meiva_meta_harness.entrypoints.web_entry import resolve_web_target
+from mmhr.entrypoints.web_entry import resolve_web_target
 
 _ROOT = Path(__file__).resolve().parents[3]
 _WEB = _ROOT / "ui" / "web"

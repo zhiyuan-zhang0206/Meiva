@@ -25,7 +25,7 @@ def test_feature_sql_cannot_change_or_read_schema_version(
 @pytest.mark.parametrize(
     ("name", "sql", "status"),
     [
-        ("meiva_meta_harness/storage/schemas/agent.py", "CREATE TABLE sample (id INTEGER);", 0),
+        ("mmhr/storage/schemas/agent.py", "CREATE TABLE sample (id INTEGER);", 0),
         ("base/db/sqlite/schema.py", "PRAGMA user_version = 1;", 0),
         ("base/db/sqlite/schema.py", "CREATE TABLE sample (id INTEGER);", 1),
         ("pkg/tests/seed.py", "CREATE TABLE sample (id INTEGER);", 0),

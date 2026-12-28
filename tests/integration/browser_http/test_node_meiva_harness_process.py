@@ -27,8 +27,8 @@ from meiva_harness.tests.fake_model import (
     PARALLEL_STEPS,
 )
 from meiva_harness.tests.prefix_checking_api import Say, prefix_checking_api
-from meiva_meta_harness.deploy_tools.composition.tests.watched_host import SLOW_OPENS
-from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT
+from mmhr.deploy_tools.composition.tests.watched_host import SLOW_OPENS
+from mmhr.domain.peer_contract.tests.ids import AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     WAIT_S,
