@@ -2,4 +2,5 @@ exports = ["fake_transport.py"]
 
 [uses]
 "test_session.py" = ["fake_transport.py"]
+"test_session_reliability.py" = ["fake_transport.py"]
 "test_transport.py" = ["fake_stdio_cli.py"]

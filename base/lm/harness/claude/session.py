@@ -47,6 +47,7 @@ from base.lm.harness.claude.client import (
     ClaudeTransportFactory,
     ClaudeTransportProtocol,
     initialized_subscription_account,
+    unmounted_servers,
 )
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.context import ContextMeter
@@ -150,6 +151,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._auth_invalidated = False
         self._context = ContextMeter()
         self._compact: PendingCompact | None = None
+        self._unmounted: tuple[tuple[str, str], ...] = ()
+        self._cli_cost: float | None = 0.0
 
     async def start(self, *, resume: str | None = None) -> None:
         if self._transport is not None:
@@ -159,6 +162,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         resume = await self._resolve_resume(resume)
         _ = self._begin_generation()
         self._resume_candidate = resume
+        self._cli_cost = 0.0 if resume is None else None
         transport = self._build_transport(resume)
         try:
             await transport.start()
@@ -191,11 +195,14 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                     async with asyncio.timeout(plan.request_grace_s):
                         await self._stop_while_read(transport, live)
             await self._close_tasks()
-            if transport is not None:
-                await transport.close()
-                self._exit_code = transport.returncode
         finally:
-            self._finish_close(reason)
+            # Also when the caller is cancelled: a second `close` does nothing.
+            try:
+                if transport is not None:
+                    await transport.close()
+                    self._exit_code = transport.returncode
+            finally:
+                self._finish_close(reason)
 
     async def _stop_while_read(
         self, transport: ClaudeTransportProtocol, task_ids: list[str]
@@ -455,6 +462,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                 identity = started_identity(event, session_id=self._session_id, model=self._model)
                 self._session_id = identity.session_id
                 self._model = identity.model
+                self._warn_unmounted(message)
                 self._emit(event)
                 await self._bind()
                 continue
@@ -462,6 +470,23 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                 self._emit(replace(event, account_key=self._subscription_account_key))
             else:
                 self._emit(event)
+
+    # The CLI sends an init at the start of every turn, so a server is named again only when its
+    # status changes.
+    def _warn_unmounted(self, init: Mapping[str, object]) -> None:
+        unmounted = unmounted_servers(init, [server.name for server in self.config.mcp_servers])
+        for name, status in unmounted:
+            if (name, status) not in self._unmounted:
+                logger.warning(
+                    "Claude CLI did not mount the configured MCP server {}: {}",
+                    name,
+                    status,
+                    event="claude_mcp_server_unmounted",
+                    server=name,
+                    status=status,
+                    session_id=self._session_id,
+                )
+        self._unmounted = unmounted
 
     def _handle_turn_message(self, message: dict[str, object]) -> None:
         if is_subagent_message(message):
@@ -609,7 +634,10 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                     is_error=event.is_error,
                     structured=structured if is_object_dict(structured) else None,
                     now=now,
-                    fire_fallback=self._one_shot_fire(event.tool_use_id),
+                    # The CLI refuses a date that never comes, and computing that one raises.
+                    fire_fallback=(
+                        None if event.is_error else self._one_shot_fire(event.tool_use_id)
+                    ),
                 )
 
     def _one_shot_fire(self, tool_use_id: str) -> float | None:
@@ -648,6 +676,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         fields = parse_result(message)
         if self._compact is not None and self._is_compact_result(fields):
             self._compact.result(message)
+            self._cli_cost = fields.total_cost_usd
             return
         if (
             self._compact is not None
@@ -684,7 +713,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             ),
             session_id=self._session_id,
             totals=self._totals,
+            cost_before=self._cli_cost,
         )
+        self._cli_cost = fields.total_cost_usd
         self._totals = settlement.totals
         self._session_id = settlement.session_id
         completed = replace(settlement.completed, generation=self.generation)

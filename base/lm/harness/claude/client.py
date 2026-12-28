@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
 from base.api_contracts.host.status import subscription_account_key
-from base.host.boundary.json_values import is_object_dict
+from base.host.boundary.json_values import is_object_dict, is_object_list
 
 # meiva:note
 # The transport boundary `ClaudeSession` drives over stream-json stdio. Production
@@ -60,3 +60,21 @@ def initialized_subscription_account(info: object) -> str | None:
     if isinstance(email, str) and email.strip():
         return subscription_account_key(email, kind="email")
     return None
+
+
+# meiva:note
+# The configured MCP servers whose tools the model does not have, each with its status. `system/init`
+# lists every server the CLI knows. A server it refused to load, for instance because the CLI keeps
+# the name for itself, is absent from that list and is reported nowhere else on the stream.
+# meiva:link base/lm/harness/claude/docs/claude.md
+def unmounted_servers(
+    init: Mapping[str, object], configured: Sequence[str]
+) -> tuple[tuple[str, str], ...]:
+    listed = init.get("mcp_servers")
+    statuses = {
+        entry.get("name"): str(entry.get("status"))
+        for entry in (listed if is_object_list(listed) else [])
+        if is_object_dict(entry) and isinstance(entry.get("name"), str)
+    }
+    found = ((name, statuses.get(name, "missing")) for name in configured)
+    return tuple(server for server in found if server[1] != "connected")
