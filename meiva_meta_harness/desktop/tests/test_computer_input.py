@@ -28,6 +28,7 @@ class Desktop:
         self.requests: list[dict[str, object]] = []
         self.events = audit_log
         self.capable = True
+        self.background_capable = True
         self.clipboard_capable = True
         self.clipboard: str | None = None
         self.hold_capable = True
@@ -35,6 +36,7 @@ class Desktop:
         self.notices: list[Mapping[str, object]] = []
         self.refusals: dict[str, str] = {}
         self.denied: str | None = None
+        self.background_extra: dict[str, object] = {}
         self.daemon = ComputerMcpDaemon(
             ComputerUseConfig(30, 60, 1),
             sock="/unused",
@@ -53,6 +55,7 @@ class Desktop:
             result: dict[str, object] = {
                 "pong": True,
                 "native_input_v1": self.capable,
+                "bg_input_v1": self.background_capable,
                 "clipboard_v1": self.clipboard_capable,
                 "mouse_hold_v1": self.hold_capable,
             }
@@ -63,7 +66,10 @@ class Desktop:
         elif method == "cursor_position":
             result = {"x": -8, "y": 33}
         elif self.denied or method in self.refusals:
-            return {"ok": False, "error": self.denied or self.refusals[method]}
+            error = self.denied or self.refusals[method]
+            if error.startswith("background_refused/"):
+                return {"ok": False, "error": error, "error_code": "background_refused"}
+            return {"ok": False, "error": error}
         else:
             result = self.reply(method, req)
         return {"ok": True, "result": result}
@@ -92,6 +98,10 @@ class Desktop:
                 "button": req.get("button", "left"),
                 "click_count": count,
             }
+        elif method == "type":
+            result = {"typed": req["text"]}
+        elif method in {"bg_click", "bg_type", "bg_key"}:
+            result = self.background_result(method, req)
         elif method in {"clipboard_read", "clipboard_write"}:
             result = self.clipboard_result(method, req)
         elif method in {"mouse_down", "mouse_up", "mouse_release_all"}:
@@ -116,6 +126,19 @@ class Desktop:
         else:
             raise AssertionError(method)
         return result
+
+    def background_result(self, method: str, req: dict[str, object]) -> dict[str, object]:
+        done: dict[str, object]
+        if method == "bg_click":
+            done = {"pressed": True, "role": "AXButton", "label": "Send"}
+        elif method == "bg_type":
+            text = req["text"]
+            assert isinstance(text, str)
+            done = {"posted": len(text)}
+        else:
+            done = {"posted_key": req["key"], "modifiers": req.get("modifiers", [])}
+        window = {"pid": req["pid"], "window_id": req["window_id"]}
+        return {**done, "frontmost_changed": False, **window, **self.background_extra}
 
     def mouse_result(self, method: str, req: dict[str, object]) -> dict[str, object]:
         button = req.get("button", "left")
@@ -377,13 +400,6 @@ async def test_invalid_inputs_stop_before_action(
     response = await desktop.call(tool, args)
     assert response["ok"] is False
     assert not any(req["method"] == tool for req in desktop.requests)
-
-
-async def test_window_frame_input_refused_before_any_event(desktop: Desktop) -> None:
-    frame = {**REGION, "coordinate_space": "window_pixels", "target": {"pid": 7, "window_id": 42}}
-    response = await desktop.call("click", {"x": 10, "y": 20, "frame": frame})
-    assert response["ok"] is False and "unsupported" in response["error"]
-    assert not any(req["method"] == "click" for req in desktop.requests)
 
 
 async def test_old_helper_cannot_silently_ignore_right_button(desktop: Desktop) -> None:

@@ -30,6 +30,10 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     AppInfo,
     AppsResult,
     AxActResult,
+    AxTreeResult,
+    BgClickResult,
+    BgKeyResult,
+    BgTypeResult,
     ClickResult,
     FocusAppResult,
     FrontmostApp,
@@ -89,7 +93,8 @@ class PausingTimers(ManualTimers):
 class Mac(FakeAxApp):
     """Mail (pid 4242) in front. `log` holds each action and capture, in the order they came.
 
-    `on` maps a log entry, or "overlay", to what happens when it comes, such as raising an error.
+    `on` maps a log entry, "overlay", "list_apps" or "ax_tree" to what happens when it comes, such
+    as raising an error.
     `asked` holds the questions a call may ask first, and `calls` of the base class the tree walks.
     `overlay` holds each change of the control overlay, and `border` the label it shows now."""
 
@@ -137,6 +142,7 @@ class Mac(FakeAxApp):
 
     def list_apps(self) -> AppsResult:
         self.asked.append("list_apps")
+        self.on.get("list_apps", lambda: None)()
         return {"apps": self.apps}
 
     def mouse_release_all(self) -> MouseReleaseAllResult:
@@ -176,6 +182,48 @@ class Mac(FakeAxApp):
         del double, button, click_count, modifiers, duration_ms
         self._came("click")
         return super().click(x, y)
+
+    def ax_tree(
+        self,
+        app: str | None = None,
+        *,
+        target: dict[str, object] | None = None,
+        scope: int | None = None,
+        scope_fp: str | None = None,
+        max_nodes: int = 600,
+        max_depth: int = 14,
+        budget_ms: int = 1500,
+        timeout_ms: int = 400,
+        enable_ax: bool = True,
+    ) -> AxTreeResult:
+        del max_nodes, max_depth, budget_ms, timeout_ms, enable_ax
+        self.on.get("ax_tree", lambda: None)()
+        return super().ax_tree(app, target=target, scope=scope, scope_fp=scope_fp)
+
+    def bg_click(
+        self,
+        pid: int,
+        window_id: int,
+        x: float,
+        y: float,
+        *,
+        expected_width: float | None = None,
+        expected_height: float | None = None,
+        size_tolerance: float | None = None,
+    ) -> BgClickResult:
+        del expected_width, expected_height, size_tolerance
+        self._came(f"bg_click {pid}")
+        return super().bg_click(pid, window_id, x, y)
+
+    def bg_type(self, pid: int, window_id: int, text: str) -> BgTypeResult:
+        self._came(f"bg_type {pid}")
+        return super().bg_type(pid, window_id, text)
+
+    def bg_key(
+        self, pid: int, window_id: int, key: int, *, modifiers: list[str] | None = None
+    ) -> BgKeyResult:
+        self._came(f"bg_key {pid}")
+        return super().bg_key(pid, window_id, key, modifiers=modifiers)
 
     def ax_act(
         self,
@@ -319,7 +367,7 @@ def actions(audit: AuditLog) -> list[tuple[object, object]]:
         ({"tool": "click", "args": {"x": 1}}, "steps[1] click: "),
         (clicking(host="there"), "steps[1].args takes no host"),
         (clicking(frame={"origin": 3}), "steps[1] click: "),
-        ({"tool": "type_text", "args": {"text": 5}}, "steps[1] type_text: text must be a string"),
+        ({"tool": "type_text", "args": {"text": 5}}, "steps[1] type_text: 1 validation error"),
         ({"tool": "key", "args": {"key": "no-such-key"}}, "steps[1] key: unknown key name"),
         ({"tool": "drag", "args": {"start_x": 1, "start_y": 2}}, "steps[1] drag: "),
         ({"tool": "scroll", "args": {"x": 1, "y": 2}}, "steps[1] scroll: "),

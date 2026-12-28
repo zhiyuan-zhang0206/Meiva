@@ -1,7 +1,7 @@
 exports = ["slices.py"]
 
 [uses]
-"computer_mcp_daemon" = ["slices.py", "test_computer_mcp_daemon.py"]
+"computer_mcp_daemon" = ["slices.py", "test_computer_batch.py", "test_computer_batch_control.py", "test_computer_mcp_daemon.py"]
 "test_computer_ax_act.py" = ["slices.py"]
 "test_computer_ax_gap.py" = ["slices.py"]
 "test_computer_ax_tools.py" = ["slices.py"]

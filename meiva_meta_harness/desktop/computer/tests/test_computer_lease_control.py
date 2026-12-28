@@ -407,9 +407,42 @@ async def test_failed_remote_write_has_no_ghost_reservation(desk: _Desktop) -> N
     assert (await desk.call("click", _CLICK))["ok"]
 
 
+async def test_background_input_from_another_host_takes_only_its_app(desk: _Desktop) -> None:
+    await desk.tree(41, _ONE)
+    assert (await desk.call("ax_act", _PRESS))["ok"]
+    for pid, ok in ((41, False), (42, True)):
+        key = {"key": "return", "target": {"pid": pid, "window_id": 7}}
+        assert (await desk.call("key", key, _TWO, remote=True))["ok"] is ok
+    assert set(desk.daemon._state.screen.active()) == {41, 42}
+    assert desk.helper.overlay[-1] == (
+        "app",
+        "Meiva · #7 · Operator (Mail), #18 · peer-test (pid 42)",
+        180,
+    )
+
+
+async def test_background_input_for_another_host_is_checked_here_and_sent_unchanged(
+    desk: _Desktop,
+) -> None:
+    desk.forwarder.proceed.set()
+    window = {"pid": 42, "window_id": 7}
+    held = {"key": "a", "target": window, "duration_ms": 5, "host": "peer-test"}
+    refused = await desk.call("key", held)
+    assert refused["ok"] is False
+    assert refused["error"].startswith("background_refused/unsupported_input: ")
+    assert desk.forwarder.forwarded == [] and not desk.daemon._agent_hosts
+    typed: dict[str, object] = {"text": "a", "target": window}
+    assert (await desk.call("type_text", {**typed, "host": "peer-test"}))["ok"]
+    assert [(sent.tool, sent.args) for sent in desk.forwarder.forwarded] == [("type_text", typed)]
+    # The agent now controls the other host, so it cannot act here too.
+    assert "peer-test" in str(await desk.call("type_text", typed))
+    assert not desk.daemon._state.screen.active() and desk.helper.overlay == []
+
+
 async def test_a_host_without_a_desktop_leaves_no_ghost_lease(tmp_path: Path) -> None:
     desk = _Desktop(tmp_path, headless=True)
-    for tool, args in (("snapshot", {}), ("click", _CLICK)):
+    key = {"key": "a", "target": {"pid": 42, "window_id": 7}}
+    for tool, args in (("snapshot", {}), ("click", _CLICK), ("key", key)):
         refused = await desk.call(tool, args)
         assert refused["ok"] is False and "no local desktop" in refused["error"]
         assert not desk.daemon._agent_hosts and not desk.daemon._state.screen.active()
