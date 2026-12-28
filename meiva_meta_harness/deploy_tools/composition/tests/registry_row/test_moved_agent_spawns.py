@@ -1,11 +1,14 @@
-"""An Agent that moved here spawns children at once, without a restart of this Host."""
+"""Children of an Agent that moved, and what is said of an Agent whose start here failed."""
 
 from __future__ import annotations
 
 import asyncio
+from errno import EEXIST
 from itertools import count
 from pathlib import Path
 from uuid import UUID
+
+import pytest
 
 from base.api_contracts.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
@@ -21,11 +24,18 @@ from meiva_meta_harness.deploy_tools.composition.tests.host.birth_fixture import
     alone_alias_at_birth,
     fixture_fleet,
 )
+from meiva_meta_harness.domain.birth.spawn_refusal import SpawnRefusedError
+from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
 from meiva_meta_harness.domain.peer_contract.tests.ids import AGENT, CLUSTER
+from meiva_meta_harness.fleet.agents.agent_call_wire import AGENT_SPAWN, RemoteSpawnCall
 from meiva_meta_harness.fleet.agents.agent_calls import AgentPeerCalls
 
 _CHILD = UUID("0190a000-0000-7000-8000-000000000999")
 _SPAWN = SpawnAgent(prompt=None, label="child", model="any", harness=Harness.CLAUDE_CODE)
+
+
+async def _no_attached_status(_agent: UUID) -> None:
+    return None
 
 
 def _births(machine: Machine, stop: asyncio.Event) -> ManagedBirthService:
@@ -81,9 +91,6 @@ async def test_a_moved_agent_spawns_a_child_on_another_host(tmp_path: Path) -> N
         await alpha.source.move(AGENT, "beta", "more memory", Direct(beta.target), print)
         nonces = count()
 
-        async def no_attached_status(_agent: UUID) -> None:
-            return None
-
         def calls(machine: Machine) -> AgentPeerCalls:
             return AgentPeerCalls(
                 machine.writes,
@@ -91,7 +98,7 @@ async def test_a_moved_agent_spawns_a_child_on_another_host(tmp_path: Path) -> N
                 lambda: f"nonce-{next(nonces)}",
                 exchange=to_alpha,
                 remote_birth=births[machine.name].create_remote_child,
-                read_attached_status=no_attached_status,
+                read_attached_status=_no_attached_status,
             )
 
         async def to_alpha(packet: AgentMessagePacket) -> AgentMessagePacket:
@@ -103,3 +110,48 @@ async def test_a_moved_agent_spawns_a_child_on_another_host(tmp_path: Path) -> N
         entry = alpha.registry.entry(child)
         assert entry is not None and entry.parent == AGENT
         assert child in alpha.workers.active
+
+
+@pytest.mark.parametrize("remote", [False, True])
+async def test_a_child_that_could_not_start_is_named_to_its_parent(
+    tmp_path: Path, remote: bool
+) -> None:
+    """Its registry row is committed before it starts, so the parent must not spawn it again."""
+    async with two_hosts(tmp_path) as (alpha, beta):
+        births = {machine.name: _births(machine, asyncio.Event()) for machine in (alpha, beta)}
+        blocked = alpha.writes.node.agent_state_dir / str(_CHILD)
+        _ = blocked.write_text("a file where its state directory belongs", encoding="utf-8")
+        if remote:
+            host = AgentPeerCalls(
+                alpha.writes,
+                alpha.delivery,
+                lambda: "nonce",
+                remote_birth=births["alpha"].create_remote_child,
+                read_attached_status=_no_attached_status,
+            )
+            call = RemoteSpawnCall(
+                nonce="nonce", label="child", model="any", harness=Harness.CLAUDE_CODE
+            )
+            packet = AgentMessagePacket(
+                "beta", "alpha", AGENT, AGENT_SPAWN, call.model_dump_json().encode()
+            )
+            with pytest.raises(SpawnRefusedError) as failed:
+                _ = await host.receive(packet)
+        else:
+            with pytest.raises(NotCurrentHostError) as failed:
+                _ = await births["alpha"].create_child(AGENT, _SPAWN)
+
+        assert str(failed.value) == (
+            f"agent {_CHILD} is on Host alpha, which has not started it: "
+            f"it could not start: [Errno {EEXIST}] File exists: '{blocked}'"
+        )
+        entry = alpha.registry.entry(_CHILD)
+        assert entry is not None
+        assert _CHILD not in alpha.workers.active
+        assert "File exists" in alpha.writes.unstarted[_CHILD].reason
+
+        # What was in the way is gone: asked again, as a move does, the same Agent starts.
+        blocked.unlink()
+        await alpha.workers.register(entry)
+        assert _CHILD in alpha.workers.active
+        assert _CHILD not in alpha.writes.unstarted

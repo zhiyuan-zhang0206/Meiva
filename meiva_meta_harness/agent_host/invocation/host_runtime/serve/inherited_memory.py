@@ -134,26 +134,30 @@ class InheritedMemory:
             max_body_chars=view.body_chars,
             deadline_s=self.deadline_s,
         )
-        if not chain.layers:
-            # The Agent's own Host gave no answer: nothing is known about its ancestors.
-            return AncestorChain()
         return AncestorChain(chain.layers[1:], chain.unreadable)
 
-    def _remember(self, agent: UUID, chain: AncestorChain) -> None:
+    def _remember(
+        self, agent: UUID, chain: AncestorChain, delivered: frozenset[UUID] = frozenset()
+    ) -> None:
         self.windows[agent] = WindowInheritance(
-            frozenset(layer.uuid for layer in chain.layers), first_unreadable(chain)
+            delivered.union(layer.uuid for layer in chain.layers), first_unreadable(chain)
         )
 
     # meiva:note
     # The ancestors of `agent` for a context window that is opening, and the record of what that
     # window was given, so a later turn knows whether the window missed an ancestor's memory.
     async def ancestors_of(self, agent: UUID) -> AncestorChain:
-        before = self.windows.get(agent)
+        # The window before this one is over, and so is a retry that still asks for it.
+        _ = self.windows.pop(agent, None)
         chain = await self._ancestors(agent, self._view(agent))
-        if self.windows.get(agent) is not before:
+        if agent in self.windows:
             # A nesting wrote a later record while this walk was away; that record stands.
             return AncestorChain()
         self._remember(agent, chain)
+        missing = first_unreadable(chain)
+        if missing is not None and missing.uuid == agent:
+            # The Agent's own Host gave no answer: there is no ancestor to name yet.
+            return AncestorChain()
         return chain
 
     # meiva:note
@@ -166,21 +170,20 @@ class InheritedMemory:
         view = self._view(agent)
         chain = await self._ancestors(agent, view)
         if self.windows.get(agent) is not window:
-            # A nesting wrote a later record while this walk was away; that record stands.
+            # A nesting or a new window wrote a later record while this walk was away.
             return False
-        self._remember(agent, chain)
         arrived = tuple(layer for layer in chain.layers if layer.uuid not in window.delivered)
-        if not arrived:
-            return False
-        text = inherited_text(arrived, view.slices, shown=view.shown)
-        if text is None:
-            return False
-        content = (
-            "Inherited memory that could not be read when this context window opened is "
-            f"available now.\n\n{text}"
-        )
-        _ = await asyncio.to_thread(self._notice, agent, content)
-        return True
+        text = inherited_text(arrived, view.slices, shown=view.shown) if arrived else None
+        if text is not None:
+            content = (
+                "Inherited memory that could not be read when this context window opened is "
+                f"available now.\n\n{text}"
+            )
+            _ = await asyncio.to_thread(self._notice, agent, content)
+        # Only now: a notice that could not be stored is owed at the next turn.
+        if self.windows.get(agent) is window:
+            self._remember(agent, chain, window.delivered)
+        return text is not None
 
     # meiva:note
     # At the start of a turn, ask in the background for the ancestor memory the window missed, one

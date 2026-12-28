@@ -6,7 +6,8 @@ from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.agent_contract import Harness
-from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites
+from base.db.sqlite.schema import SchemaVersionError
+from meiva_meta_harness.agent_host.invocation.host_local import HostLocalWrites, NotStarted
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.queue_workers import (
     QueueWake,
 )
@@ -78,9 +79,19 @@ class BirthWorkers:
         self.harness.forget(agent)
 
     async def register(self, entry: AgentConfig) -> None:
-        """Run an Agent the registry has."""
+        """Run an Agent the registry has.
+
+        One that cannot start stays registered, as at boot: `writes.unstarted` has the reason, and
+        the error names the Agent, so that whoever asked does not create it again."""
         if entry.agent in self.active:
             return
+        try:
+            await self._start(entry)
+        except (Exception, SchemaVersionError) as error:
+            self.writes.unstarted[entry.agent] = NotStarted(f"it could not start: {error}")
+            raise self.writes.not_started(entry.agent) from error
+
+    async def _start(self, entry: AgentConfig) -> None:
         if self.stop.is_set():
             raise RuntimeError("Host is stopping")
         # A claimed session runs its own turns, so its Agent gets no provider launch settings and
