@@ -7,7 +7,9 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from playwright.sync_api import Browser, ConsoleMessage, Page, ViewportSize
+from playwright.sync_api import Browser, ConsoleMessage, Locator, Page, ViewportSize, expect
+
+from .mock_state import MockClusterState
 
 DESKTOP: ViewportSize = {"width": 1440, "height": 900}
 MOBILE: ViewportSize = {"width": 390, "height": 844}
@@ -56,3 +58,74 @@ def recorded_page(
     finally:
         context.close()
     recorder.assert_clean()
+
+
+def expect_on_top(target: Locator) -> None:
+    """Visible to the user: in the viewport and not under a drawer, sheet or bar."""
+    expect(target).to_be_in_viewport(timeout=10_000)
+    target.evaluate(
+        """async (el) => {
+            const deadline = performance.now() + 5000;
+            for (;;) {
+                const box = el.getBoundingClientRect();
+                const top = document.elementFromPoint(
+                    box.left + box.width / 2, box.top + box.height / 2);
+                if (top && (el.contains(top) || top.contains(el))) return;
+                if (performance.now() > deadline) {
+                    throw new Error(`Covered by ${top ? top.outerHTML.slice(0, 200) : "nothing"}`);
+                }
+                await new Promise(requestAnimationFrame);
+            }
+        }"""
+    )
+
+
+def alerts(page: Page) -> Locator:
+    """Next's own, always empty, route announcer is an alert too."""
+    return page.locator('[role="alert"]:not(#__next-route-announcer__)')
+
+
+@dataclass(frozen=True, slots=True)
+class Journey:
+    """One user at one screen."""
+
+    page: Page
+    state: MockClusterState
+    origin: str
+    recorder: ErrorRecorder
+    phone: bool
+
+    def open(self, query: str) -> None:
+        _ = self.page.goto(f"{self.origin}/{query}", wait_until="domcontentloaded")
+
+    def press(self, target: Locator) -> None:
+        if self.phone:
+            target.tap()
+        else:
+            target.click()
+
+    def expect_agent(self, alias: str, label: str, message: str) -> None:
+        """The address, the bar and the messages all name one Agent, and nothing covers them."""
+        expect(self.page).to_have_url(f"{self.origin}/?agent_id={alias}", timeout=15_000)
+        expect(self.page.locator("header").get_by_text(label)).to_be_visible(timeout=10_000)
+        expect_on_top(self.page.get_by_text(message, exact=True))
+        expect_on_top(self.page.get_by_test_id("composer-input"))
+
+    def open_drawer(self) -> None:
+        """Bring the Agent list on screen; a desktop always shows it."""
+        if self.phone:
+            self.press(self.page.get_by_role("button", name="Open sidebar"))
+            expect(self.page.get_by_role("button", name="Close sidebar")).to_be_visible()
+
+    def expect_drawer_closed(self) -> None:
+        if self.phone:
+            expect(self.page.get_by_role("button", name="Close sidebar")).to_have_count(0)
+
+    def choose(self, row_name: str) -> None:
+        row = self.page.get_by_role("button", name=row_name)
+        if self.phone:
+            expect(row).to_have_count(0)
+        self.open_drawer()
+        expect_on_top(row)
+        self.press(row)
+        self.expect_drawer_closed()

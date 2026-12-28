@@ -21,7 +21,7 @@ import { fakeBrowser } from "@/test-support/browser";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useStore } from "@/lib/state/store";
-import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, HomePageView, makeContinuation, resetHomePageTestState, wrap } from "./page-test-mock";
+import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, hooksState, HomePageView, makeContinuation, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
 import { asListStream, isListPath } from "@/lib/transport/host/tests/agent-list";
 
@@ -290,6 +290,35 @@ it("unmounts the previous agent dock cleanly when switching agents and keeps a s
   expect(screen.queryByTestId("dock-tab-shells")).toBeNull();
   expect(screen.queryByTestId("dock-tab-descendants")).toBeNull();
   expect(screen.getByTestId("dock-tab-steps")).toBeTruthy();
+});
+
+it("closes a phone's Workbench when the view beneath it changes, unless the new view has a file open", () => {
+  hooksState.isLarge = false;
+  hooksState.isDesktop = false;
+  const inspector = { node: "fixture-node", harness: "claude_code" };
+  const first = makeContinuation({ address: 101, agent: "0190a000-0000-7000-8000-000000000101", inspector });
+  const second = makeContinuation({ address: 202, agent: "0190a000-0000-7000-8000-000000000202", inspector });
+  const workbench = () => screen.queryByRole("button", { name: "Back to conversation" });
+  const open = () => fireEvent.click(screen.getByRole("button", { name: "Show workbench" }));
+
+  const view = wrap(<HomePage selectedAddress={101} continuation={first} />);
+  open();
+  view.rerender(<HomePage selectedAddress={101} continuation={{ ...first }} />);
+  expect(workbench()).toBeTruthy();
+
+  view.rerender(<HomePage selectedAddress={202} continuation={second} />);
+  expect(workbench()).toBeNull();
+  view.rerender(<HomePage selectedAddress={101} continuation={first} />);
+  expect(workbench()).toBeNull();
+
+  // New Agent selects no conversation, and the Agent it creates is a new one.
+  open();
+  view.rerender(<HomePage selectedAddress={null} />);
+  view.rerender(<HomePage selectedAddress={202} continuation={second} />);
+  expect(workbench()).toBeNull();
+
+  view.rerender(<HomePage selectedAddress={101} continuation={{ ...first, workspaceFile: { path: "src/app.py" } }} />);
+  expect(workbench()).toBeTruthy();
 });
 
 it("counts an Agent's active descendants alike in its sidebar row and its dock", () => {

@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import shutil
 import struct
 import zlib
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 from base.agents.messages.envelope import REPLY_SOURCE
 from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
@@ -24,6 +26,7 @@ from base.api_contracts.conversation.live_chat import (
 )
 from base.api_contracts.conversation.open_question import PendingQuestion
 from base.api_contracts.harness.values import QuestionSpec, answer_reply
+from base.api_contracts.host.create_agent import CreateAgentResult, CreateAgentSubmission
 from base.api_contracts.idempotency import BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX
 
 IDLE_AGENT_ID = "0190a000-0000-7000-8000-000000000101"
@@ -31,8 +34,16 @@ BUSY_AGENT_ID = "0190a000-0000-7000-8000-000000000102"
 FORKED_CHILD_ID = "0190a000-0000-7000-8000-000000000103"
 SCHEDULED_CHILD_ID = "0190a000-0000-7000-8000-000000000104"
 UNREAD_AGENT_ID = "0190a000-0000-7000-8000-000000000105"
+CREATED_AGENT_ID = "0190a000-0000-7000-8000-000000000106"
+
+IDLE_TEXT = "Ready for quoting checks."
+BUSY_TEXT = "Currently running a turn."
 
 NODE_ID = "local"
+
+type FrameQueue = asyncio.Queue[str | None]
+"""The frames one open stream has yet to send; None ends it."""
+
 TO_USER_PATH = "to_user.md"
 SOURCE_FILE_PATH = "src/app.py"
 DASHBOARD_HTML_PATH = "reports/dashboard.html"
@@ -339,6 +350,11 @@ def _seed_greeting(agent: str, text: str) -> dict[str, object]:
     }
 
 
+def _upsert_frame(item: dict[str, object]) -> str:
+    payload = {"type": "item_upsert", "rev": item["rev"], "item": item}
+    return f"event: item_upsert\ndata: {json.dumps(payload)}\n\n"
+
+
 def _browser_send_id(operation_key: str) -> str | None:
     if not operation_key.startswith(USER_SEND_OPERATION_PREFIX):
         return None
@@ -377,6 +393,12 @@ class MockClusterState:
     balance_refresh_status: Literal[200, 429] = 200
     fail_questions: bool = False
     fail_answers: bool = False
+    fail_sends: Literal["unreachable", "unconfirmed"] | None = None
+    """How a send fails: before the host has the message, or only its answer after that."""
+    quotes_lost: bool = False
+    """Whether the messages that sends quote are gone from the host."""
+    create_failure: str | None = None
+    """Why the host refuses to create an Agent."""
     media_delay_ms: int = 0
     media_held: bool = False
     """While set, no image byte is served: the loading state lasts until the test ends it."""
@@ -390,8 +412,17 @@ class MockClusterState:
     inbox_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     open_questions: dict[str, list[PendingQuestion]] = field(default_factory=dict)
     answer_requests: list[tuple[str, str, AnswerQuestions]] = field(default_factory=list)
-    roster_subscribers: set[asyncio.Queue[str]] = field(default_factory=set)
-    agent_subscribers: dict[str, set[asyncio.Queue[str]]] = field(default_factory=dict)
+    create_requests: list[CreateAgentSubmission] = field(default_factory=list)
+    receipts: dict[str, dict[str, object]] = field(default_factory=dict)
+    """The answer to each message the host holds, by operation key."""
+    workspaces: dict[str, Path] = field(default_factory=dict)
+    """The Agents with a workspace of their own; the others share `workspace`."""
+    stream_requests: list[tuple[str, int | None]] = field(default_factory=list)
+    """Each conversation stream opened, with the revision it goes on from."""
+    roster_subscribers: set[FrameQueue] = field(default_factory=set)
+    agent_subscribers: dict[str, set[FrameQueue]] = field(default_factory=dict)
+    loop: asyncio.AbstractEventLoop | None = None
+    """The server's loop, which alone may touch the subscribers' queues."""
 
     def __post_init__(self) -> None:
         self.reset()
@@ -412,8 +443,8 @@ class MockClusterState:
             ),
         }
         self.timelines = {
-            IDLE_AGENT_ID: [_seed_greeting(IDLE_AGENT_ID, "Ready for quoting checks.")],
-            BUSY_AGENT_ID: [_seed_greeting(BUSY_AGENT_ID, "Currently running a turn.")],
+            IDLE_AGENT_ID: [_seed_greeting(IDLE_AGENT_ID, IDLE_TEXT)],
+            BUSY_AGENT_ID: [_seed_greeting(BUSY_AGENT_ID, BUSY_TEXT)],
         }
         self.revs = {IDLE_AGENT_ID: 1, BUSY_AGENT_ID: 1}
         self.inbox_seq = 0
@@ -421,6 +452,9 @@ class MockClusterState:
         self.balance_refresh_status = 200
         self.fail_questions = False
         self.fail_answers = False
+        self.fail_sends = None
+        self.quotes_lost = False
+        self.create_failure = None
         self.media_delay_ms = 0
         self.media_held = False
         self.sign_in_required = False
@@ -431,6 +465,43 @@ class MockClusterState:
         self.inbox_requests.clear()
         self.open_questions.clear()
         self.answer_requests.clear()
+        self.create_requests.clear()
+        self.receipts.clear()
+        self.workspaces.clear()
+        self.stream_requests.clear()
+
+    def _push(self, queue: FrameQueue, frame: str | None) -> None:
+        # A test changes the state from its own thread.
+        assert self.loop is not None, "a page is subscribed, so the server runs"
+        _ = self.loop.call_soon_threadsafe(queue.put_nowait, frame)
+
+    def drop_streams(self) -> None:
+        """End every open stream, as a host that restarts does; the pages open new ones."""
+        for subscribers in (self.roster_subscribers, *self.agent_subscribers.values()):
+            for queue in list(subscribers):
+                subscribers.discard(queue)
+                self._push(queue, None)
+
+    def missed_frames(self, agent_id: str, after_rev: int) -> list[str]:
+        """What a stream that goes on from `after_rev` has yet to say."""
+        return [
+            _upsert_frame(item)
+            for item in self.timelines.get(agent_id, [])
+            if int(str(item["rev"])) > after_rev
+        ]
+
+    def workspace_of(self, agent_id: str) -> Path:
+        return self.workspaces.get(agent_id, self.workspace)
+
+    def give_workspace(self, agent_id: str, files: dict[str, str]) -> None:
+        """Give one Agent a workspace that holds only `files`."""
+        root = self.workspace.parent / f"workspace-{agent_id[-3:]}"
+        shutil.rmtree(root, ignore_errors=True)
+        for rel_path, body in files.items():
+            target = root / rel_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            _ = target.write_text(body, encoding="utf-8")
+        self.workspaces[agent_id] = root
 
     def seed_unread_agent(self) -> None:
         """Add an idle agent whose only message the user has not seen."""
@@ -513,7 +584,7 @@ class MockClusterState:
             agent_id, self.chat_view(agent_id).model_copy(update={"has_open_question": False})
         )
         self.inbox_seq += 1
-        self._append_inbound(
+        self._append_item(
             agent_id,
             {
                 "item_id": f"{agent_id}:answer:{self.inbox_seq}",
@@ -535,10 +606,22 @@ class MockClusterState:
         self.roster_seq += 1
         frame = self.roster_frame(reset=False, added=[self.agents[agent_id]])
         for queue in list(self.roster_subscribers):
-            queue.put_nowait(frame)
+            self._push(queue, frame)
 
-    def _append_inbound(self, agent_id: str, fields: dict[str, object]) -> None:
-        """Append one inbound row to the timeline and send it to the open pages."""
+    def say(self, agent_id: str, text: str) -> None:
+        """The Agent writes one more message."""
+        fields: dict[str, object] = {
+            "item_id": f"{agent_id}:said:{len(self.timelines[agent_id]) + 1}",
+            "kind": "assistant_message",
+            "inbox_id": None,
+            "payload": text,
+        }
+        self._append_item(agent_id, fields)
+
+    def _append_item(
+        self, agent_id: str, fields: dict[str, object], *, publish: bool = True
+    ) -> None:
+        """Append one row to the timeline and send it to the open pages."""
         items = self.timelines.setdefault(agent_id, [])
         rev_num = self.revs.get(agent_id, 0) + 1
         self.revs[agent_id] = rev_num
@@ -563,12 +646,10 @@ class MockClusterState:
             **fields,
         }
         items.append(item)
-        frame = (
-            f"event: item_upsert\n"
-            f"data: {json.dumps({'type': 'item_upsert', 'rev': rev, 'item': item})}\n\n"
-        )
+        if not publish:
+            return
         for queue in list(self.agent_subscribers.get(agent_id, ())):
-            queue.put_nowait(frame)
+            self._push(queue, _upsert_frame(item))
 
     def seed_media_timeline(self, agent_id: str = IDLE_AGENT_ID) -> str:
         """Append a deterministic message with workspace raster/SVG images and an inline PNG attachment."""
@@ -670,8 +751,27 @@ class MockClusterState:
             "server_now": _iso_utc(),
         }
 
-    def record_inbox_message(self, agent_id: str, body: dict[str, object]) -> dict[str, object]:
+    def answer_send(self, agent_id: str, body: dict[str, object]) -> tuple[int, dict[str, object]]:
+        """Take one message the way the host does: once for each operation key."""
         self.inbox_requests.append((agent_id, body))
+        if self.fail_sends == "unreachable":
+            return 503, {"error": "user peer unavailable"}
+        receipt = self.receipts.get(str(body.get("operation_key")))
+        if receipt is not None:
+            return 200, {**receipt, "inserted": False}
+        if body.get("quote") is not None and self.quotes_lost:
+            return 409, {
+                "code": "quote_unavailable",
+                "error": "The quoted message is unavailable",
+            }
+        receipt = self._store_message(agent_id, body)
+        self.receipts[str(receipt["operation_key"])] = receipt
+        if self.fail_sends == "unconfirmed":
+            message = "user peer unavailable; operation outcome may be unconfirmed"
+            return 503, {"error": message}
+        return 200, receipt
+
+    def _store_message(self, agent_id: str, body: dict[str, object]) -> dict[str, object]:
         self.inbox_seq += 1
         operation_key = str(body.get("operation_key", f"op-{self.inbox_seq}"))
         content = str(body.get("content", ""))
@@ -682,7 +782,8 @@ class MockClusterState:
         send_id = _browser_send_id(operation_key)
         if send_id is not None:
             meta["browser_send_id"] = send_id
-        self._append_inbound(
+        # A host that is cut off holds the message, and its row waits for the next stream.
+        self._append_item(
             agent_id,
             {
                 "item_id": f"{agent_id}:user:{self.inbox_seq}",
@@ -690,6 +791,7 @@ class MockClusterState:
                 "payload": content,
                 "meta": meta,
             },
+            publish=self.fail_sends is None,
         )
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         return {
@@ -743,6 +845,35 @@ class MockClusterState:
             "fork_source_agent": source_id,
             "status": "forked",
         }
+
+    def create_agent(self, submission: CreateAgentSubmission) -> CreateAgentResult | None:
+        """Create the Agent and show it in the list, or return None when the host refuses."""
+        self.create_requests.append(submission)
+        if self.create_failure is not None:
+            return None
+        label = submission.label or None
+        row = _roster_agent(
+            agent=CREATED_AGENT_ID, alias="106", label=submission.label, working=False
+        )
+        row.update(
+            label=label,
+            harness=submission.harness.value,
+            llm_model=submission.model,
+            reasoning_effort=submission.reasoning_effort,
+        )
+        self.agents[CREATED_AGENT_ID] = row
+        self.timelines[CREATED_AGENT_ID] = []
+        self.revs[CREATED_AGENT_ID] = 0
+        self._publish_agent(CREATED_AGENT_ID)
+        return CreateAgentResult(
+            agent=UUID(CREATED_AGENT_ID),
+            alias=106,
+            node=submission.machine,
+            harness=submission.harness,
+            model=submission.model,
+            reasoning_effort=submission.reasoning_effort,
+            label=label,
+        )
 
     def balances_payload(self) -> dict[str, object]:
         now = _utc_now()

@@ -6,11 +6,8 @@ and the session clock is moved ahead instead of slept through.
 
 from __future__ import annotations
 
-from collections.abc import Generator
-from dataclasses import dataclass
-
 import pytest
-from playwright.sync_api import Browser, FloatRect, Locator, Page, expect
+from playwright.sync_api import FloatRect, Locator, Page, expect
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.ask import QuestionResult
@@ -26,88 +23,22 @@ from meiva_meta_harness.browser_http.session import SESSION_IDLE_TTL_S
 
 from .mock_state import (
     BUSY_AGENT_ID,
+    BUSY_TEXT,
     CHART_PNG_SIZE,
     DIAGRAM_SVG_SIZE,
     IDLE_AGENT_ID,
+    IDLE_TEXT,
     MEDIA_ANCHOR_TEXT,
     SAMPLE_ATTACHMENT_NAME,
     SAMPLE_ATTACHMENT_SIZE,
     UNREAD_AGENT_ID,
-    MockClusterState,
 )
-from .pages import DESKTOP, MOBILE, ErrorRecorder, recorded_page
-from .server import LOGIN_PASSWORD, BrowserE2EHarness
+from .pages import Journey, alerts, expect_on_top
+from .server import LOGIN_PASSWORD
 
-_IDLE_TEXT = "Ready for quoting checks."
-_BUSY_TEXT = "Currently running a turn."
 _UNREAD_TEXT = "Finished while you were away."
 _PIXEL = 0.5
 _BOXES = TypeAdapter(list[dict[str, float]])
-
-
-@dataclass(frozen=True, slots=True)
-class Journey:
-    """One user at one screen."""
-
-    page: Page
-    state: MockClusterState
-    origin: str
-    recorder: ErrorRecorder
-    phone: bool
-
-    def open(self, query: str) -> None:
-        _ = self.page.goto(f"{self.origin}/{query}", wait_until="domcontentloaded")
-
-    def press(self, target: Locator) -> None:
-        if self.phone:
-            target.tap()
-        else:
-            target.click()
-
-    def expect_agent(self, alias: str, label: str, message: str) -> None:
-        """The address, the bar and the messages all name one Agent, and nothing covers them."""
-        expect(self.page).to_have_url(f"{self.origin}/?agent_id={alias}", timeout=15_000)
-        expect(self.page.locator("header").get_by_text(label)).to_be_visible(timeout=10_000)
-        _expect_on_top(self.page.get_by_text(message, exact=True))
-        _expect_on_top(self.page.get_by_test_id("composer-input"))
-
-
-@pytest.fixture(params=["desktop", "phone"])
-def journey(
-    request: pytest.FixtureRequest, e2e_harness: BrowserE2EHarness, chromium_browser: Browser
-) -> Generator[Journey]:
-    phone = object_of(getattr, request, "param") == "phone"
-    e2e_harness.state.reset()
-    viewport = MOBILE if phone else DESKTOP
-    with recorded_page(chromium_browser, viewport, touch=phone) as (page, recorder):
-        yield Journey(page, e2e_harness.state, e2e_harness.origin, recorder, phone)
-        # A held image would keep its request open past the page.
-        e2e_harness.state.media_held = False
-
-
-def _expect_on_top(target: Locator) -> None:
-    """Visible to the user: in the viewport and not under a drawer, sheet or bar."""
-    expect(target).to_be_in_viewport(timeout=10_000)
-    target.evaluate(
-        """async (el) => {
-            const deadline = performance.now() + 5000;
-            for (;;) {
-                const box = el.getBoundingClientRect();
-                const top = document.elementFromPoint(
-                    box.left + box.width / 2, box.top + box.height / 2);
-                if (top && (el.contains(top) || top.contains(el))) return;
-                if (performance.now() > deadline) {
-                    throw new Error(`Covered by ${top ? top.outerHTML.slice(0, 200) : "nothing"}`);
-                }
-                await new Promise(requestAnimationFrame);
-            }
-        }"""
-    )
-
-
-def _alerts(page: Page) -> Locator:
-    """Next's own, always empty, route announcer is an alert too."""
-    return page.locator('[role="alert"]:not(#__next-route-announcer__)')
 
 
 # --- Images -----------------------------------------------------------------------------------
@@ -243,74 +174,58 @@ def test_lightbox_switches_between_fit_and_detail_and_returns(journey: Journey, 
     journey.press(page.get_by_test_id("image-lightbox-close"))
     expect(lightbox).to_have_count(0)
     assert inline.bounding_box() == pytest.approx(before, abs=_PIXEL)
-    _expect_on_top(page.get_by_test_id("composer-input"))
+    expect_on_top(page.get_by_test_id("composer-input"))
 
 
 # --- Switching Agents -------------------------------------------------------------------------
-
-
-def _expect_drawer_closed(journey: Journey) -> None:
-    if journey.phone:
-        expect(journey.page.get_by_role("button", name="Close sidebar")).to_have_count(0)
-
-
-def _choose(journey: Journey, row_name: str) -> None:
-    row = journey.page.get_by_role("button", name=row_name)
-    if journey.phone:
-        expect(row).to_have_count(0)
-        journey.press(journey.page.get_by_role("button", name="Open sidebar"))
-        expect(journey.page.get_by_role("button", name="Close sidebar")).to_be_visible()
-    _expect_on_top(row)
-    journey.press(row)
-    _expect_drawer_closed(journey)
 
 
 def test_choosing_an_agent_shows_its_conversation(journey: Journey) -> None:
     page, state = journey.page, journey.state
     state.seed_unread_agent()
     journey.open("?agent_id=101")
-    journey.expect_agent("101", "Idle Worker", _IDLE_TEXT)
+    journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
     if journey.phone:
         waiting = page.get_by_role("button", name="Open sidebar, 1 agent waiting for you")
         expect(waiting).to_be_visible()
 
-    _choose(journey, "#105 · Unread Worker")
+    journey.choose("#105 · Unread Worker")
     journey.expect_agent("105", "Unread Worker", _UNREAD_TEXT)
     # Reading it takes the mark away, on the row and on the phone's button.
     expect(page.get_by_test_id("sidebar-waiting-count")).to_have_count(0)
     expect(page.get_by_role("img", name="Unread message")).to_have_count(0)
     assert not state.chat_view(UNREAD_AGENT_ID).unread
 
-    _choose(journey, "#102 · Busy Worker")
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
+    journey.choose("#102 · Busy Worker")
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
     expect(page.get_by_role("button", name="Stop")).to_be_visible()
 
-    _choose(journey, "#101 · Idle Worker")
-    journey.expect_agent("101", "Idle Worker", _IDLE_TEXT)
+    journey.choose("#101 · Idle Worker")
+    journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
     expect(page.get_by_role("button", name="Stop")).to_have_count(0)
 
 
 def test_a_link_to_an_agent_opens_its_conversation_and_not_the_drawer(journey: Journey) -> None:
     journey.open("?agent_id=102")
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
-    _expect_drawer_closed(journey)
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
+    journey.expect_drawer_closed()
     journey.open(f"?agent_id={IDLE_AGENT_ID}")
-    journey.expect_agent(IDLE_AGENT_ID, "Idle Worker", _IDLE_TEXT)
-    _expect_drawer_closed(journey)
+    journey.expect_agent(IDLE_AGENT_ID, "Idle Worker", IDLE_TEXT)
+    journey.expect_drawer_closed()
 
 
 def test_back_shows_the_previous_agent_even_from_the_open_drawer(journey: Journey) -> None:
     page = journey.page
     journey.open("?agent_id=101")
-    journey.expect_agent("101", "Idle Worker", _IDLE_TEXT)
-    _choose(journey, "#102 · Busy Worker")
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
+    journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
+    journey.choose("#102 · Busy Worker")
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
     if journey.phone:
         journey.press(page.get_by_role("button", name="Open sidebar"))
         expect(page.get_by_role("button", name="Close sidebar")).to_be_visible()
     _ = page.go_back()
-    journey.expect_agent("101", "Idle Worker", _IDLE_TEXT)
-    _expect_drawer_closed(journey)
+    journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
+    journey.expect_drawer_closed()
 
 
 # --- Questions --------------------------------------------------------------------------------
@@ -330,7 +245,7 @@ def _open_deploy_question(journey: Journey) -> Locator:
     journey.state.ask(IDLE_AGENT_ID, 11, "When should this deploy?", _DEPLOY)
     journey.open("?agent_id=101")
     card = journey.page.get_by_role("article", name="When should this deploy?")
-    _expect_on_top(card.get_by_role("radio", name="Wait for the review"))
+    expect_on_top(card.get_by_role("radio", name="Wait for the review"))
     return card
 
 
@@ -351,11 +266,11 @@ def _expect_answered(journey: Journey) -> None:
     page = journey.page
     expect(page.get_by_test_id("composer-dock")).to_have_count(0)
     expect(page.get_by_role("article", name="When should this deploy?")).to_have_count(0)
-    expect(_alerts(page)).to_have_count(0)
+    expect(alerts(page)).to_have_count(0)
     # The mark of an open question is gone from the row, or from the phone's sidebar button.
     expect(page.get_by_test_id("attention-question")).to_have_count(0)
     expect(page.get_by_test_id("sidebar-waiting-count")).to_have_count(0)
-    _expect_on_top(page.get_by_test_id("composer-input"))
+    expect_on_top(page.get_by_test_id("composer-input"))
 
 
 def test_answering_questions_settles_them_all(journey: Journey) -> None:
@@ -392,7 +307,7 @@ def test_answering_questions_settles_them_all(journey: Journey) -> None:
     expect(page.get_by_text("Harbor")).to_be_visible()
 
     _ = page.reload(wait_until="domcontentloaded")
-    journey.expect_agent("101", "Idle Worker", _IDLE_TEXT)
+    journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
     _expect_answered(journey)
 
 
@@ -406,7 +321,7 @@ def test_a_failed_answer_keeps_the_draft_and_is_sent_again_as_the_same_one(
     state.fail_answers = True
     submit = page.get_by_role("button", name="Submit")
     journey.press(submit)
-    expect(_alerts(page)).to_contain_text("Submit failed")
+    expect(alerts(page)).to_contain_text("Submit failed")
     _expect_draft_kept(card)
 
     state.fail_answers = False
@@ -426,7 +341,7 @@ def test_an_answer_to_a_changed_set_is_reviewed_before_it_counts(journey: Journe
     submit = page.get_by_role("button", name="Submit")
     journey.press(submit)
     expect(page.get_by_text("The questions changed. Review them and submit again.")).to_be_visible()
-    expect(_alerts(page)).to_have_count(0)
+    expect(alerts(page)).to_have_count(0)
     _expect_draft_kept(card)
     assert [question.id for question in state.open_questions[IDLE_AGENT_ID]] == [11, 12]
 
@@ -443,7 +358,7 @@ def _expect_login_page(journey: Journey, agent: str) -> None:
     page = journey.page
     expect(page).to_have_url(f"{journey.origin}/login?agent_id={agent}", timeout=15_000)
     expect(page.get_by_label("Password")).to_be_visible()
-    for private in (_IDLE_TEXT, _BUSY_TEXT, "Idle Worker", "Busy Worker"):
+    for private in (IDLE_TEXT, BUSY_TEXT, "Idle Worker", "Busy Worker"):
         expect(page.get_by_text(private)).to_have_count(0)
     expect(page.get_by_test_id("composer-input")).to_have_count(0)
 
@@ -464,18 +379,18 @@ def test_signing_in_opens_the_linked_agent(journey: Journey) -> None:
     assert not state.roster_subscribers
 
     _sign_in(journey, "not the password")
-    expect(_alerts(page)).to_have_text("Invalid password")
+    expect(alerts(page)).to_have_text("Invalid password")
     _expect_login_page(journey, "102")
 
     _sign_in(journey, LOGIN_PASSWORD)
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
     [cookie] = page.context.cookies(f"{journey.origin}/api/agents")
     assert cookie.get("httpOnly") is True
     assert cookie.get("sameSite") == "Strict"
     assert LOGIN_PASSWORD not in cookie.get("value", "")
 
     _ = page.reload(wait_until="domcontentloaded")
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
 
 
 def test_an_expired_session_signs_in_again_and_returns_to_the_same_agent(journey: Journey) -> None:
@@ -485,9 +400,9 @@ def test_an_expired_session_signs_in_again_and_returns_to_the_same_agent(journey
     journey.open("?agent_id=101")
     _expect_login_page(journey, "101")
     _sign_in(journey, LOGIN_PASSWORD)
-    journey.expect_agent("101", "Idle Worker", _IDLE_TEXT)
-    _choose(journey, "#102 · Busy Worker")
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
+    journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
+    journey.choose("#102 · Busy Worker")
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
 
     state.clock_offset_s = SESSION_IDLE_TTL_S + 60
     page.get_by_test_id("composer-input").fill("Are you done?")
@@ -496,10 +411,10 @@ def test_an_expired_session_signs_in_again_and_returns_to_the_same_agent(journey
     assert state.inbox_requests == []
 
     _sign_in(journey, LOGIN_PASSWORD)
-    journey.expect_agent("102", "Busy Worker", _BUSY_TEXT)
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
     # The new session is a working one: the message now goes out.
     page.get_by_test_id("composer-input").fill("Are you done?")
     journey.press(page.get_by_test_id("composer-send"))
-    _expect_on_top(page.get_by_text("Are you done?", exact=True))
+    expect_on_top(page.get_by_text("Are you done?", exact=True))
     [(agent, body)] = state.inbox_requests
     assert (agent, body["content"]) == (BUSY_AGENT_ID, "Are you done?")
