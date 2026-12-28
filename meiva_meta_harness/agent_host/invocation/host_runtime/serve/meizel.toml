@@ -6,3 +6,7 @@ exports = ["birth_workers.py", "create_agent.py", "delivery.py", "delivery_build
 "delivery_build.py" = ["delivery.py", "delivery_loop", "host_process.py"]
 "harness_restart.py" = ["delivery.py", "host_process.py", "queue_workers.py"]
 "local_boot.py" = ["host_process.py", "queue_workers.py"]
+
+[purity]
+"__init__.py" = "strict"
+"launch_args.py" = "strict"

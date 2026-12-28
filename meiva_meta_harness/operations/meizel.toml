@@ -1,1 +1,4 @@
 exports = ["toolchain"]
+
+[purity]
+"__init__.py" = "strict"

@@ -4,4 +4,5 @@ exports = ["base.py", "numpy.py"]
 "numpy.py" = ["base.py"]
 
 [purity]
+"base.py" = "strict"
 "__init__.py" = "strict"

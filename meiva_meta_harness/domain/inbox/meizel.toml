@@ -5,5 +5,7 @@ exports = ["attention", "awaited_reply.py", "fleet_activity.py", "host_write.py"
 "tests" = ["fleet_activity.py", "host_write.py"]
 
 [purity]
+"awaited_reply.py" = "strict"
+"quiet_notice.py" = "strict"
 "__init__.py" = "strict"
 "host_write.py" = "strict"

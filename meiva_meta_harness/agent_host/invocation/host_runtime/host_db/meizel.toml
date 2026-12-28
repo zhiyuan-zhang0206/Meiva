@@ -6,3 +6,6 @@ exports = ["__init__.py", "attention.py", "bridge_contracts.py", "bridge_identit
 "bridge_identity.py" = ["bridge_contracts.py", "migrate.py"]
 "mcp_subscriptions.py" = ["migrate.py"]
 "tests" = ["__init__.py", "bridge_contracts.py", "bridge_identity.py", "fleet_aliases.py", "mcp_subscriptions.py", "oauth_store.py"]
+
+[purity]
+"bridge_contracts.py" = "strict"

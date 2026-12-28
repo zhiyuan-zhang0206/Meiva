@@ -4,3 +4,8 @@ exports = ["agent.py", "browser_sessions.py", "host.py", "runtime_overrides.py",
 [uses]
 "agent.py" = ["inbox_migration.py", "shared.py", "timeline_v4.py"]
 "host.py" = ["inbox_migration.py", "shared.py"]
+
+[purity]
+"__init__.py" = "strict"
+"shared.py" = "strict"
+"timeline_v4.py" = "strict"

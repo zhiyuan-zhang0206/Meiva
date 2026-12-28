@@ -15,5 +15,6 @@ exports = ["app.py", "bridge", "chat_view.py", "contracts", "doors.py", "externa
 "tests" = ["app.py", "contracts", "doors.py", "file_media.py", "html_bridge.py", "notification_wire.py", "server.py", "session.py"]
 
 [purity]
+"html_bridge.py" = "strict"
 "__init__.py" = "strict"
 "notification_wire.py" = "strict"

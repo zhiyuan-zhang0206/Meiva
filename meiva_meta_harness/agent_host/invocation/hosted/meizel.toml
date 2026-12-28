@@ -4,3 +4,6 @@ exports = ["inbound.py", "roster_flags.py", "rows.py", "sync.py", "tests"]
 "inbound.py" = ["rows.py"]
 "roster_flags.py" = ["rows.py"]
 "tests" = ["roster_flags.py", "rows.py"]
+
+[purity]
+"sync.py" = "strict"

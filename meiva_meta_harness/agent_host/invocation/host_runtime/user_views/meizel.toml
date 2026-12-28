@@ -9,3 +9,11 @@ exports = ["agent_call_contracts.py", "agent_calls.py", "agent_directory.py", "a
 "host_status.py" = ["status_contracts.py"]
 "user_activity.py" = ["activity", "agent_record.py"]
 "user_roster.py" = ["contracts.py"]
+
+[purity]
+"__init__.py" = "strict"
+"agent_call_contracts.py" = "strict"
+"contracts.py" = "strict"
+"lineage.py" = "strict"
+"scope.py" = "strict"
+"status_contracts.py" = "strict"
