@@ -11,6 +11,7 @@ pub mod http_client;
 pub mod lifecycle;
 pub mod metrics;
 pub mod plist;
+pub mod release_package;
 pub mod server;
 pub mod stage_builder;
 mod subprocess;

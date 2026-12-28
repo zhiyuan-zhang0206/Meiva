@@ -22,14 +22,18 @@ from .config import LocalDeployConfig, refused_fields
 from .contracts import HostLayout, SubprocessRunner
 from .host_units import HostUnits
 from .launchd import LaunchdSupervisor
+from .release_package import release_package
 
-PREFLIGHT_SCRIPT: Final[str] = (
-    "import pathlib, sys; "
-    "from meiva_meta_harness.fleet.config import read_fleet_bootstrap as read_bootstrap_config; "
-    "import meiva_meta_harness.deploy_tools.composition.host_runtime; "
-    "import meiva_meta_harness.browser_http.external_mcp.router; "
-    "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
-)
+
+def preflight_script(package: str) -> str:
+    """What the staged interpreter runs to import a release whose top-level package is `package`."""
+    return (
+        "import pathlib, sys; "
+        f"from {package}.fleet.config import read_fleet_bootstrap as read_bootstrap_config; "
+        f"import {package}.deploy_tools.composition.host_runtime; "
+        f"import {package}.browser_http.external_mcp.router; "
+        "read_bootstrap_config(pathlib.Path(sys.argv[2]), home=pathlib.Path(sys.argv[1]))"
+    )
 
 
 _NO_UNITS: Final[str] = (
@@ -94,7 +98,7 @@ def converge_permissions_helper(
                     "-X",
                     "utf8",
                     "-m",
-                    "meiva_meta_harness.desktop.permissions_helper",
+                    f"{release_package(release)}.desktop.permissions_helper",
                     "converge",
                     "--home",
                     str(homes.meiva_home),
@@ -162,7 +166,7 @@ def run_backend_preflight(
             "-X",
             "utf8",
             "-c",
-            PREFLIGHT_SCRIPT,
+            preflight_script(release_package(resolved_release)),
             str(home.resolve()),
             str(config_path.resolve()),
         ],
@@ -196,7 +200,7 @@ def render_host_units(
                 "-X",
                 "utf8",
                 "-m",
-                "meiva_meta_harness.deploy_tools",
+                f"{release_package(release)}.deploy_tools",
                 "host",
                 "preflight",
                 "--home",

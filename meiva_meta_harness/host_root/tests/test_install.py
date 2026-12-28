@@ -21,6 +21,7 @@ from meiva_meta_harness.host_root.install import (
     install_root,
     render_root_plist,
     render_root_systemd_unit,
+    require_restartable_root,
     root_unit_status,
     staged_rust_root_binary,
     uninstall_root,
@@ -284,3 +285,41 @@ def test_render_root_units_support_rust_binary_and_validate_args(tmp_path: Path)
         _ = render_root_plist(cfg)
     with pytest.raises(ValueError, match="absolute path"):
         _ = render_root_plist(cfg, root_bin=Path("rust-bin/meiva-host-root"))
+
+
+@pytest.mark.parametrize("package", ["meiva_meta_harness", "mmhr"])
+def test_a_python_root_is_installed_under_the_package_of_its_release(
+    tmp_path: Path, package: str
+) -> None:
+    cfg = _config(tmp_path)
+    venv = cfg.host_home / "releases" / "rel-1" / ".venv"
+    (venv / "lib/python3.12/site-packages" / package).mkdir(parents=True)
+    current = cfg.host_home / "current"
+    current.symlink_to(cfg.host_home / "releases" / "rel-1")
+
+    unit = render_root_systemd_unit(cfg, python_bin=current / ".venv/bin/python")
+
+    assert f"/current/.venv/bin/python -I -B -m {package}.host_root --host-home " in unit
+
+
+def _install_root_unit(cfg: RootConfig, arguments: list[str]) -> None:
+    cfg.agents_dir.mkdir(parents=True, exist_ok=True)
+    unit = cfg.agents_dir / f"{root_plist_label(cfg.node)}.plist"
+    _ = unit.write_bytes(plistlib.dumps({"ProgramArguments": arguments}))
+
+
+def test_a_root_that_the_release_could_not_start_again_refuses_it(tmp_path: Path) -> None:
+    cfg = _config(tmp_path)
+    old, new = tmp_path / "old", tmp_path / "new"
+    (old / "meiva_meta_harness").mkdir(parents=True)
+    (new / "mmhr").mkdir(parents=True)
+    require_restartable_root(cfg, new)
+
+    _install_root_unit(cfg, ["/py", "-I", "-B", "-m", "meiva_meta_harness.host_root"])
+    require_restartable_root(cfg, old)
+    with pytest.raises(RuntimeError, match="Run `meiva root install`"):
+        require_restartable_root(cfg, new)
+
+    _install_root_unit(cfg, ["/current/rust-bin/meiva-host-root", "--host-home", "/host"])
+    require_restartable_root(cfg, new)
+    require_restartable_root(cfg, old)

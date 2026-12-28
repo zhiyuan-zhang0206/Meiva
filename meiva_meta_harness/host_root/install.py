@@ -18,7 +18,15 @@ from meiva_meta_harness.host.system.process_supervisor import (
     ServiceRef,
     UnitSpec,
 )
-from meiva_meta_harness.host_deploy import RUST_BIN_DIR, HostLayout, SubprocessRunner
+from meiva_meta_harness.host_deploy import (
+    RUST_BIN_DIR,
+    HostLayout,
+    SubprocessRunner,
+    module_in_release,
+    parse_definition,
+    release_package,
+    service_arguments,
+)
 
 from .config import RootConfig, root_plist_label, root_systemd_unit_name
 
@@ -102,12 +110,15 @@ def _program_arguments(
             str(config.host_home),
         )
     if python_bin is not None:
+        interpreter = _normalize_binary_path(python_bin, name="python_bin")
+        # `<release>/.venv/bin/python`
+        release = interpreter.parent.parent.parent
         return (
-            str(_normalize_binary_path(python_bin, name="python_bin")),
+            str(interpreter),
             "-I",
             "-B",
             "-m",
-            "meiva_meta_harness.host_root",
+            f"{release_package(release)}.host_root",
             "--host-home",
             str(config.host_home),
         )
@@ -168,6 +179,28 @@ def render_root_systemd_unit(
         "[Install]\n"
         "WantedBy=default.target\n"
     )
+
+
+# meiva:note
+# Transition bridge for the package rename (Layer 2A), deleted with `release_package.py`. The unit of
+# a Python root names its package and outlives the release that wrote it: after an update the root is
+# started again from `current`, where a renamed release has no such module. Only `meiva root install`
+# writes the unit, and it selects the Rust root, whose path is the same in every release.
+def require_restartable_root(config: RootConfig, source: Path) -> None:
+    """Refuse a release that the installed LaunchAgent of this root could not start it from."""
+    unit = config.agents_dir / f"{root_plist_label(config.node)}.plist"
+    try:
+        arguments = service_arguments(parse_definition(unit.read_bytes()))
+    except (OSError, ValueError):
+        return
+    if "-m" not in arguments[:-1]:
+        return
+    module = arguments[arguments.index("-m") + 1]
+    if module_in_release(module, source) != module:
+        raise RuntimeError(
+            f"{unit.name} starts meiva-root as {module}, which this release does not have. Run "
+            "`meiva root install` from the logged-in GUI session, then update again"
+        )
 
 
 def install_root(
@@ -244,6 +277,7 @@ __all__ = [
     "install_root",
     "render_root_plist",
     "render_root_systemd_unit",
+    "require_restartable_root",
     "root_unit_path",
     "root_unit_status",
     "staged_rust_root_binary",

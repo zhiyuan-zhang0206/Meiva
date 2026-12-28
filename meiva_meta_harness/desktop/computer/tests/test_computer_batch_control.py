@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from uuid import UUID
 
 import pytest
 
@@ -40,9 +42,19 @@ _PRESS_ARGS: dict[str, object] = {"id": "e2", "action": "press"}
 _RELEASED = "ComputerUseError: control released during the action"
 
 
+class Fleet(Peer):
+    """Knows the agents by their number: ONE is #1 and TWO is #2."""
+
+    def __init__(self) -> None:
+        super().__init__(DesktopPeerReply(ok=True, result={}))
+
+    async def lookup_caller(self, agent_id: UUID) -> tuple[int | None, str | None]:
+        return {ONE: 1, TWO: 2}[agent_id], None
+
+
 @pytest.fixture
 def desk() -> Desk:
-    return Desk()
+    return Desk(Fleet())
 
 
 @asynccontextmanager
@@ -90,10 +102,10 @@ async def test_one_screen_step_makes_the_whole_batch_hold_the_screen(desk: Desk)
 
 async def test_a_batch_that_only_waits_holds_nothing(desk: Desk) -> None:
     async with paused(desk, waiting(5), snapshot={}) as running:
-        assert desk.leases() == []
+        assert desk.leases() == [] and desk.mac.overlay == []
         assert (await desk.call("click", {"x": 1, "y": 2}, TWO))["ok"]
     assert len(blocks(await running)) == 2
-    assert desk.leases() == [(TWO, None)]
+    assert desk.leases() == [(TWO, None)] and desk.mac.overlay == ["screen 180"]
 
 
 async def test_a_batch_refused_by_a_peer_is_one_audited_error(
@@ -110,7 +122,7 @@ async def test_a_batch_that_did_nothing_keeps_no_control(desk: Desk) -> None:
     body = report(await desk.batch(waiting(5), typing("a"), RETURN))
     assert (body["completed_steps"], body["failed_step_index"], body["results"]) == (1, 1, [])
     assert desk.leases() == [] and desk.daemon._agent_hosts == {}
-    assert not [shown for shown in desk.mac.overlay if shown is not None]
+    assert desk.mac.overlay == ["screen 180", None]
     assert (await desk.call("click", {"x": 1, "y": 2}, TWO))["ok"]
 
 
@@ -118,11 +130,115 @@ async def test_a_batch_that_failed_after_an_action_keeps_control_for_180_s(desk:
     desk.mac.fail("type b", PermissionsHelperError("no focused field"))
     assert report(await desk.batch(typing("a"), waiting(1000), typing("b")))["ok"] is False
     assert desk.leases() == [(ONE, None)] and set(desk.daemon._agent_hosts) == {ONE}
-    assert desk.mac.overlay == ["screen 180"]
+    assert desk.mac.overlay == ["screen 180", "screen 180"]
     desk.timers.advance(179.9)
     assert "screen busy" in failure(await desk.call("click", {"x": 1, "y": 2}, TWO))
     desk.timers.advance(0.1)
     assert (await desk.call("click", {"x": 1, "y": 2}, TWO))["ok"]
+
+
+# ── the overlay ─────────────────────────────────────────────────────────────
+
+
+# The fake helper calls every app Mail.
+_ONLY_ONE: str = "Meiva · #1 (Mail)"
+_ONLY_TWO: str = "Meiva · #2 (Mail)"
+_BOTH: str = "Meiva · #2 (Mail), #1 (Mail)"
+
+
+async def _two_controls_an_app(desk: Desk) -> None:
+    """Agent TWO acts in Notes, and agent ONE has read Mail."""
+    await desk.tree(_NOTES_PID, TWO)
+    assert (await desk.call("ax_act", _PRESS_ARGS, TWO))["ok"]
+    await desk.tree()
+    assert desk.mac.border == _ONLY_TWO
+
+
+async def test_the_overlay_shows_a_first_batch_before_its_first_step(desk: Desk) -> None:
+    desk.mac.on["type a"] = lambda: desk.timers.advance(10)
+    async with paused(desk, waiting(5), typing("a")) as running:
+        assert desk.mac.overlay == ["screen 180"] and desk.mac.log == []
+        assert desk.mac.border == "Meiva · #1"
+    assert report(await running)["ok"] is True
+    assert desk.mac.overlay == ["screen 180", "screen 180"]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_overlay_names_an_app_batch_beside_a_peers_app(desk: Desk, fails: bool) -> None:
+    await _two_controls_an_app(desk)
+    desk.timers.advance(100)
+    if fails:
+        desk.mac.fail("press", PermissionsHelperError("no such element"))
+    async with paused(desk, waiting(1000), PRESS) as running:
+        assert desk.mac.border == _BOTH
+        assert desk.mac.overlay == ["app 180", "app 180"]
+    assert report(await running)["ok"] is not fails
+    assert desk.mac.border == (_ONLY_TWO if fails else _BOTH)
+    assert desk.mac.overlay[2:] == ["app 79" if fails else "app 180"]
+
+
+async def test_a_peer_giving_up_its_app_leaves_the_overlay_to_the_batch(desk: Desk) -> None:
+    await _two_controls_an_app(desk)
+    async with paused(desk, PRESS, waiting(5)):
+        assert (await desk.call("release_control", {}, TWO))["ok"]
+        assert desk.mac.border == _ONLY_ONE and None not in desk.mac.overlay
+
+
+async def test_a_peers_expiry_leaves_the_overlay_to_the_batch(desk: Desk) -> None:
+    await _two_controls_an_app(desk)
+    desk.timers.advance(179.99)
+    async with paused(desk, waiting(5), PRESS):
+        assert desk.mac.border == _BOTH
+        desk.timers.advance(0.01)
+        async with asyncio.timeout(5):
+            while desk.mac.border != _ONLY_ONE:
+                await asyncio.sleep(0.01)
+    assert None not in desk.mac.overlay
+
+
+async def test_a_failed_action_does_not_stay_in_an_overlay_a_peer_refreshed(desk: Desk) -> None:
+    await desk.tree(_NOTES_PID, TWO)
+    await desk.tree()
+    acting, proceed = threading.Event(), threading.Event()
+
+    def fail_later() -> None:
+        acting.set()
+        assert proceed.wait(5)
+        raise PermissionsHelperError("no such element")
+
+    desk.mac.on["press"] = fail_later
+    pressing = asyncio.create_task(desk.call("ax_act", _PRESS_ARGS))
+    try:
+        assert await asyncio.to_thread(acting.wait, 5)
+        write: dict[str, object] = {"id": "e3", "action": "set_value", "value": "x"}
+        assert (await desk.call("ax_act", write, TWO))["ok"]
+    finally:
+        proceed.set()
+    assert "no such element" in failure(await pressing)
+    assert desk.leases() == [(TWO, _NOTES_PID)] and desk.mac.border == _ONLY_TWO
+
+
+async def test_a_failed_action_alone_does_not_touch_the_overlay(desk: Desk) -> None:
+    desk.mac.fail("click", PermissionsHelperError("no such display"))
+    assert not (await desk.call("click", {"x": 1, "y": 2}))["ok"]
+    assert desk.mac.overlay == []
+
+
+@pytest.mark.parametrize("error", [PermissionsHelperError("old helper"), OSError("offline")])
+async def test_a_batch_runs_without_an_overlay(desk: Desk, error: Exception) -> None:
+    desk.mac.fail("overlay", error)
+    assert report(await desk.batch(typing("a"), RETURN))["ok"] is True
+    assert desk.mac.overlay == [] and desk.leases() == [(ONE, None)]
+
+
+async def test_a_batch_cancelled_by_a_shutdown_leaves_no_overlay(desk: Desk) -> None:
+    desk.timers.gate.clear()
+    running = asyncio.create_task(desk.batch(typing("a"), waiting(5), typing("b")))
+    _ = await asyncio.wait_for(desk.timers.sleeping.wait(), 5)
+    _ = running.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        _ = await running
+    assert desk.leases() == [] and desk.mac.overlay == ["screen 180", None]
 
 
 # ── control taken away ──────────────────────────────────────────────────────
@@ -145,8 +261,30 @@ async def test_a_forced_release_stops_the_batch_before_its_next_step(
     }
     assert desk.mac.log == ["type a"] and desk.timers.sleeps == [0.005]
     assert desk.leases() == [] and desk.daemon._agent_hosts == {}
-    assert desk.mac.overlay == [None]
+    assert desk.mac.overlay == ["screen 180", None]
     assert actions(audit_log) == [("type_text", "ok"), ("release_control", "ok")]
+
+
+async def test_a_forced_release_while_the_overlay_appears_stops_the_batch(desk: Desk) -> None:
+    showing, proceed = threading.Event(), threading.Event()
+
+    def wait_once() -> None:
+        del desk.mac.on["overlay"]
+        showing.set()
+        assert proceed.wait(5)
+
+    desk.mac.on["overlay"] = wait_once
+    running = asyncio.create_task(desk.batch(typing("a")))
+    try:
+        assert await asyncio.to_thread(showing.wait, 5)
+        release = asyncio.create_task(desk.call("release_control", {"force": True}, TWO))
+        while desk.leases():
+            await asyncio.sleep(0)
+    finally:
+        proceed.set()
+    assert (await release)["ok"] and report(await running)["error"] == _RELEASED
+    assert desk.mac.log == [] and desk.leases() == []
+    assert desk.mac.overlay[0] == "screen 180" and desk.mac.border is None
 
 
 async def test_a_batch_may_not_take_back_control_that_a_peer_now_holds(desk: Desk) -> None:
@@ -155,6 +293,7 @@ async def test_a_batch_may_not_take_back_control_that_a_peer_now_holds(desk: Des
         assert (await desk.call("click", {"x": 1, "y": 2}, TWO))["ok"]
     assert report(await running)["error"] == _RELEASED
     assert desk.mac.log == ["type a", "click"] and desk.leases() == [(TWO, None)]
+    assert desk.mac.overlay == ["screen 180", None, "screen 180"]
 
 
 async def test_a_forced_release_does_not_wait_for_a_batch_that_holds_the_mouse(desk: Desk) -> None:
@@ -186,7 +325,7 @@ async def test_the_user_stopping_the_batch_ends_all_control(
     assert (body["error"], body["snapshot_skipped"]) == (error, error)
     assert "snapshot_error" not in body and desk.mac.log[-1] == stopped_at
     assert desk.leases() == [] and desk.daemon._agent_hosts == {}
-    assert desk.mac.overlay == ["screen 180", None]
+    assert desk.mac.overlay == ["screen 180", "screen 180", None]
     done_before = [("click", "ok"), *((name, "ok") for name in audited[:-1])]
     assert actions(audit_log) == [*done_before, (audited[-1], "error")]
 

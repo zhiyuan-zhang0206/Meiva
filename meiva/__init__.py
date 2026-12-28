@@ -1,7 +1,6 @@
 import sys as _sys
 from pathlib import Path as _Path
 from types import ModuleType as _ModuleType
-from typing import Any
 
 from base.native_process.loaded_commit import LoadedCommit as _LoadedCommit
 from base.native_process.loaded_commit import capture_commit as _capture_commit
@@ -49,8 +48,8 @@ from .sdk_surface.pure.render.hidden import hidden_self_members as _hidden_self_
 # duplicates them. An assignment such as `meiva.state = <snapshot>` or `meiva.context = ctx` goes
 # through the property setters below; `del meiva.context` releases the binding.
 
-state: Any
-state_update: dict[str, Any]
+state: object
+state_update: dict[str, object]
 
 # meiva:note
 # Framework and plugin-author access to the bound context. Deliberately absent from

@@ -1,4 +1,4 @@
-exports = ["android_notification_contract.py", "build_android_release.py", "build_app_update_manifest.py", "dump_capability_reference.py", "dump_openapi.py", "gen_pyright_test_environments.py"]
+exports = ["android_notification_contract.py", "build_android_release.py", "build_app_update_manifest.py", "dump_capability_reference.py", "dump_openapi.py"]
 
 [uses]
 "dump_openapi.py" = ["openapi_schema.py"]
@@ -11,4 +11,3 @@ exports = ["android_notification_contract.py", "build_android_release.py", "buil
 "dump_capability_reference.py" = { kinds = ["argv"], why = "Codegen script entry: its __main__ block passes the optional output directory sys.argv[1] to main()" }
 "dump_frontend_constants.py" = { kinds = ["argv"], why = "Codegen script entry: its __main__ block passes the optional output path sys.argv[1] to main()" }
 "dump_openapi.py" = { kinds = ["argv"], why = "Codegen script entry: main() takes the output path from sys.argv[1]" }
-"gen_pyright_test_environments.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }

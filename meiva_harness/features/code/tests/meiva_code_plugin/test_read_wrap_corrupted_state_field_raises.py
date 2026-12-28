@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import TypeGuard, cast
+from typing import cast
 
 import httpx
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -19,7 +19,7 @@ from pydantic import SecretStr
 
 import meiva
 from base.host.boundary.json_values import is_object_dict
-from base.host.boundary.untyped import object_mapping, object_of
+from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import SettingValues
 from meiva.sdk_surface import install, process_context
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
@@ -27,6 +27,7 @@ from meiva.tests.fixtures.scripted_chat_model import Script
 from meiva_harness.features.code.tests.surface_support import (
     catalog_answering,
     install_code_surface,
+    is_object_set,
 )
 from meiva_harness.features.code.tests.test_meiva_code_plugin import (
     get_injected_context_notes,
@@ -145,10 +146,6 @@ _RESPONSE = {
 # meiva:note
 # A Responses endpoint on a loopback port: every POST is recorded as its parsed JSON body and
 # answered with one completed response.
-def _is_object_set(value: object) -> TypeGuard[set[object] | frozenset[object]]:
-    return isinstance(value, (set, frozenset))
-
-
 @contextmanager
 def _responses_endpoint() -> Generator[tuple[str, list[dict[str, object]]]]:
     received: list[dict[str, object]] = []
@@ -259,14 +256,13 @@ def test_read_wrap_dedup_by_content_hash_across_paths(tmp_path: Path):
         assert "SHARED CONTENT" in notes[0]["content"]
         # Both paths are marked in injected_paths (the second skipped but still
         # marked so path-based check short-circuits next time)
-        state_update = object_mapping(meiva.state_update)
-        injected = state_update["meiva_code__injected_paths"]
-        assert _is_object_set(injected)
+        injected = meiva.state_update["meiva_code__injected_paths"]
+        assert is_object_set(injected)
         assert str(agents_wt.resolve()) in injected
         assert str(agents_main.resolve()) in injected
         # The hash set records the single hash
-        assert "meiva_code__injected_hashes" in state_update
-        hashes = state_update["meiva_code__injected_hashes"]
+        assert "meiva_code__injected_hashes" in meiva.state_update
+        hashes = meiva.state_update["meiva_code__injected_hashes"]
         assert isinstance(hashes, Sized)
         assert len(hashes) == 1
     finally:
@@ -299,7 +295,7 @@ def test_read_wrap_hash_dedup_respects_different_content(tmp_path: Path):
         contents = {e["content"] for e in notes}
         assert "MAIN CONTENT" in contents
         assert "WORKTREE CONTENT" in contents
-        hashes = object_mapping(meiva.state_update)["meiva_code__injected_hashes"]
+        hashes = meiva.state_update["meiva_code__injected_hashes"]
         assert isinstance(hashes, Sized)
         assert len(hashes) == 2
     finally:

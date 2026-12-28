@@ -595,9 +595,9 @@ def test_locate_cargo_binary_handles_launchd_path(tmp_path: Path) -> None:
     assert shared_pools.locate_cargo_binary(user_home=tmp_path / "empty-user", path_env="") is None
 
 
-def _seed_sample_crates(source_root: Path) -> None:
-    _ = _seed_rust_crate(source_root, "meiva_meta_harness/desktop/rust_bridge", "meiva-mcp-bridge")
-    _ = _seed_rust_crate(source_root, "meiva_meta_harness/cli/rust_client", "meiva")
+def _seed_sample_crates(source_root: Path, package: str = "meiva_meta_harness") -> None:
+    _ = _seed_rust_crate(source_root, f"{package}/desktop/rust_bridge", "meiva-mcp-bridge")
+    _ = _seed_rust_crate(source_root, f"{package}/cli/rust_client", "meiva")
 
 
 def _assert_rust_release_layout(
@@ -622,7 +622,8 @@ def _assert_adhoc_codesign_calls(calls: Sequence[list[str]], expected_ids: list[
     ]
 
 
-def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("package", ["meiva_meta_harness", "mmhr"])
+def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path, package: str) -> None:
     host = tmp_path / "host"
     user_home = tmp_path / "user"
     meiva_home = tmp_path / "isolated-meiva"
@@ -631,7 +632,7 @@ def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
     run = _fake_cargo_runner(calls, rustc_version=["rustc 1.85.0\nhost: aarch64-apple-darwin\n"])
 
     src1 = tmp_path / "src1"
-    _seed_sample_crates(src1)
+    _seed_sample_crates(src1, package)
     r1 = shared_pools.ensure_rust_builds(
         host,
         src1,
@@ -667,7 +668,7 @@ def test_rust_builds_cache_miss_install_and_cache_hit(tmp_path: Path) -> None:
     _assert_rust_release_layout(src1, rel1, r1)
 
     src2 = tmp_path / "src2"
-    _seed_sample_crates(src2)
+    _seed_sample_crates(src2, package)
     calls.clear()
     r2 = shared_pools.ensure_rust_builds(
         host,

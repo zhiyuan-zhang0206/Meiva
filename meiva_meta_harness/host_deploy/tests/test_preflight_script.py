@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 import importlib.util
 
-from meiva_meta_harness.host_deploy.node_deploy import PREFLIGHT_SCRIPT
+from meiva_meta_harness.host_deploy.node_deploy import preflight_script
 
 
 def _imported_modules(script: str) -> list[str]:
@@ -18,8 +18,12 @@ def _imported_modules(script: str) -> list[str]:
 
 
 def test_preflight_script_imports_resolve() -> None:
-    modules = _imported_modules(PREFLIGHT_SCRIPT)
+    script = preflight_script("meiva_meta_harness")
+    modules = _imported_modules(script)
     meiva_modules = [name for name in modules if name.startswith("meiva_meta_harness.")]
-    assert meiva_modules, f"no meiva_meta_harness imports found in PREFLIGHT_SCRIPT: {modules!r}"
+    assert meiva_modules, f"no meiva_meta_harness imports found in the script: {modules!r}"
     missing = [name for name in modules if importlib.util.find_spec(name) is None]
-    assert not missing, f"PREFLIGHT_SCRIPT references missing modules: {missing}"
+    assert not missing, f"the script references missing modules: {missing}"
+    assert [name.replace("meiva_meta_harness", "mmhr") for name in modules] == _imported_modules(
+        preflight_script("mmhr")
+    )

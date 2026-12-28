@@ -11,7 +11,7 @@ exports = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "
 "orchestrate.py" = ["archive.py", "client.py", "targets.py"]
 "rust_supervisor" = ["bridges.py", "client.py", "targets.py"]
 "server.py" = ["app.py", "config.py", "lifecycle.py"]
-"staging.py" = ["bridges.py", "config.py"]
+"staging.py" = ["bridges.py", "config.py", "install.py"]
 "targets.py" = ["config.py"]
 "tests" = ["__init__.py", "__main__.py", "app.py", "archive.py", "bridges.py", "client.py", "config.py", "install.py", "lifecycle.py", "orchestrate.py", "staging.py", "targets.py"]
 

@@ -4,8 +4,7 @@
 # (a deliberately installed probe defect and `elapsed < 0.5` stayed green with it), and a lower bound fails
 # a correct implementation that got faster. Silence is bought per line with
 # `# timing-guard: <only catches a hang | injected clock>`; the sites that predate the rule live in
-# `scripts/rules/owners/timing_judgement_baseline.json` keyed by path, function and comparison with its
-# literals masked. The rule's parts, the three legitimate answers when it fires and what it
+# `meizel.timing_baseline.json` keyed by path, function and comparison with its literals masked. The rule's parts, the three legitimate answers when it fires and what it
 # deliberately does not judge are in scripts/rules/docs/timing-judgement.md.
 
 from __future__ import annotations

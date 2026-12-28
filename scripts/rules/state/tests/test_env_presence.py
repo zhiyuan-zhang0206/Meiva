@@ -21,18 +21,34 @@ def test_a_python_presence_test_is_reported() -> None:
     assert _python('import os\nif "OPENAI_API_KEY" in os.environ:\n    pass\n') == [2]
 
 
-def test_a_shell_presence_test_is_reported() -> None:
-    assert [
-        line for line, _ in env_presence.shell_findings("if [ -v OPENAI_API_KEY ]; then\n")
-    ] == [1]
+@pytest.mark.parametrize(
+    "line",
+    [
+        "if [ -v OPENAI_API_KEY ]; then",
+        "if [ ! -v OPENAI_API_KEY ]; then",
+        "if [[ ! -v OPENAI_API_KEY ]]; then",
+        'if [[ -n "$CI" && -v OPENAI_API_KEY ]]; then',
+        'if [[ -n "$CI" || ! -v OPENAI_API_KEY ]]; then',
+    ],
+)
+def test_a_shell_presence_test_is_reported(line: str) -> None:
+    assert [number for number, _ in env_presence.shell_findings(f"{line}\n")] == [1]
 
 
 def test_a_python_value_test_is_silent() -> None:
     assert _python('import os\nif os.environ.get("OPENAI_API_KEY"):\n    pass\n') == []
 
 
-def test_a_shell_value_test_is_silent() -> None:
-    assert env_presence.shell_findings('if [ -n "${OPENAI_API_KEY:-}" ]; then\n') == []
+@pytest.mark.parametrize(
+    "line",
+    [
+        'if [ -n "${OPENAI_API_KEY:-}" ]; then',
+        'if [ -z "$(grep -v comment file)" ]; then',
+        "make && docker run -v data image",
+    ],
+)
+def test_a_shell_value_test_or_a_command_option_is_silent(line: str) -> None:
+    assert env_presence.shell_findings(f"{line}\n") == []
 
 
 # meiva:note

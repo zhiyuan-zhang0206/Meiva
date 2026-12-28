@@ -89,8 +89,9 @@ class PausingTimers(ManualTimers):
 class Mac(FakeAxApp):
     """Mail (pid 4242) in front. `log` holds each action and capture, in the order they came.
 
-    `on` maps a log entry to what happens when it comes, such as raising an error. `asked` holds
-    the questions a call may ask first, and `calls` of the base class the tree walks."""
+    `on` maps a log entry, or "overlay", to what happens when it comes, such as raising an error.
+    `asked` holds the questions a call may ask first, and `calls` of the base class the tree walks.
+    `overlay` holds each change of the control overlay, and `border` the label it shows now."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -100,6 +101,7 @@ class Mac(FakeAxApp):
         self.log: list[str] = []
         self.on: dict[str, Callable[[], None]] = {}
         self.overlay: list[str | None] = []
+        self.border: str | None = None
         self.asked_on_the_loop: list[bool] = []
 
     @property
@@ -205,11 +207,15 @@ class Mac(FakeAxApp):
     def overlay_show(
         self, label: str, *, ttl_seconds: float, scope: str = "screen"
     ) -> OverlayShowResult:
+        self.on.get("overlay", lambda: None)()
         self.overlay.append(f"{scope} {ttl_seconds:g}")
+        self.border = label
         return {"shown": True, "window_id": 1, "expires_in": ttl_seconds}
 
     def overlay_hide(self) -> OverlayHideResult:
+        self.on.get("overlay", lambda: None)()
         self.overlay.append(None)
+        self.border = None
         return super().overlay_hide()
 
 

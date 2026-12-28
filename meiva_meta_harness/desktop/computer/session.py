@@ -314,6 +314,7 @@ class DesktopState:
     _walks: dict[asyncio.Event, int | None] = field(default_factory=dict[asyncio.Event, int | None])
     _mouse_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _overlay_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    _overlay_leases: list[LeaseHolder] = field(default_factory=list[LeaseHolder])
     _expiry: asyncio.TimerHandle | None = None
     _refresh_tasks: set[asyncio.Task[None]] = field(default_factory=set[asyncio.Task[None]])
 
@@ -334,11 +335,12 @@ class DesktopState:
         return cache
 
     async def sync_overlay(self, helper: DesktopHelper) -> None:
+        """Show every lease in force now, also those of calls that still run."""
         async with self._overlay_lock:
             if self._expiry is not None:
                 self._expiry.cancel()
                 self._expiry = None
-            leases = list(self.screen.held().values())
+            leases = self._overlay_leases = list(self.screen.active().values())
             now = self.screen.timers.monotonic()
             # The helper's watchdog hides the last label. Refresh earlier when only
             # part of a shared label expires while all agents are idle.
@@ -465,16 +467,22 @@ class DesktopState:
                     if pid is None or pid == lease.pid:
                         await done.wait()
             if tool == "batch":
+                # A batch can run for 12 s, so the user sees who has control before its first step.
+                await self.sync_overlay(helper)
                 # Each step takes its own turn, so a kick never waits for the whole batch.
                 yield admission
             else:
                 async with self._mouse_turn(helper, caller, tool, lease):
                     yield admission
             success = admission.changed
+        except UserAbortError:
+            # The helper hid the overlay itself, and the caller now releases all control.
+            self._overlay_leases = []
+            raise
         finally:
             self.screen.finish(lease, success=success)
-        if success:
-            await self.sync_overlay(helper)
+            if success or lease in self._overlay_leases:
+                await self.sync_overlay(helper)
 
     @asynccontextmanager
     async def _mouse_turn(
