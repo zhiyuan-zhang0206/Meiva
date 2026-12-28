@@ -6,7 +6,6 @@ import json
 import re
 import time
 from collections.abc import Generator
-from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,9 +16,7 @@ from playwright.sync_api import (
     FrameLocator,
     Page,
     Request,
-    ViewportSize,
     expect,
-    sync_playwright,
 )
 from pydantic import TypeAdapter
 
@@ -38,11 +35,8 @@ from .mock_state import (
     SOURCE_FILE_PATH,
     TO_USER_PATH,
 )
-from .server import BrowserE2EHarness, start_harness
-
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-_VIEWPORT: ViewportSize = {"width": 1440, "height": 900}
-
+from .pages import DESKTOP, ErrorRecorder, recorded_page
+from .server import BrowserE2EHarness
 
 _BACKGROUNDS = TypeAdapter(dict[str, str | None])
 
@@ -53,60 +47,14 @@ def _sent_quote(body: dict[str, object]) -> dict[str, object]:
     return raw
 
 
-@dataclass(slots=True)
-class _ErrorRecorder:
-    console_errors: list[str] = field(default_factory=list)
-    page_errors: list[str] = field(default_factory=list)
-    expected_console_patterns: list[re.Pattern[str]] = field(default_factory=list)
-
-    def allow_console(self, pattern: str) -> None:
-        self.expected_console_patterns.append(re.compile(pattern, re.IGNORECASE))
-
-    def assert_clean(self) -> None:
-        assert not self.page_errors, f"Uncaught page errors: {self.page_errors}"
-        unexpected = [
-            msg
-            for msg in self.console_errors
-            if not any(pattern.search(msg) for pattern in self.expected_console_patterns)
-        ]
-        assert not unexpected, f"Unexpected console errors: {unexpected}"
-
-
-@pytest.fixture(scope="module")
-def e2e_harness() -> Generator[BrowserE2EHarness]:
-    with start_harness(_REPO_ROOT) as harness:
-        yield harness
-
-
-@pytest.fixture(scope="module")
-def chromium_browser() -> Generator[Browser]:
-    with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True)
-        try:
-            yield browser
-        finally:
-            browser.close()
-
-
 @pytest.fixture
 def e2e_session(
     e2e_harness: BrowserE2EHarness,
     chromium_browser: Browser,
-) -> Generator[tuple[Page, BrowserE2EHarness, _ErrorRecorder]]:
+) -> Generator[tuple[Page, BrowserE2EHarness, ErrorRecorder]]:
     e2e_harness.state.reset()
-    context = chromium_browser.new_context(viewport=_VIEWPORT, accept_downloads=True)
-    page = context.new_page()
-    recorder = _ErrorRecorder()
-    page.on(
-        "console",
-        lambda msg: recorder.console_errors.append(msg.text) if msg.type == "error" else None,
-    )
-    page.on("pageerror", lambda err: recorder.page_errors.append(str(err)))
-    try:
+    with recorded_page(chromium_browser, DESKTOP) as (page, recorder):
         yield page, e2e_harness, recorder
-    finally:
-        context.close()
-    recorder.assert_clean()
 
 
 def _open_idle_agent(page: Page, origin: str) -> None:
@@ -144,8 +92,8 @@ def _assert_popover_clamped(page: Page) -> None:
     assert box is not None
     assert box["x"] >= 0, box
     assert box["y"] >= 0, box
-    assert box["x"] + box["width"] <= _VIEWPORT["width"], box
-    assert box["y"] + box["height"] <= _VIEWPORT["height"], box
+    assert box["x"] + box["width"] <= DESKTOP["width"], box
+    assert box["y"] + box["height"] <= DESKTOP["height"], box
 
 
 def _select_text_in_locator(page: Page, selector: str) -> str:
@@ -170,7 +118,7 @@ def _select_text_in_locator(page: Page, selector: str) -> str:
 
 
 def test_to_user_markdown_quote_roundtrip_and_jump_back(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, _ = e2e_session
     _open_idle_agent(page, harness.origin)
@@ -207,7 +155,7 @@ def test_to_user_markdown_quote_roundtrip_and_jump_back(
 
 
 def test_source_code_file_quote_with_line_range_highlights_lines(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, _ = e2e_session
     _open_idle_agent(page, harness.origin)
@@ -285,7 +233,7 @@ def _assert_strict_main_csp(main_csp: str) -> None:
 def _assert_malicious_html_isolated(
     page: Page,
     harness: BrowserE2EHarness,
-    recorder: _ErrorRecorder,
+    recorder: ErrorRecorder,
 ) -> None:
     # Negative malicious HTML probe: the preview prefix excludes the main API.
     recorder.allow_console(
@@ -322,7 +270,7 @@ def _open_dashboard_preview(page: Page) -> None:
 
 
 def test_html_preview_postmessage_quote_and_security_isolation(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, recorder = e2e_session
     _assert_strict_main_csp(harness.main_csp)
@@ -405,7 +353,7 @@ def test_html_preview_postmessage_quote_and_security_isolation(
 
 
 def test_agent_fork_ui_idle_immediate_and_running_scheduled(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, _ = e2e_session
     _open_idle_agent(page, harness.origin)
@@ -452,7 +400,7 @@ def test_agent_fork_ui_idle_immediate_and_running_scheduled(
 
 
 def test_status_panel_anti_429_zero_auto_refresh_storm(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, recorder = e2e_session
     _open_idle_agent(page, harness.origin)
@@ -553,14 +501,15 @@ def _assert_range_and_etag(
 
 
 def test_html_preview_download_raw_bytes_and_range_206(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, _ = e2e_session
     raw_bytes = DASHBOARD_HTML.encode("utf-8")
     expected_preview = raw_bytes + HTML_BRIDGE
     media_url = f"{harness.origin}/api/agents/{IDLE_AGENT_ID}/files/media"
 
-    with httpx.Client(trust_env=False, timeout=10.0) as client:
+    page_headers = {"X-Meiva-Browser-Origin": harness.origin, "Origin": harness.origin}
+    with httpx.Client(trust_env=False, timeout=10.0, headers=page_headers) as client:
         issue = client.post(
             f"{harness.origin}/api/agents/{IDLE_AGENT_ID}/files/preview-token",
             params={"host": NODE_ID},
@@ -604,7 +553,7 @@ def _ensure_file_tree_open(page: Page) -> None:
 
 
 def test_workbench_navigation_history_dedup_and_silent_questions_failure(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, recorder = e2e_session
     harness.state.fail_questions = True
@@ -664,7 +613,7 @@ def test_workbench_navigation_history_dedup_and_silent_questions_failure(
 
 
 def test_workbench_directory_links_parent_tab_and_home_tree_sync(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, recorder = e2e_session
     # Bare `./subdir` probes content first and intentionally receives HTTP 400 (file_is_directory).
@@ -720,7 +669,7 @@ def test_workbench_directory_links_parent_tab_and_home_tree_sync(
 
 
 def test_dark_mode_html_iframe_transparent_and_sandboxed(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, _ = e2e_session
     page.emulate_media(color_scheme="dark")
@@ -757,7 +706,7 @@ def test_dark_mode_html_iframe_transparent_and_sandboxed(
 
 
 def test_relative_site_assets_navigation_and_history(
-    e2e_session: tuple[Page, BrowserE2EHarness, _ErrorRecorder],
+    e2e_session: tuple[Page, BrowserE2EHarness, ErrorRecorder],
 ) -> None:
     page, harness, _ = e2e_session
     site = harness.workspace / "site"

@@ -293,6 +293,28 @@ describe("live Chat transport", () => {
     }));
   });
 
+  it("tells a changed question set and a lost quote from a moved Agent", async () => {
+    const question = {
+      id: 12, title: "Who announces it?", content: null, created_at: "2026-12-21T00:00:00Z", question: { type: "text" },
+    };
+    const refusals: Record<string, object> = {
+      "/questions/answers": { code: "questions_changed", open: [question] },
+      "/inbox": { error: "quote_unavailable", code: "quote_unavailable" },
+    };
+    const { client } = await connected((path) => {
+      const refusal = Object.entries(refusals).find(([route]) => path.endsWith(route))?.[1];
+      return Promise.resolve(refusal
+        ? Response.json(refusal, { status: 409 })
+        : Response.json({ agents: [live], unavailable_hosts: [] }));
+    });
+    const [agent] = (await readAgentList(client)).agents;
+    await expect(client.answerQuestions(agent, { expected_ids: [11], results: [{ id: 11, answer: null }] }, "answer"))
+      .resolves.toMatchObject({ kind: "changed", open: [{ id: 12, title: "Who announces it?" }] });
+    const quote = { source_item_id: `host-live:${agent.agent}:3:21:1`, role: "assistant", text: "Gone" } as const;
+    await expect(client.prepareSubmit(agent)("node-send-v2:quote", "And this?", quote))
+      .rejects.toMatchObject({ status: 409, message: "The quoted message is unavailable." });
+  });
+
   it("issues preview URLs only through the current Agent's file grant", async () => {
     const scoped = { ...live, capabilities: { ...live.capabilities, workspace_files: true } };
     const url = "/api/preview/grant/index.html";

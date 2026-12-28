@@ -15,29 +15,35 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Generator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Generator, Iterable
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import partial
+from hashlib import sha256
 from pathlib import Path
+from random import SystemRandom
 from typing import Literal
 from uuid import UUID
 
 import httpx
 import uvicorn
-from fastapi import FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from pydantic import TypeAdapter
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
+from base.api_contracts.conversation.live_chat import ChatViewWrite
+from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
+from base.api_contracts.web.submissions import QuestionSubmission
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
+from base.host.net.auth import new_session_id
 from meiva_meta_harness.browser_http.contracts import routes
 from meiva_meta_harness.browser_http.doors import Doors
 from meiva_meta_harness.browser_http.file_preview import preview_router
+from meiva_meta_harness.browser_http.session import NodeSessions
 from meiva_meta_harness.domain.to_user.file_hold import FileHold
 from meiva_meta_harness.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
 from meiva_meta_harness.domain.to_user.host_links import LinkedFilePolicy
@@ -48,7 +54,12 @@ from meiva_meta_harness.domain.to_user.host_workspace import (
     open_host_file,
     read_host_workspace,
 )
-from meiva_meta_harness.host.net.browser_origins import admit, local_browser_origins
+from meiva_meta_harness.host.net.browser_origins import (
+    Admission,
+    Door,
+    admit,
+    local_browser_origins,
+)
 
 from .mock_state import (
     SAMPLE_ATTACHMENT_ID,
@@ -73,11 +84,14 @@ _HOP_BY_HOP = frozenset(
     }
 )
 _PREBUILT_ENV = "MEIVA_WEB_E2E_PREBUILT"
+LOGIN_PASSWORD = "fixture-browser-e2e-password"  # noqa: S105 - fixture credential of a throwaway server
 _KEEPALIVE_SECONDS = 5.0
+_MEDIA_POLL_SECONDS = 0.02
 _STARTUP_TIMEOUT_SECONDS = 45.0
 
 
 _SOCKET_ADDR = TypeAdapter(tuple[str, int])
+_CHAT_VIEW_WRITE = TypeAdapter[ChatViewWrite](ChatViewWrite)
 
 
 def _free_port() -> int:
@@ -129,22 +143,27 @@ def _prepare_web_dir(repo_root: Path, temp_root: Path, *, prebuilt: Path | None 
     return web
 
 
+type _Authorized = Callable[[Request], bool]
+
+
 async def _sse_stream(
     request: Request,
     queue: asyncio.Queue[str],
     initial_frames: list[str],
     cleanup: object,
+    authorized: _Authorized,
+    keepalive: bytes,
 ) -> AsyncIterator[bytes]:
     try:
         for frame in initial_frames:
             yield frame.encode("utf-8")
         while True:
-            if await request.is_disconnected():
+            if await request.is_disconnected() or not authorized(request):
                 break
             try:
                 frame = await asyncio.wait_for(queue.get(), timeout=_KEEPALIVE_SECONDS)
             except TimeoutError:
-                yield b": keepalive\n\n"
+                yield keepalive
                 continue
             yield frame.encode("utf-8")
     finally:
@@ -179,13 +198,22 @@ def _media_query(request: Request) -> FileMediaQuery:
     )
 
 
-def _core_routes(state: MockClusterState) -> list[Route]:
-    async def auth_check(_request: Request) -> Response:
-        return JSONResponse({"authenticated": True})
+async def _until_media_served(state: MockClusterState) -> None:
+    if state.media_delay_ms > 0:
+        await asyncio.sleep(state.media_delay_ms / 1000.0)
+    while state.media_held:
+        await asyncio.sleep(_MEDIA_POLL_SECONDS)
 
-    async def auth_ack(_request: Request) -> Response:
-        return JSONResponse({"ok": True})
 
+def _gated(routes: Iterable[Route], authenticate: Callable[[Request], None]) -> APIRouter:
+    """The mocked routes behind the host's own sign-in check."""
+    router = APIRouter(dependencies=[Depends(authenticate)])
+    for route in routes:
+        router.add_api_route(route.path, route.endpoint, methods=sorted(route.methods or ()))
+    return router
+
+
+def _core_routes(state: MockClusterState, authorized: _Authorized) -> list[Route]:
     async def agents_get(_request: Request) -> Response:
         state.api_agents_calls += 1
         return JSONResponse({"agents": list(state.agents.values())})
@@ -209,15 +237,14 @@ def _core_routes(state: MockClusterState) -> list[Route]:
                 queue,
                 initial,
                 lambda: state.roster_subscribers.discard(queue),
+                authorized,
+                b'data: {"type":"ping"}\n\n',
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     return [
-        Route(routes.AUTH_CHECK, auth_check, methods=["GET"]),
-        Route(routes.AUTH_LOGIN, auth_ack, methods=["POST"]),
-        Route(routes.AUTH_LOGOUT, auth_ack, methods=["POST"]),
         Route(routes.AGENTS, agents_get, methods=["GET"]),
         Route(routes.COMMANDS, commands_get, methods=["GET"]),
         Route(routes.NOTIFICATIONS, notifications_get, methods=["GET"]),
@@ -226,7 +253,34 @@ def _core_routes(state: MockClusterState) -> list[Route]:
     ]
 
 
-def _agent_routes(state: MockClusterState) -> list[Route]:
+def _question_routes(state: MockClusterState) -> list[Route]:
+    async def agent_questions(request: Request) -> Response:
+        if state.fail_questions:
+            return JSONResponse({"error": "questions unavailable"}, status_code=503)
+        open_questions = state.open_questions.get(_path_param(request, "agent"), [])
+        return JSONResponse(OpenQuestionsFeed(open=open_questions).model_dump(mode="json"))
+
+    async def agent_answers(request: Request) -> Response:
+        agent_id = _path_param(request, "agent")
+        submission = QuestionSubmission.model_validate_json(await request.body())
+        if state.fail_answers:
+            state.answer_requests.append((agent_id, submission.operation_key, submission.answers))
+            return JSONResponse({"error": "host unavailable"}, status_code=503)
+        receipt = state.record_answers(agent_id, submission.operation_key, submission.answers)
+        if receipt is None:
+            changed = QuestionsChanged(
+                code="questions_changed", open=state.open_questions.get(agent_id, [])
+            )
+            return JSONResponse(changed.model_dump(mode="json"), status_code=409)
+        return JSONResponse(receipt)
+
+    return [
+        Route(routes.AGENT_QUESTIONS, agent_questions, methods=["GET"]),
+        Route(routes.AGENT_QUESTION_ANSWERS, agent_answers, methods=["POST"]),
+    ]
+
+
+def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Route]:
     async def agent_timeline(request: Request) -> Response:
         return JSONResponse(state.timeline_page(_path_param(request, "agent")))
 
@@ -241,15 +295,12 @@ def _agent_routes(state: MockClusterState) -> list[Route]:
                 queue,
                 [state.run_state_frame(agent_id)],
                 lambda: subscribers.discard(queue),
+                authorized,
+                b": keepalive\n\n",
             ),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-
-    async def agent_questions(_request: Request) -> Response:
-        if state.fail_questions:
-            return JSONResponse({"error": "questions unavailable"}, status_code=503)
-        return JSONResponse({"open": []})
 
     async def agent_steps(_request: Request) -> Response:
         return JSONResponse({"goal": None, "steps": [], "updated_at": None, "max_visible_items": 6})
@@ -267,24 +318,12 @@ def _agent_routes(state: MockClusterState) -> list[Route]:
         return JSONResponse(payload, status_code=status)
 
     async def agent_view(request: Request) -> Response:
-        return JSONResponse(
-            {
-                "agent": _path_param(request, "agent"),
-                "chat_view": {
-                    "hidden": False,
-                    "unread": False,
-                    "seen_seq": "1",
-                    "manual_unread_revision": None,
-                    "has_open_question": False,
-                },
-                "applied": {"node": "local", "seq": state.inbox_seq + 1},
-            }
-        )
+        command = _CHAT_VIEW_WRITE.validate_json(await request.body())
+        return JSONResponse(state.write_chat_view(_path_param(request, "agent"), command))
 
     return [
         Route(routes.AGENT_TIMELINE, agent_timeline, methods=["GET"]),
         Route(routes.AGENT_STREAM, agent_stream, methods=["GET"]),
-        Route(routes.AGENT_QUESTIONS, agent_questions, methods=["GET"]),
         Route(routes.AGENT_STEPS, agent_steps, methods=["GET"]),
         Route(routes.AGENT_COMMANDS, agent_commands, methods=["GET"]),
         Route(routes.AGENT_INBOX, agent_inbox, methods=["POST"]),
@@ -304,8 +343,7 @@ async def _attachment_response(state: MockClusterState, request: Request) -> Res
     payload = sample_attachment_png_bytes()
     if offset > len(payload):
         return JSONResponse({"error": "offset out of range"}, status_code=400)
-    if state.media_delay_ms > 0:
-        await asyncio.sleep(state.media_delay_ms / 1000.0)
+    await _until_media_served(state)
     return JSONResponse(
         {
             "id": SAMPLE_ATTACHMENT_ID,
@@ -316,6 +354,51 @@ async def _attachment_response(state: MockClusterState, request: Request) -> Res
             "next_offset": None,
         }
     )
+
+
+def _media_route(state: MockClusterState) -> Route:
+    policy = LinkedFilePolicy(user_home=state.home, darwin=sys.platform == "darwin")
+
+    async def agent_file_media(request: Request) -> Response:
+        await _until_media_served(state)
+        query = _media_query(request)
+        hold = FileHold()
+        try:
+            opened = await asyncio.to_thread(
+                open_host_file, state.workspace, query, hold, policy=policy
+            )
+            stream = file_stream(opened, query)
+        except WorkspaceDirectoryError:
+            hold.release()
+            empty = fixed_stream(400, b"", "application/octet-stream")
+            return Response(b"", status_code=empty.status, media_type=empty.content_type)
+        except FileNotFoundError:
+            hold.release()
+            empty = fixed_stream(404, b"", "application/octet-stream")
+            return Response(b"", status_code=empty.status, media_type=empty.content_type)
+        except ValueError:
+            hold.release()
+            empty = fixed_stream(400, b"", "application/octet-stream")
+            return Response(b"", status_code=empty.status, media_type=empty.content_type)
+
+        headers = dict(stream.headers)
+        headers["Content-Length"] = str(stream.length)
+
+        async def body() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in stream.chunks:
+                    yield chunk
+            finally:
+                hold.release()
+
+        return StreamingResponse(
+            body(),
+            status_code=stream.status,
+            media_type=stream.content_type,
+            headers=headers,
+        )
+
+    return Route(routes.AGENT_FILE_MEDIA, agent_file_media, methods=["GET"])
 
 
 def _file_routes(state: MockClusterState) -> list[Route]:
@@ -355,53 +438,12 @@ def _file_routes(state: MockClusterState) -> list[Route]:
             return JSONResponse({"code": "file_invalid_request"}, status_code=400)
         return Response(result.model_dump_json(), media_type="application/json")
 
-    async def agent_file_media(request: Request) -> Response:
-        if state.media_delay_ms > 0:
-            await asyncio.sleep(state.media_delay_ms / 1000.0)
-        query = _media_query(request)
-        hold = FileHold()
-        try:
-            opened = await asyncio.to_thread(
-                open_host_file, state.workspace, query, hold, policy=policy
-            )
-            stream = file_stream(opened, query)
-        except WorkspaceDirectoryError:
-            hold.release()
-            empty = fixed_stream(400, b"", "application/octet-stream")
-            return Response(b"", status_code=empty.status, media_type=empty.content_type)
-        except FileNotFoundError:
-            hold.release()
-            empty = fixed_stream(404, b"", "application/octet-stream")
-            return Response(b"", status_code=empty.status, media_type=empty.content_type)
-        except ValueError:
-            hold.release()
-            empty = fixed_stream(400, b"", "application/octet-stream")
-            return Response(b"", status_code=empty.status, media_type=empty.content_type)
-
-        headers = dict(stream.headers)
-        headers["Content-Length"] = str(stream.length)
-
-        async def body() -> AsyncIterator[bytes]:
-            try:
-                async for chunk in stream.chunks:
-                    yield chunk
-            finally:
-                hold.release()
-
-        return StreamingResponse(
-            body(),
-            status_code=stream.status,
-            media_type=stream.content_type,
-            headers=headers,
-        )
-
     async def agent_attachment(request: Request) -> Response:
         return await _attachment_response(state, request)
 
     return [
         Route(routes.AGENT_WORKSPACE_DOCUMENT, agent_workspace_doc, methods=["GET"]),
         Route(routes.AGENT_ATTACHMENT, agent_attachment, methods=["GET"]),
-        Route(routes.AGENT_FILE_MEDIA, agent_file_media, methods=["GET"]),
         Route(routes.AGENT_FILES, agent_files, methods=["GET"]),
     ]
 
@@ -430,6 +472,18 @@ def _status_routes(state: MockClusterState) -> list[Route]:
         Route(routes.STATUS_BALANCES, status_balances, methods=["GET"]),
         Route(routes.STATUS_BALANCES_REFRESH, status_balances_refresh, methods=["POST"]),
     ]
+
+
+def _sessions(state: MockClusterState, port: int) -> NodeSessions:
+    """The host's real sessions, on a clock the test can move ahead."""
+    return NodeSessions(
+        bearer_digest=sha256(LOGIN_PASSWORD.encode()).hexdigest(),
+        browser_origins=local_browser_origins(port),
+        now=time.monotonic,
+        mint=lambda: new_session_id(SystemRandom()),
+        session_db_path=state.home / ".meiva" / "browser_sessions.sqlite3",
+        wall_clock=lambda: time.time() + state.clock_offset_s,
+    )
 
 
 def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> Starlette:
@@ -473,13 +527,8 @@ def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> St
         }
         return Response(upstream.content, status_code=upstream.status_code, headers=out_headers)
 
-    api_routes = [
-        *_core_routes(state),
-        *_agent_routes(state),
-        *_file_routes(state),
-        *_status_routes(state),
-        Route("/{full_path:path}", proxy_next, methods=["GET", "POST", "HEAD", "OPTIONS"]),
-    ]
+    pages = APIRouter()
+    pages.add_route("/{full_path:path}", proxy_next, methods=["GET", "POST", "HEAD", "OPTIONS"])
 
     @asynccontextmanager
     async def open_file(
@@ -496,19 +545,44 @@ def create_proxy_app(state: MockClusterState, next_origin: str, port: int) -> St
                 return
             yield file_stream(opened, query)
 
-    def signed_in(_request: Request) -> None:
-        pass
+    # The host's own door decides who a request is from. Only the configured origins change: listed
+    # as a web origin, this address signs in like a page that comes from another computer.
+    def door(scheme: str, peer: str | None, headers: Iterable[tuple[str, str]]) -> Admission | None:
+        own = local_browser_origins(port)
+        return admit(
+            scheme,
+            peer,
+            headers,
+            local_origins=() if state.sign_in_required else own,
+            web_origins=own if state.sign_in_required else (),
+            mcp_origins=(),
+        )
 
     app = FastAPI(lifespan=lifespan)
-    local = partial(
-        admit, local_origins=local_browser_origins(port), web_origins=(), mcp_origins=()
-    )
-    Doors(app, local).mount(
+    sessions = _sessions(state, port)
+    mocked = [
+        *_core_routes(state, sessions.authorized),
+        *_agent_routes(state, sessions.authorized),
+        *_question_routes(state),
+        *_file_routes(state),
+        *_status_routes(state),
+    ]
+    doors = Doors(app, door)
+    for router in (
+        sessions.router(),
         preview_router(
-            signed_in, open_file, asyncio.Event(), time.monotonic, lambda: secrets.token_urlsafe(32)
-        )
-    )
-    app.router.routes.extend(api_routes)
+            sessions.authenticate,
+            open_file,
+            asyncio.Event(),
+            time.monotonic,
+            lambda: secrets.token_urlsafe(32),
+        ),
+        # Before the other file routes: `files/media` would otherwise match `files/{mode}`.
+        _gated([_media_route(state)], sessions.authenticate_media),
+        _gated(mocked, sessions.authenticate),
+        pages,
+    ):
+        doors.mount(router, Door.PUBLIC_WEB)
     return app
 
 

@@ -141,11 +141,13 @@ async function readSigned(
           return null;
         });
     if (response.status === 409) {
-      if (body !== undefined && path.endsWith("/questions/answers") &&
+      // The query names the row's Host, so only the path tells the routes apart.
+      const [route] = path.split("?", 1);
+      if (body !== undefined && route.endsWith("/questions/answers") &&
           validateQuestionsChanged(issue)) {
         return issue;
       }
-      if (body !== undefined && path.endsWith("/inbox") &&
+      if (body !== undefined && route.endsWith("/inbox") &&
           validateBrowserError(issue) && issue.code === "quote_unavailable") {
         throw new ApiError(409, "The quoted message is unavailable.", issue);
       }

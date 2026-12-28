@@ -419,6 +419,21 @@ describe("New Agent address", () => {
     expect(browser.actions.pushed).toHaveLength(1);
     expect(browser.actions.replaced).toEqual([]);
   });
+
+  it("closes the mobile drawer when Back or Forward changes the view beneath it", () => {
+    const browser = renderHome("/?agent_id=9002");
+    fireEvent.click(screen.getByTestId("sidebar-create"));
+
+    for (const address of ["/?agent_id=9002", "/?new=1"]) {
+      act(() => useStore.getState().setMobileSidebarOpen(true));
+      act(() => browser.traverse(address));
+      expect(useStore.getState().mobileSidebarOpen).toBe(false);
+    }
+
+    act(() => useStore.getState().setMobileSidebarOpen(true));
+    act(() => browser.traverse("/?new=1"));
+    expect(useStore.getState().mobileSidebarOpen).toBe(true);
+  });
 });
 
 describe("Sidebar activity icons", () => {

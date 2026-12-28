@@ -10,8 +10,9 @@ A -> B, so browser Back opens A again and Forward returns to B. `?agent_id=`
 stays the source of truth and a `popstate` traversal writes the selected agent
 back into the store instead of pushing the entry it just restored; only a change
 between two selected agents pushes, because the agent the app opens on rewrites
-its own entry in place and must not leave a duplicate behind it. External links
-keep opening in a new tab.
+its own entry in place and must not leave a duplicate behind it. A traversal that
+changes the view closes the mobile sidebar drawer, as choosing an agent in it does,
+so the view it opened is not left covered. External links keep opening in a new tab.
 
 The New Agent view has its own address, `?new=1`, with no `agent_id` (a sidebar `+`
 that leaves the previous `agent_id` behind makes a reload reopen that agent). The center pane

@@ -12,12 +12,25 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
+from base.agents.messages.envelope import REPLY_SOURCE
+from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.live_chat import (
+    AdvanceChatSeen,
+    ChatViewState,
+    ChatViewWrite,
+    ClearChatUnread,
+    MarkChatUnread,
+    SetChatVisibility,
+)
+from base.api_contracts.conversation.open_question import PendingQuestion
+from base.api_contracts.harness.values import QuestionSpec, answer_reply
 from base.api_contracts.idempotency import BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX
 
 IDLE_AGENT_ID = "0190a000-0000-7000-8000-000000000101"
 BUSY_AGENT_ID = "0190a000-0000-7000-8000-000000000102"
 FORKED_CHILD_ID = "0190a000-0000-7000-8000-000000000103"
 SCHEDULED_CHILD_ID = "0190a000-0000-7000-8000-000000000104"
+UNREAD_AGENT_ID = "0190a000-0000-7000-8000-000000000105"
 
 NODE_ID = "local"
 TO_USER_PATH = "to_user.md"
@@ -341,6 +354,15 @@ def _browser_send_id(operation_key: str) -> str | None:
     return None
 
 
+def _reply_block(question: PendingQuestion, result: QuestionResult) -> str:
+    reply = (
+        "Skipped by the user."
+        if result.answer is None
+        else answer_reply(question.question, result.answer)
+    )
+    return f'Re: question #{question.id} "{question.title}"\n\n{reply}'
+
+
 @dataclass(slots=True)
 class MockClusterState:
     """Mutable deterministic state shared between the ASGI proxy and E2E assertions."""
@@ -354,10 +376,20 @@ class MockClusterState:
     balance_refresh_calls: int = 0
     balance_refresh_status: Literal[200, 429] = 200
     fail_questions: bool = False
+    fail_answers: bool = False
     media_delay_ms: int = 0
+    media_held: bool = False
+    """While set, no image byte is served: the loading state lasts until the test ends it."""
+    sign_in_required: bool = False
+    """Whether pages come from a configured web origin, which signs in, or from this computer."""
+    clock_offset_s: float = 0.0
+    """How far the session clock runs ahead, so a session expires without waiting."""
+    roster_seq: int = 0
     api_agents_calls: int = 0
     fork_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
     inbox_requests: list[tuple[str, dict[str, object]]] = field(default_factory=list)
+    open_questions: dict[str, list[PendingQuestion]] = field(default_factory=dict)
+    answer_requests: list[tuple[str, str, AnswerQuestions]] = field(default_factory=list)
     roster_subscribers: set[asyncio.Queue[str]] = field(default_factory=set)
     agent_subscribers: dict[str, set[asyncio.Queue[str]]] = field(default_factory=dict)
 
@@ -388,10 +420,155 @@ class MockClusterState:
         self.balance_refresh_calls = 0
         self.balance_refresh_status = 200
         self.fail_questions = False
+        self.fail_answers = False
         self.media_delay_ms = 0
+        self.media_held = False
+        self.sign_in_required = False
+        self.clock_offset_s = 0.0
+        self.roster_seq = len(self.agents)
         self.api_agents_calls = 0
         self.fork_requests.clear()
         self.inbox_requests.clear()
+        self.open_questions.clear()
+        self.answer_requests.clear()
+
+    def seed_unread_agent(self) -> None:
+        """Add an idle agent whose only message the user has not seen."""
+        row = _roster_agent(
+            agent=UNREAD_AGENT_ID, alias="105", label="Unread Worker", working=False
+        )
+        row["chat_view"] = ChatViewState(
+            hidden=False,
+            unread=True,
+            seen_seq="0",
+            manual_unread_revision=None,
+            has_open_question=False,
+        ).model_dump(mode="json")
+        self.agents[UNREAD_AGENT_ID] = row
+        self.timelines[UNREAD_AGENT_ID] = [
+            _seed_greeting(UNREAD_AGENT_ID, "Finished while you were away.")
+        ]
+        self.revs[UNREAD_AGENT_ID] = 1
+
+    def chat_view(self, agent_id: str) -> ChatViewState:
+        return ChatViewState.model_validate(self.agents[agent_id]["chat_view"])
+
+    def _set_chat_view(self, agent_id: str, view: ChatViewState) -> None:
+        self.agents[agent_id]["chat_view"] = view.model_dump(mode="json")
+
+    def write_chat_view(self, agent_id: str, command: ChatViewWrite) -> dict[str, object]:
+        """Apply one view write the way the host does and publish the changed row."""
+        view = self.chat_view(agent_id)
+        seen, manual, hidden = view.seen_seq, view.manual_unread_revision, view.hidden
+        head = str(len(self.timelines[agent_id]))
+        match command:
+            case SetChatVisibility():
+                hidden = command.hidden
+                if hidden:
+                    seen, manual = head, None
+            case AdvanceChatSeen():
+                seen = str(max(int(seen), int(command.up_to_seq)))
+            case MarkChatUnread():
+                manual, hidden = str(self.roster_seq + 1), False
+            case ClearChatUnread():
+                manual = None if manual == command.observed_revision else manual
+        view = ChatViewState(
+            hidden=hidden,
+            unread=manual is not None or int(head) > int(seen),
+            seen_seq=seen,
+            manual_unread_revision=manual,
+            has_open_question=view.has_open_question,
+        )
+        self._set_chat_view(agent_id, view)
+        self._publish_agent(agent_id)
+        return {
+            "agent": agent_id,
+            "chat_view": view.model_dump(mode="json"),
+            "applied": {"node": NODE_ID, "seq": self.roster_seq},
+        }
+
+    def ask(self, agent_id: str, question_id: int, title: str, question: QuestionSpec) -> None:
+        """Open one question; a page that is already loaded learns of it on its next read."""
+        self.open_questions.setdefault(agent_id, []).append(
+            PendingQuestion(
+                id=question_id, created_at=_utc_now(), title=title, content=None, question=question
+            )
+        )
+        self._set_chat_view(
+            agent_id, self.chat_view(agent_id).model_copy(update={"has_open_question": True})
+        )
+
+    def record_answers(
+        self, agent_id: str, operation_key: str, body: AnswerQuestions
+    ) -> dict[str, object] | None:
+        """Settle the open set, or return None when it is not the one the user saw."""
+        self.answer_requests.append((agent_id, operation_key, body))
+        open_questions = self.open_questions.get(agent_id, [])
+        results = {result.id: result for result in body.results}
+        if [question.id for question in open_questions] != sorted(results):
+            return None
+        blocks = [_reply_block(question, results[question.id]) for question in open_questions]
+        self.open_questions[agent_id] = []
+        self._set_chat_view(
+            agent_id, self.chat_view(agent_id).model_copy(update={"has_open_question": False})
+        )
+        self.inbox_seq += 1
+        self._append_inbound(
+            agent_id,
+            {
+                "item_id": f"{agent_id}:answer:{self.inbox_seq}",
+                "kind": "system_note",
+                "note_type": "question_answer",
+                "source": REPLY_SOURCE,
+                "payload": "\n\n".join(blocks),
+            },
+        )
+        self._publish_agent(agent_id)
+        return {
+            "agent": agent_id,
+            "operation_key": operation_key,
+            "inbox_id": self.inbox_seq,
+            "applied": {"node": NODE_ID, "seq": self.roster_seq},
+        }
+
+    def _publish_agent(self, agent_id: str) -> None:
+        self.roster_seq += 1
+        frame = self.roster_frame(reset=False, added=[self.agents[agent_id]])
+        for queue in list(self.roster_subscribers):
+            queue.put_nowait(frame)
+
+    def _append_inbound(self, agent_id: str, fields: dict[str, object]) -> None:
+        """Append one inbound row to the timeline and send it to the open pages."""
+        items = self.timelines.setdefault(agent_id, [])
+        rev_num = self.revs.get(agent_id, 0) + 1
+        self.revs[agent_id] = rev_num
+        rev = str(rev_num)
+        now = _iso_utc()
+        item: dict[str, object] = {
+            "seq": str(len(items) + 1),
+            "rev": rev,
+            "turn_id": f"turn-user-{self.inbox_seq}",
+            "parent_item_id": None,
+            "status": "completed",
+            "note_type": None,
+            "note_harness": None,
+            "source": None,
+            "show_timestamp": True,
+            "body_state": "available",
+            "created_at": now,
+            "started_at": now,
+            "ended_at": now,
+            "inbox_id": self.inbox_seq,
+            "meta": {},
+            **fields,
+        }
+        items.append(item)
+        frame = (
+            f"event: item_upsert\n"
+            f"data: {json.dumps({'type': 'item_upsert', 'rev': rev, 'item': item})}\n\n"
+        )
+        for queue in list(self.agent_subscribers.get(agent_id, ())):
+            queue.put_nowait(frame)
 
     def seed_media_timeline(self, agent_id: str = IDLE_AGENT_ID) -> str:
         """Append a deterministic message with workspace raster/SVG images and an inline PNG attachment."""
@@ -460,7 +637,7 @@ class MockClusterState:
             "removed": [],
             "unavailable_hosts": [],
             "pending_hosts": [],
-            "hosts": {NODE_ID: {"seq": self.inbox_seq + len(self.agents), "release": "e2e-test"}},
+            "hosts": {NODE_ID: {"seq": self.roster_seq, "release": "e2e-test"}},
         }
         return f"data: {json.dumps(payload)}\n\n"
 
@@ -496,48 +673,24 @@ class MockClusterState:
     def record_inbox_message(self, agent_id: str, body: dict[str, object]) -> dict[str, object]:
         self.inbox_requests.append((agent_id, body))
         self.inbox_seq += 1
-        items = self.timelines.setdefault(agent_id, [])
-        seq = str(len(items) + 1)
-        rev_num = self.revs.get(agent_id, 0) + 1
-        self.revs[agent_id] = rev_num
-        rev = str(rev_num)
         operation_key = str(body.get("operation_key", f"op-{self.inbox_seq}"))
         content = str(body.get("content", ""))
         raw_quote = body.get("quote")
-        now = _iso_utc()
         meta: dict[str, object] = {}
         if isinstance(raw_quote, dict):
             meta["quote"] = raw_quote
         send_id = _browser_send_id(operation_key)
         if send_id is not None:
             meta["browser_send_id"] = send_id
-        item: dict[str, object] = {
-            "seq": seq,
-            "rev": rev,
-            "item_id": f"{agent_id}:user:{self.inbox_seq}",
-            "turn_id": f"turn-user-{self.inbox_seq}",
-            "parent_item_id": None,
-            "kind": "user_message",
-            "status": "completed",
-            "note_type": None,
-            "note_harness": None,
-            "source": None,
-            "show_timestamp": True,
-            "payload": content,
-            "body_state": "available",
-            "created_at": now,
-            "started_at": now,
-            "ended_at": now,
-            "inbox_id": self.inbox_seq,
-            "meta": meta,
-        }
-        items.append(item)
-        frame = (
-            f"event: item_upsert\n"
-            f"data: {json.dumps({'type': 'item_upsert', 'rev': rev, 'item': item})}\n\n"
+        self._append_inbound(
+            agent_id,
+            {
+                "item_id": f"{agent_id}:user:{self.inbox_seq}",
+                "kind": "user_message",
+                "payload": content,
+                "meta": meta,
+            },
         )
-        for queue in list(self.agent_subscribers.get(agent_id, ())):
-            queue.put_nowait(frame)
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         return {
             "agent": agent_id,
@@ -578,9 +731,7 @@ class MockClusterState:
             _seed_greeting(FORKED_CHILD_ID, f"Forked session: {label}.")
         ]
         self.revs[FORKED_CHILD_ID] = 1
-        frame = self.roster_frame(reset=False, added=[child])
-        for queue in list(self.roster_subscribers):
-            queue.put_nowait(frame)
+        self._publish_agent(FORKED_CHILD_ID)
         return 201, {
             "agent": FORKED_CHILD_ID,
             "alias": "103",
