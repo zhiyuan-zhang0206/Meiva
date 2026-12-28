@@ -8,7 +8,7 @@
   signal-disposition resets, exec with an environment built beforehand), and
   the master is made non-inheritable at once.
 - **death** — the loop reads the master until the shell exits (EOF, or the
-  1-second exit check when a background child keeps the slave open), removes the
+  exit check every 0.5 s when a background child keeps the slave open), removes the
   session from the table first (a concurrent same-name `new` can never adopt a
   dying session), then reaps the child and closes the master.
 - **kill** — closes the known shell session with bounded known-group

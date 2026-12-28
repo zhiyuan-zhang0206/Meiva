@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import codecs
 import threading
+from typing import override
 
 import pyte
 
@@ -75,6 +76,21 @@ def _heal_orphan_stubs(screen: pyte.HistoryScreen) -> None:
                 row[x] = cell._replace(data=" ")
 
 
+# meiva:note
+# pyte raises on a sequence it knows only in another form: `CSI ? 4 m`, which vim sends at startup,
+# or one parameter too many. The exception would lose the rest of the chunk, and for a first capture
+# that chunk is all the output so far. pyte resets its parser before it raises, so to go on from
+# there loses the sequence alone, as a terminal does with one it does not understand. These three
+# are what pyte's handlers raise on such input; anything else still reaches the caller.
+class _TolerantStream(pyte.Stream):
+    @override
+    def _send_to_parser(self, data: str) -> bool | None:
+        try:
+            return super()._send_to_parser(data)
+        except (TypeError, ValueError, UnboundLocalError):
+            return self._taking_plain_text
+
+
 class PtyScreen:
     """The per-session terminal model: pyte screen + scrollback, fed bytes.
 
@@ -91,7 +107,7 @@ class PtyScreen:
         scrollback: int = _SCROLLBACK_LINES,
     ) -> None:
         self._screen = pyte.HistoryScreen(cols, rows, history=scrollback)
-        self._stream = pyte.Stream(self._screen)
+        self._stream = _TolerantStream(self._screen)
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._lock = threading.Lock()
 
