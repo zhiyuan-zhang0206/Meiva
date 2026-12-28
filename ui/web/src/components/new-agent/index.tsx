@@ -11,24 +11,17 @@ import { errMsg } from "@/lib/contracts/errors";
 import { modelLabel, reasoningEffortLabel } from "@/lib/contracts/models";
 import { validateLabelDraft, type CreateAgentHarnessOption, type CreateAgentResult } from "@/lib/contracts/types";
 import { cn } from "@/lib/format/utils";
+import { harnessLabel } from "@/lib/harness/harness";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0, OVERFLOW_HIDDEN } from "@/lib/layout/layout";
 import { RETRY } from "@/lib/shared-copy";
 import { useApi } from "@/lib/transport/transport-context";
 
 import {
   buildSubmission,
-  canSubmitDraft,
-  harnessLabel,
   modelsMissingCredential,
   noUsableModel,
   reconcileDraft,
-  selectEffort,
-  selectHarness,
-  selectMachine,
-  selectModel,
-  selectedHarness,
-  selectedMachine,
-  selectedModel,
+  selectedRows,
   usableModels,
   type CreateAgentDraft,
 } from "./selection";
@@ -147,12 +140,19 @@ export function NewAgentView({
     () => (options ? reconcileDraft(options, rawDraft) : null),
     [options, rawDraft],
   );
-  const machineRow = options && draft ? selectedMachine(options, draft.machine) : undefined;
-  const harnessRow = selectedHarness(machineRow, draft?.harness ?? null);
-  const modelRow = selectedModel(harnessRow, draft?.model ?? null);
+  const selected = options && draft ? selectedRows(options, draft) : undefined;
+  const machineRow = selected?.machine;
+  const harnessRow = selected?.harness;
+  const modelRow = selected?.model;
   const unusable = noUsableModel(machineRow, harnessRow);
   const labelValidation = draft ? validateLabelDraft(draft.label) : { ok: true as const, value: "" };
-  const canSubmit = options && draft ? canSubmitDraft(options, draft, submitting) : false;
+  const canSubmit = options && draft ? !submitting && buildSubmission(options, draft).ok : false;
+
+  const changeDraft = (change: Partial<CreateAgentDraft>) => {
+    if (!options || !draft) return;
+    setSubmitError(null);
+    setRawDraft(reconcileDraft(options, { ...draft, ...change }));
+  };
 
   const handleSubmit = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -221,10 +221,7 @@ export function NewAgentView({
                             PILL_BASE_CLASS,
                             disabled ? PILL_DISABLED_CLASS : active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS,
                           )}
-                          onClick={() => {
-                            setSubmitError(null);
-                            setRawDraft(selectMachine(options, draft, row.node));
-                          }}
+                          onClick={() => { changeDraft({ machine: row.node }); }}
                         >
                           {row.node}
                         </button>
@@ -249,10 +246,7 @@ export function NewAgentView({
                             PILL_BASE_CLASS,
                             disabled ? PILL_DISABLED_CLASS : active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS,
                           )}
-                          onClick={() => {
-                            setSubmitError(null);
-                            setRawDraft(selectHarness(options, draft, row.harness));
-                          }}
+                          onClick={() => { changeDraft({ harness: row.harness }); }}
                         >
                           {harnessLabel(row.harness)}
                         </button>
@@ -268,10 +262,7 @@ export function NewAgentView({
                   <ModelChoices
                     harness={harnessRow}
                     selected={draft.model}
-                    onSelect={(model) => {
-                      setSubmitError(null);
-                      setRawDraft(selectModel(options, draft, model));
-                    }}
+                    onSelect={(model) => { changeDraft({ model }); }}
                   />
                 </FormRow>
 
@@ -289,10 +280,7 @@ export function NewAgentView({
                               PILL_BASE_CLASS,
                               active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS,
                             )}
-                            onClick={() => {
-                              setSubmitError(null);
-                              setRawDraft(selectEffort(draft, level));
-                            }}
+                            onClick={() => { changeDraft({ effort: level }); }}
                           >
                             {reasoningEffortLabel(level)}
                           </button>
@@ -314,10 +302,7 @@ export function NewAgentView({
                     autoCapitalize="none"
                     spellCheck={false}
                     className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    onChange={(event) => {
-                      setSubmitError(null);
-                      setRawDraft({ ...draft, label: event.target.value });
-                    }}
+                    onChange={(event) => { changeDraft({ label: event.target.value }); }}
                   />
                   {!labelValidation.ok ? (
                     <p role="alert" className="mt-1.5 text-xs text-destructive">

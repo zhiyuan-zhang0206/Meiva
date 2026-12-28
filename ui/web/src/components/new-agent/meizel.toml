@@ -1,4 +1,8 @@
 exports = ["index.tsx"]
 
+[uses]
+"index.tsx" = ["selection.ts"]
+"new-agent.test.tsx" = ["index.tsx"]
+
 [purity]
 "selection.ts" = "strict"

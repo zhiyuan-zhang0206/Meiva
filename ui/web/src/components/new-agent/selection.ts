@@ -16,25 +16,14 @@ export interface CreateAgentDraft {
   readonly label: string;
 }
 
-const HARNESS_LABELS: Record<Harness, string> = {
-  meiva: "Meiva",
-  claude_code: "Claude Code",
-  codex: "Codex",
-  antigravity: "Antigravity",
-};
-
-export function harnessLabel(harness: Harness): string {
-  return HARNESS_LABELS[harness];
-}
-
-export function selectedMachine(
+function selectedMachine(
   options: CreateAgentOptionsSnapshot,
   machine: string,
 ): CreateAgentMachineRow | undefined {
   return options.machines.find((row) => row.node === machine);
 }
 
-export function selectedHarness(
+function selectedHarness(
   machine: CreateAgentMachineRow | undefined,
   harness: Harness | null,
 ): CreateAgentHarnessOption | undefined {
@@ -42,7 +31,7 @@ export function selectedHarness(
   return machine.harnesses.find((row) => row.harness === harness);
 }
 
-export function selectedModel(
+function selectedModel(
   harness: CreateAgentHarnessOption | undefined,
   model: string | null,
 ): CreateAgentModelOption | undefined {
@@ -125,32 +114,15 @@ export function reconcileDraft(
   };
 }
 
-export function selectMachine(
-  options: CreateAgentOptionsSnapshot,
-  draft: CreateAgentDraft,
-  node: string,
-): CreateAgentDraft {
-  return reconcileDraft(options, { ...draft, machine: node });
-}
-
-export function selectHarness(
-  options: CreateAgentOptionsSnapshot,
-  draft: CreateAgentDraft,
-  harness: Harness,
-): CreateAgentDraft {
-  return reconcileDraft(options, { ...draft, harness });
-}
-
-export function selectModel(
-  options: CreateAgentOptionsSnapshot,
-  draft: CreateAgentDraft,
-  model: string,
-): CreateAgentDraft {
-  return reconcileDraft(options, { ...draft, model });
-}
-
-export function selectEffort(draft: CreateAgentDraft, effort: string): CreateAgentDraft {
-  return { ...draft, effort };
+/** The options rows a draft names. */
+export function selectedRows(options: CreateAgentOptionsSnapshot, draft: CreateAgentDraft): {
+  readonly machine: CreateAgentMachineRow | undefined;
+  readonly harness: CreateAgentHarnessOption | undefined;
+  readonly model: CreateAgentModelOption | undefined;
+} {
+  const machine = selectedMachine(options, draft.machine);
+  const harness = selectedHarness(machine, draft.harness);
+  return { machine, harness, model: selectedModel(harness, draft.model) };
 }
 
 export function buildSubmission(
@@ -161,15 +133,13 @@ export function buildSubmission(
   | { readonly ok: false; readonly error: string } {
   const labelResult = validateLabelDraft(draft.label);
   if (!labelResult.ok) return labelResult;
-  const machine = selectedMachine(options, draft.machine);
+  const { machine, harness, model } = selectedRows(options, draft);
   if (machine?.state !== "responding") {
     return { ok: false, error: "Select an available machine." };
   }
-  const harness = selectedHarness(machine, draft.harness);
   if (!harness?.launchable) {
     return { ok: false, error: "Select an available harness." };
   }
-  const model = selectedModel(harness, draft.model);
   if (!model) {
     return { ok: false, error: noUsableModel(machine, harness) ?? "Select an available model." };
   }
@@ -193,13 +163,4 @@ export function buildSubmission(
       label: labelResult.value,
     },
   };
-}
-
-export function canSubmitDraft(
-  options: CreateAgentOptionsSnapshot,
-  draft: CreateAgentDraft,
-  submitting: boolean,
-): boolean {
-  if (submitting) return false;
-  return buildSubmission(options, draft).ok;
 }
