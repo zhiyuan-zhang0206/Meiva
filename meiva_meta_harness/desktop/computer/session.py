@@ -23,10 +23,10 @@ from meiva_meta_harness.host.permissions_helper.client import (
 )
 
 from .ax_ids import AgentAxSession, AxSession
-from .ax_tools import resolve_tree_pid
+from .ax_tools import frontmost_pid, resolve_tree_pid
 from .config import DEFAULT_LEASE_S, ComputerUseConfig
 from .errors import ComputerUseError
-from .execute import execute_tool
+from .execute import execute_tool, snapshot_options
 from .ocr import OcrCache
 from .screen import DesktopHelper, measured_tool_scale
 
@@ -355,14 +355,19 @@ class DesktopState:
         self,
         helper: DesktopHelper,
         caller: Caller,
+        tool: str,
         args: dict[str, object],
         ax: AgentAxSession,
     ) -> AsyncGenerator[int | None]:
-        # Never serialize readers. Pin a selector only when it could replace
-        # a peer app's raw IDs. Register the walk before yielding to native IO.
+        # Never serialize readers. A snapshot always pins the frontmost process, which could
+        # change before its walk. Pin an ax_tree selector only when it could replace a peer
+        # app's raw IDs. Register the walk before yielding to native IO.
         pinned = None
-        if any(h.pid is not None for h in self.screen.peers(caller)):
+        if tool == "snapshot":
+            pinned = await asyncio.to_thread(frontmost_pid, helper)
+        elif any(h.pid is not None for h in self.screen.peers(caller)):
             pinned = await asyncio.to_thread(resolve_tree_pid, helper, args, ax)
+        if pinned is not None:
             self.screen.check([h for h in self.screen.peers(caller) if h.pid == pinned])
         target = args.get("target")
         pid = target.get("pid") if is_object_dict(target) else None
@@ -384,8 +389,9 @@ class DesktopState:
         access: Access,
         ax: AgentAxSession,
     ) -> AsyncGenerator[int | None]:
-        if tool == "ax_tree":
-            async with self._tree_walk(helper, caller, args, ax) as pid:
+        # A contradictory snapshot is refused here, before the walk's first helper call.
+        if tool == "ax_tree" or (tool == "snapshot" and snapshot_options(args).include_ax_tree):
+            async with self._tree_walk(helper, caller, tool, args, ax) as pid:
                 yield pid
             return
         if access is Access.READ:

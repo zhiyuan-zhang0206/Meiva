@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import secrets
 import stat
@@ -16,6 +17,7 @@ import pytest
 
 from base.api_contracts.host.desktop_mcp import (
     DESKTOP_MCP_MAX_TRANSFER_BYTES,
+    DESKTOP_MCP_PEER_BODY_LIMIT,
     DESKTOP_MCP_PEER_PATH,
     DesktopCallerLookupReply,
     DesktopCallerLookupRequest,
@@ -23,6 +25,7 @@ from base.api_contracts.host.desktop_mcp import (
     DesktopForwardRequest,
     DesktopPeerReply,
     DesktopPeerRequest,
+    decode_file_payload,
     encode_file_payload,
     validate_capture_target_path,
     validate_host_arg,
@@ -646,3 +649,52 @@ async def test_lookup_caller_soft_degrades_on_missing_error_and_timeout() -> Non
             assert timed_out == DesktopCallerLookupReply(caller_alias=None, caller_label=None)
         finally:
             release.set()
+
+
+async def test_an_inline_snapshot_image_crosses_hosts_unchanged_within_the_body_limit() -> None:
+    """The largest reply a snapshot can produce: a PNG at the transfer cap beside a 3 MiB JPEG."""
+    with tempfile.TemporaryDirectory(prefix="dmcp-inline-", dir="/tmp") as tmp:
+        root = Path(tmp)
+        home_b = root / "b"
+        snapshots = home_b / "logs" / "computer" / "snapshots"
+        snapshots.mkdir(parents=True)
+        remote_png = snapshots / f"agent-{_AGENT}-20261228T043000123456.png"
+        png = secrets.token_bytes(DESKTOP_MCP_MAX_TRANSFER_BYTES)
+        _ = remote_png.write_bytes(png)
+        image = {
+            "type": "image",
+            "data": base64.b64encode(secrets.token_bytes(3 * 1024 * 1024)).decode("ascii"),
+            "mimeType": "image/jpeg",
+        }
+        text = json.dumps({"path": str(remote_png), "source": "screen"})
+        result = {"content": [{"type": "text", "text": text}, image], "isError": False}
+
+        def answer_b(req: dict[str, object]) -> dict[str, object]:
+            return {"id": req["id"], "ok": True, "result": result}
+
+        comp_b = root / "b-comp.sock"
+        async with _fake_sidecar(comp_b, answer_b) as seen_b:
+            peer_b = DesktopMcpPeer(
+                local_host="host-b",
+                known_hosts=frozenset({"host-a"}),
+                peer_hosts=frozenset({"host-a"}),
+                exchange=AgentMessagePeerExchange(_unexpected_endpoint),
+                home=home_b,
+                computer_socket=comp_b,
+            )
+            request = DesktopPeerRequest(
+                source_host="host-a",
+                target_host="host-b",
+                service="computer",
+                tool="snapshot",
+                args={"inline_image": True},
+                agent_id=_AGENT,
+            )
+            status, body, _ = await peer_b.route().handler(request.model_dump_json().encode())
+        assert seen_b[0]["args"] == {"inline_image": True}
+        assert status == 200 and len(body) < 0.8 * DESKTOP_MCP_PEER_BODY_LIMIT
+
+        reply = DesktopPeerReply.model_validate_json(body)
+        assert reply.result == result
+        assert reply.artifact_file is not None and decode_file_payload(reply.artifact_file) == png
+        assert reply.artifact_remote_path == str(remote_png.resolve())

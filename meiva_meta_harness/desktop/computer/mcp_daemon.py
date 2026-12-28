@@ -72,8 +72,10 @@ from .config import (
 )
 from .errors import ComputerUseError
 from .execute import TOOLS, DesktopHelper, mcp_result
+from .inline_image import inline_jpeg
 from .protocol import Response, WireRequest, ping_response
 from .screen import snapshot_path, snapshot_stamp
+from .targets import CaptureFrame
 
 # A snapshot PNG can be multi-MB on one line; lift the stream buffer cap well
 # above StreamReader's 64KiB default (same limit as the browser daemon).
@@ -529,7 +531,8 @@ class ComputerMcpDaemon:
             verdict = ("error" if error is not None else "ok", error, result)
         if verdict[2] is None:
             return self._audit_reply(call.req_id, caller, tool, args, verdict)
-        # Successful audit records include a synchronous frontmost-app RPC.
+        # Successful audit records include a synchronous frontmost-app RPC, and an inline
+        # image is encoded before them.
         return await asyncio.to_thread(
             self._audit_reply, call.req_id, caller, tool, args, verdict, helper=helper
         )
@@ -545,6 +548,14 @@ class ComputerMcpDaemon:
         helper: DesktopHelper | None = None,
     ) -> Response:
         outcome, error, body = verdict
+        image: bytes | None = None
+        if tool == "snapshot" and body is not None and "inline_frame" in body:
+            # Encoded before the audit event, which then records a failure as one. The bytes
+            # go only into the reply.
+            try:
+                image = _inline_image(body)
+            except (ComputerUseError, OSError) as exc:
+                outcome, error, body = "error", f"{type(exc).__name__}: {exc}", None
         emit_computer_action(
             caller.agent_id,
             tool,
@@ -557,7 +568,12 @@ class ComputerMcpDaemon:
         )
         if body is None:
             return {"id": req_id, "ok": False, "error": error or f"{tool} failed"}
-        return {"id": req_id, "ok": True, "result": mcp_result(body)}
+        return {"id": req_id, "ok": True, "result": mcp_result(body, image=image)}
+
+
+def _inline_image(snapshot: dict[str, object]) -> bytes:
+    frame = CaptureFrame.parse(snapshot["inline_frame"])
+    return inline_jpeg(Path(str(snapshot["path"])), frame.width, frame.height)
 
 
 def _validate_arguments(tool: str, args: dict[str, object]) -> None:

@@ -48,10 +48,10 @@ captures because it would combine different coordinate spaces.
 
 Zoom is a region capture, not a separate tool: `region` crops at the display's
 native pixels (a Retina point is two pixels) and the returned frame maps crop pixels
-back to the screen. Nothing in Meiva resizes an image: a PNG reaches the model through
+back to the screen. The PNG at `path` is never resized: it reaches the model through
 `meiva.self.attach` as the file's own bytes, and the only repository limits are skips
 (image over the provider's pixel or byte cap, `meiva_harness/lm/attach/packing.py`), never
-shrinking. Any downscale happens inside the provider, so a small crop is read at full
+shrinking. The provider may still downscale it, so a small crop is read at full
 detail while a whole-screen capture may not be. Upscaling a crop would add no pixels
 the display did not have, so there is no `upscale` option.
 
@@ -72,6 +72,36 @@ geometry matching selects an AX window. A caller can explicitly raise a real
 AX window root through ax_act perform_action/native_action="AXRaise" only when
 that element reports the action, then activate its app and capture again.
 Neither operation implies background input support.
+
+## An image in the reply
+
+`snapshot(inline_image=true)` attaches a JPEG of the capture as an MCP image block after
+the JSON text block, and adds `inline_frame` to that JSON (`inline_image.py`). It works for
+whole-screen, `region` and `target` captures. The PNG, `path`, `pixels` and any `frame` are
+the same as without it.
+
+- `inline_frame` is a `CaptureFrame` in the JPEG's pixels. Pass it unchanged as `frame` with
+  coordinates read from the attached image. Without `frame`, coordinates mean full-resolution
+  screen pixels. A whole-screen capture gets a `region_pixels` frame at origin 0,0. A window
+  capture keeps `window_pixels` and its target, which pointer tools refuse as before.
+- A whole-screen reply still has no top-level `frame`. Its absence is how the daemon
+  recognizes a capture that may set the whole-screen scale and OCR cache.
+- The size is the largest one within `max_edge` (256 to 2576, default 1568) that Claude reads
+  without resizing: at most 1568 patches of 28x28 px up to an edge of 1568, and at most 4784
+  above it, which only models with high-resolution vision read as is. A capture is never enlarged.
+- One scale holds for both axes. The short side rounds down, and the strip that no longer
+  fits, less than one JPEG pixel, is cropped instead of squeezed in.
+- The JPEG is at most 3 MiB. A capture that cannot be encoded fails the call.
+- `include_ocr` and `include_ax` report full-resolution pixels and are refused with
+  `inline_image`.
+
+`snapshot(include_ax_tree=true)` adds the `ax_tree(mode="interactive")` result for the frontmost
+app as `ax_tree`, for whole-screen captures only. The daemon pins that app's PID before the
+capture and applies the [peer app lease check](computer-mcp.md#desktop-control). Its
+coordinates are in `inline_frame` when an image is attached, and otherwise in full-resolution
+pixels. A front window on another display is outside the main-display capture, so pointer tools
+refuse its coordinates with `inline_frame`; `ax_act` on its `eN` ids still works. A failed walk
+fails the call, while a poor tree is returned with `quality.ok=false`.
 
 ## Control overlay
 
