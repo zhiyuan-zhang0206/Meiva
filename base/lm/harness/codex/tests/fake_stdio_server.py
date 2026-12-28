@@ -35,7 +35,7 @@ def write_stderr(message: dict[str, object]) -> None:
     sys.stderr.flush()
 
 
-def hold_stderr(path: Path) -> None:
+def wait_for_release(path: Path) -> None:
     for _ in range(500):
         if path.exists():
             return
@@ -115,6 +115,10 @@ def open_thread_frames(request_id: object) -> list[dict[str, object]]:
 def utility_reply(method: str) -> dict[str, object]:
     if method == "initialize":
         return {"userAgent": "fake-stdio"}
+    if method == "noise":
+        _ = sys.stdout.buffer.write(b"\xff\xfe diagnostic\n")
+        sys.stdout.buffer.flush()
+        return {}
     return dict(os.environ)
 
 
@@ -135,7 +139,7 @@ def main() -> None:
         message = _parse_object(line)
         method = message.get("method")
         request_id = message.get("id")
-        if method in ("initialize", "environment"):
+        if method in ("initialize", "environment", "noise"):
             send({"jsonrpc": "2.0", "id": request_id, "result": utility_reply(str(method))})
         elif method in ("thread/start", "thread/resume"):
             _ = out.write(
@@ -185,6 +189,9 @@ def main() -> None:
             send({"jsonrpc": "2.0", "id": request_id, "result": stderr_request(message)})
         elif method == "hang":
             continue
+        elif method == "hold_stdin":
+            send({"jsonrpc": "2.0", "id": request_id, "result": {}})
+            wait_for_release(Path("release-stdin"))
         elif method == "quit":
             send({"jsonrpc": "2.0", "id": request_id, "result": {}})
             return
@@ -194,6 +201,6 @@ def main() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--hold-stderr":
-        hold_stderr(Path(sys.argv[2]))
+        wait_for_release(Path(sys.argv[2]))
     else:
         main()

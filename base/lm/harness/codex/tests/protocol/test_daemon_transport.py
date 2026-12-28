@@ -34,6 +34,20 @@ async def test_attaching_leaves_a_closed_thread_closed_until_it_is_subscribed() 
         assert daemon.calls[-1] == ("thread/unsubscribe", {"threadId": THREAD})
 
 
+@pytest.mark.parametrize(("effort", "known"), [("high", "high"), ("hyper", None)])
+async def test_a_reasoning_effort_of_a_newer_model_does_not_stop_the_attach(
+    effort: str, known: str | None
+) -> None:
+    daemon = FakeDaemon(effort=effort)
+    async with daemon_socket(daemon) as path:
+        session = _session(path)
+        try:
+            assert await session.attach() == "idle"
+            assert session.reasoning_effort == known
+        finally:
+            await session.close()
+
+
 def test_a_failed_thread_refuses_to_attach() -> None:
     with pytest.raises(DesktopAttachError, match="systemError"):
         _ = thread_status({"type": "systemError"})

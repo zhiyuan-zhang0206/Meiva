@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import socket
 from contextlib import ExitStack
 from pathlib import Path
+from threading import Thread
 
 import pytest
 
@@ -100,3 +102,29 @@ async def test_an_embedding_space_mismatch_fails_without_waiting(tmp_path: Path)
     ):
         await daemon.connect_backend_with_retry(FakeProvider(), uri=uri, timers=timers)
     assert timers.sleeps == []
+
+
+async def test_a_dropped_connection_is_retried(tmp_path: Path) -> None:
+    port = free_port()
+
+    def drop_one_connection(listener: socket.socket) -> None:
+        connection = listener.accept()[0]
+        with connection:
+            _ = connection.recv(65536)
+        listener.close()
+
+    with ExitStack() as stack, socket.create_server(("127.0.0.1", port)) as listener:
+        dropper = Thread(target=drop_one_connection, args=(listener,))
+        dropper.start()
+        timers = _ServiceComesUpWhileWaiting(stack, tmp_path / "vectors.npz", port)
+        backend = await daemon.connect_backend_with_retry(
+            FakeProvider(),
+            uri=f"http://127.0.0.1:{port}",
+            timers=timers,
+        )
+        dropper.join()
+        try:
+            assert backend.all_meta() == {}
+        finally:
+            backend.close()
+    assert timers.sleeps == [2.0]

@@ -76,3 +76,19 @@ def test_ensure_disk_headroom_reclaims_staging_and_preserves_releases(tmp_path: 
             disk_free_bytes=lambda _p: 50 * 1024 * 1024,
             keep="upload",
         )
+
+
+def test_disk_headroom_reclaims_what_a_killed_build_left(tmp_path: Path) -> None:
+    layout = HostLayout(tmp_path / "host")
+    shared = layout.host_home / "shared"
+    abandoned = shared / ".tmp-rust-0123456789abcdef-4242"
+    (abandoned / "target-meiva").mkdir(parents=True)
+    pooled = shared / "rust-builds" / "0123456789abcdef"
+    pooled.mkdir(parents=True)
+
+    def disk_free(_path: Path) -> int:
+        return (100 if abandoned.exists() else 3000) * 1024 * 1024
+
+    ensure_disk_headroom(layout, min_free_mb=1024, disk_free_bytes=disk_free, keep="upload")
+    assert not abandoned.exists()
+    assert pooled.is_dir()

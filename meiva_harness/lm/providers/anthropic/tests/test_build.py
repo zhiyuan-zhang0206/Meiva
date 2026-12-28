@@ -2,6 +2,7 @@ import base64
 import io
 import json
 
+import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from PIL import Image
 
@@ -173,3 +174,30 @@ def test_a_downscaled_photo_keeps_its_exif_orientation() -> None:
         assert image.format == "JPEG"
         assert image.size == (1500, 3000)
         assert image.getexif().get(0x0112, 1) == 1
+
+
+def _png(image: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    image.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _broken_png() -> bytes:
+    """It opens, and fails while its pixels are read: the first data chunk gives a wrong length."""
+    data = bytearray(_png(Image.effect_noise((4000, 10), 50)))
+    assert data[37:41] == b"IDAT"
+    data[33:37] = (100).to_bytes(4)
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    "data", [_png(Image.new("1", (14_000, 14_000))), _broken_png()], ids=["huge", "broken"]
+)
+def test_an_image_that_cannot_be_downscaled_is_sent_for_the_provider_to_judge(data: bytes) -> None:
+    url = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+    payload = _built(_context("claude-opus-5-6"))._get_request_payload(
+        [HumanMessage(content=[{"type": "image_url", "image_url": {"url": url}}])]
+    )
+
+    assert base64.b64encode(data).decode("ascii") in json.dumps(payload["messages"])

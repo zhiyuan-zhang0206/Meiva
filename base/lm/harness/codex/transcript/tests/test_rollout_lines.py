@@ -93,3 +93,35 @@ def test_an_abort_closes_its_turn_and_the_next_turn_can_complete() -> None:
     done = _line(21, "event_msg", {"type": "task_complete", "turn_id": TURN})
     (end,) = parse_rollout_line(done, record=MAIN_RECORD)
     assert isinstance(end, TurnEnd) and end.key == f"turn-end:{TURN}"
+
+
+def _command(**changes: object) -> dict[str, object]:
+    item: dict[str, object] = {
+        "type": "CommandExecution",
+        "id": "exec-1",
+        "command": ["ls"],
+        "cwd": "file:///sample",
+        "status": "completed",
+        "duration": {"secs": 1, "nanos": 0},
+    }
+    return {
+        "type": "item_completed",
+        "turn_id": TURN,
+        "started_at_ms": 1,
+        "completed_at_ms": 2,
+        "item": {**item, **changes},
+    }
+
+
+def test_a_value_outside_its_range_costs_its_own_row_only() -> None:
+    rows: list[object] = [
+        _line(1, "event_msg", {**_command(), "started_at_ms": 2**62}),
+        _line(2, "event_msg", _command(cwd="file://[sample")),
+        _line(3, "event_msg", _command()),
+    ]
+    entries = RolloutReader(MAIN_RECORD).entries(rows)
+    assert [entry.order.seq for entry in entries if isinstance(entry, Anomaly)] == [1, 2]
+    assert [entry.key for entry in entries if entry.order.seq == 3] == [
+        "call:exec-1",
+        "result:exec-1",
+    ]

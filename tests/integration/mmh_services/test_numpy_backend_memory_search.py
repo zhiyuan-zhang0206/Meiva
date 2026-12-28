@@ -227,3 +227,26 @@ def test_bearer_token_authenticates_all_requests_against_shared_server(tmp_path:
             assert authed.all_meta() == {}
         finally:
             authed.close()
+
+
+def test_deletes_wait_as_long_as_an_upsert_for_the_archive_rewrite() -> None:
+    requests: list[httpx.Request] = []
+
+    def _respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"status": "ok"})
+
+    backend = NumPyBackend(fingerprint=_FP, uri="http://memory-search")
+    backend._client = httpx.Client(
+        base_url="http://memory-search", transport=httpx.MockTransport(_respond)
+    )
+    try:
+        backend.delete("a.md")
+        backend.delete_stale_rows([("a.md", {"body": 1})])
+    finally:
+        backend.close()
+
+    assert [(r.url.path, r.extensions["timeout"]["read"]) for r in requests] == [
+        ("/v1/delete", 300.0),
+        ("/v1/delete_stale_batch", 300.0),
+    ]

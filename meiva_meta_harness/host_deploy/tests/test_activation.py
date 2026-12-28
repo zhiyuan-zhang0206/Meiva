@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import plistlib
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -9,6 +11,7 @@ from pydantic import TypeAdapter
 
 from base.native_process.loaded_commit import RELEASE_RECORD, ReleaseRecord
 from meiva_meta_harness.host.net.peer_exchange import HostQuiesceReply
+from meiva_meta_harness.host.system.process_supervisor import ProcessStatus, ServiceState
 from meiva_meta_harness.host_deploy.config import (
     HostUnitConfig,
     LocalDeployConfig,
@@ -204,8 +207,6 @@ def test_activation_does_not_prune_and_preserves_stage_prune_summary(tmp_path: P
 def test_prune_superseded_protects_current_previous_and_staged_release(tmp_path: Path) -> None:
     layout = _activate_env(tmp_path)
     _seed_release(layout, "rel-oldest", "9" * 40, pool="stale-deps", rust_pool="stale-rust")
-    import os
-
     for idx, name in enumerate(("rel-oldest", "rel-old", "rel-prev", "rel-new")):
         path = layout.releases_dir / name
         os.utime(path, (idx + 1, idx + 1))
@@ -232,8 +233,6 @@ def test_prune_superseded_protects_current_previous_and_staged_release(tmp_path:
 
 
 def test_prune_harness_releases_protects_current_previous_and_staged_sha(tmp_path: Path) -> None:
-    import os
-
     layout = HostLayout(tmp_path / "host")
     meiva_home = tmp_path / "data"
     sha_unused_old = "0" * 40
@@ -485,3 +484,61 @@ def test_helper_failure_after_host_health_preserves_activation(tmp_path: Path) -
     assert result.status == "active" and layout.current_link.resolve() == release
     assert result.degraded == ("permissions-helper: cannot launch helper",)
     assert spec.deploy.web_label in _reloaded_labels(supervisor)
+
+
+def test_an_unforced_update_does_not_stop_a_host_whose_state_is_unknown(tmp_path: Path) -> None:
+    layout = _activate_env(tmp_path)
+    spec, supervisor = _spec(tmp_path, force=False)
+    running = supervisor.host()
+    # One query of the supervisor fails; the Host goes on with its turns.
+    supervisor.script_status(running.service, ProcessStatus(ServiceState.UNKNOWN))
+    result = run_transient_update(
+        spec,
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        supervisor=supervisor,
+        run_subprocess=supervisor.run,
+        probe_health=supervisor.health,
+        probe_url=supervisor.page,
+        http_post=supervisor.post,
+    )
+    assert result.status == "failed"
+    assert "whether meiva.host.mini runs is unknown" in result.message
+    assert supervisor.hosts() == [running] and supervisor.quiesced == []
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
+
+
+def test_a_harness_that_cannot_be_selected_keeps_the_rollback_target(tmp_path: Path) -> None:
+    layout = _activate_env(tmp_path)
+    spec, supervisor = _spec(tmp_path)
+    harness = tmp_path / "data" / "harness"
+    (harness / "releases" / spec.commit_sha).mkdir(parents=True)
+    # A directory where the link belongs cannot be replaced by it.
+    (harness / "current" / "bin").mkdir(parents=True)
+    result = run_transient_update(
+        replace(spec, harness_release=harness / "releases" / spec.commit_sha),
+        clock=lambda: _NOW,
+        monotonic=_Ticker(),
+        sleep=lambda _s: None,
+        supervisor=supervisor,
+        run_subprocess=supervisor.run,
+        probe_health=supervisor.health,
+        probe_url=supervisor.page,
+    )
+    assert result.status == "failed"
+    assert layout.current_link.resolve() == layout.releases_dir / "rel-prev"
+    assert layout.previous_link.resolve() == layout.releases_dir / "rel-old"
+
+
+def test_prune_superseded_removes_a_linked_release_without_its_target(tmp_path: Path) -> None:
+    layout = _activate_env(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    linked = layout.releases_dir / "rel-linked"
+    linked.symlink_to(elsewhere)
+    os.utime(linked, (1, 1), follow_symlinks=False)
+    summary = deploy_prune.prune_superseded(1, layout, protected_releases={"rel-new"})
+    assert summary["releases"] == ["rel-linked"]
+    assert not linked.is_symlink() and elsewhere.is_dir()
+    assert set(summary["shared_pools"]) == {"node_modules/orphan", "rust-builds/orphan-rust"}

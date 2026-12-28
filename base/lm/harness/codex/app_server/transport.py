@@ -268,10 +268,10 @@ class StdioAppServer:
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = future
         try:
-            await self._write(request_frame(request_id, method, params))
-            reply = await asyncio.wait_for(
-                future, timeout if timeout is not None else self._request_timeout
-            )
+            # The write counts too: a child that stopped reading its stdin never drains the pipe.
+            async with asyncio.timeout(timeout if timeout is not None else self._request_timeout):
+                await self._write(request_frame(request_id, method, params))
+                reply = await future
         except TimeoutError:
             raise TimeoutError(f"app-server did not answer {method} in time") from None
         finally:

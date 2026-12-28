@@ -25,6 +25,7 @@ class FakeDaemon:
     active: str | None = None
     loaded: bool = True
     source: str = "vscode"
+    effort: str | None = None
     auto_finish: bool = True
     drop_reply: bool = False
     omit_key: bool = False
@@ -72,7 +73,11 @@ class FakeDaemon:
             assert params == {"threadId": THREAD, "excludeTurns": True}
             self.loaded = True
             self.subscribers.add(ws)
-            return {"thread": self.thread(), "approvalPolicy": "on-request"}
+            return {
+                "thread": self.thread(),
+                "approvalPolicy": "on-request",
+                "reasoningEffort": self.effort,
+            }
         if method == "thread/turns/list":
             return self.history(params)
         if method == "thread/unsubscribe":

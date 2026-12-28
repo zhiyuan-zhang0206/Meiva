@@ -12,6 +12,7 @@ from base.api_contracts.memory_search import memory_content_hash as content_hash
 __all__ = ["BATCH_COMMIT_TIMEOUT_S", "MemorySearchBackend", "content_hash"]
 
 BATCH_COMMIT_TIMEOUT_S = 300.0
+"""Bound of every mutation: each one rewrites the whole archive before it is acknowledged."""
 
 
 class MemorySearchBackend(Protocol):

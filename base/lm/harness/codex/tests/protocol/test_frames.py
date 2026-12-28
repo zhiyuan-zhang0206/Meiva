@@ -38,6 +38,9 @@ def test_a_line_that_says_nothing_is_dropped() -> None:
     assert classify(b"") is None
     assert classify(b"[1, 2]") is None
     assert classify(b"null") is None
+    assert classify(b"\xff\xfe not text") is None
+    assert classify(b'{"method":"' + b"\x80" + b'"}') is None
+    assert classify(b"[" * 200_000) is None
     assert classify(b'{"jsonrpc":"2.0","id":"abc","result":{}}') is None
     assert classify(b'{"jsonrpc":"2.0","id":true,"result":{}}') is None
 

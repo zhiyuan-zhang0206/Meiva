@@ -30,23 +30,20 @@ def prune_superseded(
     protected_releases: Collection[str] = (),
 ) -> dict[str, list[str]]:
     """Remove superseded host releases and unused shared pool entries."""
-    plan = prune_releases(
+    pruned = prune_releases(
         layout.releases_dir,
         current_link=layout.current_link,
         previous_link=layout.previous_link,
         keep=keep_releases,
-        dry_run=True,
         extra_protected=protected_releases,
     )
-    for removed in plan.removed:
-        shutil.rmtree(layout.releases_dir / removed)
     survivors = (
         [p for p in sorted(layout.releases_dir.iterdir()) if p.is_dir()]
         if layout.releases_dir.is_dir()
         else []
     )
     return {
-        "releases": list(plan.removed),
+        "releases": list(pruned.removed),
         "shared_pools": list(prune_shared_pools(layout.host_home, survivors)),
     }
 

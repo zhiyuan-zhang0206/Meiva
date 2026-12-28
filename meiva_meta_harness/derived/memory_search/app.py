@@ -26,7 +26,9 @@ from typing import Annotated, Protocol
 
 import numpy as np
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel, Field, ValidationError
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
 
 from base import telemetry
 from base.api_contracts.memory_search import (
@@ -70,6 +72,15 @@ class DecisionReranker(Protocol):
         context_blocks: Sequence[MemoryContextBlock] = (),
         purpose: MemorySearchPurpose = "search",
     ) -> list[RerankHit]: ...
+
+
+class _Refusal(BaseModel):
+    loc: tuple[str | int, ...]
+    msg: str
+    type: str
+
+
+_REFUSALS = TypeAdapter(list[_Refusal])
 
 
 class DeleteBody(BaseModel):
@@ -128,7 +139,7 @@ def _mount_mutations(
 
     class UpsertBody(BaseModel):
         path: RelativeMemoryPath
-        mtime: float
+        mtime: FiniteFloat
         content_hash: str
         kind: str
         chunk_idx: int
@@ -326,6 +337,12 @@ def build_app(
                 _ = flusher.cancel()
 
     app = FastAPI(title="meiva-memory-search", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def refuse_body(_request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Refuse without echoing the input: a NaN or a lone surrogate in it cannot be sent back."""
+        errors = _REFUSALS.validate_python(exc.errors())
+        return JSONResponse({"detail": [error.model_dump() for error in errors]}, status_code=422)
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

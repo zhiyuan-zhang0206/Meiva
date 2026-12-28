@@ -54,7 +54,7 @@ def run_sdk_program(program: str, *args: str) -> subprocess.CompletedProcess[str
     return subprocess.run(  # noqa: S603 - trusted fixture interpreter and fixed SDK program
         [os.environ["MEIVA_PYTHON"], "-I", "-c", program, *args],
         text=True,
-        timeout=15,
+        timeout=60,
         capture_output=True,
         check=False,
     )

@@ -258,9 +258,11 @@ class LocalDeployConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _validate_root_port(self) -> Self:
+    def _validate_distinct_ports(self) -> Self:
         if self.root_port in (self.browser_port, self.web_port):
             raise rule("root_port must be distinct from browser_port and web_port")
+        if self.web_port == self.browser_port:
+            raise rule("web_port must be distinct from browser_port")
         return self
 
     def meiva_home_for(self, *, user_home: Path) -> Path:

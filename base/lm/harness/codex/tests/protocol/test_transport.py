@@ -220,6 +220,35 @@ async def test_request_times_out_and_fails_fast_after_the_peer_exits(tmp_path: P
         await server.close()
 
 
+async def test_a_request_the_peer_does_not_read_times_out_and_leaves_the_stream_usable(
+    tmp_path: Path,
+) -> None:
+    server = transport(tmp_path)
+    await server.start()
+    try:
+        assert await server.request("hold_stdin", {}) == {}
+        async with asyncio.timeout(5):
+            with pytest.raises(TimeoutError, match="did not answer unread in time"):
+                _ = await server.request("unread", {"blob": "x" * 2**20}, timeout=0.2)
+            with pytest.raises(TimeoutError, match="did not answer queued in time"):
+                _ = await server.request("queued", {}, timeout=0.2)
+        (tmp_path / "release-stdin").touch()
+        assert await server.request("echo", {}) == {"echo": "echo"}
+    finally:
+        (tmp_path / "release-stdin").touch()
+        await server.close()
+
+
+async def test_a_line_that_is_not_text_does_not_end_the_stream(tmp_path: Path) -> None:
+    server = transport(tmp_path)
+    await server.start()
+    try:
+        assert await server.request("noise", {}) == {}
+        assert await server.request("echo", {}) == {"echo": "echo"}
+    finally:
+        await server.close()
+
+
 async def test_transport_copies_only_its_explicit_environment_before_start(tmp_path: Path) -> None:
     supplied = {"SESSION_VALUE": "captured"}
     server = StdioAppServer(

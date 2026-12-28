@@ -12,7 +12,8 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
@@ -38,6 +39,7 @@ RUST_BIN_DIR: Final[str] = "rust-bin"
 # launchd starts the updater without Homebrew's directory on PATH.
 CARGO_SYSTEM_DIRS: Final[tuple[Path, ...]] = (Path("/opt/homebrew/bin"),)
 _POOLS: Final[tuple[str, ...]] = ("node_modules", "web-builds", "rust-builds")
+_STAGING_PREFIX: Final[str] = ".tmp-"
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +103,22 @@ def _pool(host_home: Path, kind: str) -> Path:
     path = host_home / "shared" / kind
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+@contextmanager
+def _pool_staging(host_home: Path, name: str) -> Generator[Path]:
+    """An empty directory to fill and then rename into a pool: an entry there is always whole.
+
+    It is not under the `node_modules` pool dir: corepack ignores package.json files that live
+    inside a path component named node_modules.
+    """
+    staging = host_home / "shared" / f"{_STAGING_PREFIX}{name}-{os.getpid()}"
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    try:
+        yield staging
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def _link(link: Path, target: Path) -> None:
@@ -271,16 +289,6 @@ def ensure_shared_node_modules(
     hit = installed.is_dir()
     if not hit:
         shutil.rmtree(modules, ignore_errors=True)
-        # Not under the `node_modules` pool dir: corepack ignores package.json files
-        # that live inside a path component named node_modules.
-        staging = host_home / "shared" / f".tmp-node-{key}-{os.getpid()}"
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True)
-        modules.parent.mkdir(parents=True, exist_ok=True)
-        for path in inputs:
-            target = staging / path.relative_to(web)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            _ = shutil.copy2(path, target)
         cmd = [str(pnpm_bin), "install", "--frozen-lockfile", "--prefer-offline"]
         if pnpm_store_path is not None:
             cmd.extend(["--store-dir", str(pnpm_store_path)])
@@ -293,11 +301,15 @@ def ensure_shared_node_modules(
             meiva_home=meiva_home,
             gateway_port=gateway_port,
         )
-        rc, output = run(cmd, env, cwd=staging)
-        if rc != 0:
-            shutil.rmtree(staging, ignore_errors=True)
-            raise RuntimeError(f"pnpm install failed (rc={rc}): {output.strip()[-400:]}")
-        staging.replace(modules)
+        with _pool_staging(host_home, f"node-{key}") as staging:
+            for path in inputs:
+                target = staging / path.relative_to(web)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                _ = shutil.copy2(path, target)
+            rc, output = run(cmd, env, cwd=staging)
+            if rc != 0:
+                raise RuntimeError(f"pnpm install failed (rc={rc}): {output.strip()[-400:]}")
+            _ = staging.replace(modules)
     _link(web / "node_modules", installed)
     return hit
 
@@ -350,7 +362,8 @@ def ensure_web_build(
 ) -> bool:
     """Provide `<release>/ui/web/.next`, from the pool when the web inputs are unchanged."""
     web = release_dir / "ui" / "web"
-    key = tree_digest(web)[:16]
+    # `next build` writes the gateway's address into the build, so a build is only for that port.
+    key = hashlib.sha256(f"{tree_digest(web)} {gateway_port}".encode()).hexdigest()[:16]
     pooled = _pool(host_home, "web-builds") / key / ".next"
     hit = (pooled / "BUILD_ID").is_file() and not force_rebuild
     if hit:
@@ -373,9 +386,10 @@ def ensure_web_build(
         if rc != 0 or not (web / ".next" / "BUILD_ID").is_file():
             raise RuntimeError(f"web build failed (rc={rc}): {output.strip()[-400:]}")
         shutil.rmtree(web / ".next" / "cache", ignore_errors=True)
-        shutil.rmtree(pooled.parent, ignore_errors=True)
-        pooled.parent.mkdir(parents=True)
-        _clone_tree(web / ".next", pooled, run)
+        with _pool_staging(host_home, f"web-{key}") as staging:
+            _clone_tree(web / ".next", staging / ".next", run)
+            shutil.rmtree(pooled.parent, ignore_errors=True)
+            _ = staging.replace(pooled.parent)
     _ = (web / _WEB_MARKER).write_text(key, encoding="utf-8")
     return hit
 
@@ -648,7 +662,7 @@ def ensure_rust_builds(
         (pooled_bin / name).is_file() and os.access(pooled_bin / name, os.X_OK) for name in binaries
     )
     if not hit:
-        staging = host_home / "shared" / f".tmp-rust-{key}-{os.getpid()}"
+        staging = host_home / "shared" / f"{_STAGING_PREFIX}rust-{key}-{os.getpid()}"
         shutil.rmtree(staging, ignore_errors=True)
         try:
             _build_rust_crates(
@@ -690,8 +704,28 @@ def install_rust_output(source: Path, release: Path) -> None:
             _link(release / RUST_BIN_DIR / entry.name, entry.resolve(strict=True))
 
 
+def _remove_entry(entry: Path) -> bool:
+    """Delete a pool entry, or a file that does not belong there; whether it is gone."""
+    if entry.is_dir() and not entry.is_symlink():
+        shutil.rmtree(entry, ignore_errors=True)
+        return not entry.exists()
+    entry.unlink(missing_ok=True)
+    return True
+
+
+def remove_abandoned_staging(host_home: Path) -> tuple[str, ...]:
+    """Delete what killed builds left beside the pools; returns the names that are gone.
+
+    No build may run meanwhile: `meiva-root` stages one release at a time, and calls this before
+    its builds and after them.
+    """
+    abandoned = sorted((host_home / "shared").glob(f"{_STAGING_PREFIX}*"))
+    return tuple(entry.name for entry in abandoned if _remove_entry(entry))
+
+
 def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> tuple[str, ...]:
-    """Delete pool entries no protected release uses; returns the removed `kind/name` entries."""
+    """Delete pool entries no protected release uses, and what killed builds left; returns the
+    entries that are gone, `kind/name` for those of a pool."""
     used: dict[str, set[str]] = {kind: set() for kind in _POOLS}
     for release in protected_releases:
         link = release / "ui/web/node_modules"
@@ -703,13 +737,12 @@ def prune_shared_pools(host_home: Path, protected_releases: Sequence[Path]) -> t
         rust_marker = release / RUST_BUILD_MARKER
         if rust_marker.is_file():
             used["rust-builds"].add(rust_marker.read_text(encoding="utf-8").strip())
-    removed: list[str] = []
+    removed = list(remove_abandoned_staging(host_home))
     for kind in _POOLS:
         root = host_home / "shared" / kind
         if not root.is_dir():
             continue
         for entry in sorted(root.iterdir()):
-            if entry.name not in used[kind]:
-                shutil.rmtree(entry, ignore_errors=True)
+            if entry.name not in used[kind] and _remove_entry(entry):
                 removed.append(f"{kind}/{entry.name}")
     return tuple(removed)

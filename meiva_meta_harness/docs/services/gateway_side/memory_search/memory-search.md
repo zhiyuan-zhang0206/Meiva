@@ -18,11 +18,13 @@ installs its plist from the unit-spec table and reloads the unit. See
   per path (the response lists `hits`: each file's best row as path, kind,
   chunk_idx and cosine score) — no approximate index, so its results are the reconciliation
   baseline
-- **Persistence**: every mutation rewrites `$MEIVA_HOME/memory-search/vectors.npz`
+- **Persistence**: every mutation that changes a row rewrites `$MEIVA_HOME/memory-search/vectors.npz`
   atomically (tmp file + rename) before acking — a kill-after-ack never loses
   a row; a fresh service loads the file at boot and the indexer's next patrol
   fills what disk says
-- **Broken cache never raises**: a torn, foreign or width-mismatched npz loads
+- **Only rankable vectors**: a row whose vector has a zero or non-finite norm, and a query
+  without a finite norm, are refused with HTTP 422, because their cosine would be NaN
+- **Broken cache never raises**: a torn, damaged, foreign or width-mismatched npz loads
   empty instead of raising — the pool is the source of truth and the indexer's
   next patrol rebuilds it; a raise would crash-loop the sidecar into the same
   broken file on every launch. An absent `last_success_at` / `last_save_seconds`

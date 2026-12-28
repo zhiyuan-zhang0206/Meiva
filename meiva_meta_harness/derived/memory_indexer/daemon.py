@@ -55,9 +55,13 @@ def is_indexable(path: Path, *, config: MemoryIndexerConfig) -> bool:
 def scan_disk(root: Path, *, config: MemoryIndexerConfig) -> dict[Path, str]:
     if not root.exists():
         return {}
+    resolved_root = root.resolve()
     result: dict[Path, str] = {}
     for p in root.rglob(f"*{_MD_SUFFIX}"):
         if not p.is_file() or p.is_symlink() or not is_indexable(p, config=config):
+            continue
+        if _index_key(p, resolved_root) is None:
+            _log.warning("[indexer] skip %r: the index cannot address this file name", str(p))
             continue
         try:
             result[p.resolve()] = content_hash(p.read_text(encoding="utf-8"))
@@ -78,16 +82,15 @@ def vault_rel_path(path: Path, root: Path) -> str:
     resolved = path.resolve()
     if not resolved.is_relative_to(resolved_root):
         raise ValueError(f"memory path escapes vault root: {path}")
-    return clean_memory_path(resolved.relative_to(resolved_root).as_posix())
+    rel = resolved.relative_to(resolved_root).as_posix()
+    if clean_memory_path(rel) != rel:
+        raise ValueError(f"memory path has no canonical key: {path}")
+    return rel
 
 
 def _index_key(path: Path, root: Path) -> str | None:
-    resolved_root = root.resolve()
-    resolved = path.resolve()
-    if not resolved.is_relative_to(resolved_root):
-        return None
     try:
-        return clean_memory_path(resolved.relative_to(resolved_root).as_posix())
+        return vault_rel_path(path, root)
     except ValueError:
         return None
 
@@ -470,7 +473,7 @@ async def connect_backend_with_retry(
                 f"memory search at {uri} rejected its index metadata request "
                 f"({exc.response.status_code}): {exc.response.text}"
             ) from exc
-        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+        except httpx.TransportError as exc:
             last_exc = exc
             _log.info(
                 "[indexer] memory search at %s not ready (%s: %s), retry in 2s...",
