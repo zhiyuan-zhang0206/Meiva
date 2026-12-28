@@ -95,14 +95,24 @@ def _parse_bridge_plist(plist_path: Path) -> BridgeUnit:
 class DiscoveredBridges(NamedTuple):
     units: tuple[BridgeUnit, ...] = ()
     unreadable: tuple[str, ...] = ()
-    """The installed Bridges whose plist says nothing usable, one line each."""
+    """What keeps the installed Bridges from being known, one line each: a plist that says nothing
+    usable, or a directory that cannot be listed."""
 
 
 def discover_bridges(agents_dir: Path) -> DiscoveredBridges:
     """The installed `meiva.bridge.*.plist` LaunchAgents in `agents_dir`."""
     units: list[BridgeUnit] = []
     unreadable: list[str] = []
-    for path in sorted(agents_dir.glob(f"{BRIDGE_PLIST_PREFIX}*.plist")):
+    try:
+        # `Path.glob` takes a directory that it may not list for an empty one.
+        paths = sorted(agents_dir.iterdir())
+    except FileNotFoundError:
+        paths = []
+    except OSError as error:
+        return DiscoveredBridges(unreadable=(f"bridges: {error}",))
+    for path in paths:
+        if not (path.name.startswith(BRIDGE_PLIST_PREFIX) and path.name.endswith(".plist")):
+            continue
         try:
             units.append(_parse_bridge_plist(path))
         except (OSError, ValueError) as error:

@@ -1,7 +1,7 @@
 //! LaunchAgent plist discovery and bridge plist retargeting.
 
 use std::fs;
-use std::io::Cursor;
+use std::io::{self, Cursor};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -216,22 +216,29 @@ pub fn find_installed(agents_dir: &Path, home: &Path, uid: u32) -> InstalledServ
 
 /// Discover `meiva.bridge.*.plist` units in `agents_dir`.
 pub fn discover_bridges(agents_dir: &Path) -> DiscoveredBridges {
-    let Ok(entries) = fs::read_dir(agents_dir) else {
-        return DiscoveredBridges::default();
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|n| n.starts_with(BRIDGE_PLIST_PREFIX) && n.ends_with(".plist"))
-        })
-        .collect();
-    paths.sort();
-
     let mut units = Vec::new();
     let mut unreadable = Vec::new();
+    let unlisted = |err: &io::Error| format!("bridges: {}: {err}", agents_dir.display());
+    let mut paths: Vec<PathBuf> = Vec::new();
+    match fs::read_dir(agents_dir) {
+        Ok(entries) => {
+            for entry in entries {
+                match entry {
+                    Ok(entry) => paths.push(entry.path()),
+                    Err(err) => unreadable.push(unlisted(&err)),
+                }
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => unreadable.push(unlisted(&err)),
+    }
+    paths.retain(|p| {
+        p.file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.starts_with(BRIDGE_PLIST_PREFIX) && n.ends_with(".plist"))
+    });
+    paths.sort();
+
     for path in paths {
         let stem = path
             .file_stem()

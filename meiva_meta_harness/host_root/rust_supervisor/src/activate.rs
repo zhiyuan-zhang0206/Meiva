@@ -178,7 +178,7 @@ fn stop_and_quiesce_hosts(
         q.insert("drained".to_owned(), Value::Null);
         q.insert("remaining_turns".to_owned(), Value::Null);
         state.quiesce_info = Some(q);
-    } else if !running_hosts.is_empty() && req.drain_timeout_s > 0.0 {
+    } else if !running_hosts.is_empty() {
         let t_q = rt.clock.monotonic_s();
         state.t_quiesce_start = Some(t_q);
         let mut drained_all = true;

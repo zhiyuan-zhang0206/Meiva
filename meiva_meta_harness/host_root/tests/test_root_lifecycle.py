@@ -421,6 +421,39 @@ def test_a_damaged_bridge_plist_is_listed_and_keeps_every_bridge_release(
     assert (status, errors) == ("ok", {}) and len(kept) < len(names)
 
 
+def test_bridges_that_cannot_be_listed_are_not_taken_for_none(tmp_path: Path) -> None:
+    harness = RootHarness(tmp_path)
+    releases = bridge_releases_dir(harness.meiva_home)
+    names = ["rel-1", "rel-2", "rel-3", "rel-4"]
+    for name in names:
+        (releases / name).mkdir(parents=True)
+
+    def require_nothing_pruned(agents_dir: Path) -> None:
+        (line,) = discover_bridges(agents_dir).unreadable
+        assert line.startswith("bridges: ")
+        summary = run_default_prune_steps(
+            config=replace(harness.config, agents_dir=agents_dir),
+            layout=harness.layout,
+            release_id="rel-new",
+            sha=NEW_SHA,
+            keep_staging=(),
+        )
+        assert line in summary.errors["bridges"]
+        assert sorted(path.name for path in releases.iterdir()) == names
+
+    # Root may list every directory, so only the file is refused to everyone.
+    a_file = tmp_path / "file"
+    a_file.touch()
+    require_nothing_pruned(a_file)
+    if os.geteuid() != 0:
+        harness.agents_dir.chmod(0o000)
+        try:
+            require_nothing_pruned(harness.agents_dir)
+        finally:
+            harness.agents_dir.chmod(0o700)
+    assert discover_bridges(tmp_path / "missing") == ((), ())
+
+
 def test_wrapped_bridge_preserves_launcher_and_counts_the_interpreter_release(
     tmp_path: Path,
 ) -> None:

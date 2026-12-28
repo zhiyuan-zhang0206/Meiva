@@ -292,12 +292,13 @@ pub fn load_root_config(
             deploy.min_free_mb
         ));
     }
-    let ports = [
+    let mut ports = vec![
         ("port", parsed.port),
         ("deploy.browser_port", deploy.browser_port),
         ("deploy.web_port", deploy.web_port),
         ("deploy.root_port", deploy.root_port),
     ];
+    ports.extend(parsed.peer.iter().map(|peer| ("peer.port", peer.port)));
     if let Some((name, _)) = ports.iter().find(|(_, port)| *port == 0) {
         return Err(format!("{name} must be in 1..=65535, got 0"));
     }
@@ -569,6 +570,11 @@ mod tests {
             let err = load_root_config(&root, &root, None).expect_err(ports);
             assert!(err.contains(reason), "{ports}: {err}");
         }
+        let peer = r#"{"node": "demo", "peer": {"port": 0},
+            "deploy": {"python_bin": "/opt/python", "host_label": "meiva.host.demo"}}"#;
+        fs::write(root.join("host.json"), peer).expect("write host.json");
+        let err = load_root_config(&root, &root, None).expect_err("peer port 0");
+        assert!(err.contains("peer.port must be in 1..=65535"), "{err}");
         let _ = fs::remove_dir_all(&root);
     }
 }

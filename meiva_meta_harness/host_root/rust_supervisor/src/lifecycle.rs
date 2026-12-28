@@ -394,9 +394,6 @@ pub(crate) fn drain_host_if_running(
     service: &ServiceRef,
     timeout_s: f64,
 ) -> Result<DrainOutcome, String> {
-    if timeout_s <= 0.0 {
-        return Ok(DrainOutcome::default());
-    }
     match rt.supervisor.status(service).state {
         ServiceState::Running => {}
         ServiceState::Unknown => {
@@ -488,7 +485,9 @@ pub fn stop_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifecy
         } else {
             Default::default()
         };
-        for host_svc in installed.hosts() {
+        // A stop that leaves the turns no time asks no Host. An update always asks, unless forced.
+        let asked = installed.hosts().filter(|_| req.drain_timeout_s > 0.0);
+        for host_svc in asked {
             let outcome = drain_host_if_running(rt, &host_svc.service, req.drain_timeout_s)?;
             degraded.extend(outcome.degraded.clone());
             drain_outcomes.push(outcome);

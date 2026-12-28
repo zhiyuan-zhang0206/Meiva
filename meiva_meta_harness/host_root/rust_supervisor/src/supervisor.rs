@@ -210,21 +210,29 @@ fn launchd_job_status(output: &str) -> ProcessStatus {
 
 /// What `systemctl show` says of a unit. It prints the properties in an order of its own, whatever
 /// order they were asked for in, so each is read by its name.
+///
+/// Stopped is only what surely has no process: an update stops such a Host without asking it.
 fn systemd_unit_status(output: &str) -> ProcessStatus {
+    // `None` when the property is missing or has two values.
     let property = |name: &str| {
-        output
+        let mut values = output
             .lines()
             .filter_map(|line| line.trim().split_once('='))
-            .find_map(|(key, value)| (key == name).then_some(value))
+            .filter(|(key, _)| *key == name)
+            .map(|(_, value)| value);
+        let first = values.next()?;
+        values.all(|value| value == first).then_some(first)
     };
-    if property("LoadState") == Some("not-found") {
-        return ProcessStatus::not_loaded();
-    }
+    let Some(load) = property("LoadState") else {
+        return ProcessStatus::unknown();
+    };
+    let active = property("ActiveState");
     let pid = property("MainPID").and_then(|raw| raw.parse::<u32>().ok());
-    match (property("ActiveState"), pid) {
-        (Some("active"), Some(pid)) if pid > 0 => ProcessStatus::running(pid),
-        (Some(_), _) => ProcessStatus::stopped(),
-        (None, _) => ProcessStatus::unknown(),
+    match (load, active, pid) {
+        ("not-found", _, _) => ProcessStatus::not_loaded(),
+        (_, Some("active" | "reloading"), Some(pid)) if pid > 0 => ProcessStatus::running(pid),
+        (_, Some("inactive" | "failed"), Some(0)) => ProcessStatus::stopped(),
+        _ => ProcessStatus::unknown(),
     }
 }
 
@@ -819,7 +827,19 @@ mod tests {
                 ProcessStatus::running(4242),
             ),
             (
+                "MainPID=4242\nLoadState=loaded\nActiveState=reloading\n",
+                ProcessStatus::running(4242),
+            ),
+            (
+                "MainPID=7\nMainPID=7\nLoadState=loaded\nActiveState=active\n",
+                ProcessStatus::running(7),
+            ),
+            (
                 "MainPID=0\nLoadState=loaded\nActiveState=failed\n",
+                ProcessStatus::stopped(),
+            ),
+            (
+                "MainPID=0\nLoadState=loaded\nActiveState=inactive\n",
                 ProcessStatus::stopped(),
             ),
             (
@@ -829,6 +849,29 @@ mod tests {
             ("", ProcessStatus::unknown()),
         ] {
             assert_eq!(systemd_unit_status(output), expected, "{output}");
+        }
+        for unclear in [
+            "MainPID=0\nLoadState=loaded\nActiveState=active\n",
+            "MainPID=0\nLoadState=loaded\nActiveState=reloading\n",
+            "MainPID=x\nLoadState=loaded\nActiveState=active\n",
+            "MainPID=-1\nLoadState=loaded\nActiveState=inactive\n",
+            "LoadState=loaded\nActiveState=active\n",
+            "LoadState=loaded\nActiveState=inactive\n",
+            "MainPID=4242\nLoadState=loaded\nActiveState=failed\n",
+            "MainPID=4242\nLoadState=loaded\nActiveState=activating\n",
+            "MainPID=4242\nLoadState=loaded\nActiveState=deactivating\n",
+            "MainPID=0\nLoadState=loaded\nActiveState=\n",
+            "MainPID=0\nLoadState=loaded\n",
+            "MainPID=0\nActiveState=inactive\n",
+            "MainPID=0\nMainPID=7\nLoadState=loaded\nActiveState=inactive\n",
+            "MainPID=0\nLoadState=loaded\nActiveState=inactive\nActiveState=active\n",
+            "MainPID=0\nLoadState=not-found\nLoadState=loaded\nActiveState=inactive\n",
+        ] {
+            assert_eq!(
+                systemd_unit_status(unclear),
+                ProcessStatus::unknown(),
+                "{unclear}"
+            );
         }
     }
 

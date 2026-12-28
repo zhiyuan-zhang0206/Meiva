@@ -552,6 +552,51 @@ fn a_stop_names_a_bridge_that_it_cannot_stop() {
 }
 
 #[test]
+fn bridges_that_cannot_be_listed_are_not_taken_for_none() {
+    let rig = Rig::new();
+    let agents = rig.rt.config.agents_dir.clone();
+    if unsafe { libc::geteuid() } != 0 {
+        fs::set_permissions(&agents, fs::Permissions::from_mode(0o000)).expect("chmod");
+        let reply = rig.stop();
+        fs::set_permissions(&agents, fs::Permissions::from_mode(0o700)).expect("chmod");
+        assert_eq!(reply.degraded.len(), 1, "{:?}", reply.degraded);
+        assert!(reply.degraded[0].starts_with("bridges: "));
+    }
+    fs::remove_dir_all(&agents).expect("remove");
+    assert_eq!(rig.stop().degraded, Vec::<String>::new());
+    write(&agents, "a file", 0o600);
+    let reply = rig.stop();
+    assert_eq!(reply.degraded.len(), 1, "{:?}", reply.degraded);
+    assert!(reply.degraded[0].starts_with("bridges: "));
+}
+
+#[test]
+fn an_update_that_gives_the_turns_no_time_still_asks_the_host() {
+    let request = json!({"release_id": REL_B, "drain_timeout_s": 0.0});
+    let request: RootActivateRequest = serde_json::from_value(request).expect("request");
+    let rig = Rig::new();
+    rig.answer(|_, _| None);
+    let reply = activate_release(&rig.rt, &request);
+    assert!(!reply.ok);
+    let error = reply.error.expect("error");
+    assert!(error.contains("runs but does not answer"), "{error}");
+    assert_eq!(rig.supervisor.fake.calls(), Vec::<String>::new());
+    assert_eq!(reply.current_release.as_deref(), Some(REL_A));
+
+    let rig = Rig::new();
+    let reply = activate_release(&rig.rt, &request);
+    assert!(reply.ok, "{:?}", reply.error);
+    assert_eq!(rig.deploy_status()["quiesce"]["drained"], json!(true));
+
+    // An explicit stop without time is the forced one: it asks nobody, and has nothing to say.
+    let rig = Rig::new();
+    rig.answer(|_, _| None);
+    let request = json!({"drain_timeout_s": 0.0});
+    let reply = stop_services(&rig.rt, &serde_json::from_value(request).expect("request"));
+    assert!(reply.ok && reply.degraded.is_empty(), "{reply:?}");
+}
+
+#[test]
 fn an_activation_without_the_harness_of_its_release_changes_nothing() {
     let rig = Rig::new();
     let _ = rig.configure_harness(&[SHA_A]);
