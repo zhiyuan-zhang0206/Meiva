@@ -94,6 +94,7 @@ class PtyServiceProcess:
                 client.request("ping", socket_path=service_socket(self.home))
                 return
             time.sleep(0.02)
+        self.stop()
         raise AssertionError(f"pty-sessions never answered a ping:\n{self.output()}")
 
     def output(self) -> str:

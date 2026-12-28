@@ -10,5 +10,6 @@ exports = ["build.py", "claim", "exec", "hooks", "interrupt", "llm", "llm_stream
 "tests" = ["_attach_drain.py", "_attach_merge.py", "_callbacks.py", "_init_context.py", "build.py", "claim", "exec", "hooks", "interrupt", "llm"]
 
 [purity]
+"__init__.py" = "strict"
 "_shared.py" = "strict"
 "tool_calls.py" = "strict"

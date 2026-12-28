@@ -5,3 +5,6 @@ exports = ["deps.py", "runner.py", "wiring.py"]
 "reader.py" = ["deps.py"]
 "runner.py" = ["deps.py", "reader.py"]
 "wiring.py" = ["deps.py"]
+
+[purity]
+"deps.py" = "strict"

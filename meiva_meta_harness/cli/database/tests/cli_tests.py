@@ -12,7 +12,6 @@ from base.api_contracts.machine_identity import MachineIdentityReader
 from base.cluster.tests.machine_identity import as_machine as as_machine
 from meiva_meta_harness.cli.database.runtime import CommandRuntime
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
-from meiva_meta_harness.pty_sessions.tests.client.pty_reaper import pty_reaper as pty_reaper
 
 
 @pytest.fixture

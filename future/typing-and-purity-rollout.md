@@ -14,9 +14,11 @@ repository.
   `state_update`). Retiring the
   remaining `gen_pyright_test_environments.py` helper and its hook/docs waits until `meiva/__init__.py` can drop `Any`
   or gets removed in a dedicated cleanup. The `reportUnknown*` rules are already global errors.
-- **`purity = "strict"` for the modules that already qualify**, and `"ratchet"` for the ones that nearly do. In `meiva/`
-  and in `base/` outside `base/api_contracts/host/`, the modules that qualify are declared; most of the rest perform an
-  effect or depend on a module that does, so each needs its effect moved out first. The other trees have not been swept.
+- **`purity = "strict"` for the modules that already qualify**, and `"ratchet"` for the ones that nearly do. In `meiva/`,
+  in `meiva_harness/` and in `base/` outside `base/api_contracts/host/`, the modules that qualify are declared; most of
+  the rest perform an effect or depend on a module that does, so each needs its effect moved out first. In
+  `meiva_harness/` the two dependencies that hold back the most modules are `base.log` and `meiva.support.context`.
+  `meiva_builtins/`, `meiva_meta_harness/`, `scripts/` and `packaging/` have not been swept.
   The count of recorded debt is `.venv/bin/python -m meizel debt`; each entry names its owner and exit condition.
 - **The frontend.** Nothing checks `ui/web/src` for the same boundaries: import doors, module mocks, and pure state
   reducers that stay pure. It needs a TypeScript scanner in `meizel` first.

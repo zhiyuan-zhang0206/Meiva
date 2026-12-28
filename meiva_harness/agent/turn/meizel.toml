@@ -1,4 +1,5 @@
 exports = ["runloop.py"]
 
 [purity]
+"runloop.py" = "strict"
 "__init__.py" = "strict"

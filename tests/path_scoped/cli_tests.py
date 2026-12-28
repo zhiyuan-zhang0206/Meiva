@@ -15,7 +15,6 @@ from meiva_meta_harness.cli.database.tests.cli_tests import (
     installed_machine_identity as installed_machine_identity,
 )
 from meiva_meta_harness.cli.database.tests.command_inputs import command_runtime as command_runtime
-from meiva_meta_harness.pty_sessions.tests.client.pty_reaper import pty_reaper as pty_reaper
 
 
 @pytest.fixture(autouse=True)
