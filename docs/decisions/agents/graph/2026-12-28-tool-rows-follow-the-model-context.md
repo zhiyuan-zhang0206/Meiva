@@ -35,5 +35,6 @@ the call was made. The outputs follow in the order of the calls.
   down by one place. Open pages receive the moved rows.
 - An output no longer stands next to its call, so a reader needs the name of the tool on it.
 - Codex names no model message. Its calls stand together only if they ran at the same time.
-- Sessions attached through the Bridge have their own writer and still alternate for Claude Code and
-  Codex.
+- Sessions attached through the Bridge follow the same rule. The Bridge does not import the Host, so
+  the rule lives in `base/`. The Bridge says where each new item stands and which call an output
+  belongs to; rows written before this keep their old order.

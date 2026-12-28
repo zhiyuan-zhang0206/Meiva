@@ -6,6 +6,7 @@ from itertools import groupby
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.session.evidence.record import RecordRow
+from base.lm.harness.session.transcript.call_order import in_context_order
 from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows, scrub
 from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     ReplyPolicy,
@@ -16,7 +17,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.record.read impor
     project_record_rows,
 )
 
-from .call_order import in_context_order
 from .work_steps import bounded_work_item, work_chat_visibility
 
 

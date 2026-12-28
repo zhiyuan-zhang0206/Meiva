@@ -53,6 +53,7 @@ from base.lm.harness.session.transcript.record_file import (
 )
 
 from .antigravity_input_hold import InputHoldBuffer, ReadyDraft
+from .context_order import ContextOrder
 from .inline_media import (
     ALLOWED_IMAGE_MIMES,
     inline_image_budgets,
@@ -289,7 +290,7 @@ def _work_timing(draft: TimelineDraft, source_row: FileRow | None) -> tuple[str 
 def _item(
     draft: TimelineDraft,
     *,
-    follows: BridgeItemRef | None,
+    order: ContextOrder,
     subagent_sender: str | None = None,
     source_row: FileRow | None = None,
     media_root: Path | None = None,
@@ -306,10 +307,13 @@ def _item(
         if draft.kind is DraftKind.USER_MESSAGE
         else (None, None)
     )
+    turn_id = draft.turn or "native-initial"
+    place = order.draft(BridgeItemRef(provider_turn_id=turn_id, provider_item_id=item_id), draft)
     return BridgeProjection(
-        provider_turn_id=draft.turn or "native-initial",
+        provider_turn_id=turn_id,
         provider_item_id=item_id,
-        follows=follows,
+        follows=place.follows,
+        output_of=place.output_of,
         input_key=input_key if draft.kind is DraftKind.USER_MESSAGE else None,
         item=TimelineItem(
             item_id=item_id,
@@ -625,7 +629,7 @@ class AntigravityRecord:
     background: BackgroundState = field(default_factory=_new_background_state, init=False)
     _command_starts: dict[str, float] = field(default_factory=dict, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
-    _last_item: BridgeItemRef | None = field(default=None, init=False)
+    _order: ContextOrder = field(default_factory=ContextOrder, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
     _held_inputs: InputHoldBuffer = field(default_factory=InputHoldBuffer, init=False)
@@ -655,7 +659,7 @@ class AntigravityRecord:
         self.background = _new_background_state()
         self._command_starts.clear()
         self._last_row_ts = 0.0
-        self._last_item = None
+        self._order = ContextOrder()
         self.last_model = None
         self.last_effort = None
         self._held_inputs.clear()
@@ -739,13 +743,12 @@ class AntigravityRecord:
         for entry in ready:
             item = _item(
                 entry.draft,
-                follows=self._last_item,
+                order=self._order,
                 subagent_sender=entry.subagent_sender,
                 source_row=entry.source_row,
                 media_root=media_root,
                 input_key=entry.desktop_key,
             )
-            self._last_item = item.ref
             rendered.append(item)
         return rendered
 

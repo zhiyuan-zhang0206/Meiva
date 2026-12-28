@@ -17,6 +17,7 @@ from base.lm.harness import (
     ToolUse,
     TurnStarted,
 )
+from base.lm.harness.session.transcript.call_order import message_of_block
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import Order, ToolStatus
 from base.lm.harness.session.transcript.record_file import scrub
@@ -25,8 +26,6 @@ from meiva_meta_harness.agent_host.history.transcript_timeline.items import (
     format_tool_use,
     item_of,
 )
-
-from .call_order import message_of_block
 
 _BODY_LIMIT = 32_768
 

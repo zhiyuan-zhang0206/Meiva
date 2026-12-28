@@ -414,6 +414,37 @@ def test_an_update_of_an_earlier_step_does_not_place_a_new_one(tmp_path: Path) -
     assert _shown(writes) == [("first", "completed"), ("second", "streaming")]
 
 
+def test_a_call_read_after_an_output_stands_before_it(tmp_path: Path) -> None:
+    """Each output names its call, and a second reading changes nothing."""
+    writes = _writes(tmp_path)
+    one, two = _item("one", "tool_call"), _item("two", "tool_call")
+    two = two.model_copy(update={"follows": one.ref})
+    out_one = _item("out-one", "tool_call_output").model_copy(
+        update={"follows": one.ref, "output_of": one.ref}
+    )
+    out_two = _item("out-two", "tool_call_output").model_copy(
+        update={"follows": out_one.ref, "output_of": two.ref}
+    )
+    record = (one, out_one, two, out_two)
+    _ = _send(writes, *record)
+    once = _records(writes)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        rows = object_sequence(
+            conn.execute(
+                "SELECT payload, parent_item_id FROM timeline_items ORDER BY seq"
+            ).fetchall()
+        )
+    prefix = f"br:{_SCOPE.binding_id}:t1:"
+    assert rows == [
+        ("one", None),
+        ("two", None),
+        ("out-one", f"{prefix}one"),
+        ("out-two", f"{prefix}two"),
+    ]
+    _ = _send(writes, *record)
+    assert _records(writes) == once
+
+
 def test_an_input_that_is_joined_by_a_replay_stands_before_its_reply(tmp_path: Path) -> None:
     writes = _writes(tmp_path)
     receipt = writes.accept(

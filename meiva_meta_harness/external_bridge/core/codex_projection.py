@@ -33,6 +33,7 @@ from base.lm.harness.session import SessionTotals
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER
 
 from .codex_reading import CodexReading, TurnView
+from .context_order import Place
 from .inline_media import pack_inline_refs
 
 _MAX_TEXT = 128 * 1024
@@ -185,10 +186,28 @@ def _tool_use_and_result(
     return use, result
 
 
-def _item_before(reading: CodexReading, view: TurnView) -> BridgeItemRef | None:
-    """What a new item of this turn follows. History can add to a turn after the next one began."""
-    last = next(reversed(view.items.values()), None)
-    return reading.newest if last is None else last.ref
+def _place(reading: CodexReading, view: TurnView, ref: BridgeItemRef, item: TimelineItem) -> Place:
+    """Where a new item of this turn stands. History can add to a turn after the next one began."""
+    if not view.items:
+        view.order.last = reading.newest
+    call_id = ref.provider_item_id.rpartition(":")[0]
+
+    def still_ran(earlier: str) -> bool:
+        output = view.items[f"{earlier}:output"].item
+        ended, made = _parse_utc(output.ended_at), _parse_utc(item.started_at)
+        return output.activity_pending is True or (
+            ended is not None and made is not None and ended > made
+        )
+
+    match item.kind:
+        case "tool_call":
+            place = view.order.call(ref, call_id, still_ran=still_ran)
+        case "tool_call_output":
+            place = view.order.output(ref, call_id)
+        case _:
+            place = view.order.item(ref)
+    reading.newest = view.order.last
+    return place
 
 
 def _upsert_projection(
@@ -209,16 +228,20 @@ def _upsert_projection(
         timeline = timeline.model_copy(update={"started_at": started_at, "ended_at": ended_at})
     if prior is not None and prior.item == timeline and prior.input_key == input_key:
         return
+    if prior is None:
+        ref = BridgeItemRef(provider_turn_id=turn, provider_item_id=item_key)
+        place = _place(reading, view, ref, timeline)
+    else:
+        place = Place(prior.follows, prior.output_of)
     projection = BridgeProjection(
         provider_turn_id=turn,
         provider_item_id=item_key,
-        follows=_item_before(reading, view) if prior is None else prior.follows,
+        follows=place.follows,
+        output_of=place.output_of,
         item=timeline,
         input_key=input_key,
     )
     view.items[item_key] = projection
-    if prior is None:
-        reading.newest = projection.ref
     reading.unsent.append(projection)
 
 

@@ -416,6 +416,9 @@ def _write_row(
             item.item,
             item_id=item_id,
             turn_id=f"br:{binding.binding_id}:{item.provider_turn_id}",
+            parent_item_id=(
+                None if item.output_of is None else _record_item_id(binding, item.output_of)
+            ),
             status=status,
             provider_turn_id=item.provider_turn_id,
             reply_mode=(
