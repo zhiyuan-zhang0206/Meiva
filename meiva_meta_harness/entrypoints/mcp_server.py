@@ -18,7 +18,7 @@ Server subprocess sharing: a server entry may declare `"shared"` in its
 - `"shared": "browser"` / `"shared": "computer_use"` — no child at all: the daemon
   dials the per-machine browser-mcp / computer-mcp service's line protocol
   directly (each connection keeps its own socket, so page affinity / agent
-  identity stays per agent). Replaces the 60+MB mcp_wrapper.
+  identity stays per agent).
 - `"shared": true` — one daemon-wide stdio child serves every connection
   (serialized per server), for stateless servers like x.
 

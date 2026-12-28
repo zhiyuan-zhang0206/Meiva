@@ -39,10 +39,11 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 - `meiva/mcps/config.py` — config loading, two-layer merging
 - `meiva/mcps/oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
 - `meiva_meta_harness/entrypoints/mcp_server.py` — **shared daemon process main loop** (`python -m meiva_meta_harness.entrypoints.mcp_server`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
-- `meiva/mcps/browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path; process-less replacement for `meiva_meta_harness.desktop.browser.mcp_wrapper`)
+- `meiva/mcps/browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path)
 - `meiva_meta_harness/cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
 - `meiva/support/packages/mcp_enabled.py` — enable/disable configuration management
-- `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` — the daemon dials the browser-mcp service directly; the `meiva_meta_harness.desktop.browser.mcp_wrapper` stdio bridge remains the declared command and the bridge the host turn provider launches); scanned by `meiva/mcps/config.py:builtin_mcp_paths()`
+- `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` selects a direct dial in the MCP daemon)
+- `meiva-mcp-bridge` — desktop stdio bridge mounted by external harness providers
 
 ## Current MCP Servers
 | Server | Type | Purpose | Expand |

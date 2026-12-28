@@ -4,4 +4,4 @@ exports = ["browser", "computer", "mcp_socket_bridge.py", "peer_forward.py", "pe
 "browser" = ["mcp_socket_bridge.py", "peer_forward.py", "sidecar_launch.py"]
 "computer" = ["mcp_socket_bridge.py", "peer_forward.py", "sidecar_launch.py"]
 "peer_forward.py" = ["mcp_socket_bridge.py"]
-"tests" = ["browser", "computer", "mcp_socket_bridge.py", "rust_bridge_bin.py"]
+"tests" = ["computer", "mcp_socket_bridge.py", "rust_bridge_bin.py"]

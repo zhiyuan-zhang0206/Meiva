@@ -50,7 +50,7 @@ agent's shared MCP daemon (meiva_meta_harness.entrypoints.mcp_server)
 
 - **chrome-devtools-mcp upstream** (Chrome DevTools MCP): the npm package that actually speaks CDP to drive Chrome. Its collector subscribes to targets across the **entire browser**, so each upstream buffers network/console traffic for all tabs.
 - **mcp_daemon** (`meiva_meta_harness.desktop.browser.mcp_daemon`): the in-unit child of the `browser` launchd unit (the socket and service are still named `browser-mcp`). A per-machine **single** upstream, shared across all agents via a Unix socket. With one upstream per agent, every upstream buffers all browser traffic and memory grows with the number of browser agents; sharing one means each tab's traffic is received only once.
-- **in-daemon line client** (`meiva/mcps/browser.py:connect_browser_direct`, wired via `"shared": "browser"` in `mcps/chrome/.mcp.json`): the agent's shared MCP daemon dials the browser-mcp service's line protocol directly, **no child process at all**. This avoids the memory cost of a `meiva_meta_harness.desktop.browser.mcp_wrapper` stdio bridge process per agent. Each agent connection keeps its own socket, so the daemon's per-connection page affinity still isolates agents; `renew_page` is a daemon-owned tool appended after the upstream catalog (see "Page Lifetime (TTL)"). The client self-heals a desynced stream (a response id that does not match the request, or a corrupt line): it rebuilds the socket and restarts the id counter, so a lost response line fails one call but never bricks the connection.
+- **in-daemon line client** (`meiva/mcps/browser.py:connect_browser_direct`, wired via `"shared": "browser"` in `mcps/chrome/.mcp.json`): the agent's shared MCP daemon dials the browser-mcp service's line protocol directly, **no child process at all**. Each agent connection keeps its own socket, so the daemon's per-connection page affinity still isolates agents; `renew_page` is a daemon-owned tool appended after the upstream catalog (see "Page Lifetime (TTL)"). The client self-heals a desynced stream (a response id that does not match the request, or a corrupt line): it rebuilds the socket and restarts the id counter, so a lost response line fails one call but never bricks the connection.
 
 ## Two Invariants (daemon side, to make a single upstream safe for multiple clients)
 - **Serial lock**: machine-wide one-at-a-time browser operations, multi-step sequences do not interleave.
@@ -68,7 +68,9 @@ Every page this stack **creates** — an explicit `new_page`, or the auto-create
 ## Configuration Layer and Startup Form
 chrome is the **builtin (native) layer** in the MCP config merge (builtin < machine, see [MCP Server System](../../../../meiva/mcps/docs/mcps.md)): its definition ships with the code in `mcps/chrome/.mcp.json`.
 
-Launch is **relative path direct launch** for the declared command, never `uv run` (the latter is a persistent wrapper process, pure overhead under per-agent spawn): command writes a relative interpreter `.venv/bin/python`, and `meiva/mcps/config.py:server_cwd()` determines the spawn cwd per effective layer — built-in **pins to repo root**, so relative paths resolve to the repo venv. Since `"shared": "browser"` the daemon never spawns this command at all — it dials the browser-mcp service socket directly; the command line is retained for compatibility and as documentation of the underlying bridge.
+The `"shared": "browser"` declaration selects a direct dial to the browser
+service socket. External harnesses get their own stdio configuration from the
+host provider, which launches the staged `meiva-mcp-bridge --kind browser`.
 
 ## Gating / Lifecycle
 - The local browser service is gated by its installed launchd unit, the display, and Chrome and npx availability — see [Browser service](../../../../meiva_meta_harness/docs/services/agent_runner_side/browser/browser/browser.md).
@@ -79,9 +81,9 @@ Launch is **relative path direct launch** for the declared command, never `uv ru
 - [Browser — Headed Chrome Reuse Service](../../../../meiva_meta_harness/docs/services/agent_runner_side/browser/browser/browser.md) — service/lifecycle for shared Chrome startup + upstream daemon
 
 ## Entry Points
-- `mcps/chrome/.mcp.json` — chrome MCP server definition (`"shared": "browser"` — daemon dials the browser-mcp service directly; declared command = relative direct launch `.venv/bin/python -m meiva_meta_harness.desktop.browser.mcp_wrapper`, also the stdio bridge the host turn provider launches)
+- `mcps/chrome/.mcp.json` — chrome MCP server definition (`"shared": "browser"` selects the direct dial)
 - `meiva/mcps/browser.py` — in-daemon line-protocol client (the live chrome path)
-- `meiva_meta_harness/desktop/browser/mcp_wrapper.py` — the per-agent stdio bridge (the declared command, launched by the host turn provider; current MCP daemons dial the service directly)
+- `meiva-mcp-bridge --kind browser` — the stdio bridge launched by the host turn provider
 - `meiva_meta_harness/desktop/browser/mcp_daemon.py` — per-machine shared upstream daemon, the in-unit child of the `browser` launchd unit (socket/service named `browser-mcp`)
 
 ## Notes

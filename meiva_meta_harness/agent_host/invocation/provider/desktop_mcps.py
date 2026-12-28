@@ -108,6 +108,7 @@ def desktop_mcp_servers(
 
     `browser` and `computer` say which services this node runs, not which are up: a session that
     opens before its service still mounts the bridge, which connects when a tool is used.
+    A configured service with a socket path requires an installed bridge executable.
     `env` holds only socket paths and the Agent id, so a provider may put it on a command line.
     """
     if python is None or not python.is_absolute():
@@ -134,10 +135,10 @@ def desktop_mcp_servers(
         ),
     )
     servers: list[StdioMcpServer] = []
-    for configured, name, package, socket_env, sock in candidates:
+    for configured, name, kind, socket_env, sock in candidates:
         if not (configured and sock is not None):
             continue
-        command, args = resolve_mcp_bridge_command(package, python=python, environ=environ)
+        command, args = resolve_mcp_bridge_command(kind, python=python, environ=environ)
         servers.append(
             StdioMcpServer(
                 name=name,

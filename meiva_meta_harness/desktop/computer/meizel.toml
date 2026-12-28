@@ -1,4 +1,4 @@
-exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.py", "protocol.py", "tests"]
+exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "protocol.py", "tests"]
 
 [uses]
 "action_telemetry.py" = ["errors.py", "input.py", "screen.py", "targets.py"]
@@ -15,7 +15,7 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 "screen.py" = ["errors.py", "targets.py"]
 "session.py" = ["ax_ids.py", "ax_tools.py", "batch.py", "config.py", "errors.py", "execute.py", "input.py", "ocr", "screen.py"]
 "targets.py" = ["errors.py"]
-"tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "batch.py", "config.py", "errors.py", "execute.py", "inline_image.py", "mcp_daemon.py", "mcp_wrapper.py", "ocr", "protocol.py", "screen.py", "session.py", "targets.py"]
+"tests" = ["ax_act.py", "ax_gap.py", "ax_ids.py", "ax_tools.py", "batch.py", "config.py", "errors.py", "execute.py", "inline_image.py", "mcp_daemon.py", "ocr", "protocol.py", "screen.py", "session.py", "targets.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -26,4 +26,3 @@ exports = ["config.py", "execute.py", "input.py", "mcp_daemon.py", "mcp_wrapper.
 
 [roots]
 "mcp_daemon.py" = { kinds = ["argv", "clock", "environ", "home", "platform"], why = "process entry point of the computer-use MCP daemon: parses CLI flags, reads its launch environment, the home, invoking user home, platform capability; builds process clock from SYSTEM_TIMERS" }
-"mcp_wrapper.py" = { kinds = ["argv", "environ", "home", "pid"], why = "stdio wrapper parses optional CLI overrides, reads MEIVA_AGENT_ID and MEIVA_COMPUTER_MCP_SOCKET, falls back to meiva_home(), and hands stdin/stdout to the bridge" }

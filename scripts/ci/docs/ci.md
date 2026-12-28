@@ -12,8 +12,7 @@ the scheduled audit workflow: [Weekly dependency audit](dependency-audit.md).
   - `meiva_meta_harness/agent_host/invocation/host_runtime/tests/test_structural_budgets.py`:
     roster scalability (`N=50` vs `N=1,000`, warm `read_roster` opens 0 `agent.db` / 0 `host.db`
     and cold `host.db` opens once; visible roster payload does not grow with hidden workers),
-    saturated transcript `Projector.memory_sizes()` bounds, and cold-start RSS / forbidden-import
-    checks for `desktop.browser.mcp_wrapper` and `desktop.computer.mcp_wrapper`.
+    and saturated transcript `Projector.memory_sizes()` bounds.
   - `meiva_meta_harness/external_bridge/tests/test_antigravity_liveness.py`:
     `DescendantTranscriptTracker` settled memory slope (`N=20` vs `N=200`, `< 2 KiB / entry`).
     Kept in `external_bridge/tests/` so `agent_host` never imports `external_bridge`.
@@ -59,7 +58,8 @@ The `rust` job in `.github/workflows/ci.yml` is gated by `classify_rust` in
 - Runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and
   `cargo build --release` for each present crate, plus:
   - `meiva_meta_harness/host_root/rust_supervisor/parity_check.py` when present;
-  - `scripts/ci/rust_bridge_parity_check.py --binary ...` when `rust_bridge` is present.
+  - `scripts/ci/rust_bridge_parity_check.py --binary ...` checks both desktop bridge kinds against
+    the daemon wire protocol and the Python MCP SDK.
 
 CI entry points supply required host, clock and URL ports and the utility
 checkout's workflow-presence fact. The commands root captures the process

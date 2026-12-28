@@ -139,8 +139,8 @@ Every other tunable is a constant in the module that uses it: the CDP and
 permissions-helper ports (`base.host.env.port_table.FIXED_PORTS`), the MCP call
 timeout (`mcp_socket_bridge.CONNECT_TIMEOUT_S`, 60s), the page TTL and
 the computer-use windows (`meiva_meta_harness.desktop.computer.config.COMPUTER_USE_CONFIG`).
-The per-agent stdio wrappers (`mcp_wrapper.py`) take their socket from their
-launch environment.
+External harnesses launch the staged `meiva-mcp-bridge --kind browser`.
+The bridge receives its daemon socket in the launch environment.
 
 ## Socket protocol
 

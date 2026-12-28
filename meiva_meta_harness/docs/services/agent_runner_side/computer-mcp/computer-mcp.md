@@ -44,15 +44,10 @@ agent execute_code
 ```
 `agent_id` rides the request envelope (`meiva/mcps/__init__.py` stamps it from
 `MEIVA_AGENT_ID`; the mcp daemon forwards it onto the computer line protocol).
-It lands in the audit stream, where it is likewise self-reported by the
-agent's own process. Local fallback (no mcp-daemon):
-`meiva_meta_harness/desktop/computer/mcp_wrapper.py` dials the daemon
-directly and stamps the same identity on every request, including `list_tools`.
-It uses `meiva_meta_harness/desktop/mcp_socket_bridge.py` for socket framing and
-reconnection; its own policy closes a connection after any delivered error.
-P1 safety change: write/drain errors now surface without retry because delivery
-may be unknown and a desktop action could repeat; a closed socket detected
-before writing remains retryable.
+The same identity lands in the audit stream. External harnesses use
+`meiva-mcp-bridge --kind computer` to dial the daemon and stamp the identity
+on each request. A transport failure after any byte was sent surfaces to the
+caller because retrying could repeat a desktop action.
 
 ## Tool surface
 `snapshot` / `click` / [drag](drag.md) / `mouse_down` / `mouse_up` / `move` / `cursor_position` /

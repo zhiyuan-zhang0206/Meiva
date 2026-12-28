@@ -1,11 +1,6 @@
 {
   "mcpServers": {
     "computer_use": {
-      "command": ".venv/bin/python",
-      "args": [
-        "-m",
-        "meiva_meta_harness.desktop.computer.mcp_wrapper"
-      ],
       "requires": {
         "display": true
       },

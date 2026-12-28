@@ -13,8 +13,6 @@ import pytest
 from mcp import ClientSession, types
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from base.host.env.agent_env import CHROME_MCP_SOCKET_ENV
-from meiva_meta_harness.desktop.browser import mcp_wrapper
 from meiva_meta_harness.desktop.browser.tests.fake_browser import serve_with_upstream
 
 
@@ -97,17 +95,6 @@ async def test_pg_free_browser_mcp_serves_unix_socket_without_gateway() -> None:
                 writer.close()
                 with suppress(OSError):
                     await writer.wait_closed()
-
-            resolved = mcp_wrapper.direct_socket_path(
-                mcp_wrapper.parse_args([]), {CHROME_MCP_SOCKET_ENV: str(sock)}
-            )
-            assert resolved == sock
-            link = mcp_wrapper.ReconnectingSocketLink(socket_path=sock, timeout_reader=lambda: 5.0)
-            try:
-                listed = await link.request({"method": "list_tools"})
-                assert isinstance(listed, list)
-            finally:
-                link.close()
         finally:
             stop.set()
             await asyncio.wait_for(task, timeout=5.0)

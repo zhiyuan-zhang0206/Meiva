@@ -9,13 +9,11 @@ Covers:
    (`DescendantTranscriptTracker` settled-descendant memory slope lives in
    `meiva_meta_harness/external_bridge/tests/test_antigravity_liveness.py` to keep
    `agent_host` free of `external_bridge` imports under `meizel` layering.)
-3. Desktop MCP stdio wrapper cold-start RSS & heavy-import guard in isolated subprocesses.
 """
 
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
@@ -23,9 +21,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 from uuid import UUID
-
-import pytest
-from pydantic import TypeAdapter
 
 from base.api_contracts.agent_contract import Harness
 from base.lm.harness.session.transcript.entries import (
@@ -69,9 +64,6 @@ from meiva_meta_harness.storage.schemas.agent import AGENT_DB
 
 _BASE_TIME = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 _VISIBLE_COUNT = 5
-# Generous cross-platform cap (bare CPython 3.12 on macOS arm64 is ~15 MB; slim wrappers are ~26 MB;
-# pre-PR #221 wrappers were 65-74 MB).
-_WRAPPER_RSS_BUDGET_MB = 80.0
 
 
 class _NoWake:
@@ -320,19 +312,3 @@ def test_projector_memory_sizes_stay_within_constant_bounds() -> None:
     assert sizes["closed"] == TURNS_LIMIT, sizes
     assert sizes["reported"] == REPORTED_LIMIT, sizes
     assert sizes["orphans"] == 0, sizes
-
-
-@pytest.mark.parametrize("target", ["browser", "computer"])
-def test_mcp_wrapper_cold_start_rss_and_import_budget(target: str) -> None:
-    """Budget 3: stdio MCP wrappers stay slim in fresh subprocesses."""
-    probe = Path(__file__).with_name("wrapper_rss_probe.py")
-    out = subprocess.check_output([sys.executable, str(probe), target], text=True, timeout=30)  # noqa: S603
-    measured = TypeAdapter(dict[str, object]).validate_json(out)
-    forbidden = measured["forbidden"]
-    assert forbidden == [], f"{target} wrapper imported heavy modules: {forbidden}"
-    rss_raw = measured["rss_mb"]
-    assert isinstance(rss_raw, (int, float))
-    rss_mb = float(rss_raw)
-    assert rss_mb < _WRAPPER_RSS_BUDGET_MB, (
-        f"{target} wrapper cold-start RSS {rss_mb:.2f} MB exceeded budget {_WRAPPER_RSS_BUDGET_MB:.1f} MB"
-    )
