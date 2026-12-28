@@ -1,9 +1,9 @@
-//! Minimal synchronous loopback HTTP/1.1 client (`127.0.0.1` only).
+//! Minimal synchronous HTTP/1.1 client for the services of this machine.
 //! Zero TLS, zero DNS, zero proxy env vars, zero redirects.
 
 use std::fmt::Write as _;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -16,6 +16,12 @@ const MAX_TRAILER_BYTES: usize = 64 * 1024;
 pub struct HttpResponse {
     pub status: u16,
     pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    pub fn is_success(&self) -> bool {
+        (200..300).contains(&self.status)
+    }
 }
 
 #[derive(Debug)]
@@ -48,22 +54,25 @@ pub fn percent_encode(input: &str) -> String {
 }
 
 fn is_timeout(err: &std::io::Error) -> bool {
-    matches!(
-        err.kind(),
-        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-    )
+    matches!(err.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock)
+}
+
+fn read_error(err: std::io::Error) -> HttpError {
+    if is_timeout(&err) {
+        HttpError::Timeout
+    } else {
+        HttpError::Protocol(err.to_string())
+    }
 }
 
 fn read_bounded_crlf_line(reader: &mut impl BufRead, max_len: usize) -> Result<Vec<u8>, HttpError> {
     let mut line = Vec::new();
     loop {
-        let available = reader.fill_buf().map_err(|e| {
-            if is_timeout(&e) {
-                HttpError::Timeout
-            } else {
-                HttpError::Protocol(e.to_string())
-            }
-        })?;
+        let available = match reader.fill_buf() {
+            // Linux ends a read that has a timeout when the process is stopped and continued.
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            filled => filled.map_err(read_error)?,
+        };
         if available.is_empty() {
             return Err(HttpError::Protocol(
                 "unexpected EOF before CRLF".to_string(),
@@ -153,21 +162,9 @@ fn read_chunked_body(reader: &mut impl BufRead) -> Result<Vec<u8>, HttpError> {
         let chunk_len = chunk_len_u64 as usize;
         let start = out.len();
         out.resize(start + chunk_len, 0);
-        reader.read_exact(&mut out[start..]).map_err(|e| {
-            if is_timeout(&e) {
-                HttpError::Timeout
-            } else {
-                HttpError::Protocol(e.to_string())
-            }
-        })?;
+        reader.read_exact(&mut out[start..]).map_err(read_error)?;
         let mut crlf = [0u8; 2];
-        reader.read_exact(&mut crlf).map_err(|e| {
-            if is_timeout(&e) {
-                HttpError::Timeout
-            } else {
-                HttpError::Protocol(e.to_string())
-            }
-        })?;
+        reader.read_exact(&mut crlf).map_err(read_error)?;
         if &crlf != b"\r\n" {
             return Err(HttpError::Protocol("missing CRLF after chunk".to_string()));
         }
@@ -263,13 +260,7 @@ fn read_response_from(reader: &mut impl BufRead) -> Result<HttpResponse, HttpErr
             ));
         }
         let mut buf = vec![0u8; len];
-        reader.read_exact(&mut buf).map_err(|e| {
-            if is_timeout(&e) {
-                HttpError::Timeout
-            } else {
-                HttpError::Protocol(e.to_string())
-            }
-        })?;
+        reader.read_exact(&mut buf).map_err(read_error)?;
         buf
     } else {
         let mut buf = Vec::new();
@@ -277,13 +268,7 @@ fn read_response_from(reader: &mut impl BufRead) -> Result<HttpResponse, HttpErr
             .by_ref()
             .take((MAX_RESPONSE_BYTES + 1) as u64)
             .read_to_end(&mut buf)
-            .map_err(|e| {
-                if is_timeout(&e) {
-                    HttpError::Timeout
-                } else {
-                    HttpError::Protocol(e.to_string())
-                }
-            })?;
+            .map_err(read_error)?;
         if buf.len() > MAX_RESPONSE_BYTES {
             return Err(HttpError::Protocol(
                 "response body exceeded limit".to_string(),
@@ -299,15 +284,14 @@ fn read_response(stream: TcpStream) -> Result<HttpResponse, HttpError> {
     read_response_from(&mut reader)
 }
 
-pub fn loopback_request(
-    port: u16,
+pub fn send_request(
+    addr: SocketAddr,
     method: &str,
     path_and_query: &str,
     bearer_token: Option<&str>,
     json_body: Option<&[u8]>,
     timeout: Duration,
 ) -> Result<HttpResponse, HttpError> {
-    let addr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port));
     let mut stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| {
         if is_timeout(&e) {
             HttpError::Timeout
@@ -322,37 +306,28 @@ pub fn loopback_request(
         .set_write_timeout(Some(timeout))
         .map_err(|_| HttpError::Unreachable)?;
 
-    let mut req = format!(
-        "{method} {path_and_query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
-    );
+    let mut head =
+        format!("{method} {path_and_query} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n");
     if let Some(token) = bearer_token {
-        let _ = write!(&mut req, "Authorization: Bearer {token}\r\n");
+        let _ = write!(&mut head, "Authorization: Bearer {token}\r\n");
     }
     if let Some(body) = json_body {
         let _ = write!(
-            &mut req,
+            &mut head,
             "Content-Type: application/json\r\nContent-Length: {}\r\n",
             body.len()
         );
     }
-    req.push_str("\r\n");
-    stream.write_all(req.as_bytes()).map_err(|e| {
-        if is_timeout(&e) {
-            HttpError::Timeout
-        } else {
-            HttpError::Unreachable
-        }
-    })?;
-    if let Some(body) = json_body {
-        stream.write_all(body).map_err(|e| {
-            if is_timeout(&e) {
-                HttpError::Timeout
-            } else {
-                HttpError::Unreachable
-            }
-        })?;
+    head.push_str("\r\n");
+    let mut request = head.into_bytes();
+    request.extend_from_slice(json_body.unwrap_or_default());
+    match stream.write_all(&request) {
+        Ok(()) => read_response(stream),
+        Err(e) if is_timeout(&e) => Err(HttpError::Timeout),
+        // A server may refuse a request before it has read all of it, and close: its answer
+        // says why.
+        Err(_) => read_response(stream).map_err(|_| HttpError::Unreachable),
     }
-    read_response(stream)
 }
 
 #[cfg(test)]
@@ -419,6 +394,97 @@ mod tests {
         // Oversized header line without CRLF must fail boundedly.
         let huge = vec![b'A'; MAX_LINE_BYTES + 16];
         assert!(read_response_from(&mut Cursor::new(huge)).is_err());
+    }
+
+    #[test]
+    fn refuses_answers_that_are_cut_or_over_a_limit() {
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+        for (answer, reason) in [
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhell".into(),
+                "buffer",
+            ),
+            (format!("{chunked}5\r\nhell"), "buffer"),
+            (format!("{chunked}5\r\nhello\r\n"), "unexpected EOF"),
+            (format!("{chunked}4000001\r\n"), "body exceeded limit"),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Length: 67108865\r\n\r\n".into(),
+                "body exceeded limit",
+            ),
+            (
+                format!("HTTP/1.1 200 OK\r\n{}\r\n", "A: b\r\n".repeat(257)),
+                "too many HTTP response headers",
+            ),
+            ("HTTP/1.1 20 OK\r\n\r\n".into(), "invalid status line"),
+            ("HTTP/1.1\r\n\r\n".into(), "missing HTTP status"),
+            ("HTTP/2 200\r\n\r\n".into(), "unsupported HTTP version"),
+            (String::new(), "empty HTTP response"),
+        ] {
+            match read_response_from(&mut Cursor::new(&answer)) {
+                Err(HttpError::Protocol(said)) => assert!(said.contains(reason), "{said}"),
+                other => panic!("{answer:?} gave {other:?}"),
+            }
+        }
+        let no_reason_phrase = read_response_from(&mut Cursor::new("HTTP/1.0 204\r\n\r\n"));
+        assert_eq!(no_reason_phrase.unwrap().status, 204);
+    }
+
+    /// Ends every second read as a stopped and continued process sees it.
+    struct Interrupted<R> {
+        inner: R,
+        interrupt: bool,
+    }
+
+    impl<R: Read> Read for Interrupted<R> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.interrupt = !self.interrupt;
+            if self.interrupt {
+                return Err(ErrorKind::Interrupted.into());
+            }
+            self.inner.read(buf)
+        }
+    }
+
+    #[test]
+    fn an_interrupted_read_goes_on() {
+        let chunked = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n";
+        for answer in [
+            &chunked[..],
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            b"HTTP/1.1 200 OK\r\n\r\nok",
+        ] {
+            // A small buffer makes the lines span several reads.
+            let reader = Interrupted {
+                inner: Cursor::new(answer),
+                interrupt: false,
+            };
+            let response = read_response_from(&mut BufReader::with_capacity(3, reader)).unwrap();
+            assert_eq!(response.body, b"ok");
+        }
+    }
+
+    #[test]
+    fn the_answer_to_a_request_that_was_not_read_to_the_end_is_used() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0; 16]).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}")
+                .unwrap();
+        });
+        // More than the socket buffers hold, so the write is still going on when the server closes.
+        let body = vec![b'x'; 32 << 20];
+        // As under `main`, where a broken connection must not end the process.
+        // Safety: the default action is always a valid one, and so is what was there before.
+        let before = unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+        let response = send_request(addr, "POST", "/", None, Some(&body), DEFAULT_TIMEOUT);
+        unsafe { libc::signal(libc::SIGPIPE, before) };
+        server.join().unwrap();
+        let response = response.unwrap();
+        assert_eq!((response.status, &response.body[..]), (401, &b"{}"[..]));
+        assert!(!response.is_success());
     }
 
     mod proptests {

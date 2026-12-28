@@ -1,17 +1,30 @@
 //! Command implementations for the single-entrypoint `meiva` CLI binary.
 
 use crate::config::{
-    load_host_config, read_token_file, require_browser_port, resolve_host_home,
+    load_host_config, read_token_file, require_browser_port, resolve_host_home, Env, HostConfig,
     MEIVA_TOKEN_FILE_NAME,
 };
-use crate::http::{loopback_request, percent_encode, HttpResponse, DEFAULT_TIMEOUT};
+use crate::http::{percent_encode, send_request, HttpResponse, DEFAULT_TIMEOUT};
+use crate::interrupt::NoticeOnCtrlC;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::path::PathBuf;
+use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 
 pub const USER_SEND_OPERATION_PREFIX: &str = "node-send-v2:";
+
+/// Print a command's whole answer and a line end.
+fn print_out(text: &str) -> Result<(), String> {
+    let mut stdout = io::stdout().lock();
+    writeln!(stdout, "{text}")
+        .and_then(|()| stdout.flush())
+        .map_err(|e| format!("cannot write to stdout: {e}"))
+}
+
+fn print_note(text: &str) {
+    let _ = writeln!(io::stderr(), "{text}");
+}
 
 #[derive(Debug, Clone)]
 pub enum AgentTarget {
@@ -50,10 +63,9 @@ fn parse_uuid_v7(raw: &str) -> Result<String, String> {
             }
             raw.chars().filter(|c| *c != '-').collect()
         }
-        32 => raw.to_string(),
-        _ => return Err("expected an integer agent ID or UUIDv7".to_string()),
+        _ => raw.to_string(),
     };
-    if !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+    if hex.len() != 32 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err("expected an integer agent ID or UUIDv7".to_string());
     }
     let mut octets = [0u8; 16];
@@ -92,14 +104,6 @@ fn mint_operation_key() -> Result<String, String> {
     ))
 }
 
-fn validate_idempotency_key(value: &str) -> Result<String, String> {
-    let count = value.chars().count();
-    if !(1..=128).contains(&count) {
-        return Err("idempotency key must contain 1 to 128 characters".to_string());
-    }
-    Ok(value.to_string())
-}
-
 fn node_http_error(resp: &HttpResponse) -> String {
     let status = format!("host returned HTTP {}", resp.status);
     if let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(&resp.body) {
@@ -108,6 +112,25 @@ fn node_http_error(resp: &HttpResponse) -> String {
         }
     }
     status
+}
+
+/// The answer to a GET, or why there is none.
+fn get(addr: SocketAddr, path: &str, token: Option<&str>) -> Result<HttpResponse, String> {
+    let resp = send_request(addr, "GET", path, token, None, DEFAULT_TIMEOUT)
+        .map_err(|e| e.display(DEFAULT_TIMEOUT))?;
+    if resp.is_success() {
+        Ok(resp)
+    } else {
+        Err(node_http_error(&resp))
+    }
+}
+
+fn parse_object(body: &[u8]) -> Result<Map<String, Value>, String> {
+    match serde_json::from_slice(body) {
+        Ok(Value::Object(obj)) => Ok(obj),
+        Ok(_) => Err("invalid host response: expected object".to_string()),
+        Err(e) => Err(format!("invalid host response: {e}")),
+    }
 }
 
 struct RosterRow {
@@ -191,7 +214,7 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 /// Normalize a timezone-aware ISO-8601 timestamp to match Python `datetime.isoformat()`.
 pub fn normalize_iso8601_timestamp(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
-    if trimmed.len() < 20 {
+    if trimmed.len() < 20 || !trimmed.is_ascii() {
         return Err("last_active_at must be a timezone-aware ISO-8601 timestamp".to_string());
     }
     let bytes = trimmed.as_bytes();
@@ -340,43 +363,31 @@ fn parse_roster_row(raw: &Value) -> Result<RosterRow, String> {
     })
 }
 
-fn load_context(
-    env: &BTreeMap<String, String>,
-) -> Result<(PathBuf, crate::config::HostConfig, String), String> {
+fn load_context(env: &Env) -> Result<(HostConfig, String), String> {
     let host_home = resolve_host_home(env)?;
     let cfg = load_host_config(&host_home)?;
     let token = read_token_file(&host_home.join(MEIVA_TOKEN_FILE_NAME))?;
-    Ok((host_home, cfg, token))
+    Ok((cfg, token))
 }
 
-fn fetch_roster(port: u16, token: &str) -> Result<(Vec<RosterRow>, Vec<String>), String> {
-    let resp = loopback_request(
-        port,
-        "GET",
-        "/api/agents",
-        Some(token),
-        None,
-        DEFAULT_TIMEOUT,
-    )
-    .map_err(|e| format!("meiva agents: {}", e.display(DEFAULT_TIMEOUT)))?;
-    if resp.status >= 400 {
-        return Err(format!("meiva agents: {}", node_http_error(&resp)));
-    }
-    let decoded: Value = serde_json::from_slice(&resp.body)
-        .map_err(|e| format!("meiva agents: invalid host response: {e}"))?;
-    let Some(obj) = decoded.as_object() else {
-        return Err("meiva agents: invalid host response: expected object".to_string());
-    };
+/// The Host's browser gateway, which listens on loopback only.
+fn gateway_addr(cfg: &HostConfig) -> Result<SocketAddr, String> {
+    Ok(SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        require_browser_port(cfg)?,
+    )))
+}
+
+fn fetch_roster(gateway: SocketAddr, token: &str) -> Result<(Vec<RosterRow>, Vec<String>), String> {
+    let obj = parse_object(&get(gateway, "/api/agents", Some(token))?.body)?;
     let Some(Value::Array(raw_rows)) = obj.get("agents") else {
-        return Err("meiva agents: invalid host response: missing agents array".to_string());
+        return Err("invalid host response: missing agents array".to_string());
     };
     let mut rows = Vec::with_capacity(raw_rows.len());
     for (idx, raw) in raw_rows.iter().enumerate() {
         match parse_roster_row(raw) {
             Ok(row) => rows.push(row),
-            Err(issue) => {
-                let _ = writeln!(io::stderr(), "skipped roster row {}: {issue}", idx + 1);
-            }
+            Err(issue) => print_note(&format!("skipped roster row {}: {issue}", idx + 1)),
         }
     }
     let unavailable = obj
@@ -396,152 +407,147 @@ fn row_matches_query(row: &RosterRow, query_lower: &str) -> bool {
     if query_lower.is_empty() {
         return true;
     }
-    let alias = row.alias.map_or_else(|| "-".to_string(), |n| n.to_string());
-    let visible = if row.display_to_user { "yes" } else { "no" };
-    let label = row
-        .label
-        .as_deref()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("-");
     let haystack = format!(
-        "{alias}\t{}\t{}\t{}\t{visible}\t{label}",
-        row.agent, row.node, row.harness
+        "{}\t{}\t{}\t{}\t{}\t{}",
+        alias_text(row),
+        row.agent,
+        row.node,
+        row.harness,
+        yes_no(row.display_to_user),
+        label_text(row)
     )
     .to_lowercase();
     haystack.contains(query_lower)
 }
 
+fn alias_text(row: &RosterRow) -> String {
+    row.alias.map_or_else(|| "-".to_string(), |n| n.to_string())
+}
+
+fn label_text(row: &RosterRow) -> &str {
+    row.label
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("-")
+}
+
+fn yes_no(value: bool) -> &'static str {
+    if value {
+        "yes"
+    } else {
+        "no"
+    }
+}
+
 pub fn cmd_agents_ls(
-    env: &BTreeMap<String, String>,
+    env: &Env,
     query: &str,
     limit: Option<usize>,
     as_json: bool,
 ) -> Result<i32, String> {
-    if let Some(lim) = limit {
-        if lim < 1 {
-            return Err("Node agent list --limit must be at least 1".to_string());
-        }
+    if limit == Some(0) {
+        return Err("Node agent list --limit must be at least 1".to_string());
     }
-    let (_, cfg, token) = load_context(env)?;
-    let port = require_browser_port(&cfg)?;
-    let (rows, unavailable) = fetch_roster(port, &token)?;
+    let (cfg, token) = load_context(env)?;
+    let (rows, unavailable) = fetch_roster(gateway_addr(&cfg)?, &token)?;
     let query_lower = query.to_lowercase();
     let selected: Vec<&RosterRow> = rows
         .iter()
         .filter(|row| row_matches_query(row, &query_lower))
         .collect();
-    let shown = match limit {
-        Some(lim) => &selected[..selected.len().min(lim)],
-        None => &selected[..],
-    };
+    let shown = &selected[..selected.len().min(limit.unwrap_or(usize::MAX))];
 
     if as_json {
         let out = json!({
             "agents": shown.iter().map(|r| r.raw.clone()).collect::<Vec<_>>(),
             "unavailable_hosts": unavailable,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
-    } else {
-        println!("alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at\tafter_turn");
-        for row in shown {
-            let alias = row.alias.map_or_else(|| "-".to_string(), |n| n.to_string());
-            let visible = if row.display_to_user { "yes" } else { "no" };
-            let label = escape_tsv_field(
-                row.label
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("-"),
-            );
-            let node = escape_tsv_field(&row.node);
-            let harness = escape_tsv_field(&row.harness);
-            let after_turn = escape_tsv_field(&row.after_turn);
-            let last_active = row.last_active_at.as_deref().unwrap_or("-");
-            println!(
-                "{alias}\t{}\t{node}\t{harness}\t{visible}\t{label}\t{last_active}\t{after_turn}",
-                row.agent
-            );
-        }
-        for node in &unavailable {
-            let _ = writeln!(io::stderr(), "incomplete: {node}");
-        }
-        if shown.len() < selected.len() {
-            let _ = writeln!(
-                io::stderr(),
-                "{} more agent(s); raise --limit or narrow --query",
-                selected.len() - shown.len()
-            );
-        }
+        print_out(&format!("{out:#}"))?;
+        return Ok(0);
+    }
+    let mut lines =
+        vec!["alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at\tafter_turn".to_string()];
+    lines.extend(shown.iter().map(|row| {
+        [
+            alias_text(row),
+            row.agent.clone(),
+            escape_tsv_field(&row.node),
+            escape_tsv_field(&row.harness),
+            yes_no(row.display_to_user).to_string(),
+            escape_tsv_field(label_text(row)),
+            row.last_active_at
+                .clone()
+                .unwrap_or_else(|| "-".to_string()),
+            escape_tsv_field(&row.after_turn),
+        ]
+        .join("\t")
+    }));
+    print_out(&lines.join("\n"))?;
+    for node in &unavailable {
+        print_note(&format!("incomplete: {node}"));
+    }
+    if shown.len() < selected.len() {
+        print_note(&format!(
+            "{} more agent(s); raise --limit or narrow --query",
+            selected.len() - shown.len()
+        ));
     }
     Ok(0)
 }
 
-pub fn cmd_agents_status(
-    env: &BTreeMap<String, String>,
-    target: &AgentTarget,
-    as_json: bool,
-) -> Result<i32, String> {
-    let (_, cfg, token) = load_context(env)?;
-    let port = require_browser_port(&cfg)?;
-    let (rows, _) = fetch_roster(port, &token)?;
+pub fn cmd_agents_status(env: &Env, target: &AgentTarget, as_json: bool) -> Result<i32, String> {
+    let (cfg, token) = load_context(env)?;
+    let gateway = gateway_addr(&cfg)?;
+    let (rows, unavailable) = fetch_roster(gateway, &token)?;
     let matched = rows.iter().find(|row| match target {
         AgentTarget::Alias(n) => row.alias == Some(*n),
         AgentTarget::Uuid(u) => row.agent == *u,
     });
     let Some(row) = matched else {
-        return Err(format!(
-            "meiva agents: no agent matches {}",
-            target.as_path_segment()
-        ));
-    };
-    let mut run_status = Value::Null;
-    let mut active_turn_id = Value::Null;
-    let mut head_seq = Value::Null;
-    let path = format!("/api/agents/{}/timeline?limit=1", row.agent);
-    if let Ok(resp) = loopback_request(port, "GET", &path, Some(&token), None, DEFAULT_TIMEOUT) {
-        if resp.status < 400 {
-            if let Ok(Value::Object(page)) = serde_json::from_slice::<Value>(&resp.body) {
-                run_status = page.get("run_status").cloned().unwrap_or(Value::Null);
-                active_turn_id = page.get("active_turn_id").cloned().unwrap_or(Value::Null);
-                head_seq = page.get("head_seq").cloned().unwrap_or(Value::Null);
-            }
+        for node in &unavailable {
+            print_note(&format!("incomplete: {node}"));
         }
-    }
+        return Err(format!("no agent matches {}", target.as_path_segment()));
+    };
+    let path = format!("/api/agents/{}/timeline?limit=1", row.agent);
+    let page = get(gateway, &path, Some(&token)).and_then(|resp| parse_object(&resp.body));
+    let run_field = |key: &str| {
+        page.as_ref()
+            .ok()
+            .and_then(|page| page.get(key))
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    let run_fields = ["run_status", "active_turn_id", "head_seq"].map(|key| (key, run_field(key)));
     if as_json {
         let mut obj = row.raw.as_object().cloned().unwrap_or_default();
-        obj.insert("run_status".to_string(), run_status);
-        obj.insert("active_turn_id".to_string(), active_turn_id);
-        obj.insert("head_seq".to_string(), head_seq);
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&Value::Object(obj)).unwrap()
-        );
+        for (key, value) in run_fields {
+            obj.insert(key.to_string(), value);
+        }
+        print_out(&format!("{:#}", Value::Object(obj)))?;
     } else {
-        let alias = row.alias.map_or_else(|| "-".to_string(), |n| n.to_string());
-        println!("alias: {alias}");
-        println!("uuid: {}", row.agent);
-        println!("node: {}", row.node);
-        println!("harness: {}", row.harness);
-        println!(
-            "visible: {}",
-            if row.display_to_user { "yes" } else { "no" }
+        let mut lines = vec![
+            format!("alias: {}", alias_text(row)),
+            format!("uuid: {}", row.agent),
+            format!("node: {}", row.node),
+            format!("harness: {}", row.harness),
+            format!("visible: {}", yes_no(row.display_to_user)),
+            format!("label: {}", label_text(row)),
+            format!(
+                "last_active_at: {}",
+                row.last_active_at.as_deref().unwrap_or("-")
+            ),
+            format!("after_turn: {}", row.after_turn),
+        ];
+        lines.extend(
+            run_fields.map(|(key, value)| format!("{key}: {}", value.as_str().unwrap_or("-"))),
         );
-        println!(
-            "label: {}",
-            row.label
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .unwrap_or("-")
-        );
-        println!(
-            "last_active_at: {}",
-            row.last_active_at.as_deref().unwrap_or("-")
-        );
-        println!("after_turn: {}", row.after_turn);
-        println!("run_status: {}", run_status.as_str().unwrap_or("-"));
-        println!("active_turn_id: {}", active_turn_id.as_str().unwrap_or("-"));
-        println!("head_seq: {}", head_seq.as_str().unwrap_or("-"));
+        print_out(&lines.join("\n"))?;
     }
-    Ok(0)
+    match page {
+        Ok(_) => Ok(0),
+        Err(reason) => Err(format!("the run status is missing: {reason}")),
+    }
 }
 
 fn is_nonneg_decimal(s: &str) -> bool {
@@ -553,7 +559,7 @@ fn is_pos_decimal(s: &str) -> bool {
 }
 
 pub fn cmd_agents_timeline(
-    env: &BTreeMap<String, String>,
+    env: &Env,
     target: &AgentTarget,
     after: Option<&str>,
     before: Option<&str>,
@@ -572,13 +578,10 @@ pub fn cmd_agents_timeline(
             return Err(format!("invalid --before cursor: {b:?}"));
         }
     }
-    if let Some(lim) = limit {
-        if lim < 1 {
-            return Err("--limit must be at least 1".to_string());
-        }
+    if limit == Some(0) {
+        return Err("--limit must be at least 1".to_string());
     }
-    let (_, cfg, token) = load_context(env)?;
-    let port = require_browser_port(&cfg)?;
+    let (cfg, token) = load_context(env)?;
     let mut query = Vec::new();
     if let Some(a) = after {
         query.push(format!("after_seq={}", percent_encode(a)));
@@ -595,55 +598,53 @@ pub fn cmd_agents_timeline(
         format!("?{}", query.join("&"))
     };
     let path = format!("/api/agents/{}/timeline{qs}", target.as_path_segment());
-    let resp = loopback_request(port, "GET", &path, Some(&token), None, DEFAULT_TIMEOUT)
-        .map_err(|e| format!("meiva agents: {}", e.display(DEFAULT_TIMEOUT)))?;
-    if resp.status >= 400 {
-        return Err(format!("meiva agents: {}", node_http_error(&resp)));
-    }
-    let decoded: Value = serde_json::from_slice(&resp.body)
-        .map_err(|e| format!("meiva agents: invalid host response: {e}"))?;
-    let Some(obj) = decoded.as_object() else {
-        return Err("meiva agents: invalid host response: expected object".to_string());
-    };
+    let resp = get(gateway_addr(&cfg)?, &path, Some(&token))?;
+    let obj = parse_object(&resp.body)?;
     if !obj.contains_key("head_seq")
         || !obj.contains_key("items")
         || !obj.contains_key("run_status")
     {
-        return Err("meiva agents: invalid timeline response payload".to_string());
+        return Err("invalid timeline response payload".to_string());
     }
-    let text = String::from_utf8(resp.body)
-        .map_err(|e| format!("meiva agents: invalid UTF-8 response: {e}"))?;
-    println!("{text}");
+    let text = String::from_utf8(resp.body).map_err(|e| format!("invalid UTF-8 response: {e}"))?;
+    print_out(&text)?;
     Ok(0)
 }
 
+/// The receipt for the operation `key`, as the Host wrote it.
+fn receipt_for(key: &str, resp: HttpResponse) -> Result<String, String> {
+    if !resp.is_success() {
+        return Err(node_http_error(&resp));
+    }
+    let text = String::from_utf8(resp.body).map_err(|e| format!("invalid UTF-8 response: {e}"))?;
+    let receipt: Value =
+        serde_json::from_str(&text).map_err(|e| format!("invalid host response: {e}"))?;
+    if receipt.get("operation_key").and_then(Value::as_str) != Some(key) {
+        return Err("host returned a receipt for another operation".to_string());
+    }
+    Ok(text)
+}
+
 pub fn cmd_agents_send(
-    env: &BTreeMap<String, String>,
+    env: &Env,
     target: &AgentTarget,
     content: &str,
-    source: &str,
     queue: bool,
     client_message_id: Option<&str>,
     new_operation: bool,
 ) -> Result<i32, String> {
-    if source != "user" {
-        return Err("Node sends support --source user for user chat".to_string());
-    }
-    if client_message_id.is_some() && new_operation {
-        return Err("--client-message-id and --new-operation are mutually exclusive".to_string());
-    }
-    let key = if new_operation {
-        mint_operation_key()?
-    } else if let Some(cid) = client_message_id {
-        validate_idempotency_key(cid)?
-    } else {
-        return Err(
-            "supply --new-operation for a new Node chat or --client-message-id to retry"
-                .to_string(),
-        );
+    let key = match client_message_id {
+        Some(id) => id.to_string(),
+        None if new_operation => mint_operation_key()?,
+        None => {
+            return Err(
+                "supply --new-operation for a new Node chat or --client-message-id to retry"
+                    .to_string(),
+            )
+        }
     };
-    let (_, cfg, token) = load_context(env)?;
-    let port = require_browser_port(&cfg)?;
+    let (cfg, token) = load_context(env)?;
+    let gateway = gateway_addr(&cfg)?;
     let delivery = if queue { "queue" } else { "steer" };
     let body = serde_json::to_vec(&json!({
         "operation_key": key,
@@ -652,95 +653,86 @@ pub fn cmd_agents_send(
     }))
     .map_err(|e| e.to_string())?;
     let path = format!("/api/agents/{}/inbox", target.as_path_segment());
-    let resp = match loopback_request(
-        port,
+    let how_to_retry = client_message_id.is_none().then(|| {
+        format!(
+            "meiva agents: the message may or may not have arrived; to try again without a second one, use --client-message-id {key}"
+        )
+    });
+    let on_ctrl_c = how_to_retry
+        .as_ref()
+        .map(|notice| NoticeOnCtrlC::new(format!("\n{notice}\n")));
+    let answer = send_request(
+        gateway,
         "POST",
         &path,
         Some(&token),
         Some(&body),
         DEFAULT_TIMEOUT,
-    ) {
-        Ok(r) => r,
-        Err(err) => {
-            if client_message_id.is_none() {
-                let _ = writeln!(
-                    io::stderr(),
-                    "meiva agents: the message may or may not have arrived; to try again without a second one, use --client-message-id {key}"
-                );
-            }
-            return Err(format!("meiva agents: {}", err.display(DEFAULT_TIMEOUT)));
-        }
-    };
-    if resp.status >= 400 {
-        if client_message_id.is_none() && resp.status >= 500 {
-            let _ = writeln!(
-                io::stderr(),
-                "meiva agents: the message may or may not have arrived; to try again without a second one, use --client-message-id {key}"
-            );
-        }
-        return Err(format!("meiva agents: {}", node_http_error(&resp)));
+    )
+    .map_err(|e| e.display(DEFAULT_TIMEOUT));
+    // Only a receipt says the message arrived, and only a 4xx says it did not.
+    let refused = matches!(&answer, Ok(resp) if (400..500).contains(&resp.status));
+    let receipt = answer.and_then(|resp| receipt_for(&key, resp));
+    if let Some(notice) = how_to_retry.filter(|_| receipt.is_err() && !refused) {
+        print_note(&notice);
     }
-    let decoded: Value = serde_json::from_slice(&resp.body)
-        .map_err(|e| format!("meiva agents: invalid host response: {e}"))?;
-    let got_key = decoded.get("operation_key").and_then(Value::as_str);
-    if got_key != Some(key.as_str()) {
-        return Err("host returned a receipt for another operation".to_string());
-    }
-    let text = String::from_utf8(resp.body)
-        .map_err(|e| format!("meiva agents: invalid UTF-8 response: {e}"))?;
-    println!("{text}");
+    drop(on_ctrl_c);
+    print_out(&receipt?)?;
     Ok(0)
 }
 
-fn probe_healthz(browser_port: Option<u16>) -> Value {
-    let Some(port) = browser_port else {
+fn probe_healthz(cfg: &HostConfig) -> Value {
+    let Ok(gateway) = gateway_addr(cfg) else {
         return json!({ "ok": false, "error": "deploy.browser_port not configured" });
     };
-    match loopback_request(port, "GET", "/healthz", None, None, DEFAULT_TIMEOUT) {
-        Ok(resp) if resp.status < 400 => serde_json::from_slice::<Value>(&resp.body)
-            .unwrap_or_else(|_| json!({ "ok": true, "status": resp.status })),
+    match send_request(gateway, "GET", "/healthz", None, None, DEFAULT_TIMEOUT) {
+        Ok(resp) if resp.is_success() => match parse_object(&resp.body) {
+            Ok(health) => Value::Object(health),
+            Err(reason) => json!({ "ok": false, "status": resp.status, "error": reason }),
+        },
         Ok(resp) => json!({ "ok": false, "status": resp.status }),
         Err(err) => json!({ "ok": false, "error": err.display(DEFAULT_TIMEOUT) }),
     }
 }
 
-fn probe_root_status(root_port: u16, token: &str) -> Value {
-    match loopback_request(
-        root_port,
-        "GET",
-        "/root/v1/status",
-        Some(token),
-        None,
-        DEFAULT_TIMEOUT,
-    ) {
-        Ok(resp) if resp.status == 200 => {
-            serde_json::from_slice::<Value>(&resp.body).unwrap_or(Value::Null)
+/// What `meiva-root` says of itself, or null; `command` then tells the user why.
+fn probe_root_status(command: &str, addr: SocketAddr, token: &str) -> Value {
+    // The token travels in the clear, so it goes to this machine only. While the peer network is
+    // down its address is not ours, and a connection would leave through the default route.
+    let status = UdpSocket::bind((addr.ip(), 0))
+        .map_err(|e| format!("{} is not an address of this machine: {e}", addr.ip()))
+        .and_then(|_| get(addr, "/root/v1/status", Some(token)))
+        .and_then(|resp| parse_object(&resp.body));
+    match status {
+        Ok(status) => Value::Object(status),
+        Err(reason) => {
+            print_note(&format!("{command}: meiva-root at {addr}: {reason}"));
+            Value::Null
         }
-        _ => Value::Null,
     }
 }
 
-pub fn cmd_status(env: &BTreeMap<String, String>, as_json: bool) -> Result<i32, String> {
-    let (_, cfg, token) = load_context(env)?;
-    let health = probe_healthz(cfg.browser_port);
-    let root = probe_root_status(cfg.root_port, &token);
+pub fn cmd_status(env: &Env, as_json: bool) -> Result<i32, String> {
+    let (cfg, token) = load_context(env)?;
+    let health = probe_healthz(&cfg);
+    let root = probe_root_status("meiva status", cfg.root_addr, &token);
     let host_ok = health.get("ok").and_then(Value::as_bool) == Some(true);
     let root_ok = !root.is_null();
     if as_json {
         let out = json!({
             "node": cfg.node,
             "browser_port": cfg.browser_port,
-            "root_port": cfg.root_port,
+            "root_port": cfg.root_addr.port(),
             "host_health": health,
             "root_status": root,
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        print_out(&format!("{out:#}"))?;
     } else {
         let sha = health.get("sha").and_then(Value::as_str).unwrap_or("-");
-        println!(
+        let mut lines = vec![format!(
             "node={} host_healthy={} sha={} root_reachable={}",
             cfg.node, host_ok, sha, root_ok
-        );
+        )];
         if let Some(obj) = root.as_object() {
             let current = obj
                 .get("current_release")
@@ -758,85 +750,90 @@ pub fn cmd_status(env: &BTreeMap<String, String>, as_json: bool) -> Result<i32, 
                 .get("bridges")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            println!(
+            lines.push(format!(
                 "  current={current} previous={previous} web_healthy={web_healthy} bridges={bridges}"
-            );
+            ));
             if let Some(degraded) = obj.get("degraded").and_then(Value::as_array) {
-                for line in degraded.iter().filter_map(Value::as_str) {
-                    println!("  does not work: {line}");
-                }
+                lines.extend(
+                    degraded
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(|line| format!("  does not work: {line}")),
+                );
             }
         }
+        print_out(&lines.join("\n"))?;
     }
     Ok(if host_ok || root_ok { 0 } else { 1 })
 }
 
-pub fn cmd_machines(env: &BTreeMap<String, String>, as_json: bool) -> Result<i32, String> {
-    let (_, cfg, token) = load_context(env)?;
-    let root = probe_root_status(cfg.root_port, &token);
-    let mut agent_counts: BTreeMap<String, usize> = BTreeMap::new();
-    let mut unavailable = Vec::new();
-    if let Some(port) = cfg.browser_port {
-        if let Ok((rows, missing)) = fetch_roster(port, &token) {
-            for row in rows {
-                *agent_counts.entry(row.node).or_insert(0) += 1;
-            }
-            unavailable = missing;
-        }
-    }
+/// Every machine of `host.json`. What the Host did not say is null, `-` in the table.
+pub fn cmd_machines(env: &Env, as_json: bool) -> Result<i32, String> {
+    let (cfg, token) = load_context(env)?;
+    let root = probe_root_status("meiva machines", cfg.root_addr, &token);
+    let roster = gateway_addr(&cfg).and_then(|gateway| fetch_roster(gateway, &token));
+    let agents_on = |node: &str| {
+        let (rows, _) = roster.as_ref().ok()?;
+        Some(rows.iter().filter(|row| row.node == node).count())
+    };
+    let reachable = |node: &String| {
+        let (_, unavailable) = roster.as_ref().ok()?;
+        Some(!unavailable.contains(node))
+    };
     let mut nodes: BTreeMap<String, Value> = BTreeMap::new();
-    let local_healthy = root.get("host_healthy").and_then(Value::as_bool);
     nodes.insert(
         cfg.node.clone(),
         json!({
             "node": cfg.node,
             "role": "local",
-            "endpoint": format!("http://127.0.0.1:{}", cfg.root_port),
-            "host_healthy": local_healthy,
-            "agents": agent_counts.get(&cfg.node).copied().unwrap_or(0),
-            "reachable": !unavailable.contains(&cfg.node),
+            "endpoint": format!("http://{}", cfg.root_addr),
+            "host_healthy": root.get("host_healthy").and_then(Value::as_bool),
+            "agents": agents_on(&cfg.node),
+            "reachable": reachable(&cfg.node),
         }),
     );
     for (peer_node, endpoint) in &cfg.peer_endpoints {
         if peer_node == &cfg.node {
             continue;
         }
-        let mut entry = Map::new();
-        entry.insert("node".to_string(), Value::String(peer_node.clone()));
-        entry.insert("role".to_string(), Value::String("peer".to_string()));
-        entry.insert("endpoint".to_string(), Value::String(endpoint.clone()));
-        entry.insert(
-            "agents".to_string(),
-            Value::from(agent_counts.get(peer_node).copied().unwrap_or(0)),
+        nodes.insert(
+            peer_node.clone(),
+            json!({
+                "node": peer_node,
+                "role": "peer",
+                "endpoint": endpoint,
+                "agents": agents_on(peer_node),
+                "reachable": reachable(peer_node),
+            }),
         );
-        entry.insert(
-            "reachable".to_string(),
-            Value::Bool(!unavailable.contains(peer_node)),
-        );
-        nodes.insert(peer_node.clone(), Value::Object(entry));
     }
     if as_json {
         let out = json!({
             "machines": nodes.into_values().collect::<Vec<_>>(),
-            "unavailable_hosts": unavailable,
+            "unavailable_hosts": roster.as_ref().ok().map(|(_, unavailable)| unavailable),
         });
-        println!("{}", serde_json::to_string_pretty(&out).unwrap());
+        print_out(&format!("{out:#}"))?;
     } else {
-        println!("NODE\tROLE\tREACHABLE\tAGENTS\tENDPOINT");
-        for machine in nodes.values() {
-            let node = machine["node"].as_str().unwrap_or("-");
-            let role = machine["role"].as_str().unwrap_or("-");
-            let reachable = if machine["reachable"].as_bool() == Some(true) {
-                "yes"
-            } else {
-                "no"
-            };
-            let agents = machine["agents"].as_u64().unwrap_or(0);
-            let endpoint = machine["endpoint"].as_str().unwrap_or("-");
-            println!("{node}\t{role}\t{reachable}\t{agents}\t{endpoint}");
-        }
+        let mut lines = vec!["NODE\tROLE\tREACHABLE\tAGENTS\tENDPOINT".to_string()];
+        lines.extend(nodes.values().map(|machine| {
+            let text = |key: &str| machine[key].as_str().unwrap_or("-").to_string();
+            [
+                text("node"),
+                text("role"),
+                machine["reachable"]
+                    .as_bool()
+                    .map_or("-", yes_no)
+                    .to_string(),
+                machine["agents"]
+                    .as_u64()
+                    .map_or_else(|| "-".to_string(), |n| n.to_string()),
+                text("endpoint"),
+            ]
+            .join("\t")
+        }));
+        print_out(&lines.join("\n"))?;
     }
-    Ok(0)
+    roster.map(|_| 0)
 }
 
 #[cfg(test)]

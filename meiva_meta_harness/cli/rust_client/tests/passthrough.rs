@@ -8,6 +8,14 @@ use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// These tests run one at a time. Each writes executables, and a child that another test starts
+/// meanwhile would inherit the open file: Linux then refuses to run it ("Text file busy").
+fn one_at_a_time() -> MutexGuard<'static, ()> {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 fn meiva_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_meiva"))
@@ -29,6 +37,7 @@ fn temp_dir(name: &str) -> PathBuf {
 
 #[test]
 fn exec_passthrough_preserves_argv_stdio_and_exit_code() {
+    let _one = one_at_a_time();
     let dir = temp_dir("passthrough");
     let mock = write_mock_script(
         &dir,
@@ -78,6 +87,7 @@ sys.exit(42)
 
 #[test]
 fn exec_passthrough_discovers_sibling_release_venv_python() {
+    let _one = one_at_a_time();
     let dir = temp_dir("sibling-venv");
     let release = dir.join("release");
     let bin_dir = release.join("bin");
@@ -123,6 +133,7 @@ sys.exit(7)
 
 #[test]
 fn exec_passthrough_handles_double_symlink_into_shared_rust_pool() {
+    let _one = one_at_a_time();
     let dir = temp_dir("double-symlink-pool");
     let host = dir.join("host");
     let pool_bin = host.join("shared/rust-builds/deadbeef01234567/bin/meiva");
@@ -201,6 +212,7 @@ sys.exit(9)
 
 #[test]
 fn exec_passthrough_forwards_non_utf8_argv_bytes_unchanged() {
+    let _one = one_at_a_time();
     let dir = temp_dir("non-utf8-argv");
     let mock = write_mock_script(
         &dir,
