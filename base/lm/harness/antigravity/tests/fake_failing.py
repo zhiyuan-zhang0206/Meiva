@@ -42,16 +42,23 @@ def _start_servers(params: Mapping[str, object]) -> None:
             _ = child.wait()
 
 
-def _fail(how: str) -> None:
+def _panic() -> None:
     _ = sys.stderr.write(PANIC + "\n")
     sys.stderr.flush()
+
+
+def _fail(how: str) -> None:
     if how == "stall":
         threading.Event().wait()
+    _panic()
     sys.exit(7)
 
 
 def main() -> None:
     options = dict(zip(sys.argv[2::2], sys.argv[3::2], strict=True))
+    if options.get("--then") == "stall":
+        # Said at the start, so a test can wait until this program runs before it counts seconds.
+        _panic()
     for line in sys.stdin:
         data = object_of(json.loads, line)
         assert is_object_dict(data)
