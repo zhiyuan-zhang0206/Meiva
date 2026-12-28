@@ -372,7 +372,8 @@ fn parse_digits(raw: &str) -> Option<u32> {
 /// Parse a timezone-aware ISO-8601 timestamp into UTC `SystemTime`.
 pub fn parse_utc_iso(raw: &str) -> Option<SystemTime> {
     let trimmed = raw.trim();
-    if trimmed.len() < 20 {
+    // Everything below slices by byte.
+    if trimmed.len() < 20 || !trimmed.is_ascii() {
         return None;
     }
     let sep = trimmed.as_bytes().get(10).copied()?;
@@ -486,6 +487,7 @@ mod tests {
         assert!(parse_utc_iso("2026-02-29T00:00:00Z").is_none());
         assert!(parse_utc_iso("2024-02-29T00:00:00Z").is_some());
         assert!(parse_utc_iso_strict("2026-12-25T08:00:00+08:00").is_none());
+        assert!(parse_utc_iso_strict("2026-12-25T08:00:0\u{e9}Z").is_none());
         assert!(parse_utc_iso_strict("2026-12-25T08:00:00+00:00").is_some());
     }
 

@@ -68,6 +68,13 @@ fn next_arg(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<Strin
 }
 
 fn parse_args() -> Result<CliArgs, String> {
+    let args = env::args_os()
+        .skip(1)
+        .map(|raw| {
+            raw.into_string()
+                .map_err(|raw| format!("argument is not valid UTF-8: {raw:?}"))
+        })
+        .collect::<Result<Vec<String>, String>>()?;
     let mut parsed = CliArgs {
         host_home: None,
         user_home: None,
@@ -81,7 +88,7 @@ fn parse_args() -> Result<CliArgs, String> {
         stage_timeout_s: DEFAULT_STAGE_TIMEOUT.as_secs(),
         version: false,
     };
-    let mut iter = env::args().skip(1);
+    let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--version" => parsed.version = true,

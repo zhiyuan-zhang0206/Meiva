@@ -3,11 +3,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::env;
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
 use std::time::Duration;
 
 use plist::Value as PlistValue;
@@ -18,10 +16,8 @@ use crate::fs_ops::{atomic_symlink, resolve_path, write_bytes_atomic, HostLayout
 use crate::plist::{
     find_installed, parse_plist_dict, service_kind, uses_permissions_launcher, InstalledServices,
 };
-use crate::stage_builder::{
-    format_failure_detail, read_bounded_stream, spawn_with_etxtbsy_retry, wait_with_timeout,
-    DEFAULT_STAGE_TIMEOUT,
-};
+use crate::stage_builder::DEFAULT_STAGE_TIMEOUT;
+use crate::subprocess::{format_failure_detail, run_bounded, Ended, Finished, MAX_OUTPUT_BYTES};
 use crate::supervisor::{ServiceRef, ServiceState, ServiceSupervisor, UnitSpec};
 use crate::wire::HostHealth;
 
@@ -236,11 +232,7 @@ impl ReleaseUnitRenderer for SubprocessUnitRenderer {
             .current_dir(&release)
             .env("HOME", &config.user_home)
             .env("MEIVA_NODE_HOME", &config.host_home)
-            .env("MEIVA_HOME", &preflight_meiva_home)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .env("MEIVA_HOME", &preflight_meiva_home);
 
         if let Some(extra_path) = &config.extra_path {
             let _ = cmd.env("PATH", extra_path);
@@ -251,38 +243,18 @@ impl ReleaseUnitRenderer for SubprocessUnitRenderer {
             let _ = cmd.env(key, value);
         }
 
-        let mut child = spawn_with_etxtbsy_retry(&mut cmd, &python)?;
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
-        let stdout_reader =
-            thread::spawn(move || stdout_pipe.map_or_else(Vec::new, read_bounded_stream));
-        let stderr_reader =
-            thread::spawn(move || stderr_pipe.map_or_else(Vec::new, read_bounded_stream));
-
-        let exit_code = wait_with_timeout(&mut child, self.timeout)?;
-        let stdout = stdout_reader.join().unwrap_or_default();
-        let stderr = stderr_reader.join().unwrap_or_default();
-
-        match exit_code {
-            None => {
-                return Err(format!(
-                    "host preflight timed out after {:.1}s ({})",
-                    self.timeout.as_secs_f64(),
-                    format_failure_detail(&stdout, &stderr)
-                ));
+        let run = run_bounded(&mut cmd, self.timeout, MAX_OUTPUT_BYTES)?;
+        match run.ended {
+            Ended::Exited(0) => {}
+            Ended::Exited(code) => {
+                let line = last_line(&run).unwrap_or_else(|| format!("exit={code}"));
+                return Err(format!("host preflight failed: {line}"));
             }
-            Some(0) => {}
-            Some(code) => {
-                let detail = String::from_utf8_lossy(&stderr);
-                let out_text = String::from_utf8_lossy(&stdout);
-                let last_line = detail
-                    .lines()
-                    .chain(out_text.lines())
-                    .rev()
-                    .map(str::trim)
-                    .find(|l| !l.is_empty())
-                    .map_or_else(|| format!("exit={code}"), str::to_owned);
-                return Err(format!("host preflight failed: {last_line}"));
+            ended => {
+                return Err(format!(
+                    "host preflight {ended} ({})",
+                    format_failure_detail(&run.stdout, &run.stderr)
+                ));
             }
         }
 
@@ -512,18 +484,24 @@ pub fn should_converge_permissions_helper(
     is_macos && resolve_path(agents_dir) == resolve_path(&user_home.join("Library/LaunchAgents"))
 }
 
-fn parse_helper_status(
-    out_path: &Path,
-    exit_code: Option<i32>,
-    stdout: &[u8],
-    stderr: &[u8],
-    timeout: Duration,
-) -> Result<(), String> {
-    let Some(code) = exit_code else {
+/// The last line of stderr, where a failure is explained, or else of stdout.
+fn last_line(run: &Finished) -> Option<String> {
+    [&run.stderr, &run.stdout].into_iter().find_map(|stream| {
+        String::from_utf8_lossy(stream)
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .map(str::to_owned)
+    })
+}
+
+fn parse_helper_status(out_path: &Path, run: &Finished) -> Result<(), String> {
+    let Ended::Exited(code) = run.ended else {
         return Err(format!(
-            "timed out after {:.1}s ({})",
-            timeout.as_secs_f64(),
-            format_failure_detail(stdout, stderr)
+            "{} ({})",
+            run.ended,
+            format_failure_detail(&run.stdout, &run.stderr)
         ));
     };
     if let Ok(raw) = fs::read(out_path) {
@@ -546,16 +524,8 @@ fn parse_helper_status(
         }
     }
     if code != 0 {
-        let out_text = String::from_utf8_lossy(stdout);
-        let err_text = String::from_utf8_lossy(stderr);
-        let last_line = err_text
-            .lines()
-            .chain(out_text.lines())
-            .rev()
-            .map(str::trim)
-            .find(|l| !l.is_empty())
-            .unwrap_or("no output");
-        return Err(format!("exit={code}: {last_line}"));
+        let line = last_line(run).unwrap_or_else(|| "no output".to_owned());
+        return Err(format!("exit={code}: {line}"));
     }
     Err("invalid helper response".to_owned())
 }
@@ -612,11 +582,7 @@ impl LaunchdPermissionsHelperConverger {
             .current_dir(&release)
             .env("HOME", &config.user_home)
             .env("MEIVA_NODE_HOME", &config.host_home)
-            .env("MEIVA_HOME", &config.meiva_home)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .env("MEIVA_HOME", &config.meiva_home);
 
         if let Some(extra_path) = &config.extra_path {
             let _ = cmd.env("PATH", extra_path);
@@ -627,18 +593,8 @@ impl LaunchdPermissionsHelperConverger {
             let _ = cmd.env(key, value);
         }
 
-        let mut child = spawn_with_etxtbsy_retry(&mut cmd, &python)?;
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
-        let stdout_reader =
-            thread::spawn(move || stdout_pipe.map_or_else(Vec::new, read_bounded_stream));
-        let stderr_reader =
-            thread::spawn(move || stderr_pipe.map_or_else(Vec::new, read_bounded_stream));
-
-        let exit_code = wait_with_timeout(&mut child, self.timeout)?;
-        let stdout = stdout_reader.join().unwrap_or_default();
-        let stderr = stderr_reader.join().unwrap_or_default();
-        parse_helper_status(&out_path, exit_code, &stdout, &stderr, self.timeout)
+        let run = run_bounded(&mut cmd, self.timeout, MAX_OUTPUT_BYTES)?;
+        parse_helper_status(&out_path, &run)
     }
 }
 
@@ -753,53 +709,83 @@ mod tests {
             std::env::temp_dir().join(format!("meiva-helper-status-{}-{id}", std::process::id()));
         fs::create_dir_all(&root).expect("mkdir");
         let out = root.join("helper.json");
-        let timeout = Duration::from_secs(5);
+        let finished = |ended, stdout: &[u8], stderr: &[u8]| Finished {
+            ended,
+            stdout: stdout.to_vec(),
+            stderr: stderr.to_vec(),
+        };
 
         for ok_status in HELPER_SUCCESS_STATUSES {
             fs::write(&out, format!(r#"{{"status":"{ok_status}"}}"#)).expect("write");
             assert!(
-                parse_helper_status(&out, Some(0), b"log line", b"warn: noisy", timeout).is_ok(),
+                parse_helper_status(
+                    &out,
+                    &finished(Ended::Exited(0), b"log line", b"warn: noisy")
+                )
+                .is_ok(),
                 "{ok_status}"
             );
         }
 
         // Valid JSON on stdout must not be parsed when out_path is missing or invalid.
         let _ = fs::remove_file(&out);
-        let err = parse_helper_status(&out, Some(0), br#"{"status":"current"}"#, b"", timeout)
-            .expect_err("missing out file must fail");
+        let err = parse_helper_status(
+            &out,
+            &finished(Ended::Exited(0), br#"{"status":"current"}"#, b""),
+        )
+        .expect_err("missing out file must fail");
         assert_eq!(err, "invalid helper response");
 
         fs::write(&out, b"not-json").expect("write");
         assert_eq!(
-            parse_helper_status(&out, Some(0), b"", b"", timeout).expect_err("bad json"),
+            parse_helper_status(&out, &finished(Ended::Exited(0), b"", b"")).expect_err("bad json"),
             "invalid helper response"
         );
 
         fs::write(&out, b"[]").expect("write");
         assert_eq!(
-            parse_helper_status(&out, Some(0), b"", b"", timeout).expect_err("non-object"),
+            parse_helper_status(&out, &finished(Ended::Exited(0), b"", b""))
+                .expect_err("non-object"),
             "invalid helper response"
         );
 
         fs::write(&out, br#"{"status":"error","error":"codesign denied"}"#).expect("write");
         assert_eq!(
-            parse_helper_status(&out, Some(1), b"", b"ignored", timeout).expect_err("status error"),
+            parse_helper_status(&out, &finished(Ended::Exited(1), b"", b"ignored"))
+                .expect_err("status error"),
             "codesign denied"
         );
 
         let _ = fs::remove_file(&out);
         assert_eq!(
-            parse_helper_status(&out, Some(2), b"", b"line1\nboom\n", timeout)
+            parse_helper_status(&out, &finished(Ended::Exited(2), b"", b"line1\nboom\n"))
                 .expect_err("nonzero no file"),
             "exit=2: boom"
         );
         assert_eq!(
-            parse_helper_status(&out, Some(3), b"", b"", timeout).expect_err("nonzero empty"),
+            parse_helper_status(&out, &finished(Ended::Exited(3), b"", b""))
+                .expect_err("nonzero empty"),
             "exit=3: no output"
         );
-        assert!(parse_helper_status(&out, None, b"", b"slow", timeout)
-            .expect_err("timeout")
-            .contains("timed out"));
+        assert_eq!(
+            parse_helper_status(
+                &out,
+                &finished(Ended::Exited(4), b"copying files", b"denied")
+            )
+            .expect_err("progress on stdout"),
+            "exit=4: denied"
+        );
+        assert_eq!(
+            parse_helper_status(&out, &finished(Ended::Signaled(9), b"", b"slow"))
+                .expect_err("signal"),
+            "was killed by signal 9 (stderr: slow)"
+        );
+        assert!(parse_helper_status(
+            &out,
+            &finished(Ended::TimedOut(Duration::from_secs(5)), b"", b"slow")
+        )
+        .expect_err("timeout")
+        .contains("timed out"));
 
         let _ = fs::remove_dir_all(&root);
     }

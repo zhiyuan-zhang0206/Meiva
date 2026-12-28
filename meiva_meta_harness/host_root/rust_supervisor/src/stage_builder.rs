@@ -1,25 +1,20 @@
 //! Pluggable stage builders delegating Python/Node artifact builds to single-source Python code.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::RootConfig;
 use crate::fs_ops::{round_ms, HostLayout};
 use crate::plist::discover_bridges;
+use crate::subprocess::{format_failure_detail, run_bounded, Ended, MAX_OUTPUT_BYTES};
 
 /// Matches `DEPLOY_UV_PNPM_TIMEOUT_S` in `base/host/env/process_lifecycle.py`.
 pub const DEFAULT_STAGE_TIMEOUT: Duration = Duration::from_secs(1800);
-const MAX_OUTPUT_BYTES: usize = 64 * 1024;
-const MAX_ERROR_TAIL_BYTES: usize = 4 * 1024;
-const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// Invokes the single-source Python stage and prune steps once and exits, freeing Python RSS.
 const PYTHON_STAGE_ENTRYPOINT: &str = "\
@@ -152,89 +147,6 @@ impl SubprocessStageBuilder {
     }
 }
 
-pub(crate) fn read_bounded_stream<R: Read>(mut reader: R) -> Vec<u8> {
-    let mut out: VecDeque<u8> = VecDeque::with_capacity(MAX_OUTPUT_BYTES.min(8192));
-    let mut buf = [0u8; 4096];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if n >= MAX_OUTPUT_BYTES {
-                    out.clear();
-                    out.extend(&buf[n - MAX_OUTPUT_BYTES..n]);
-                    continue;
-                }
-                let overflow = out.len().saturating_add(n).saturating_sub(MAX_OUTPUT_BYTES);
-                if overflow > 0 {
-                    let _ = out.drain(..overflow);
-                }
-                out.extend(&buf[..n]);
-            }
-        }
-    }
-    out.into_iter().collect()
-}
-
-fn format_tail(label: &str, bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-    if trimmed.len() <= MAX_ERROR_TAIL_BYTES {
-        format!("{label}: {trimmed}")
-    } else {
-        let mut start = trimmed.len() - MAX_ERROR_TAIL_BYTES;
-        while !trimmed.is_char_boundary(start) {
-            start += 1;
-        }
-        format!("{label}: ...{}", &trimmed[start..])
-    }
-}
-
-pub(crate) fn format_failure_detail(stdout: &[u8], stderr: &[u8]) -> String {
-    let parts: Vec<String> = [format_tail("stderr", stderr), format_tail("stdout", stdout)]
-        .into_iter()
-        .filter(|s| !s.is_empty())
-        .collect();
-    if parts.is_empty() {
-        "no output".to_owned()
-    } else {
-        parts.join("; ")
-    }
-}
-
-fn kill_process_group(child: &mut Child) {
-    let pid = child.id() as libc::pid_t;
-    if pid > 0 {
-        // Spawned with `process_group(0)`, so `-pid` targets the entire child tree.
-        let _ = unsafe { libc::kill(-pid, libc::SIGKILL) };
-    }
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
-pub(crate) fn wait_with_timeout(
-    child: &mut Child,
-    timeout: Duration,
-) -> Result<Option<i32>, String> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Ok(status.code()),
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    kill_process_group(child);
-                    return Ok(None);
-                }
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                thread::sleep(remaining.min(POLL_INTERVAL));
-            }
-            Err(err) => return Err(format!("failed waiting on stage subprocess: {err}")),
-        }
-    }
-}
-
 fn parse_stage_output(stdout: &[u8]) -> Result<StageBuildResult, String> {
     let text = String::from_utf8_lossy(stdout);
     let last_line = text
@@ -256,32 +168,6 @@ fn parse_stage_output(stdout: &[u8]) -> Result<StageBuildResult, String> {
         prune: Some(parsed.prune),
         prune_s: Some(round_ms(parsed.prune_s)),
     })
-}
-
-pub(crate) fn spawn_with_etxtbsy_retry(cmd: &mut Command, program: &Path) -> Result<Child, String> {
-    // On Linux, concurrent fork+exec from sibling threads can briefly retain an O_CLOEXEC
-    // writable fd to a newly written script and return ETXTBSY before the sibling exec closes it.
-    let mut last_err = None;
-    for attempt in 0..5 {
-        match cmd.spawn() {
-            Ok(child) => return Ok(child),
-            Err(err) if err.raw_os_error() == Some(libc::ETXTBSY) && attempt < 4 => {
-                last_err = Some(err);
-                thread::sleep(Duration::from_millis(10));
-            }
-            Err(err) => {
-                return Err(format!(
-                    "failed spawning stage subprocess {}: {err}",
-                    program.display()
-                ));
-            }
-        }
-    }
-    Err(format!(
-        "failed spawning stage subprocess {}: {}",
-        program.display(),
-        last_err.map_or_else(|| "text file busy".to_owned(), |e| e.to_string())
-    ))
 }
 
 impl StageBuilder for SubprocessStageBuilder {
@@ -307,34 +193,14 @@ impl StageBuilder for SubprocessStageBuilder {
             .arg(&config.user_home)
             .arg(&config.agents_dir)
             .arg(if include_bridges { "true" } else { "false" })
-            .arg(&keep_staging_json)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .arg(&keep_staging_json);
 
-        let mut child = spawn_with_etxtbsy_retry(&mut cmd, &program)?;
-        let stdout_pipe = child.stdout.take();
-        let stderr_pipe = child.stderr.take();
-        let stdout_reader =
-            thread::spawn(move || stdout_pipe.map_or_else(Vec::new, read_bounded_stream));
-        let stderr_reader =
-            thread::spawn(move || stderr_pipe.map_or_else(Vec::new, read_bounded_stream));
-
-        let exit_code = wait_with_timeout(&mut child, self.timeout)?;
-        let stdout = stdout_reader.join().unwrap_or_default();
-        let stderr = stderr_reader.join().unwrap_or_default();
-
-        match exit_code {
-            None => Err(format!(
-                "stage subprocess timed out after {:.1}s ({})",
-                self.timeout.as_secs_f64(),
-                format_failure_detail(&stdout, &stderr)
-            )),
-            Some(0) => parse_stage_output(&stdout),
-            Some(code) => Err(format!(
-                "stage subprocess failed with exit code {code} ({})",
-                format_failure_detail(&stdout, &stderr)
+        let run = run_bounded(&mut cmd, self.timeout, MAX_OUTPUT_BYTES)?;
+        match run.ended {
+            Ended::Exited(0) => parse_stage_output(&run.stdout),
+            ended => Err(format!(
+                "stage subprocess {ended} ({})",
+                format_failure_detail(&run.stdout, &run.stderr)
             )),
         }
     }

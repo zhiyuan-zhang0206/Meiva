@@ -1,7 +1,8 @@
 //! Unix domain socket transport with bounded dial retries, monotonic deadlines,
 //! and strict no-retry-after-write semantics.
 //! Mirrors `SocketLink`, `ReconnectingLink`, and `dial_unix_socket` in
-//! `meiva_meta_harness/desktop/mcp_socket_bridge.py`.
+//! `meiva_meta_harness/desktop/mcp_socket_bridge.py`, but for two cases: a request of which no byte
+//! left is sent again, and a frame that is not the answer always ends the link.
 
 use crate::paths::BridgeKind;
 use crate::protocol::DaemonCaller;
@@ -21,16 +22,16 @@ pub const UPSTREAM_DOWN_MSG: &str =
 const DIAL_ATTEMPTS: usize = 10;
 const DIAL_DELAY: Duration = Duration::from_millis(500);
 const MAX_ATTEMPTS: usize = 6;
-const TRANSPORT_ERRNOS: &[i32] = &[32, 54, 61];
 
 #[derive(Debug)]
 pub enum LinkError {
     /// Failed before any byte was written to the socket; safe to retry on a fresh link.
     NotDelivered(String),
-    /// Transport failure (write/read/timeout/EOF); delivery is unknown — never retry.
+    /// No usable answer (write/read/timeout/EOF, or a frame that is not the answer to this
+    /// request); delivery is unknown — never retry, and never read from this link again.
     Transport(String),
-    /// Daemon answered with `ok != true` or a mismatched response id.
-    Protocol(String),
+    /// The daemon answered this request with `ok != true`.
+    Rejected(String),
     /// Process received termination signal.
     Interrupted,
 }
@@ -38,7 +39,7 @@ pub enum LinkError {
 impl LinkError {
     pub fn message(&self) -> &str {
         match self {
-            Self::NotDelivered(m) | Self::Transport(m) | Self::Protocol(m) => m,
+            Self::NotDelivered(m) | Self::Transport(m) | Self::Rejected(m) => m,
             Self::Interrupted => "interrupted",
         }
     }
@@ -46,21 +47,6 @@ impl LinkError {
     pub fn is_transport(&self) -> bool {
         matches!(self, Self::Transport(_))
     }
-}
-
-fn is_transport_io_error(err: &std::io::Error) -> bool {
-    matches!(
-        err.kind(),
-        ErrorKind::BrokenPipe
-            | ErrorKind::ConnectionReset
-            | ErrorKind::ConnectionRefused
-            | ErrorKind::ConnectionAborted
-            | ErrorKind::NotConnected
-            | ErrorKind::TimedOut
-            | ErrorKind::UnexpectedEof
-    ) || err
-        .raw_os_error()
-        .is_some_and(|code| TRANSPORT_ERRNOS.contains(&code))
 }
 
 fn sleep_interruptible(duration: Duration, stop: &AtomicBool) -> bool {
@@ -199,11 +185,12 @@ impl SocketLink {
 
     fn write_all_timed(
         &mut self,
-        mut data: &[u8],
+        encoded: &[u8],
         deadline: Instant,
         stop: &AtomicBool,
     ) -> Result<(), LinkError> {
         let fd = self.stream.as_raw_fd();
+        let mut data = encoded;
         while !data.is_empty() {
             poll_fd(fd, libc::POLLOUT, deadline, stop)?;
             match self.stream.write(data) {
@@ -216,6 +203,10 @@ impl SocketLink {
                 Ok(n) => data = &data[n..],
                 Err(ref e) if e.kind() == ErrorKind::WouldBlock => continue,
                 Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
+                // The daemon restarted while this link was idle: nothing of the request left.
+                Err(e) if data.len() == encoded.len() => {
+                    return Err(LinkError::NotDelivered(e.to_string()));
+                }
                 Err(e) => {
                     return Err(LinkError::Transport(e.to_string()));
                 }
@@ -291,11 +282,7 @@ impl SocketLink {
                 Err(ref e) if e.kind() == ErrorKind::WouldBlock => continue,
                 Err(ref e) if e.kind() == ErrorKind::Interrupted => continue,
                 Err(e) => {
-                    return if is_transport_io_error(&e) {
-                        Err(LinkError::Transport(e.to_string()))
-                    } else {
-                        Err(LinkError::Protocol(e.to_string()))
-                    };
+                    return Err(LinkError::Transport(e.to_string()));
                 }
             }
         }
@@ -336,15 +323,15 @@ impl SocketLink {
         self.write_all_timed(&encoded, deadline, stop)?;
         let line = self.read_line_timed(deadline, stop)?;
         let decoded: Value =
-            serde_json::from_slice(&line).map_err(|e| LinkError::Protocol(e.to_string()))?;
+            serde_json::from_slice(&line).map_err(|e| LinkError::Transport(e.to_string()))?;
         let Value::Object(mut resp) = decoded else {
-            return Err(LinkError::Protocol("expected a JSON object".to_string()));
+            return Err(LinkError::Transport("expected a JSON object".to_string()));
         };
         let got_id = resp.get("id");
         let id_matches = got_id.and_then(Value::as_u64) == Some(req_id);
         if !id_matches {
             let shown = got_id.map_or_else(|| "None".to_string(), Value::to_string);
-            return Err(LinkError::Protocol(format!(
+            return Err(LinkError::Transport(format!(
                 "{} response id {shown} != request {req_id}",
                 self.service_label
             )));
@@ -355,7 +342,7 @@ impl SocketLink {
                 Some(other) => other.to_string(),
                 None => format!("{} error", self.service_label),
             };
-            return Err(LinkError::Protocol(err_msg));
+            return Err(LinkError::Rejected(err_msg));
         }
         Ok(resp.remove("result").unwrap_or(Value::Null))
     }
@@ -426,7 +413,7 @@ impl ReconnectingLink {
 
     fn is_retryable_rejection(&self, err: &LinkError) -> bool {
         match (self.rejection_message, err) {
-            (Some(needle), LinkError::Protocol(msg)) => msg.contains(needle),
+            (Some(needle), LinkError::Rejected(msg)) => msg.contains(needle),
             _ => false,
         }
     }
@@ -651,6 +638,78 @@ mod tests {
         srv.join().unwrap();
         let _ = std::fs::remove_file(&sock);
         let _ = std::fs::remove_dir(sock.parent().unwrap());
+    }
+
+    type Answer = fn(&Value) -> String;
+
+    /// Serve one connection per script; a script answers one request line after another,
+    /// then hangs up; it may also be left early.
+    fn serve(sock: &Path, scripts: Vec<Vec<Answer>>) -> thread::JoinHandle<()> {
+        let _ = std::fs::remove_file(sock);
+        let listener = UnixListener::bind(sock).unwrap();
+        thread::spawn(move || {
+            for script in scripts {
+                let (mut conn, _) = listener.accept().unwrap();
+                let mut lines = BufReader::new(conn.try_clone().unwrap()).lines();
+                for answer in script {
+                    let Some(line) = lines.next() else { break };
+                    let req: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                    conn.write_all(answer(&req).as_bytes()).unwrap();
+                }
+            }
+        })
+    }
+
+    fn echo(req: &Value) -> String {
+        let reply = serde_json::json!({"id": req["id"], "ok": true, "result": req["tool"]});
+        format!("{reply}\n")
+    }
+
+    fn call(link: &mut ReconnectingLink, tool: &str) -> Result<Value, String> {
+        let mut payload = Map::new();
+        payload.insert("tool".to_string(), Value::from(tool));
+        link.call(payload)
+    }
+
+    fn link_to(sock: &Path, kind: BridgeKind) -> ReconnectingLink {
+        let timeout = Duration::from_secs(5);
+        ReconnectingLink::new(sock.to_path_buf(), kind, None, timeout, &TEST_STOP)
+    }
+
+    #[test]
+    fn a_call_after_the_daemon_restarted_is_delivered_to_the_new_one() {
+        for (name, kind) in [
+            ("restart-b", BridgeKind::Browser),
+            ("restart-c", BridgeKind::Computer),
+        ] {
+            let sock = temp_sock(name);
+            let old = serve(&sock, vec![vec![echo]]);
+            let mut link = link_to(&sock, kind);
+            assert_eq!(call(&mut link, "first"), Ok(Value::from("first")));
+            old.join().unwrap();
+            let new = serve(&sock, vec![vec![echo]]);
+            assert_eq!(call(&mut link, "second"), Ok(Value::from("second")));
+            new.join().unwrap();
+            let _ = std::fs::remove_dir_all(sock.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_frame_that_is_not_the_answer_ends_the_link_and_not_the_next_call() {
+        let strays: [Answer; 3] = [
+            |req| format!("{{\"id\":0,\"ok\":true}}\n{}", echo(req)),
+            |req| format!("not json\n{}", echo(req)),
+            |req| format!("[]\n{}", echo(req)),
+        ];
+        for stray in strays {
+            let sock = temp_sock("stray");
+            let srv = serve(&sock, vec![vec![stray, echo], vec![echo]]);
+            let mut link = link_to(&sock, BridgeKind::Browser);
+            assert!(call(&mut link, "first").is_err());
+            assert_eq!(call(&mut link, "second"), Ok(Value::from("second")));
+            srv.join().unwrap();
+            let _ = std::fs::remove_dir_all(sock.parent().unwrap());
+        }
     }
 
     #[test]

@@ -11,7 +11,9 @@ use crate::socket_link::{ReconnectingLink, CONNECT_TIMEOUT, LINE_LIMIT};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
+use std::os::fd::AsFd;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -213,11 +215,29 @@ fn read_env_map() -> Result<BTreeMap<String, String>, String> {
     Ok(env)
 }
 
-fn write_json_line(writer: &mut impl Write, reply: &serde_json::Value) -> io::Result<()> {
+/// Write one reply line. A client that stopped reading leaves a full pipe, so termination must be
+/// able to end the write as well, and no reply is begun after it.
+fn write_json_line(
+    writer: &mut impl Write,
+    reply: &serde_json::Value,
+    stop: &AtomicBool,
+) -> io::Result<()> {
     let mut encoded =
         serde_json::to_vec(reply).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     encoded.push(b'\n');
-    writer.write_all(&encoded)?;
+    let mut rest = encoded.as_slice();
+    while !rest.is_empty() {
+        // Before the write: a signal that came during the call does not come again to interrupt it.
+        if stop.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        match writer.write(rest) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => rest = &rest[n..],
+            Err(ref e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
     writer.flush()
 }
 
@@ -246,14 +266,14 @@ fn serve_stdio_loop(
                         "message": format!("Parse error: line exceeded limit ({limit} bytes)")
                     }
                 });
-                if write_json_line(writer, &err_reply).is_err() {
+                if write_json_line(writer, &err_reply, stop).is_err() {
                     break;
                 }
             }
             ReadLineOutcome::Line(_) => {
                 if !line.iter().all(u8::is_ascii_whitespace) {
                     if let Some(reply) = handle_jsonrpc_line(&line, server_name, caller) {
-                        if write_json_line(writer, &reply).is_err() {
+                        if write_json_line(writer, &reply, stop).is_err() {
                             break;
                         }
                     }
@@ -293,8 +313,9 @@ fn run() -> Result<(), String> {
     let server_name = args.kind.server_name();
     let stdin = io::stdin();
     let mut reader = BufReader::new(stdin.lock());
-    let stdout = io::stdout();
-    let mut writer = io::BufWriter::new(stdout.lock());
+    // Not `io::Stdout`, whose buffer retries an interrupted write on its own.
+    let stdout = io::stdout().as_fd().try_clone_to_owned();
+    let mut writer = File::from(stdout.map_err(|err| format!("stdout: {err}"))?);
     let res = serve_stdio_loop(
         &mut reader,
         &mut writer,
@@ -404,5 +425,46 @@ mod tests {
             &stop,
         );
         assert!(res.is_ok());
+    }
+
+    #[test]
+    fn a_reply_is_not_begun_after_termination() {
+        /// The signal arrives during the call, as when `ReconnectingLink` gives up on it.
+        struct TerminatedCaller<'a>(&'a AtomicBool);
+        impl DaemonCaller for TerminatedCaller<'_> {
+            fn call(
+                &mut self,
+                _payload: serde_json::Map<String, serde_json::Value>,
+            ) -> Result<serde_json::Value, String> {
+                self.0.store(true, Ordering::Release);
+                Err("interrupted".to_string())
+            }
+        }
+        /// Stands for a full pipe: a write would block, and no second signal comes to end it.
+        struct FullPipe;
+        impl Write for FullPipe {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                panic!("write after termination");
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let stop = AtomicBool::new(false);
+        let mut reader =
+            BufReader::new(&b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n"[..]);
+        let mut caller = TerminatedCaller(&stop);
+        serve_stdio_loop(
+            &mut reader,
+            &mut FullPipe,
+            "chrome",
+            &mut caller,
+            1024,
+            &stop,
+        )
+        .unwrap();
+        assert!(stop.load(Ordering::Acquire), "the daemon was not called");
+        let err = write_json_line(&mut FullPipe, &json!({}), &stop).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
     }
 }

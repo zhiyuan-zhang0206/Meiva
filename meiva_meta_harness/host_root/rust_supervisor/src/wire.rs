@@ -89,9 +89,15 @@ pub fn validate_git_sha(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Longer than any socket timer of the platforms can be set to.
+const MAX_SECONDS: f64 = i32::MAX as f64;
+
 fn validate_non_negative_seconds(name: &str, value: f64) -> Result<(), String> {
     if !value.is_finite() || value < 0.0 {
         return Err(format!("{name} must be a finite number >= 0"));
+    }
+    if value > MAX_SECONDS {
+        return Err(format!("{name} must be at most {MAX_SECONDS}"));
     }
     Ok(())
 }
@@ -100,7 +106,7 @@ fn validate_positive_seconds(name: &str, value: f64) -> Result<(), String> {
     if !value.is_finite() || value <= 0.0 {
         return Err(format!("{name} must be a finite number > 0"));
     }
-    Ok(())
+    validate_non_negative_seconds(name, value)
 }
 
 /// Error envelope returned on `/root/v1/*` HTTP error responses.

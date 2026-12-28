@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Map, Value};
 
 use crate::archive::extract_release_archive;
-use crate::config::{read_bearer_token, read_release_record, RootConfig};
+use crate::beside::BesideCore;
+use crate::config::{read_bearer_token, read_release_record, reload_root_config, RootConfig};
 use crate::fs_ops::{
     atomic_symlink, disk_free_bytes, elapsed_seconds, read_symlink_target, resolve_path, HostLayout,
 };
@@ -636,41 +637,42 @@ fn require_nothing_at_odds(
     Ok(())
 }
 
-fn start_beside_and_bridges(
+/// Start everything beside the Host and wait for it; returns what does not work.
+fn start_beside_and_bridges<'a>(
     rt: &RootRuntime,
     prepared: &PreparedRelease,
-    release: &Path,
+    release: &'a Path,
     req: &RootLifecycleRequest,
+    mut beside: BesideCore<'a>,
     started: &mut Vec<String>,
-    degraded: &mut Vec<String>,
     timings: &mut Map<String, Value>,
-) -> SystemTime {
-    let release_name = release
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let unit_mode = default_unit_mode();
-    let specs = prepared
-        .units
-        .specs(&rt.config.agents_dir, rt.uid, unit_mode);
-    let mut beside_units: Vec<&(String, crate::supervisor::UnitSpec)> = specs
-        .iter()
-        .filter(|(k, _)| k != "host" && k != "web")
-        .collect();
-    beside_units.extend(specs.iter().filter(|(k, _)| k == "web"));
+) -> Vec<String> {
     let t_beside = rt.clock.monotonic_s();
     if !prepared.units.host_uses_permissions_launcher() {
-        if let Err(err) = rt.helper_converger.converge(release, &prepared.config) {
-            degraded.push(format!("permissions-helper: {err}"));
-        }
+        let _ = beside.step(
+            "permissions-helper",
+            rt.helper_converger.converge(release, &prepared.config),
+        );
     }
-    for (kind, unit) in &beside_units {
-        if rt.supervisor.status(&unit.service).state != ServiceState::Running {
-            if let Err(err) = rt.supervisor.reload(unit) {
-                degraded.push(format!("{kind}: {err}"));
-                continue;
-            }
+    let specs = prepared
+        .units
+        .specs(&rt.config.agents_dir, rt.uid, default_unit_mode());
+    let (web, sidecars): (Vec<_>, Vec<_>) = specs
+        .into_iter()
+        .filter(|(kind, _)| kind != "host")
+        .partition(|(kind, _)| kind == "web");
+    for (kind, unit) in sidecars.into_iter().chain(web) {
+        if rt.supervisor.status(&unit.service).state != ServiceState::Running
+            && !beside.step(&kind, rt.supervisor.reload(&unit))
+        {
+            continue;
         }
         started.push(unit.service.label.clone());
+        if kind == "web" {
+            beside.expect_web(unit.service, prepared.config.web_port, release);
+        } else {
+            beside.expect_running(kind, unit.service);
+        }
     }
 
     let found_bridges = if req.include_bridges {
@@ -680,16 +682,16 @@ fn start_beside_and_bridges(
     };
     if !found_bridges.units.is_empty() {
         let t_bridges = rt.clock.monotonic_s();
-        for bridge in &found_bridges.units {
-            let ref_svc = ServiceRef {
+        for bridge in found_bridges.units {
+            let service = ServiceRef {
                 label: bridge.label.clone(),
                 uid: rt.uid,
             };
-            if let Err(err) = rt.supervisor.start(&ref_svc, Some(&bridge.plist_path)) {
-                degraded.push(format!("{}: {err}", bridge.label));
-                continue;
+            let start = rt.supervisor.start(&service, Some(&bridge.plist_path));
+            if beside.step(&bridge.label, start) {
+                started.push(bridge.label.clone());
+                beside.expect_running(bridge.label, service);
             }
-            started.push(bridge.label.clone());
         }
         timings.insert(
             "bridges_s".to_owned(),
@@ -697,46 +699,14 @@ fn start_beside_and_bridges(
         );
     }
 
-    let web_port = prepared.config.web_port;
-    let settled = wait_until(rt.clock.as_ref(), req.web_health_timeout_s, || {
-        let units_ok = beside_units.iter().all(|(kind, unit)| {
-            if kind == "web" {
-                web_serves_release(rt, &unit.service, web_port, release)
-            } else {
-                rt.supervisor.status(&unit.service).state == ServiceState::Running
-            }
-        });
-        let bridges_ok = found_bridges.units.iter().all(|b| {
-            rt.supervisor
-                .status(&ServiceRef {
-                    label: b.label.clone(),
-                    uid: rt.uid,
-                })
-                .state
-                == ServiceState::Running
-        });
-        units_ok && bridges_ok
-    });
-    if !settled {
-        for (kind, unit) in &beside_units {
-            if kind == "web" {
-                if !web_serves_release(rt, &unit.service, web_port, release) {
-                    degraded.push(format!(
-                        "web: it does not serve /login from {release_name} on port {web_port}"
-                    ));
-                }
-            } else if rt.supervisor.status(&unit.service).state != ServiceState::Running {
-                degraded.push(format!("{kind}: it is not running"));
-            }
-        }
-    }
-    degraded.extend(prepared.units.problem_lines());
+    let mut degraded = prepared.units.problem_lines();
     degraded.extend(found_bridges.unreadable);
+    degraded.extend(beside.settle(req.web_health_timeout_s));
     timings.insert(
         "start_beside_s".to_owned(),
         Value::from(elapsed_seconds(t_beside, rt.clock.monotonic_s())),
     );
-    rt.clock.now_utc()
+    degraded
 }
 
 pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifecycleReply {
@@ -795,30 +765,27 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
         }
         let ans = answering_host(rt, &host_unit.service);
         prepared.require_used_by(ans.as_ref().map(|(p, h)| (*p, h)))?;
-        let serving = require_release_serving(rt, &host_unit.service, &commit_sha)?;
-        if serving.no_agent_database_opens {
-            return Err(format!(
-                "this release opens the database of no Agent here: {}",
-                serving.agents_left_out().join("; ")
-            ));
-        }
+        let _ = require_release_serving(rt, &host_unit.service, &commit_sha)?;
         let wall_host_ready = rt.clock.now_utc();
         timings.insert(
             "start_host_s".to_owned(),
             Value::from(elapsed_seconds(t_host, rt.clock.monotonic_s())),
         );
         started.push(host_unit.service.label.clone());
-
-        let wall_services_ready = start_beside_and_bridges(
+        let mut beside = BesideCore::new(rt);
+        beside.expect_host_services(&host_unit.service);
+        degraded.extend(start_beside_and_bridges(
             rt,
             &prepared,
             &release,
             req,
+            beside,
             &mut started,
-            &mut degraded,
             &mut timings,
-        );
-        degraded.extend(serving.services_down());
+        ));
+        let wall_services_ready = rt.clock.now_utc();
+        // The Host may have ended while the others started, and without its core nothing is.
+        let serving = require_release_serving(rt, &host_unit.service, &commit_sha)?;
         degraded.extend(serving.agents_left_out());
         timings.insert(
             "total_s".to_owned(),
@@ -860,6 +827,41 @@ pub fn start_services(rt: &RootRuntime, req: &RootLifecycleRequest) -> RootLifec
     }
 }
 
+/// Require `min_free_mb` free, clearing what earlier stages left behind when there is less.
+///
+/// The caller holds the single-flight guard, so nothing but `archive_path` is in use there.
+fn ensure_disk_headroom(
+    layout: &HostLayout,
+    min_free_mb: u64,
+    archive_path: &Path,
+) -> Result<(), String> {
+    let staging_dir = layout.deploy_staging_dir();
+    let required_bytes = min_free_mb.saturating_mul(1024 * 1024);
+    let free_bytes =
+        || disk_free_bytes(&staging_dir).map_err(|err| format!("disk space check failed: {err}"));
+    if free_bytes()? >= required_bytes {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&staging_dir).into_iter().flatten().flatten() {
+        if Some(entry.file_name().as_os_str()) == archive_path.file_name() {
+            continue;
+        }
+        let path = entry.path();
+        let _ = if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            fs::remove_dir_all(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+    }
+    let free = free_bytes()?;
+    if free < required_bytes {
+        return Err(format!(
+            "Insufficient disk space: {free} bytes free, need {required_bytes}"
+        ));
+    }
+    Ok(())
+}
+
 pub fn stage_release(
     rt: &RootRuntime,
     archive_path: &Path,
@@ -881,14 +883,9 @@ pub fn stage_release(
             }
         }
     }
-    let free_bytes = disk_free_bytes(&layout.deploy_staging_dir())
-        .map_err(|err| StageError::Internal(format!("disk space check failed: {err}")))?;
-    let required_bytes = rt.config.min_free_mb.saturating_mul(1024 * 1024);
-    if free_bytes < required_bytes {
-        return Err(StageError::Internal(format!(
-            "Insufficient disk space: {free_bytes} bytes free, need {required_bytes}"
-        )));
-    }
+    let config = reload_root_config(&rt.config).map_err(StageError::Internal)?;
+    ensure_disk_headroom(&layout, config.min_free_mb, archive_path)
+        .map_err(StageError::Internal)?;
     let extract_dir = layout
         .deploy_staging_dir()
         .join(format!("root-stage-{valid_id}"));
@@ -927,7 +924,7 @@ pub fn stage_release(
                 &valid_sha,
                 include_bridges,
                 &keep_staging,
-                &rt.config,
+                &config,
             )
             .map_err(StageError::Internal)?;
         let build_s = elapsed_seconds(t_build, rt.clock.monotonic_s());
