@@ -107,7 +107,10 @@ fails the call, while a poor tree is returned with `quality.ok=false`.
 
 The signed helper's `control_overlay_v1` displays a dashed orange
 (`#ED8755`) border and an owner label. Each successful write refreshes
-`overlay_show` and the helper watchdog. Screen control shows one owner.
+`overlay_show` and the helper watchdog. A `batch` that needs a lease also shows
+it before its first step, because it can run for 12 seconds. If no action
+completes, the overlay returns to the leases that remain, or is hidden.
+Screen control shows one owner.
 App control lists owners with their apps and uses the longest remaining
 lease for the watchdog. Earlier expiries update the list. Remote owners
 include their source host. ScreenCaptureKit excludes the overlay window
