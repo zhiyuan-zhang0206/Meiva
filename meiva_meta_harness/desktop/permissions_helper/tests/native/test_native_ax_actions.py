@@ -24,7 +24,7 @@ def ax_program() -> str:
                 source, "private let axMaxStringLength =", "private let axTreeFrameworkMarkers:"
             ),
             between(source, "private var axEnabledPids:", "private func fnv1a("),
-            between(source, "private func fnv1a(", "private func axFrameworkHint("),
+            between(source, "private func fnv1a(", "func axFrameworkHint("),
             between(source, "private func axPickWindow(", "// NSString ranges"),
             between(source, "private func axSelectionRange("),
         ]
@@ -88,7 +88,8 @@ func axFrameworkHint(_ app: NSRunningApplication) -> String { "" }
 /// Each capture-badge request: the pid, and how many mutations had run by then.
 var axHolds: [(pid: Int, mutationsBefore: Int)] = []
 func holdIndicator(axWindowFrame frame: CGRect?, pid: Int) { axHolds.append((pid, mutations.count)) }
-func axEnableChromiumAccessibility(_ app: AXUIElement, pid: pid_t) -> String {
+func axEnableChromiumAccessibility(_ axApp: AXUIElement, app: NSRunningApplication,
+                                   bound: (AXUIElement) -> Void) -> String {
     preconditionFailure("the native test does not enable Chromium")
 }
 func inertApplication(_ pid: pid_t) -> AXUIElement {

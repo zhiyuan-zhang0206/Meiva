@@ -23,10 +23,10 @@ path and what a rebuild does to them moved to their own node: [Permissions Helpe
   compiles and hashes as a whole. Only `main.swift` runs code at the top level; it picks a mode and hands
   over to `Launcher.swift` (`--run`) or `Server.swift` (socket and `dispatch`). Dependencies point one way:
   `Server.swift` calls the operation files (`Sessions`, `Permissions`, `Desktop`, `Capture`, `Indicator`,
-  `Input`, `Accessibility`), which share `Wire.swift` and never call the server. A launch without a socket path (no `MEIVA_PERMISSIONS_HELPER_SOCKET`, no argv[1]) exits. Wire method names: `ping` (with `preflight_screen`, `ax_trusted`, and the `*_v1` capability flags), `request_grants`, `screencapture_region`, `click`, `drag`, `type` (the Python client function is named `type_text`, but the wire method sent is `type`), `key`, `scroll`, `ax_window_info`, `ax_tree` (bounded read-only accessibility walk of one window, advertised as `ping.ax_tree_v1`), `ax_act` (press / show_menu / focus / set_value on an element of the latest walk, advertised as `ping.ax_act_v1`; `ping.ax_act_v2` adds reported platform actions and literal text selection), `window_info`, `session_info`. Accessibility-gated methods are explicitly refused when the helper lacks that grant.
+  `Input`, `BackgroundInput`, `Accessibility`), which share `Wire.swift` and never call the server. A launch without a socket path (no `MEIVA_PERMISSIONS_HELPER_SOCKET`, no argv[1]) exits. Wire method names: `ping` (with `preflight_screen`, `ax_trusted`, and the `*_v1` capability flags), `request_grants`, `screencapture_region`, `click`, `drag`, `type` (the Python client function is named `type_text`, but the wire method sent is `type`), `key`, `scroll`, `ax_window_info`, `ax_tree` (bounded read-only accessibility walk of one window, advertised as `ping.ax_tree_v1`), `ax_act` (press / show_menu / focus / set_value on an element of the latest walk, advertised as `ping.ax_act_v1`; `ping.ax_act_v2` adds reported platform actions and literal text selection), `bg_click`, `bg_type` and `bg_key` ([background input](#background-input), advertised as `ping.bg_input_v1`), `window_info`, `session_info`. Accessibility-gated methods are explicitly refused when the helper lacks that grant.
 - **One instance, enforced before the socket is touched.** `serve()` takes `flock` on `<socket>.lock` (held for the process lifetime, released by the kernel on exit) and then refuses to start while anything still answers on the socket path; both refusals exit 0, which `KeepAlive{SuccessfulExit:false}` reads as deliberate. The order matters: `serve()` must `unlink` a stale file before `bind`, so a second launch that gets that far rewrites the path under the running daemon and orphans its listening fd — every later connect fails with ECONNREFUSED until the machine restarts. Never execute this binary to inspect grants (use `meiva permissions status` or the SDK): even a short-lived stray launch with an unknown flag that inherits `MEIVA_PERMISSIONS_HELPER_SOCKET` does exactly that.
 - `wire.py` — typed helper results, explicitly re-exported by `client.py` for existing consumers.
-- `client.py` — Python client. Connects to the local cluster helper via Unix socket, each call one line JSON request/response; `PermissionsHelperError` represents unreachable/timeout/remote error. Its `list_dir()` and `read_file()` wrappers expose the whitelisted file operations. `request_grants()` is the wire call above.
+- `client.py` — Python client. Connects to the local cluster helper via Unix socket, each call one line JSON request/response; `PermissionsHelperError` represents unreachable/timeout/remote error, and its subclasses `UserAbortError` and `BackgroundRefusedError` carry the two replies with an `error_code`. Its `list_dir()` and `read_file()` wrappers expose the whitelisted file operations. `request_grants()` is the wire call above.
 - `lifecycle.py` builds and signs the helper, checks the installed artifact,
   and coordinates replacement of this home's LaunchAgent. It refuses foreign
   labels on the same socket and checks Darwin's 103-byte usable socket path
@@ -68,6 +68,57 @@ retained references the helper keeps the 16 most recently walked processes and
 up to 8,000 newest entries per process (four maximum-size walks). Terminated
 processes are pruned on subsequent AX calls. Refresh the tree after eviction or
 a stale result.
+
+## Background input
+
+On helpers advertising `ping.bg_input_v1`, three methods act on one window (`pid` + `window_id` from
+`list_windows`) while it stays in the background. They use documented API only. They never move the
+pointer, bring an app forward or fall back to foreground input; a caller that wants the foreground
+calls `focus_app` and the ordinary methods itself.
+
+| Method | Fields | What it does | Reply |
+|---|---|---|---|
+| `bg_click` | `x`, `y` in logical points from the window's top-left corner; optional `expected_width`, `expected_height`, `size_tolerance` (1 by default) | Accessibility hit test, then `AXPress` on the element or its nearest pressable ancestor, at most eight levels up and never the window itself | `pressed`, `unanswered` when the app did not answer in time (the press may have run), `role` and `label` of the pressed control |
+| `bg_type` | `text`, 1 to 2048 Unicode code points, without control characters other than line breaks and tabs | One key press per code point, sent to the process; a line break (CRLF counts as one) and a tab are the real Return and Tab keys | `posted`, the number of key presses |
+| `bg_key` | `key`, a virtual keycode other than a modifier key; optional `modifiers`, `shift` and `alt` only | One key press sent to the process | `posted_key`, `modifiers` |
+
+Every reply also has `pid`, `window_id` and `frontmost_changed`. An app may bring itself forward when it
+handles an action, and the helper cannot prevent that; the field describes the moment right after the
+action. macOS gives no receipt for keys sent to a process, so the keyboard replies say `posted`: check
+the window afterwards.
+
+Keys are sent to a process (`CGEvent.postToPid`), and the process gives them to whichever of its windows
+has its focus when they arrive. macOS offers no way to address a window or to make the check and the
+delivery one step. The helper therefore checks before every key press that the window is still its app's
+focused window, that the app is running and that the user has not stopped it. A key that was already sent
+can still arrive after the focus moved. When a check fails after the first key, the reply is an ordinary
+error, `bg_type stopped after N of M key presses: <why>`, or `user_abort` for the corner fail-safe.
+
+One request takes at most 8 seconds. When they are up it ends with an ordinary error. A single
+accessibility call waits at most 2 of them; when it stays unanswered while there is time left, the request
+goes on without that answer and may be refused, for example as `window_ambiguous` or `not_focused_window`.
+
+A reply with `error_code: "background_refused"` (`BackgroundRefusedError` in Python) means nothing was
+pressed or sent, so another way is safe to try. Its message is `background_refused/<reason>: <hint>`:
+
+| Reason | When |
+|---|---|
+| `window_gone` | The window is closed, minimized or on another Space, or its app quit, also when that happens during the request |
+| `window_changed` | Its size differs from the expected one by more than the tolerance, or it moved or was resized during the request; a window that only moved before the request is found where it is |
+| `window_ambiguous` | Not exactly one accessibility window has this window's frame (to 1 point), or another window of the app shares that frame |
+| `covered_by_same_app` | The element under the point, or one passed on the way up to a pressable one, is a sheet or belongs to another window, a sheet or a menu of the same app |
+| `ax_unavailable` | A Chromium-based app refused to turn on accessibility and shows no tree: no window, or nothing but the window at the point. Chrome refuses as well but always shows its tree, so it is clicked like any other app |
+| `no_press_action` | No element at the point, or nothing pressable there (a canvas, a text field) |
+| `element_disabled` | The element, or one passed on the way up, is disabled; what is around it is not tried |
+| `not_focused_window` | Keyboard only: the window is not confirmed as its app's focused window |
+| `unsupported_app` | Keyboard only: a Chromium, Electron, CEF or Mac Catalyst app, or one whose `Info.plist` cannot be read |
+| `unsupported_input` | A well-formed request for something this path does not do: a point outside the window, text that is empty, too long or has other control characters, a modifier key as `key`, or the modifier `cmd` or `ctrl` |
+
+A malformed request (a field that is missing, unknown, of the wrong type or out of range, or a modifier
+that does not exist), a missing grant, an app that did not answer in time and an action that failed after
+it was attempted are ordinary errors without that code. No error carries the text of `bg_type`. The corner fail-safe and the
+Accessibility gate apply as they do to foreground input. The capture badge goes on the target window,
+not on whichever window is on top at that place.
 
 ## Child sessions across helper restarts
 

@@ -146,7 +146,7 @@ struct IndicatorWindow: Equatable {
     let windowID: Int
 }
 
-private struct OnScreenWindow {
+struct OnScreenWindow {
     let pid: Int
     let id: Int
     let layer: Int
@@ -155,7 +155,7 @@ private struct OnScreenWindow {
 
 /// On-screen windows, frontmost first (the order `CGWindowListCopyWindowInfo` returns), without
 /// the desktop. Rows that lack an owner, an ID or usable bounds are skipped.
-private func onScreenWindows() -> [OnScreenWindow] {
+func onScreenWindows() -> [OnScreenWindow] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
     return rows.compactMap { row in
@@ -185,15 +185,19 @@ func indicatorWindow(frontmostPid pid: Int) -> IndicatorWindow? {
     return IndicatorWindow(pid: top.pid, windowID: top.id)
 }
 
-/// The normal on-screen window of `pid` whose bounds equal an accessibility window frame (both are
-/// logical points with a top-left origin, so they agree to rounding). Not exactly one match
-/// means the window cannot be established, and nothing is marked.
-func indicatorWindow(axFrame frame: CGRect, pid: Int) -> IndicatorWindow? {
+/// Whether window-server bounds and an accessibility frame are equal: both are logical points with a
+/// top-left origin, so for the same window they agree to rounding.
+func sameWindowFrame(_ bounds: CGRect, _ frame: CGRect) -> Bool {
     let tolerance = 1.0
+    return abs(bounds.minX - frame.minX) <= tolerance && abs(bounds.minY - frame.minY) <= tolerance
+        && abs(bounds.width - frame.width) <= tolerance && abs(bounds.height - frame.height) <= tolerance
+}
+
+/// The normal on-screen window of `pid` whose bounds equal an accessibility window frame. Not exactly
+/// one match means the window cannot be established, and nothing is marked.
+func indicatorWindow(axFrame frame: CGRect, pid: Int) -> IndicatorWindow? {
     let matches = onScreenWindows().filter {
-        $0.pid == pid && $0.layer == 0
-            && abs($0.bounds.minX - frame.minX) <= tolerance && abs($0.bounds.minY - frame.minY) <= tolerance
-            && abs($0.bounds.width - frame.width) <= tolerance && abs($0.bounds.height - frame.height) <= tolerance
+        $0.pid == pid && $0.layer == 0 && sameWindowFrame($0.bounds, frame)
     }
     guard matches.count == 1 else { return nil }
     return IndicatorWindow(pid: matches[0].pid, windowID: matches[0].id)
@@ -387,7 +391,7 @@ final class CaptureIndicator {
     }
 }
 
-private let captureIndicator = CaptureIndicator()
+let captureIndicator = CaptureIndicator()
 
 /// Mark the window `method`'s input is about to land on. Called after the fail-safe check and
 /// before the input is posted; it returns without waiting for the badge.

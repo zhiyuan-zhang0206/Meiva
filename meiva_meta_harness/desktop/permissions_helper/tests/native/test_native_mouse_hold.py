@@ -40,6 +40,9 @@ _STUBBED = [
     "indicatorStop",
     "clipboardRead",
     "clipboardWrite",
+    "bgClick",
+    "bgType",
+    "bgKey",
 ]
 
 _PRELUDE = r"""

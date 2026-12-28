@@ -94,7 +94,7 @@ private func dropAXTable(_ pid: pid_t) {
 }
 
 /// Retain the original application objects: a new process can reuse a dead PID.
-private func pruneAXTables() {
+func pruneAXTables() {
     axTableOwners.removeAll { owner in
         guard owner.isTerminated else { return false }
         dropAXTable(owner.processIdentifier)
@@ -142,7 +142,7 @@ private func axSignature(role: String?, values: [AnyObject?]) -> String {
     return fnv1a(parts.map { $0 ?? "" }.joined(separator: "\u{1f}"))
 }
 
-private func axBatch(_ element: AXUIElement, _ attributes: [String]) -> [AnyObject?]? {
+func axBatch(_ element: AXUIElement, _ attributes: [String]) -> [AnyObject?]? {
     var out: CFArray?
     let status = AXUIElementCopyMultipleAttributeValues(
         element, attributes as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &out)
@@ -156,7 +156,7 @@ private func axBatch(_ element: AXUIElement, _ attributes: [String]) -> [AnyObje
     }
 }
 
-private func axString(_ value: AnyObject?) -> String? {
+func axString(_ value: AnyObject?) -> String? {
     var text: String?
     if let s = value as? String { text = s }
     else if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { text = n.stringValue }
@@ -164,12 +164,12 @@ private func axString(_ value: AnyObject?) -> String? {
     return t.count > axMaxStringLength ? String(t.prefix(axMaxStringLength)) : t
 }
 
-private func axFlag(_ value: AnyObject?) -> Bool? {
+func axFlag(_ value: AnyObject?) -> Bool? {
     guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
     return n.boolValue
 }
 
-private func axElements(_ value: AnyObject?) -> [AXUIElement] {
+func axElements(_ value: AnyObject?) -> [AXUIElement] {
     guard let array = value as? [AnyObject] else { return [] }
     return array.compactMap { item in
         CFGetTypeID(item) == AXUIElementGetTypeID() ? (item as! AXUIElement) : nil
@@ -189,7 +189,7 @@ private func axFrame(_ position: AnyObject?, _ size: AnyObject?) -> (CGPoint, CG
 }
 
 /// The accessibility frame of a window element (logical points, top-left origin).
-private func axWindowFrame(_ window: AXUIElement) -> CGRect? {
+func axWindowFrame(_ window: AXUIElement) -> CGRect? {
     guard let values = axBatch(window, [kAXPositionAttribute, kAXSizeAttribute]),
           let (position, size) = axFrame(values[0], values[1])
     else { return nil }
@@ -203,7 +203,7 @@ private func axActionNames(_ element: AXUIElement) -> [String] {
     return list
 }
 
-private func axFrameworkHint(_ app: NSRunningApplication) -> String {
+func axFrameworkHint(_ app: NSRunningApplication) -> String {
     guard let bundle = app.bundleURL else { return "" }
     for entry in axTreeFrameworkMarkers {
         let path = bundle.appendingPathComponent("Contents/Frameworks/" + entry.marker).path
@@ -228,15 +228,21 @@ private func axFrameworkHint(_ app: NSRunningApplication) -> String {
 /// `AXEnhancedUserInterface` is deliberately not touched (it changes native
 /// window behavior and belongs to VoiceOver). The app builds the tree lazily,
 /// so the first time per process we wait, bounded, for its window to list
-/// children. Returns "set", "already" or "failed".
-private func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t) -> String {
-    if axEnabledPids.contains(pid) { return "already" }
+/// children. Returns "set", "already" or "failed". `bound` sets the messaging timeout of an
+/// element before each call to it.
+func axEnableChromiumAccessibility(_ axApp: AXUIElement, app: NSRunningApplication,
+                                   bound: (AXUIElement) throws -> Void) rethrows -> String {
+    if axEnabledPids.contains(app.processIdentifier) { return "already" }
+    try bound(axApp)
     let status = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     guard status == .success else { return "failed" }
-    axEnabledPids.insert(pid)
+    // The switch belongs to this process: once it quit, its PID can go to one that has it off.
+    axEnabledPids.insert(app.processIdentifier)
+    recordAXWalk(app)
     for _ in 0..<10 {
-        if let window = axPickWindow(axApp).window {
+        if let window = try axPickWindow(axApp, bound: bound).window {
             var children: CFTypeRef?
+            try bound(window)
             if AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &children) == .success,
                let list = children as? [AnyObject], !list.isEmpty { break }
         }
@@ -245,14 +251,17 @@ private func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t) -> 
     return "set"
 }
 
-private func axPickWindow(_ axApp: AXUIElement) -> (window: AXUIElement?, count: Int) {
+private func axPickWindow(_ axApp: AXUIElement, bound: (AXUIElement) throws -> Void) rethrows
+    -> (window: AXUIElement?, count: Int) {
     var count = 0
     var listRef: CFTypeRef?
+    try bound(axApp)
     if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &listRef) == .success {
         count = (listRef as? [AnyObject])?.count ?? 0
     }
     for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
         var ref: CFTypeRef?
+        try bound(axApp)
         if AXUIElementCopyAttributeValue(axApp, attribute as CFString, &ref) == .success,
            let window = ref, CFGetTypeID(window) == AXUIElementGetTypeID() {
             return ((window as! AXUIElement), count)
@@ -291,7 +300,7 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     let messagingTimeout = Float(max(0.05, min((numericDouble(req["timeout_ms"]) ?? 400) / 1000, 5)))
 
     let axApp = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetMessagingTimeout(axApp, messagingTimeout)
+    func bound(_ element: AXUIElement) { AXUIElementSetMessagingTimeout(element, messagingTimeout) }
     let framework = axFrameworkHint(app)
     // "n/a": not a Chromium-based app; "off": the caller opted out; "set" /
     // "already" / "failed": see axEnableChromiumAccessibility. Scoped walks
@@ -299,9 +308,9 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     var enable = "n/a"
     if !framework.isEmpty && req["scope"] == nil {
         enable = (req["enable_ax"] as? Bool ?? true)
-            ? axEnableChromiumAccessibility(axApp, pid: app.processIdentifier) : "off"
+            ? axEnableChromiumAccessibility(axApp, app: app, bound: bound) : "off"
     }
-    let picked = axPickWindow(axApp)
+    let picked = axPickWindow(axApp, bound: bound)
     var meta: [String: Any] = [
         "app": appName, "pid": Int(app.processIdentifier), "windows": picked.count,
         "framework": framework, "ax_enable": enable,

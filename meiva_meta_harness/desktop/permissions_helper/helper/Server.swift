@@ -11,10 +11,12 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
     // Methods that change desktop state; each is refused while the corner fail-safe holds.
     let cornerFailsafeMethods: Set<String> = [
         "click", "drag", "move", "focus_app", "type", "key", "scroll", "ax_act", "clipboard_write",
-        "mouse_down", "mouse_up",
+        "mouse_down", "mouse_up", "bg_click", "bg_type", "bg_key",
     ]
+    // Background input is absent: it marks the window it was given, which need not be the one on top.
     let indicatorInputMethods: Set<String> = ["click", "drag", "move", "scroll", "type", "key", "mouse_down"]
-    let axGatedMethods: Set<String> = ["click", "drag", "move", "focus_app", "type", "key", "scroll", "mouse_down", "mouse_up", "ax_window_info", "ax_tree", "ax_act"]
+    let axGatedMethods: Set<String> = ["click", "drag", "move", "focus_app", "type", "key", "scroll", "mouse_down", "mouse_up", "ax_window_info", "ax_tree", "ax_act",
+                                      "bg_click", "bg_type", "bg_key"]
     // Mouse calls report a hold the helper ended by itself, once, in their result.
     let heldAwareMethods: Set<String> = ["click", "drag", "move", "scroll", "mouse_down", "mouse_up"]
     if axGatedMethods.contains(method) && !axTrustedOrPrompt() {
@@ -31,7 +33,7 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         case "ping":
             result = ["pong": true, "pid": Int(getpid()),
                       "ax_tree_v1": true, "ax_act_v1": true, "ax_act_v2": true, "ax_target_v1": true, "native_input_v1": true, "corner_failsafe_v1": true, "capture_indicator_v1": true, "clipboard_v1": true, "mouse_hold_v1": true, "request_grants_v1": true,
-                      "control_overlay_v1": true, "ax_pid_tables_v1": true,
+                      "control_overlay_v1": true, "ax_pid_tables_v1": true, "bg_input_v1": true,
                       "preflight_screen": CGPreflightScreenCaptureAccess(),
                       "ax_trusted": AXIsProcessTrusted()]
         case "request_grants": result = try requestGrants(req)
@@ -53,6 +55,9 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         case "ax_window_info": result = try axWindowInfo(req)
         case "ax_tree": result = try axTree(req)
         case "ax_act": result = try axAct(req)
+        case "bg_click": result = try bgClick(req)
+        case "bg_type": result = try bgType(req)
+        case "bg_key": result = try bgKey(req)
         case "clipboard_read": result = try clipboardRead(req)
         case "clipboard_write": result = try clipboardWrite(req)
         case "overlay_show": result = try overlayShow(req)
@@ -82,6 +87,9 @@ func dispatch(_ req: [String: Any]) -> [String: Any] {
         stopControlOverlay()
         releaseHeldMouseForStop(at: abort.position)
         return ["id": id as Any, "ok": false, "error": userAbortMessage, "error_code": "user_abort"]
+    } catch let refused as BackgroundRefused {
+        return ["id": id as Any, "ok": false, "error": "background_refused/\(refused.reason): \(refused.hint)",
+                "error_code": "background_refused"]
     } catch let OpError.bad(msg) {
         return ["id": id as Any, "ok": false, "error": msg]
     } catch {
