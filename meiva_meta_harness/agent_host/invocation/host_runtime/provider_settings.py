@@ -199,6 +199,8 @@ def resolve_target_machine(raw: str | None, *, local_node: str, other_hosts: Set
 
 
 _RESTART_CATALOGUE_TTL = timedelta(minutes=15)
+# Below the peer's `CATALOGUE_CHECK_TIMEOUT_S`, or a remote spawn is reported as unconfirmed while
+# this host still reads.
 _MEIVA_CATALOG_TIMEOUT_S = 15
 
 

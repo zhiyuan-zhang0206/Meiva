@@ -14,6 +14,9 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from meiva.sdk_surface.harness_cli import request_harness
 
+# The first start on a busy CI runner has taken over 15 s.
+_CATALOG_TIMEOUT_S = 60
+
 
 @dataclass(frozen=True)
 class ModelEndpoint:
@@ -34,7 +37,7 @@ class ModelEndpoint:
                 ModelsRequest(version=3, type="models", meiva_home=self.home),
                 ModelCatalogView,
                 command="--models",
-                timeout=15,
+                timeout=_CATALOG_TIMEOUT_S,
             )
         except (OSError, ValueError, SubprocessError) as error:
             raise RuntimeError("Meiva Harness model catalog is unavailable") from error
