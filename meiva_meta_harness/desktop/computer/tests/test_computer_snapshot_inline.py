@@ -297,7 +297,7 @@ async def test_a_region_at_a_negative_origin_maps_through_its_inline_frame(
     assert mac.clicks == [(-1200, 100)]
 
 
-async def test_a_window_inline_frame_names_its_window_and_still_refuses_the_pointer(
+async def test_a_window_inline_frame_names_its_window_and_never_moves_the_pointer(
     daemon: ComputerMcpDaemon, mac: _Mac
 ) -> None:
     target = {"pid": 77, "window_id": 42}
@@ -314,8 +314,12 @@ async def test_a_window_inline_frame_names_its_window_and_still_refuses_the_poin
         "target": target,
     }
     assert CaptureFrame.parse(frame).as_dict() == frame
-    refused = _error(await _call(daemon, "click", {"x": 1, "y": 1, "frame": frame}))
-    assert "window frame pointer input is unsupported" in refused and mac.clicks == []
+    assert _body(await _call(daemon, "click", {"x": 1, "y": 1, "frame": frame})) == {
+        "pressed": True,
+        "frontmost_changed": False,
+        **target,
+    }
+    assert mac.clicks == []
 
 
 async def test_the_audit_event_names_the_capture_and_carries_no_image(

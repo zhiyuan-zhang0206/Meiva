@@ -73,7 +73,8 @@ to the reply and `include_ax_tree` adds the front window's interactive elements:
 
 Explicit observation selectors, cropped captures and coordinate frames are owned
 by `targets.py` and `screen.py`: [Computer-mcp — explicit observation frames](observation-frames.md).
-Strict input contracts and generated schemas: [Computer-mcp — native input contracts](native-input.md);
+Strict input contracts and generated schemas: [Computer-mcp — native input contracts](native-input.md),
+including `click`, `type_text` and `key` in a window that [stays in the background](native-input.md#background-input);
 clipboard: [Computer-mcp — clipboard](clipboard.md); held mouse buttons: [Computer-mcp — mouse hold](mouse-hold.md).
 
 ## Accessibility tools (`ax_tree`, `ax_act`)
@@ -135,15 +136,17 @@ The computer MCP sidecar takes its environment from the sidecar recipe.
 | Access | Operations | Effect |
 | --- | --- | --- |
 | Read | `snapshot`, `find_text`, `list_apps`, `list_windows`, `window_info`, `session_info`, `frontmost_app`, `cursor_position`, `clipboard_read`, `ax_tree` | No lease or renewal. A peer's app lease protects its PID against `ax_tree` and `snapshot(include_ax_tree=true)` because a walk can replace live element IDs. |
-| App | `ax_act` on an `eN` with `press`, `set_value`, `select_text` or `perform_action` except `AXRaise` | Exclusive on the caller's observed PID. Different PIDs can have different owners. |
-| Screen | `click`, `click_text`, `drag`, `mouse_down`, `mouse_up`, `move`, `scroll`, `type_text`, `key`, `focus_app`, `clipboard_write`, plus `ax_act` on `px:N` or with `focus`, `show_menu` or `AXRaise` | Exclusive against every other agent's screen and app leases. |
+| App | `ax_act` on an `eN` with `press`, `set_value`, `select_text` or `perform_action` except `AXRaise`; `click` with a window frame; `type_text` and `key` with `target` | Exclusive on one PID: the one the caller observed for `ax_act`, and the owner of the window for the others. Different PIDs can have different owners. |
+| Screen | Every other `click`, `type_text` and `key`; `click_text`, `drag`, `mouse_down`, `mouse_up`, `move`, `scroll`, `focus_app`, `clipboard_write`, plus `ax_act` on `px:N` or with `focus`, `show_menu` or `AXRaise` | Exclusive against every other agent's screen and app leases. |
 
 A `batch` needs the widest access of its steps, for all of them: Screen if one step needs the screen,
-App if every action is a background `ax_act`, and no lease if it only waits. It keeps the lease
+App if every action is one of the App row, and no lease if it only waits. All steps of an App batch must
+act on one PID; a batch for two apps is refused before it takes control or calls the helper. With a
+Screen step the background steps may act on any app. A batch keeps the lease
 afterwards if an action completed, also when a later step failed. A user stop or a forced
 release ends the batch before its next step.
 
-Even background accessibility actions can open dialogs or activate apps. A screen
+Even background actions can open dialogs or activate apps. A screen
 owner therefore excludes peer app writes, and any peer app write excludes screen
 control. A caller can upgrade all its own app leases to a single screen lease.
 Subsequent app writes renew that screen lease. Reads remain available during
@@ -192,7 +195,9 @@ convention, like the rest of the peer model.
 
 ## Events
 `computer_action` (audit): action / app / outcome /
-error / coords / task_id and a snapshot path when applicable.
+error / coords / task_id and a snapshot path when applicable. `app` is the app in front after
+a successful action, or the app of the window for [background input](native-input.md#background-input),
+which also records that window as `target`. `type_text` never records its text.
 Each identified action emits one event, including failures. A `batch` emits one for
 each action it ran and one for its closing snapshot, and none for waits or steps it did not
 reach; only a batch that was refused as a whole emits an event named `batch`. An inline image is

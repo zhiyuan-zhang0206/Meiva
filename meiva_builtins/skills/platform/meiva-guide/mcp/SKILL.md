@@ -81,9 +81,9 @@ meiva computer release    # user override to release all local desktop control
 ```
 
 Observe any host without reserving it. Desktop writes take control automatically
-and renew it for 180 seconds of inactivity. Background accessibility actions
-can run on different app processes at once. A peer controlling an app also
-protects its element IDs against `ax_tree` on that process. Pointer, keyboard,
+and renew it for 180 seconds of inactivity. Background actions (`ax_act`, and the window input
+below) can run on different app processes at once. A peer controlling an app also
+protects its element IDs against `ax_tree` on that process. All other pointer and keyboard input,
 clipboard writes, visual clicks, focus, menus and raising windows require the
 whole screen. On conflict, coordinate with the named holders or wait for release.
 
@@ -92,6 +92,25 @@ the path. Pass the returned `inline_frame` unchanged as `frame` when you click, 
 coordinates read from that picture. In `execute_code` the picture is not shown: open `path` with
 `meiva.self.attach`. `include_ax_tree=true` adds the front window's controls to a whole-screen
 snapshot; prefer `ax_act` on an `eN` id over a click.
+
+To act in a window without bringing it forward or moving the pointer, name the window:
+
+```python
+import json
+cu = meiva.mcps.computer_use
+window = {"pid": 4242, "window_id": 97}         # from cu.list_windows()
+shot = json.loads(cu.snapshot(target=window))   # look at shot["path"] with meiva.self.attach
+cu.click(x=620, y=168, frame=shot["frame"])     # presses the control at that point
+cu.type_text(text="hello", target=window)
+cu.key(key="return", target=window)
+cu.snapshot(target=window)                      # check the result
+```
+
+This input never falls back to the foreground. An error with `background_refused/<reason>` means that
+nothing was pressed or sent: use `ax_act`, or `focus_app` and an ordinary call. After any other error, and
+after `unanswered: true`, look at the window before you repeat anything. Typing and keys need a native app
+whose focused window is the target; for Chromium, Electron and Catalyst apps use `ax_act`. Menu
+shortcuts with `cmd` or `ctrl` do not work this way.
 
 `batch` runs up to 20 actions in one call, without another agent acting in between. Use it for a
 sequence you can plan in full:
@@ -109,7 +128,8 @@ meiva.mcps.computer_use.batch(
 ```
 
 Coordinates and `eN` ids come from before the call, so look again before you click in a layout that a
-step changed. Nothing waits for the screen: add `wait_ms`. The batch stops at the first failing
+step changed. Nothing waits for the screen: add `wait_ms`. A batch with only background actions must
+stay in one app, and leaves the rest of the desktop to others. The batch stops at the first failing
 step and undoes nothing. Read `completed_steps` before you repeat anything. In `execute_code` a
 failed batch raises `MCPCallError` with that report in its message.
 

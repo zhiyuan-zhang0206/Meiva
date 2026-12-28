@@ -22,12 +22,12 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
 )
 from base.host.boundary.untyped import object_of, object_sequence
-from base.log import logger
-from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
-from meiva_meta_harness.agent_host.invocation.provider.records.call_order import (
+from base.lm.harness.session.transcript.call_order import (
     PlacedOutput,
     call_place,
 )
+from base.log import logger
+from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
 from meiva_meta_harness.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )

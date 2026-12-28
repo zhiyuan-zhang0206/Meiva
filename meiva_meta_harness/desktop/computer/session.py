@@ -28,8 +28,9 @@ from .batch import MAX_BATCH_S, TIME_UP, Batch, BatchRun, ToolStep, WaitStep, re
 from .config import DEFAULT_LEASE_S, ComputerUseConfig
 from .errors import ComputerUseError
 from .execute import execute_tool, snapshot_options
+from .input import background_window
 from .ocr import OcrCache
-from .screen import DesktopHelper, measured_tool_scale
+from .screen import DesktopHelper, app_name, measured_tool_scale
 
 NOT_HOLDER = "not the holder"
 _RELEASED = "control released during the action"
@@ -65,7 +66,7 @@ _READS = frozenset(
 
 
 def _batch_access(args: dict[str, object]) -> Access:
-    """The widest access of its steps. All app steps act on the one app the caller last read."""
+    """The widest access of its steps."""
     steps = (step for step in read_steps(args) if isinstance(step, ToolStep))
     needed = {access_for(step.tool, step.args) for step in steps}
     return next((a for a in (Access.SCREEN, Access.APP) if a in needed), Access.READ)
@@ -75,6 +76,8 @@ def access_for(tool: str, args: dict[str, object]) -> Access:
     """Classify once on both sides of forwarding. Only known background actions can share."""
     if tool in _READS:
         return Access.READ
+    if background_window(tool, args) is not None:
+        return Access.APP
     if tool == "release_control":
         return Access.RELEASE
     if tool == "batch":
@@ -93,6 +96,36 @@ def access_for(tool: str, args: dict[str, object]) -> Access:
         ):
             return Access.APP
     return Access.SCREEN
+
+
+class AppProcess(NamedTuple):
+    """The app that an app lease covers. Its name is only there to be shown."""
+
+    pid: int
+    name: str | None  # None until the helper is asked
+
+
+def app_for(
+    tool: str, args: dict[str, object], access: Access, ax: AgentAxSession
+) -> AppProcess | None:
+    """The one app an app-scoped call acts on; None for every other call.
+
+    An `ax_act` acts on the app its caller read last, and other background input on its window's.
+    A batch may mix them only within one app, because it has one lease."""
+    if access is not Access.APP:
+        return None
+    steps = read_steps(args) if tool == "batch" else (ToolStep(tool, args),)
+    windows = [background_window(s.tool, s.args) for s in steps if isinstance(s, ToolStep)]
+    table = ax.current() if None in windows else None
+    pids = {window.pid for window in windows if window is not None}
+    if table is not None:
+        pids.add(table.pid)
+    if len(pids) > 1:
+        raise ComputerUseError(
+            "the background steps of a batch must all act on one app, but these act on pids "
+            f"{', '.join(map(str, sorted(pids)))}: send one batch for each app"
+        )
+    return AppProcess(pids.pop(), None if table is None else table.app)
 
 
 @dataclass(frozen=True)
@@ -180,16 +213,14 @@ class ControlLeases:
             f"screen busy{where}: {owners}. Coordinate with {people} or wait for release_control / idle expiry."
         )
 
-    def candidate(self, caller: Caller, access: Access, ax: AgentAxSession) -> LeaseHolder:
-        peers = self.peers(caller)
-        pid, app = None, None
-        if access is Access.APP:
-            self.check([h for h in peers if h.pid is None])
-            table = ax.current()
-            if None not in self.active():
-                pid, app = table.pid, table.app
-        self.check([h for h in peers if pid is None or pid == h.pid])
-        return LeaseHolder(caller, app, pid, self.timers.monotonic() + self.lease_s)
+    def candidate(self, caller: Caller, app: AppProcess | None) -> LeaseHolder:
+        """The lease `caller` needs for `app`, or for the screen without one. Raises while a peer's
+        lease conflicts."""
+        if None in self.active():
+            app = None  # Whoever has the screen has every app: a peer conflicts, the caller renews.
+        self.check([h for h in self.peers(caller) if app is None or app.pid == h.pid])
+        name, pid = (None, None) if app is None else (app.name, app.pid)
+        return LeaseHolder(caller, name, pid, self.timers.monotonic() + self.lease_s)
 
     def start(self, lease: LeaseHolder) -> None:
         self._pending[lease.pid] = lease
@@ -437,6 +468,13 @@ class DesktopState:
             del self._walks[done]
             done.set()
 
+    async def _walks_over(self, pid: int) -> None:
+        """Wait for the walks admitted before `pid` was reserved, which can still replace its raw IDs.
+        New walks see it as busy."""
+        for done, walked in tuple(self._walks.items()):
+            if walked is None or walked == pid:
+                _ = await done.wait()
+
     @asynccontextmanager
     async def _admit(
         self,
@@ -445,6 +483,7 @@ class DesktopState:
         tool: str,
         args: dict[str, object],
         access: Access,
+        app: AppProcess | None,
         ax: AgentAxSession,
     ) -> AsyncGenerator[Admission]:
         # A contradictory snapshot is refused here, before the walk's first helper call.
@@ -455,17 +494,15 @@ class DesktopState:
         if access is Access.READ:
             yield Admission()
             return
-        lease = self.screen.candidate(caller, access, ax)
+        if app is not None and app.name is None:
+            app = AppProcess(app.pid, await asyncio.to_thread(app_name, helper, app.pid))
+        lease = self.screen.candidate(caller, app)
         self.screen.start(lease)
         admission = Admission(lease=lease)
         success = False
         try:
-            # A walk admitted before this reservation can still replace the
-            # raw IDs. New walks now see this PID as busy.
             if lease.pid is not None:
-                for done, pid in tuple(self._walks.items()):
-                    if pid is None or pid == lease.pid:
-                        await done.wait()
+                await self._walks_over(lease.pid)
             if tool == "batch":
                 # A batch can run for 12 s, so the user sees who has control before its first step.
                 await self.sync_overlay(helper)
@@ -538,6 +575,7 @@ class DesktopState:
         tool_args: dict[str, object],
         caller: Caller,
         access: Access,
+        app: AppProcess | None,
         *,
         stamp: str,
         home: Path,
@@ -545,7 +583,8 @@ class DesktopState:
     ) -> tuple[dict[str, object] | None, str | None]:
         call = self._context(helper, caller, stamp, home, swiftc)
         try:
-            async with self._admit(helper, caller, tool, tool_args, access, call.ax) as admission:
+            admit = self._admit(helper, caller, tool, tool_args, access, app, call.ax)
+            async with admit as admission:
                 result = await self._perform(call, tool, tool_args, tree_pid=admission.tree_pid)
         except UserAbortError as e:
             _ = await self.release_control(None, force=True, helper=helper)
@@ -560,6 +599,7 @@ class DesktopState:
         batch: Batch,
         caller: Caller,
         access: Access,
+        app: AppProcess | None,
         record: Recorder,
         *,
         stamp: str,
@@ -570,7 +610,8 @@ class DesktopState:
         call = self._context(helper, caller, stamp, home, swiftc)
         run: BatchRun | None = None
         try:
-            async with self._admit(helper, caller, "batch", {}, access, call.ax) as admission:
+            admit = self._admit(helper, caller, "batch", {}, access, app, call.ax)
+            async with admit as admission:
                 run = BatchRun(batch, Deadline.after(self.screen.timers, MAX_BATCH_S))
                 await self._run_steps(run, call, admission.lease, record)
                 await self._closing_snapshot(run, call, admission.lease, record)
@@ -629,7 +670,7 @@ class DesktopState:
         if run.deadline.left() is None:
             run.snapshot_skipped = TIME_UP
             return
-        look = self._admit(call.helper, call.caller, "snapshot", wanted, Access.READ, call.ax)
+        look = self._admit(call.helper, call.caller, "snapshot", wanted, Access.READ, None, call.ax)
         verdict: Verdict
         stopped: UserAbortError | None = None
         try:

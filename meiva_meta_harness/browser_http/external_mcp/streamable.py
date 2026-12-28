@@ -18,6 +18,17 @@ from .protocol import McpService
 _SESSION_CAPACITY = 4096
 
 
+class _RpcReply(JSONResponse):
+    """A tool result can hold half of an emoji, which UTF-8 cannot: that half becomes `?`.
+
+    The tool has run by now, so the rest of its result has to arrive.
+    """
+
+    def render(self, content: object) -> bytes:
+        text = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        return text.encode("utf-8", errors="replace")
+
+
 def session_headers(session_id: str | None) -> dict[str, str]:
     if session_id is None:
         return {}
@@ -64,7 +75,7 @@ async def rpc_response(
     raw = await request.body()
     try:
         parsed = object_of(json.loads, raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (ValueError, RecursionError):
         return JSONResponse(
             {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Invalid JSON"}},
             status_code=400,
@@ -87,4 +98,4 @@ async def rpc_response(
         return Response(status_code=202, headers=session_headers(session_id))
     if parsed.get("method") == "initialize" and session_id is None and sessions is not None:
         session_id = sessions.initialize(owner)
-    return JSONResponse(reply, headers=session_headers(session_id))
+    return _RpcReply(reply, headers=session_headers(session_id))

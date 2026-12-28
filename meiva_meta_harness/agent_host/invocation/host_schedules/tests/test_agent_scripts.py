@@ -29,7 +29,7 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     start_run,
 )
 
-from .engine_rig import OWNER, T0, Rig, make_rig, settled
+from .engine_rig import OWNER, T0, Rig, exited, make_rig, settled
 
 _EVERY = ScheduleTrigger(kind="every", timezone="UTC", interval_seconds=300)
 _OK = "pass"
@@ -369,6 +369,33 @@ def test_a_damaged_or_missing_run_record_does_not_stop_the_schedule(
     again.clock.at += timedelta(minutes=5)
     _ = again.engine.tick()
     assert _settle(again, row.id).state is RunState.SUCCEEDED
+
+
+def test_a_history_with_an_instant_without_zone_reads_as_none(rig: Rig) -> None:
+    row = rig.engine.create(OWNER, _script(_BAD))
+    _ = _settle(rig, row.id)
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=False)
+    _ = rig.engine.set_enabled(OWNER, row.id, enabled=True)
+    path = _directory(rig, row.id) / RUNS_FILE
+    written = path.read_text()
+    nominal = '"nominal_fire_at": "2026-12-18T10:00:00'
+    assert f'{nominal}Z"' in written
+    _ = path.write_text(written.replace(f'{nominal}Z"', f'{nominal}"'))
+    assert _next_round(rig, row.id).state is RunState.FAILED
+    assert rig.engine.read(OWNER, row.id).enabled
+
+
+def test_a_script_that_removes_its_directory_goes_on_at_its_next_slot(rig: Rig) -> None:
+    clean = "import os, shutil; shutil.rmtree(os.getcwd())"
+    row = rig.engine.create(OWNER, _script(clean))
+    _ = rig.engine.tick()
+    exited(rig.engine, OWNER, row.id)
+    _ = rig.engine.tick()
+    [ended] = rig.engine.runs(OWNER, row.id, limit=9)
+    assert (ended.nominal_fire_at, ended.state) == (T0, RunState.SUCCEEDED)
+    _rewrite(rig, row.id, _OK)
+    assert _next_round(rig, row.id).state is RunState.SUCCEEDED
+    assert rig.engine.read(OWNER, row.id).last_error is None
 
 
 def test_a_run_is_registered_with_its_owner(rig: Rig) -> None:

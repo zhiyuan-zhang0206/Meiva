@@ -163,18 +163,8 @@ def _outage_anchor(
     return max(outage, reset_after) if reset_after is not None else outage
 
 
-def maybe_trip_agent_breaker(
-    *,
-    owner: UUID,
-    row: ScheduleRow,
-    error: str,
-    ended: RunRow,
-    now: datetime,
-    records: RunRecords,
-    transaction: Callable[[UUID], AbstractContextManager[Connection]],
-    due: dict[UUID | None, datetime | None],
-) -> bool:
-    """Disable an enabled `AgentSchedule` after repeated consecutive failures."""
+def breaker_is_due(row: ScheduleRow, ended: RunRow, records: RunRecords) -> bool:
+    """Whether an enabled `AgentSchedule` failed often enough in a row to be disabled."""
     if not row.enabled:
         return False
     try:
@@ -185,10 +175,21 @@ def maybe_trip_agent_breaker(
     runs = (ended, *(r for r in recent if r.nominal_fire_at != ended.nominal_fire_at))
     if reset_after is not None:
         runs = tuple(r for r in runs if r.nominal_fire_at > reset_after)
-    if not should_trip_circuit_breaker(
+    return should_trip_circuit_breaker(
         is_agent_schedule=True, states=tuple(run.state for run in runs)
-    ):
-        return False
+    )
+
+
+def open_agent_breaker(
+    *,
+    owner: UUID,
+    row: ScheduleRow,
+    error: str,
+    now: datetime,
+    transaction: Callable[[UUID], AbstractContextManager[Connection]],
+    due: dict[UUID | None, datetime | None],
+) -> None:
+    """Disable an `AgentSchedule` and store why."""
     breaker_error = (
         f"circuit breaker tripped after {AGENT_FAILURE_BREAKER_THRESHOLD} "
         f"consecutive failures: {error}"
@@ -200,8 +201,6 @@ def maybe_trip_agent_breaker(
             due[owner] = next_due(conn)
     except Exception as exc:
         _log.warning("Circuit breaker for (%s, %s) could not disable row: %s", owner, row.id, exc)
-        return False
-    return True
 
 
 def send_circuit_open_notice(
@@ -213,8 +212,8 @@ def send_circuit_open_notice(
     send_agent: Callable[[UUID, UUID, str, str], None],
     work_dir: str,
     log_file: str,
-) -> None:
-    """Deliver one idempotent `:circuit_open` notice when the breaker disables a schedule."""
+) -> bool:
+    """Deliver one idempotent `:circuit_open` notice; returns whether the owner has it."""
     try:
         key = f"{operation_key(owner, row.id, outage)}:circuit_open"
         body = circuit_open_notice(row, error, work_dir=work_dir, log_file=log_file)
@@ -224,8 +223,14 @@ def send_circuit_open_notice(
         _log.warning(
             "The owner of (%s, %s) was not told of circuit breaker: %s", owner, row.id, exc
         )
+        return False
+    return True
 
 
+# meiva:note
+# The breaker opens only once its owner is told: a disabled schedule has no later failure that would
+# report it. While the owner cannot be told, also as the host stops, the schedule goes on and its
+# next failure tries again.
 def settle_failure(
     *,
     scope: UUID | None,
@@ -245,45 +250,34 @@ def settle_failure(
     work_dir: str,
     log_file: str,
 ) -> None:
-    """Trip the agent circuit breaker when due, else deliver the one-per-outage failure notice."""
+    """Open the agent circuit breaker when due, else deliver the one-per-outage failure notice."""
+    if not tell:
+        return
     if scope is not None and ended is not None:
         try:
             records = records_for(scope)
         except LookupError:
             records = None
-        if records is not None and maybe_trip_agent_breaker(
-            owner=scope,
-            row=row,
-            error=error,
-            ended=ended,
-            now=now,
-            records=records,
-            transaction=transaction,
-            due=due,
-        ):
-            if tell:
-                try:
-                    recent = (
-                        () if row.action == "message" else records.recent(row.id, limit=RUNS_KEPT)
-                    )
-                    outage = _outage_anchor(
-                        row, records=records, unrecorded=unrecorded, recent=recent
-                    )
-                except Exception as exc:
-                    _log.warning("The outage of (%s, %s) is unreadable: %s", scope, row.id, exc)
-                    return
-                send_circuit_open_notice(
-                    owner=scope,
-                    row=row,
-                    error=error,
-                    outage=outage,
-                    send_agent=send_agent,
-                    work_dir=work_dir,
-                    log_file=log_file,
+        if records is not None and breaker_is_due(row, ended, records):
+            try:
+                recent = () if row.action == "message" else records.recent(row.id, limit=RUNS_KEPT)
+                outage = _outage_anchor(row, records=records, unrecorded=unrecorded, recent=recent)
+            except Exception as exc:
+                _log.warning("The outage of (%s, %s) is unreadable: %s", scope, row.id, exc)
+                return
+            if send_circuit_open_notice(
+                owner=scope,
+                row=row,
+                error=error,
+                outage=outage,
+                send_agent=send_agent,
+                work_dir=work_dir,
+                log_file=log_file,
+            ):
+                open_agent_breaker(
+                    owner=scope, row=row, error=error, now=now, transaction=transaction, due=due
                 )
             return
-    if not tell:
-        return
     try:
         directory = directory_for(scope, row.id)
         records = records_for(scope)

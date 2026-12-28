@@ -142,7 +142,7 @@ def renew_page_tool_dump() -> dict[str, object]:
             "required": [],
             "additionalProperties": False,
         },
-    ).model_dump(mode="json", by_alias=True)
+    ).model_dump(mode="json", by_alias=True, exclude_none=True)
 
 
 # meiva:note

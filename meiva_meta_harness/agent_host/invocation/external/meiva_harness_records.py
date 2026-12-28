@@ -12,7 +12,7 @@ def read_records(
     executable: Path, environment: Mapping[str, str], request: RecordRequest
 ) -> RecordBatch:
     batch = request_harness(
-        executable, environment, request, RecordBatch, command="--records", timeout=15
+        executable, environment, request, RecordBatch, command="--records", timeout=30
     )
     batch.check_request(request)
     return batch

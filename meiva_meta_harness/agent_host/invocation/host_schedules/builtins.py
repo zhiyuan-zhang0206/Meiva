@@ -105,6 +105,8 @@ def reconcile_builtins(
             _ = insert_schedule(conn, new, now=now)
             created.append(builtin.name)
             continue
+        if row.last_error == _dropped_reason(row):
+            set_last_error(conn, row.id, error=None, now=now)
         trigger = _trigger(builtin, row.trigger.timezone)
         if (row.description, row.trigger, row.timeout_seconds) == (
             builtin.description,

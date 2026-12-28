@@ -11,19 +11,20 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import errno
 import fcntl
 import os
-import pty
 import signal
 import struct
 import termios
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import NoReturn
 
 import psutil
 
-from base.clock import Timers
+from base.clock import Deadline, Timers
 from base.host.env.lifecycle import apply_spawn_nice, wait_until_exited
 from base.host.env.process_lifecycle import ProcessKind, spawn_plan
 from base.host.env.processes import PtyStop, pty_stop_plan, stop_plan
@@ -53,11 +54,20 @@ _TRANSCRIPT_CAP_BYTES = 64 * 1024 * 1024
 # Raw ring buffer cap for lazy screen replay. Full-screen redraws and scrolling
 # self-heal after truncation, so the bounded tail matches finite scrollback.
 _RAW_RING_CAP = 2 * 1024 * 1024
+# How much of the output that arrived during a replay is fed under the session lock, where the
+# event loop may wait for it: some 30 ms of parsing.
+_LAST_REPLAY_BYTES = 16 * 1024
 
 # Prompt-wait cap before the initial command is written anyway (a busy CI box
 # can init an interactive shell slowly); then a settle beat.
 _INITIAL_CMD_READY_TIMEOUT_S = 30.0
 _INITIAL_CMD_SETTLE_S = 0.3
+
+# How long one write waits for a program that reads nothing at all: less than the client's
+# 30-second request timeout, so `send` can still say so. A full terminal is retried on a short
+# pause, because Linux does not wake a poll for a pty master that has room again.
+_WRITE_TIMEOUT_S = 20.0
+_WRITE_RETRY_S = 0.005
 
 
 def _resolve_bash_binary() -> str:
@@ -82,34 +92,51 @@ def set_winsz(fd: int, cols: int, rows: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
+def _become_shell(cwd: str, env: dict[str, str], cols: int, rows: int) -> NoReturn:
+    """The forked child: exec the login shell, or say on the pty why not and exit.
+
+    `fork_shell` forked it with every signal blocked. It drops the service's handlers
+    before it takes one: they write to the wakeup descriptor this child shares with the
+    service's loop, so a signal meant for the new shell would stop the service. Resetting
+    all of them also covers ignored ones, which would survive exec.
+    """
+    try:
+        _ = signal.set_wakeup_fd(-1)
+        for sig in signal.valid_signals() - {signal.SIGKILL, signal.SIGSTOP}:
+            _ = signal.signal(sig, signal.SIG_DFL)
+        _ = signal.pthread_sigmask(signal.SIG_SETMASK, ())
+        set_winsz(0, cols, rows)  # fd 0 = the pty slave
+        os.chdir(cwd)
+        os.execve(SHELL_ARGV[0], list(SHELL_ARGV), env)  # noqa: S606 — the pty child execs the login shell directly; a wrapper would defeat the pty
+    except BaseException as exc:
+        # Fork child: no logger and no locks a sibling thread might hold,
+        # so the only channel is raw fd 2, the pty slave the user's
+        # terminal reads. Already gone: nothing left to report on.
+        with contextlib.suppress(OSError):
+            os.write(2, f"meiva: could not start the login shell: {exc!r}\n".encode())
+        os._exit(127)
+
+
 def fork_shell(cwd: str, env: dict[str, str], cols: int, rows: int) -> tuple[int, int]:
-    """pty.fork the login shell; returns (pid, master_fd). The child never returns.
+    """Fork the login shell on a new pty; returns (pid, master_fd). The child never returns.
 
     Called from a request thread of a multi-threaded process, so the child does
-    only what cannot wait on a lock another thread held at the fork: a window
-    size ioctl, chdir, signal dispositions and exec with an environment built
+    only what cannot wait on a lock another thread held at the fork: signal
+    dispositions, a window size ioctl, chdir and exec with an environment built
     beforehand. The master fd is made non-inheritable at once and the child is
     reniced via `apply_spawn_nice`; the allocation lock serializes forks, so no
     sibling shell is forked while the master fd is inheritable.
     """
     plan = spawn_plan(ProcessKind.AGENT_SHELL)
-    pid, master = pty.fork()
-    if pid == 0:  # child: the login shell
-        try:
-            set_winsz(0, cols, rows)  # fd 0 = the pty slave
-            os.chdir(cwd)
-            # Ignored dispositions survive exec: reset them or the shell's jobs
-            # never receive a closure's per-job TERM.
-            for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGPIPE):
-                signal.signal(sig, signal.SIG_DFL)
-            os.execve(SHELL_ARGV[0], list(SHELL_ARGV), env)  # noqa: S606 — the pty child execs the login shell directly; a wrapper would defeat the pty
-        except BaseException as exc:
-            # Fork child: no logger and no locks a sibling thread might hold,
-            # so the only channel is raw fd 2, the pty slave the user's
-            # terminal reads. Already gone: nothing left to report on.
-            with contextlib.suppress(OSError):
-                os.write(2, f"meiva: could not start the login shell: {exc!r}\n".encode())
-            os._exit(127)
+    mask = signal.pthread_sigmask(signal.SIG_BLOCK, signal.valid_signals())
+    try:
+        # Not `pty.fork`: when the fork is refused (the process limit), it opens a second pty,
+        # is refused again and leaves both descriptors open.
+        pid, master = os.forkpty()
+        if pid == 0:
+            _become_shell(cwd, env, cols, rows)
+    finally:
+        _ = signal.pthread_sigmask(signal.SIG_SETMASK, mask)
     os.set_inheritable(master, False)  # noqa: FBT003 — positional-only
     _ = apply_spawn_nice(pid, plan)
     return pid, master
@@ -137,6 +164,8 @@ class PtySession:
     ) -> None:
         self.name = name
         self.pid = pid
+        # No call on the master may wait: not the loop's reads, not a write under `_lock`.
+        os.set_blocking(master_fd, False)
         self.master_fd = master_fd
         self.cols = cols
         self.rows = rows
@@ -156,6 +185,7 @@ class PtySession:
         self.ending = False
         self._lock = threading.Lock()
         self._build_lock = threading.Lock()
+        self._write_lock = threading.Lock()
         self._dead = False
         self._finished = threading.Event()
         self._finish_error: Exception | None = None
@@ -167,6 +197,17 @@ class PtySession:
         """The shell's recorded birth identity."""
         return OwnedProcess(self.pid, self.record.create_time, self.record.starttime)
 
+    def _open_master(self) -> int:
+        """The master's descriptor, for one call under `_lock`; OSError once the session ended.
+
+        The teardown claims the session under the same lock before it closes the master
+        (`begin_finish`). Without it a late write or resize would reach whatever the kernel
+        gave the number to next: another session's terminal.
+        """
+        if self._dead:
+            raise OSError(errno.EBADF, "its terminal is closed")
+        return self.master_fd
+
     def capture_foreground(self) -> bool:
         """Record a verified foreground leader; return conservative interruption state.
 
@@ -177,7 +218,8 @@ class PtySession:
         try:
             if not self.shell.live():
                 return True
-            group = os.tcgetpgrp(self.master_fd)
+            with self._lock:
+                group = os.tcgetpgrp(self._open_master())
             if group == self.pid:
                 return False
             if group <= 1:
@@ -233,8 +275,13 @@ class PtySession:
 
         Replaying a full ring takes seconds, so it runs outside the session lock:
         output that arrives during the replay accumulates in a fresh ring and is
-        folded in until the ring is empty, and the screen is published in the
-        same critical section as that last (empty) check, so no byte is lost.
+        replayed next, until little is left. The screen is published in the same
+        critical section that feeds this rest, so no byte is lost and a resize
+        during the replay is applied. A shell that prints faster than pyte replays
+        would never get there: once a round brings more than half of the one
+        before, the screen skips to the end of it, as the capped ring does. (To
+        stop reading the shell meanwhile is no way out: on macOS a process whose
+        output nobody reads cannot exit, so a kill would fail.)
         """
         with self._build_lock:
             with self._lock:
@@ -242,14 +289,16 @@ class PtySession:
                     return self._screen
                 replay, self._ring = bytes(self._ring), bytearray()
             screen = PtyScreen(self.cols, self.rows)
-            late = replay
             while True:
-                self._feed_screen(screen, late)
+                self._feed_screen(screen, replay)
                 with self._lock:
                     late, self._ring = bytes(self._ring), bytearray()
-                    if not late:
+                    if len(late) <= _LAST_REPLAY_BYTES or len(late) > len(replay) // 2:
+                        self._feed_screen(screen, late[-_LAST_REPLAY_BYTES:])
+                        screen.resize(self.rows, self.cols)
                         self._screen = screen
                         return screen
+                replay = late
 
     def live_screen(self) -> PtyScreen | None:
         """The screen model when one was built, else None (never builds one)."""
@@ -325,21 +374,41 @@ class PtySession:
         except psutil.Error:
             return False
 
-    def write(self, data: bytes) -> None:
-        """Write `data` to the master (blocking); OSError when the session is gone."""
-        view = memoryview(data)
-        while view:
-            written = os.write(self.master_fd, view)
-            if written == 0:
-                break  # a blocking pty master should never report 0; bail instead of spinning
-            view = view[written:]
+    def write(self, data: bytes, *, timers: Timers) -> None:
+        """Type all of `data`, unmixed with any other write, as fast as the program reads it.
+
+        TimeoutError when the program reads nothing for `_WRITE_TIMEOUT_S`, any other OSError
+        when the session is gone.
+        """
+        deadline = Deadline.after(timers, _WRITE_TIMEOUT_S)
+        if not self._write_lock.acquire(timeout=_WRITE_TIMEOUT_S):
+            raise TimeoutError("nothing was typed: an earlier write is still waiting")
+        try:
+            rest = memoryview(data)
+            while rest:
+                try:
+                    with self._lock:
+                        written = os.write(self._open_master(), rest)
+                except BlockingIOError:
+                    written = 0
+                if written:
+                    rest = rest[written:]
+                    deadline = Deadline.after(timers, _WRITE_TIMEOUT_S)
+                    continue
+                if deadline.left() is None:
+                    raise TimeoutError(
+                        f"its program is not reading: {len(rest)} of {len(data)} bytes were not typed"
+                    )
+                timers.sleep(_WRITE_RETRY_S)
+        finally:
+            self._write_lock.release()
 
     def resize(self, cols: int, rows: int) -> None:
-        set_winsz(self.master_fd, cols, rows)
-        self.cols, self.rows = cols, rows
-        live = self.live_screen()
-        if live is not None:
-            live.resize(rows, cols)
+        with self._lock:
+            set_winsz(self._open_master(), cols, rows)
+            self.cols, self.rows = cols, rows
+            if self._screen is not None:
+                self._screen.resize(rows, cols)
         # The foreground TUI redraws on SIGWINCH, delivered to the pane's
         # process group, so signal the group, not just the shell.
         if self.pid_matches():
@@ -411,7 +480,7 @@ class InitialCommand:
     A pre-ready write is flushed by the shell's own tcsetattr(TCSAFLUSH) during
     interactive init (the loss observed under a slow CI login shell). Readiness is
     the prompt: bash prints it only after setting its terminal modes. The service
-    ticks `step` until it is `done`, so a slow login shell blocks no request.
+    ticks `step` until it is due, so a slow login shell blocks no request.
     (Watching the prompt builds the pyte screen: an initial-command session pays
     the import; a plain interactive shell does not.)
     """
@@ -423,21 +492,15 @@ class InitialCommand:
         self._cmd = cmd
         self._give_up_at = now + _INITIAL_CMD_READY_TIMEOUT_S
         self._send_at: float | None = None
-        self.done = False
 
-    def step(self, *, now: float) -> None:
-        """Note the prompt, then write the command once the shell has settled."""
+    def step(self, *, now: float) -> bytes | None:
+        """Note the prompt; the input to type once the shell has settled, None until then."""
         if self._send_at is None:
             prompt = self._session.screen().current_line()
             if prompt.endswith(("$", "#")) or now >= self._give_up_at:
                 self._send_at = now + _INITIAL_CMD_SETTLE_S
-            return
-        if now >= self._send_at:
-            self.done = True
-            # A just-dead session must not crash the service; the write is best-effort.
-            # A runner that never started is covered by schedule reconcile/breaker.
-            with contextlib.suppress(OSError):
-                os.write(self._session.master_fd, self._cmd.encode() + b"\r")
+            return None
+        return self._cmd.encode() + b"\r" if now >= self._send_at else None
 
 
 def kill_session(

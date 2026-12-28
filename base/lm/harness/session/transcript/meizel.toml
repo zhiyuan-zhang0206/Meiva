@@ -1,4 +1,4 @@
-exports = ["drafts.py", "entries.py", "projection.py", "record_file.py"]
+exports = ["call_order.py", "drafts.py", "entries.py", "projection.py", "record_file.py"]
 
 [uses]
 "__init__.py" = ["position.py"]
@@ -9,6 +9,7 @@ exports = ["drafts.py", "entries.py", "projection.py", "record_file.py"]
 
 [purity]
 "__init__.py" = "strict"
+"call_order.py" = "strict"
 "drafts.py" = "strict"
 "entries.py" = "strict"
 "position.py" = "strict"

@@ -116,6 +116,16 @@ def test_transcript_log_is_capped(make_session: MakeSession, tmp_path: Path) -> 
     assert len(log_file.read_bytes()) == 200, "log must not grow past the cap"
 
 
+def test_a_rotated_transcript_starts_with_what_came_after_the_rotation(
+    make_session: MakeSession, tmp_path: Path
+) -> None:
+    session = make_session("meiva-test-rotate-1", 1024)
+    session.log_write(b"before the rotation")
+    os.truncate(tmp_path / "meiva-test-rotate-1.out.log", 0)  # `meiva logs rotate`, after its copy
+    session.log_write(b"after it")
+    assert (tmp_path / "meiva-test-rotate-1.out.log").read_bytes() == b"after it"
+
+
 def test_a_transcript_write_failure_is_reported_not_swallowed(
     make_session: MakeSession, tmp_path: Path, loguru_records: LogRecords
 ) -> None:
@@ -294,6 +304,36 @@ def test_foreground_in_another_session_is_not_adopted(tty_session: TtySession) -
     assert session.capture_foreground() is True
 
     assert session.known_groups == ()
+
+
+def test_the_first_capture_of_a_shell_that_never_stops_printing_returns(
+    make_session: MakeSession,
+) -> None:
+    session = make_session("meiva-test-flood", 1024)
+    session.feed(b"what was there before\r\n" * 10_000)
+    capture = threading.Thread(target=session.screen, daemon=True)
+    capture.start()
+    deadline = time.monotonic() + 20
+    while capture.is_alive() and time.monotonic() < deadline:
+        session.feed(b"streaming output\r\n" * 1_000)
+
+    assert not capture.is_alive(), "the replay never catches up with the shell"
+    assert "streaming output" in session.screen().render(5)
+
+
+def test_a_resize_during_the_first_capture_is_not_lost(tty_session: TtySession) -> None:
+    session, _ = tty_session("meiva-test-resize-build")
+    session.feed(b"0123456789\r\n" * 30_000)
+    capture = threading.Thread(target=session.screen)
+    capture.start()
+    deadline = time.monotonic() + 10
+    while session._ring and time.monotonic() < deadline:
+        time.sleep(0.001)  # until the replay has taken the output
+
+    session.resize(60, 20)
+    capture.join(30)
+
+    assert len(session.screen().render(scrollback=False).split("\n")) == 20
 
 
 def test_master_close_failure_is_visible_after_the_teardown_claim(

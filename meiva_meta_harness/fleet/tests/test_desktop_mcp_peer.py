@@ -7,7 +7,7 @@ import secrets
 import stat
 import tempfile
 import threading
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Coroutine
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from uuid import UUID
@@ -19,6 +19,7 @@ from base.api_contracts.host.desktop_mcp import (
     DESKTOP_MCP_MAX_TRANSFER_BYTES,
     DESKTOP_MCP_PEER_BODY_LIMIT,
     DESKTOP_MCP_PEER_PATH,
+    DESKTOP_MCP_STAGE_DIR_NAME,
     DesktopCallerLookupReply,
     DesktopCallerLookupRequest,
     DesktopFilePayload,
@@ -770,3 +771,105 @@ async def test_an_inline_snapshot_image_crosses_hosts_unchanged_within_the_body_
         assert reply.result == result
         assert reply.artifact_file is not None and decode_file_payload(reply.artifact_file) == png
         assert reply.artifact_remote_path == str(remote_png.resolve())
+
+
+def _chrome_call(tool: str, upload: DesktopFilePayload | None = None) -> bytes:
+    request = DesktopForwardRequest(
+        target_host="host-b",
+        service="chrome",
+        tool=tool,
+        args={},
+        agent_id=_AGENT,
+        upload_file=upload,
+    )
+    return request.model_dump_json().encode()
+
+
+def _asking_host(
+    home: Path,
+    answer: Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
+    timeout_s: float = 30.0,
+) -> DesktopMcpPeer:
+    """host-a, whose peer host-b gives `answer`."""
+    return DesktopMcpPeer(
+        local_host="host-a",
+        known_hosts=frozenset({"host-b"}),
+        peer_hosts=frozenset({"host-b"}),
+        exchange=AgentMessagePeerExchange(
+            lambda host: httpx.URL(f"http://{host}"), transport=httpx.MockTransport(answer)
+        ),
+        home=home,
+        timeout_s=timeout_s,
+    )
+
+
+async def _call_through_a_peer(
+    root: Path, request: bytes, result: dict[str, object]
+) -> tuple[DesktopPeerReply, int]:
+    """What host-a tells its caller, and how often the sidecar of host-b ran the tool."""
+    chrome_b = root / "b-chrome.sock"
+    async with _fake_sidecar(
+        chrome_b, lambda req: {"id": req["id"], "ok": True, "result": result}
+    ) as seen_b:
+        peer_b = DesktopMcpPeer(
+            local_host="host-b",
+            known_hosts=frozenset({"host-a"}),
+            peer_hosts=frozenset({"host-a"}),
+            exchange=AgentMessagePeerExchange(_unexpected_endpoint),
+            home=root / "b",
+            chrome_socket=chrome_b,
+        )
+
+        async def answer(sent: httpx.Request) -> httpx.Response:
+            status, body, _ = await peer_b.route().handler(sent.content)
+            return httpx.Response(status, content=body)
+
+        reply = await _asking_host(root / "a", answer).forward_local(request)
+        return reply, len(seen_b)
+
+
+@pytest.mark.parametrize("late", ["total", "read"])
+async def test_a_call_that_is_not_answered_in_time_is_said_to_have_timed_out(
+    tmp_path: Path, late: str
+) -> None:
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if late == "read":
+            raise httpx.ReadTimeout("", request=request)
+        _ = await asyncio.Event().wait()
+        raise AssertionError
+
+    reply = await _asking_host(tmp_path, answer, 0.05).forward_local(_chrome_call("click"))
+    assert reply.error == "host host-b timed out after 0.05s; the call may have run there"
+
+
+async def test_a_call_whose_connection_breaks_may_have_run(tmp_path: Path) -> None:
+    async def answer(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadError("cut off", request=request)
+
+    reply = await _asking_host(tmp_path, answer).forward_local(_chrome_call("click"))
+    assert reply.error == "host host-b gave no answer (cut off); the call may have run there"
+
+
+async def test_a_reply_too_large_to_send_is_not_called_a_refusal() -> None:
+    """The tool already ran, so a caller that hears "refused" would run it again."""
+    with tempfile.TemporaryDirectory(prefix="dmcp-large-", dir="/tmp") as tmp:
+        large: dict[str, object] = {
+            "content": [{"type": "text", "text": "x" * DESKTOP_MCP_PEER_BODY_LIMIT}]
+        }
+        reply, runs = await _call_through_a_peer(Path(tmp), _chrome_call("click"), large)
+        assert runs == 1
+        assert reply.ok is False and reply.error is not None
+        assert "refused" not in reply.error and reply.error.startswith("the call ran on host-b")
+
+
+async def test_an_upload_that_cannot_be_staged_says_why_and_leaves_nothing() -> None:
+    """The name fits the wire but no file system, which fails as a full disk does."""
+    with tempfile.TemporaryDirectory(prefix="dmcp-stage-", dir="/tmp") as tmp:
+        root = Path(tmp)
+        upload = encode_file_payload("\N{GRINNING FACE}" * 200, b"hi")
+        call = _chrome_call("upload_file", upload)
+        reply, runs = await _call_through_a_peer(root, call, {"content": []})
+        assert runs == 0
+        assert reply.ok is False and reply.error is not None
+        assert "File name too long" in reply.error
+        assert list((root / "b" / "run" / DESKTOP_MCP_STAGE_DIR_NAME).iterdir()) == []

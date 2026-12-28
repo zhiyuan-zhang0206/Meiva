@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from threading import Lock
-from typing import Protocol
+from typing import Final, Protocol
 from uuid import UUID
 
 from meiva_meta_harness.browser_http.contracts.schedules import (
@@ -16,7 +16,11 @@ from meiva_meta_harness.browser_http.contracts.schedules import (
     ScheduleLogsView,
     ScheduleRunView,
 )
-from meiva_meta_harness.domain.inbox.host_write import NotCurrentHostError
+from meiva_meta_harness.domain.inbox.host_write import (
+    MessageNotDeliveredError,
+    NotCurrentHostError,
+    PrincipalNotAuthorizedError,
+)
 from meiva_meta_harness.host.net.read_snapshot import PeerRead
 
 from .contracts import (
@@ -38,7 +42,13 @@ from .contracts import (
     read_tail_lines,
     run_view_of,
 )
-from .engine import HostScheduleEngine, ScheduleScope
+from .engine import (
+    HostScheduleEngine,
+    RunsNotEndedError,
+    ScheduleRuntimeState,
+    ScheduleScope,
+    ScriptAbandonedError,
+)
 from .store import ScheduleRow, creator_uuid_of
 
 
@@ -50,8 +60,18 @@ class SchedulePeers(Protocol):
 
 _log = logging.getLogger(__name__)
 
+# Why this schedule cannot do what was asked, in words for the user. The state of the Host is fine.
+_REFUSALS: Final = (
+    ScheduleConflictError,
+    ValueError,
+    MessageNotDeliveredError,
+    PrincipalNotAuthorizedError,
+    RunsNotEndedError,
+    ScriptAbandonedError,
+)
+
 type _AgentDbStamp = tuple[int, int, int, int]
-type _AgentCacheKey = tuple[_AgentDbStamp, int | None]
+type _AgentCacheKey = tuple[_AgentDbStamp, int | None, ScheduleRuntimeState]
 
 
 def _agent_db_stamp(agent_state_dir: Path, agent: UUID) -> _AgentDbStamp | None:
@@ -196,9 +216,15 @@ class HostSchedulesService:
             reason=reason,
         )
 
-    def _entries(self, scope: ScheduleScope, alias: int | None) -> tuple[HostScheduleEntry, ...]:
-        rows, running = self.engine.snapshot(scope)
-        paused = self.engine.paused(scope)
+    def _entries(
+        self,
+        scope: ScheduleScope,
+        alias: int | None,
+        runtime: ScheduleRuntimeState | None = None,
+    ) -> tuple[HostScheduleEntry, ...]:
+        rows, _ = self.engine.snapshot(scope)
+        if runtime is None:
+            runtime = self.engine.runtime_state(scope)
         scope_agent = None if scope is None else str(scope)
         return tuple(
             entry_of(
@@ -207,8 +233,8 @@ class HostSchedulesService:
                 scope_agent=scope_agent,
                 scope_alias=alias,
                 creator_alias=self._creator_alias(row),
-                running=row.id in running,
-                paused=paused,
+                running=row.id in runtime.running_ids,
+                paused=runtime.paused,
             )
             for row in rows
         )
@@ -222,41 +248,47 @@ class HostSchedulesService:
         except ValueError:
             return None
 
+    # meiva:note
+    # An Agent's entries are kept under what was seen before its rows were read: its database, its
+    # alias, and which of its schedules run or are paused, which no database says. A change during
+    # the read then gives the next listing another key.
     def _read_local_agent_entries(self, local: _Local) -> None:
         active_agents = sorted(self.agents(), key=str)
         active_set = set(active_agents)
         hits: dict[UUID, tuple[HostScheduleEntry, ...]] = {}
-        misses: list[tuple[UUID, int | None, _AgentDbStamp]] = []
+        misses: list[tuple[UUID, _AgentCacheKey]] = []
         agent_meta = [
             (
                 agent_uuid,
                 self.agent_alias(agent_uuid),
                 _agent_db_stamp(self.agent_state_dir, agent_uuid),
+                self.engine.runtime_state(agent_uuid),
             )
             for agent_uuid in active_agents
         ]
         with self._cache_lock:
             for stale in [uid for uid in self._agent_cache if uid not in active_set]:
                 del self._agent_cache[stale]
-            for agent_uuid, alias, stamp in agent_meta:
+            for agent_uuid, alias, stamp, runtime in agent_meta:
                 if stamp is None:
                     _ = self._agent_cache.pop(agent_uuid, None)
                     continue
                 cached = self._agent_cache.get(agent_uuid)
-                if cached is not None and cached[0] == (stamp, alias):
+                key = (stamp, alias, runtime)
+                if cached is not None and cached[0] == key:
                     hits[agent_uuid] = cached[1]
                 else:
-                    misses.append((agent_uuid, alias, stamp))
-        for agent_uuid, alias, stamp in misses:
+                    misses.append((agent_uuid, key))
+        for agent_uuid, key in misses:
+            _, alias, runtime = key
             try:
-                entries = self._entries(agent_uuid, alias)
+                entries = self._entries(agent_uuid, alias, runtime)
             except (NotCurrentHostError, SQLiteError, OSError) as exc:
                 _log.warning("Schedules of agent %s are unreadable: %s", agent_uuid, exc)
                 local.issues.append(self._issue(agent_uuid, f"schedules are unreadable: {exc}"))
                 continue
-            fresh_stamp = _agent_db_stamp(self.agent_state_dir, agent_uuid) or stamp
             with self._cache_lock:
-                self._agent_cache[agent_uuid] = ((fresh_stamp, alias), entries)
+                self._agent_cache[agent_uuid] = (key, entries)
             hits[agent_uuid] = entries
         for agent_uuid in active_agents:
             if agent_uuid in hits:
@@ -283,7 +315,7 @@ class HostSchedulesService:
             )
         except LookupError as exc:
             return error_reply(404, str(exc))
-        except (ScheduleConflictError, ValueError) as exc:
+        except _REFUSALS as exc:
             return error_reply(409, str(exc))
         except (NotCurrentHostError, SQLiteError, OSError):
             return error_reply(503, "local schedule state is unavailable")

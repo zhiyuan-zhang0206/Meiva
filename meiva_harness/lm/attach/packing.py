@@ -273,7 +273,7 @@ def plan_attachments(
     # [text(notice), text(line1), media1, text(line2), media2, ...]. Every delivered media
     # block is immediately preceded by its own caption text block, so consumers pair a file's
     # label with its image without re-parsing the joined caption
-    # (base/agents/history/timeline._attach_image_captions). The notice is one complete
+    # (meiva_harness/history/timeline._attach_image_captions). The notice is one complete
     # system note inside its own block — the captions interleave with media, so a note
     # spanning them would move blocks; block count and order stay as they are.
     # meiva:link meiva_harness/agent/messages/docs/message-format.md

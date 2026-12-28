@@ -89,6 +89,10 @@ class ScheduleRuntimeState:
     """In-memory runtime status for one scope's schedules."""
 
     running_ids: frozenset[int] = frozenset()
+    # meiva:note
+    # Why a whole scope is not firing (its database is frozen for a transfer, not held by this
+    # host, or unreadable), or None. Its rows cannot record `last_error` while the database is
+    # not writable, so the front ends show this reason on each of them.
     paused: str | None = None
 
 
@@ -308,7 +312,11 @@ class HostScheduleEngine:
             return self._sleep(self.now())
 
     def _sleep(self, now: datetime) -> float:
-        heads = [due for due in self._due.values() if due is not None]
+        heads = [
+            max(due, self._hold.get(scope, due))
+            for scope, due in self._due.items()
+            if due is not None
+        ]
         if self._scripts.runs:
             heads.append(now + timedelta(seconds=1))
         if self._rescan_at is not None:
@@ -487,14 +495,6 @@ class HostScheduleEngine:
         if scope is None:
             return self.databases.host_transaction(write=False)
         return self.databases.agent_transaction(scope, write=False)
-
-    # meiva:note
-    # Why a whole scope is not firing (its database is frozen for a transfer, not held by this
-    # host, or unreadable), or None. Its rows cannot record `last_error` while the database is
-    # not writable, so the front ends show this reason on each of them.
-    def paused(self, scope: ScheduleScope) -> str | None:
-        with self._lock:
-            return self._paused.get(scope)
 
     # The schedules of one scope and the ids with a run still running.
     def snapshot(self, scope: ScheduleScope) -> tuple[tuple[ScheduleRow, ...], frozenset[int]]:

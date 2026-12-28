@@ -18,6 +18,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.lm.harness.session.transcript.call_order import call_of_output
 from meiva_meta_harness.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
@@ -25,7 +26,6 @@ from meiva_meta_harness.agent_host.invocation.host_local import (
 )
 from meiva_meta_harness.agent_host.invocation.hosted.rows import Runner
 from meiva_meta_harness.agent_host.invocation.projected_turn import ProviderTurn
-from meiva_meta_harness.agent_host.invocation.provider.records.call_order import call_of_output
 from meiva_meta_harness.agent_host.invocation.settlement.delivery_store import (
     read_delivery_interrupt,
     record_delivery_batch,

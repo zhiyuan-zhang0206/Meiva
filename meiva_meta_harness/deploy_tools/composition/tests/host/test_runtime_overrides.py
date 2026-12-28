@@ -3,7 +3,7 @@ import json
 import os
 import stat
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -26,6 +26,7 @@ from base.api_contracts.host.status import (
     SubscriptionWindow,
 )
 from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.clock import SYSTEM_TIMERS, Deadline
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -69,6 +70,21 @@ from meiva_meta_harness.storage.schemas.runtime_overrides import RUNTIME_OVERRID
 _TOKEN = "fixture-only-local-token-aaaaaaaaaaaaaaaa"  # noqa: S105
 _RUNTIME = "/host-local/agents/runtime"
 _HOST_LOG_LINE = TypeAdapter(dict[str, str | int | None])
+# How long a test waits for the Host or a CLI before it counts as stuck.
+_WAIT_S = 60.0
+
+
+async def _wait_found[T](look: Callable[[], Awaitable[T | None]], message: str) -> T:
+    """What `look` finds, once it is not None; fails with `message` after `_WAIT_S`."""
+    deadline = Deadline.after(SYSTEM_TIMERS, _WAIT_S)
+    while True:
+        over = deadline.left() is None
+        found = await look()
+        if found is not None:
+            return found
+        if over:
+            pytest.fail(message)
+        await asyncio.sleep(0.05)
 
 
 @asynccontextmanager
@@ -86,17 +102,15 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
             async with httpx.AsyncClient(
                 base_url=f"http://127.0.0.1:{port}", timeout=10, trust_env=False
             ) as client:
-                for _ in range(200):
+
+                async def health() -> int | None:
                     assert process.returncode is None
                     try:
-                        reply = await client.get("/healthz")
+                        return (await client.get("/healthz")).status_code
                     except httpx.RequestError:
-                        await asyncio.sleep(0.05)
-                        continue
-                    assert reply.status_code == 200
-                    break
-                else:
-                    pytest.fail("Host listener is unavailable")
+                        return None
+
+                assert await _wait_found(health, "Host listener is unavailable") == 200
                 yield client
         except BaseException as error:
             error.add_note((home / "host.log").read_text(errors="replace")[-8000:])
@@ -318,11 +332,12 @@ def _assert_two_starts_logged_to_the_host_log(home: Path) -> None:
 
 
 async def _wait_for_launch(marker: Path, text: str = "") -> str:
-    for _ in range(200):
+    async def look() -> str | None:
         if marker.is_file() and (args := marker.read_text()) and text in args:
             return args
-        await asyncio.sleep(0.05)
-    pytest.fail("Provider did not launch")
+        return None
+
+    return await _wait_found(look, "Provider did not launch")
 
 
 class _Configured(BaseModel):
@@ -541,18 +556,7 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
             (entry.workspace / "release-restart").touch()
 
         _ = await _await_entry(client, agent, prompt, "completed")
-        found_queued = False
-        for _ in range(160):
-            if any(
-                i.kind is TimelineItemKind.ASSISTANT_MESSAGE
-                and (vis := evaluate_assistant_visibility(i)).user_facing
-                and vis.display_text == queued
-                for i in (await _read_timeline(client, agent)).items
-            ):
-                found_queued = True
-                break
-            await asyncio.sleep(0.05)
-        assert found_queued, f"Expected assistant_message {queued!r}"
+        _ = await _await_replies(client, agent, lambda replies: queued in replies)
         successor = await _await_entry(client, agent, handoff_text, "completed")
         assert (
             successor.source == InboxKind.HARNESS_HANDOFF.value
@@ -593,17 +597,7 @@ async def test_an_exhausted_subscription_balance_does_not_change_delivery(
         await _send_chat(client, agent, "next real turn")
         _ = await _await_entry(client, agent, "next real turn", "completed")
 
-        replies: list[str] = []
-        for _ in range(160):
-            replies = [
-                vis.display_text
-                for i in (await _read_timeline(client, agent)).items
-                if i.kind is TimelineItemKind.ASSISTANT_MESSAGE
-                and (vis := evaluate_assistant_visibility(i)).user_facing
-            ]
-            if len(replies) >= 2:
-                break
-            await asyncio.sleep(0.05)
+        replies = await _await_replies(client, agent, lambda replies: len(replies) >= 2)
         assert replies == ["reply 1: first real turn", "reply 2: next real turn"]
         entries = _inbox_entries(await _read_timeline(client, agent))
         assert {row.payload for row in entries} == {"first real turn", "next real turn"}
@@ -626,13 +620,30 @@ async def _send_chat(client: httpx.AsyncClient, agent: str, text: str) -> None:
 async def _await_entry(
     client: httpx.AsyncClient, agent: str, text: str, status: str
 ) -> TimelineItemV4:
-    for _ in range(160):
-        history = await _read_timeline(client, agent)
-        for item in _inbox_entries(history):
+    async def look() -> TimelineItemV4 | None:
+        for item in _inbox_entries(await _read_timeline(client, agent)):
             if text in item.payload and item.status.value == status:
                 return item
-        await asyncio.sleep(0.05)
-    pytest.fail(f"Expected {status} fixture chat: {text}")
+        return None
+
+    return await _wait_found(look, f"Expected {status} fixture chat: {text}")
+
+
+async def _await_replies(
+    client: httpx.AsyncClient, agent: str, ready: Callable[[list[str]], bool]
+) -> list[str]:
+    """The replies the user sees, once they are `ready`."""
+
+    async def look() -> list[str] | None:
+        replies = [
+            vis.display_text
+            for i in (await _read_timeline(client, agent)).items
+            if i.kind is TimelineItemKind.ASSISTANT_MESSAGE
+            and (vis := evaluate_assistant_visibility(i)).user_facing
+        ]
+        return replies if ready(replies) else None
+
+    return await _wait_found(look, "The expected replies did not appear")
 
 
 async def _read_roster(client: httpx.AsyncClient) -> dict[str, str]:

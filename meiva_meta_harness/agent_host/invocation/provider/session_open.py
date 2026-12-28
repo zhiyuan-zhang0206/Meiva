@@ -85,7 +85,7 @@ def _desktop_servers(
 # there then stops the session from starting. Give both servers distinct Meiva names.
 _CODEX_CHROME = "meiva_chrome"
 _CODEX_COMPUTER = "meiva_computer"
-_CODEX_SERVERS = {"chrome": _CODEX_CHROME, "computer-use": _CODEX_COMPUTER}
+_CODEX_SERVERS = {"chrome": _CODEX_CHROME, "computer_use": _CODEX_COMPUTER}
 
 
 def provider_instructions(
@@ -148,7 +148,7 @@ def agy_sdk_note(config: HostHarnessConfig) -> str | None:
         config.tools,
         display_to_user=config.display_to_user,
         browser="chrome" if config.shared_browser else None,
-        computer="computer-use" if config.computer_service else None,
+        computer="computer_use" if config.computer_service else None,
     )
     if instructions is None:
         return None
@@ -182,7 +182,7 @@ def open_host_claude_session(
             config.tools,
             display_to_user=config.display_to_user,
             browser="chrome" if "chrome" in names else None,
-            computer="computer-use" if "computer-use" in names else None,
+            computer="computer_use" if "computer_use" in names else None,
         ),
     )
     if config.model is not None:

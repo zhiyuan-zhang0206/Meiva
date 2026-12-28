@@ -48,7 +48,7 @@ The calls of one model message stand together, and their outputs follow in the o
 `call 1, call 2, output 1, output 2`. Each output names its call in `parent_item_id`. An output row
 opens when its call is made, because it shows how long the tool runs.
 
-`provider/records/call_order.py` holds the one rule. A new call goes before the outputs that stand
+`base/lm/harness/session/transcript/call_order.py` holds the one rule. A new call goes before the outputs that stand
 last if their calls belong to the same model message, or if they still ran when the call was made.
 The host applies it when it writes a live step (`show_step`; the outputs move down by one place, and
 open pages receive them again) and when it reads a record, so a row keeps its place when the turn
@@ -61,8 +61,14 @@ ends. How each harness shows which calls belong together:
 | Meiva Harness | all calls are sent before the first one ends | the message holds all calls |
 | Codex | calls that run at the same time; no message is named | the start and end of each command, in milliseconds |
 
-Codex calls of one message that ran one after the other stay `call, output, call, output`. Sessions
-attached through the Bridge keep the order in which their client reports the steps.
+Codex calls of one message that ran one after the other stay `call, output, call, output`.
+
+A session attached through the Bridge follows the same rule. Its reader names for each new item the
+one that it follows and for each output its call (`follows` and `output_of` of `BridgeProjection`,
+set by `external_bridge/core/context_order.py`), and the Host puts the row there. For Claude Code and
+Antigravity it reads the record, so an output row opens when the call has ended. For Codex it reads
+the live events; calls that it reads only from the thread's history have no times and alternate. A
+row that the Host already has keeps its place when the Bridge reads the session again.
 
 ## Read-time assistant visibility (`reply_mode`, `non_human_wake`, `explicit_visibility`)
 

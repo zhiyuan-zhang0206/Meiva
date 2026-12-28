@@ -84,7 +84,7 @@ async def _call_tool_response(
     return {
         "id": req_id,
         "ok": True,
-        "result": result.model_dump(mode="json", by_alias=True),
+        "result": result.model_dump(mode="json", by_alias=True, exclude_none=True),
     }, conn_page
 
 

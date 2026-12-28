@@ -23,6 +23,8 @@ from meiva_meta_harness.agent_host.invocation.host_schedules.store import (
     RUNS_KEPT,
     NewSchedule,
     RunRow,
+    finish_run,
+    start_run,
 )
 from meiva_meta_harness.domain.inbox.host_write import (
     MessageNotDeliveredError,
@@ -31,7 +33,7 @@ from meiva_meta_harness.domain.inbox.host_write import (
 )
 
 from . import crash_after_launch
-from .engine_rig import OWNER, T0, WAIT_S, Rig, make_rig, settled, wait_until
+from .engine_rig import OWNER, T0, WAIT_S, Rig, exited, make_rig, settled
 
 _TARGET = UUID("0190a000-0000-7000-8000-00000000f002")
 _CALLER = UUID("0190a000-0000-7000-8000-00000000f003")
@@ -448,6 +450,26 @@ def test_the_last_success_outlives_the_runs_that_are_kept(rig: Rig) -> None:
     assert kept[-1].nominal_fire_at == T0 and kept[-1].state is RunState.SUCCEEDED
 
 
+def test_a_machine_script_that_keeps_failing_is_reported_once(rig: Rig, tmp_path: Path) -> None:
+    status = tmp_path / "status"
+    script = _script(f"raise SystemExit(int(open({str(status)!r}).read()))")
+    row = rig.engine.create(None, replace(script, trigger=_EVERY, created_by=f"external:{_CALLER}"))
+    for code in (0, 1):
+        _ = status.write_text(str(code))
+        _ = settled(rig.engine, None, row.id)
+        rig.clock.at += timedelta(hours=1)
+    assert len(rig.sink.sent) == 1
+    with rig.databases.host_transaction(write=True) as conn:
+        for minute in range(RUNS_KEPT):
+            at = T0 + timedelta(hours=1, minutes=1 + minute)
+            start_run(conn, row.id, at, pgid=2, now=at)
+            finish_run(conn, row.id, at, state=RunState.FAILED, error="exit status 1", now=at)
+    assert settled(rig.engine, None, row.id).state is RunState.FAILED
+    kept = rig.engine.runs(None, row.id, limit=RUNS_KEPT + 9)
+    assert len(kept) == RUNS_KEPT and kept[-1].state is RunState.SUCCEEDED
+    assert len(rig.sink.sent) == 1
+
+
 @pytest.mark.parametrize("how", ["stopped", "killed", "moved"])
 def test_a_one_shot_script_cut_short_by_its_host_is_reported_and_not_repeated(
     rig: Rig, tmp_path: Path, how: str
@@ -470,16 +492,6 @@ def test_a_one_shot_script_cut_short_by_its_host_is_reported_and_not_repeated(
     rig.engine.stop()
 
 
-def _exited(rig: Rig, schedule_id: int, owner: UUID = OWNER) -> None:
-    """Wait, without a tick, until the running script has ended."""
-    [run, *_] = rig.engine.runs(owner, schedule_id, limit=1)
-    process = psutil.Process(run.pgid)
-    _ = wait_until(
-        lambda: process.status() == psutil.STATUS_ZOMBIE or None,
-        lambda: f"the script did not end: {process}",
-    )
-
-
 @pytest.mark.parametrize("how", ["stopped", "moved"])
 @pytest.mark.parametrize(
     ("script", "state", "notices"),
@@ -490,7 +502,7 @@ def test_a_script_that_ended_before_its_host_stopped_keeps_its_outcome(
 ) -> None:
     row = rig.engine.create(OWNER, _script(script))
     _ = rig.engine.tick()
-    _exited(rig, row.id)
+    exited(rig.engine, OWNER, row.id)
     if how == "stopped":
         rig.engine.stop()
     else:
@@ -517,7 +529,7 @@ def test_a_success_that_could_not_be_recorded_at_once_still_ends_the_outage(
     def run_once(code: int, *, writable: bool = True) -> None:
         _ = status.write_text(str(code))
         _ = _next_try(rig, row.id)
-        _exited(rig, row.id)
+        exited(rig.engine, OWNER, row.id)
         directory.chmod(0o700 if writable else 0o500)
         try:
             _ = rig.engine.tick()
@@ -541,7 +553,7 @@ def test_an_agent_that_leaves_does_not_silence_the_failure_of_another(tmp_path: 
     failing = replace(_script("raise SystemExit(7)"), trigger=_EVERY)
     other = rig.engine.create(_TARGET, failing)
     _ = rig.engine.tick()
-    _exited(rig, other.id, _TARGET)
+    exited(rig.engine, _TARGET, other.id)
     rig.engine.release(OWNER)
     _ = rig.engine.tick()
     [run] = rig.engine.runs(_TARGET, other.id, limit=9)

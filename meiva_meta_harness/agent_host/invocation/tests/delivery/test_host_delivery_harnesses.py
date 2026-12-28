@@ -469,24 +469,26 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
     )
     inbox_id = accept(writes, "hello", InboxDelivery.QUEUE)
     launches = root / "launches"
+    database = writes.node.agent_state_dir / str(AGENT) / "agent.db"
+
+    def failures() -> list[str]:
+        with AGENT_DB.read(database, timeout_s=2) as conn:
+            page = TimelineStoreV4().read_page(conn)
+        return [item.payload for item in page.items if item.source == "status:failed"]
+
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
-        await wait_for(lambda: AGENT in driver.config_halts, "the refused model did not halt")
+        # The Host halts the model first and notes the refusal after that.
+        await wait_for(lambda: failures() != [], "the refused model was not noted")
+        assert AGENT in driver.config_halts
         for _ in range(3):
             wake.set()
             await asyncio.sleep(0.1)
         assert len(launches.read_text(encoding="utf-8").splitlines()) == 1
-        with AGENT_DB.read(
-            writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2
-        ) as conn:
+        with AGENT_DB.read(database, timeout_s=2) as conn:
             assert read_projected_turn_for_inbox(conn, inbox_id) is None
-            notes = [
-                item
-                for item in TimelineStoreV4().read_page(conn).items
-                if item.source == "status:failed"
-            ]
-        assert ["Unknown model ID" in note.payload for note in notes] == [True]
+        assert ["Unknown model ID" in payload for payload in failures()] == [True]
         assert not await driver.ready(AGENT)
         driver.harness.settings[AGENT] = replace(config, model="gemini-4-neon")
         assert await driver.ready(AGENT)

@@ -32,6 +32,7 @@ from meiva_meta_harness.fleet.user.roster_feed import (
     RosterPart,
 )
 from meiva_meta_harness.fleet.user.user_relay import UserRelay
+from meiva_meta_harness.fleet.user.user_wire import MAX_USER_REQUEST
 
 _log = logging.getLogger(__name__)
 
@@ -488,4 +489,4 @@ class RosterStreams:
             stop()
 
     def route(self) -> StreamPeerRoute:
-        return StreamPeerRoute(ROSTER_STREAM_PEER_PATH, self.receive, 4096)
+        return StreamPeerRoute(ROSTER_STREAM_PEER_PATH, self.receive, MAX_USER_REQUEST)

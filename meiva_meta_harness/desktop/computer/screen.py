@@ -21,6 +21,9 @@ from meiva_meta_harness.host.permissions_helper.wire import (
     AxActResult,
     AxTreeResult,
     AxWindowInfo,
+    BgClickResult,
+    BgKeyResult,
+    BgTypeResult,
     ClickPoint,
     ClickResult,
     ClipboardReadResult,
@@ -140,6 +143,21 @@ class DesktopHelper(ScreenHelper, Protocol):
         modifiers: list[str] | None = None,
         duration_ms: float | None = None,
     ) -> KeyResult: ...
+    def bg_click(
+        self,
+        pid: int,
+        window_id: int,
+        x: float,
+        y: float,
+        *,
+        expected_width: float | None = None,
+        expected_height: float | None = None,
+        size_tolerance: float | None = None,
+    ) -> BgClickResult: ...
+    def bg_type(self, pid: int, window_id: int, text: str) -> BgTypeResult: ...
+    def bg_key(
+        self, pid: int, window_id: int, key: int, *, modifiers: list[str] | None = None
+    ) -> BgKeyResult: ...
     def scroll(
         self,
         x: float,
@@ -191,6 +209,14 @@ class DesktopHelper(ScreenHelper, Protocol):
         selection_type: str | None = None,
         timeout_ms: int = 2000,
     ) -> AxActResult: ...
+
+
+def app_name(helper: DesktopHelper, pid: int) -> str:
+    """What to call a running app. One without a name, or that quit, goes by its PID."""
+    for app in helper.list_apps()["apps"]:
+        if app["pid"] == pid:
+            return app["name"] or app["bundle_id"] or f"pid {pid}"
+    return f"pid {pid}"
 
 
 def image_size(path: Path) -> tuple[int, int]:

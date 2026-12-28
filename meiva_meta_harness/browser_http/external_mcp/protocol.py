@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -337,7 +338,8 @@ class McpService:
         raw_url, secret = McpEventParams.parse_delivery(params.get("delivery"), require_secret=True)
         if secret is None:
             raise ValueError("delivery.secret is required")
-        validated_url = validate_webhook_url(
+        validated_url = await asyncio.to_thread(
+            validate_webhook_url,
             raw_url,
             allow_loopback=self.allow_loopback_webhooks,
             allow_fake_ip=self.allow_fake_ip_webhooks,
@@ -390,22 +392,17 @@ class McpService:
         if name != INBOX_MESSAGE_RECEIVED_EVENT_NAME:
             raise ValueError(f"Unsupported event name: {name!r}")
         target_uuid = await self._resolve_event_target_uuid(ctx, params.get("arguments"))
-        raw_url, _ = McpEventParams.parse_delivery(params.get("delivery"), require_secret=False)
-        validated_url = validate_webhook_url(
-            raw_url,
-            allow_loopback=self.allow_loopback_webhooks,
-            allow_fake_ip=self.allow_fake_ip_webhooks,
-            resolve_host=self.resolve_host,
-        )
+        # Nothing is sent, so the host is not resolved: it may be gone, which is why this is called.
+        url, _ = McpEventParams.parse_delivery(params.get("delivery"), require_secret=False)
         sub_id = McpEventParams.subscription_id(
-            ctx.surface_principal.client_id, validated_url, name, {"agent_uuid": target_uuid}
+            ctx.surface_principal.client_id, url, name, {"agent_uuid": target_uuid}
         )
         _ = await self.backend.delete_subscription(sub_id)
         _log.warning(
             "MCP events/unsubscribe ok sub_id=%s agent_uuid=%s host=%s",
             sub_id,
             target_uuid,
-            safe_url_host(validated_url),
+            safe_url_host(url),
         )
         return {}
 

@@ -42,6 +42,7 @@ from base.lm.harness.session.transcript.entries import (
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
 from base.lm.harness.session.transcript.record_file import Block, FileRow
 
+from ..context_order import ContextOrder
 from ..inline_media import ALLOWED_IMAGE_MIMES, pack_inline_refs
 from .input_hold import ClaudeInputHoldBuffer, ClaudeReadyDraft, row_wire_id
 from .liveness import ClaudeLivenessTracker
@@ -62,6 +63,13 @@ def _nonempty_str(value: object) -> str | None:
 
 def _iso_utc(stamp: datetime | None) -> str | None:
     return stamp.astimezone(UTC).isoformat() if stamp is not None else None
+
+
+def _message_id(row: FileRow | None) -> str | None:
+    """The model message of a row. Claude Code writes a message as a row for each block, and the
+    output of a call that has ended can stand between two of them."""
+    message = None if row is None else row.row.get("message")
+    return _nonempty_str(message.get("id")) if is_object_dict(message) else None
 
 
 def _payload(draft: TimelineDraft) -> str:
@@ -199,7 +207,7 @@ class ClaudeRecord:
     _call_started_at: dict[str, str] = field(default_factory=dict, init=False)
     _observed_wire_ids: set[str] = field(default_factory=set, init=False)
     _last_row_ts: float = field(default=0.0, init=False)
-    _last_item: BridgeItemRef | None = field(default=None, init=False)
+    _order: ContextOrder = field(default_factory=ContextOrder, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
     last_cwd: Path | None = field(default=None, init=False)
@@ -235,7 +243,7 @@ class ClaudeRecord:
         self._call_started_at.clear()
         self._observed_wire_ids.clear()
         self._last_row_ts = 0.0
-        self._last_item = None
+        self._order = ContextOrder()
         self.last_model = None
         self.last_effort = None
         self.last_cwd = None
@@ -344,10 +352,16 @@ class ClaudeRecord:
             else (None, None)
         )
         turn_id = draft.turn or "native-initial"
-        projection = BridgeProjection(
+        place = self._order.draft(
+            BridgeItemRef(provider_turn_id=turn_id, provider_item_id=item_id),
+            draft,
+            message=_message_id(ready.source_row),
+        )
+        return BridgeProjection(
             provider_turn_id=turn_id,
             provider_item_id=item_id,
-            follows=self._last_item,
+            follows=place.follows,
+            output_of=place.output_of,
             input_key=ready.input_key if draft.kind is DraftKind.USER_MESSAGE else None,
             item=TimelineItem(
                 item_id=item_id,
@@ -364,8 +378,6 @@ class ClaudeRecord:
                 image_dimensions=image_dimensions,
             ),
         )
-        self._last_item = projection.ref
-        return projection
 
     def _process_block(self, block: Block, *, release_held: bool) -> list[BridgePayload]:
         entries: list[AnyEntry] = []

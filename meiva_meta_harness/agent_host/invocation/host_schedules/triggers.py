@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from croniter import CroniterBadDateError
+
 from base.clock.recurring import CronExprError, RecurringTrigger
 
 from .plan import ScheduleTrigger, catch_up_base
@@ -38,26 +40,32 @@ def validate_trigger(trigger: ScheduleTrigger) -> None:
         raise ValueError(str(exc)) from exc
 
 
+# meiva:note
+# The next slot after `instant`, or None when there is none: an `at` trigger has only its own, and a
+# cron expression may name its years or a date that never comes.
 def next_after(trigger: ScheduleTrigger, instant: datetime) -> datetime | None:
     recurring = _recurring(trigger)
     if recurring is None:
         return None
-    return recurring.next_launch(now=instant, cluster_timezone=trigger.timezone)
+    try:
+        return recurring.next_launch(now=instant, cluster_timezone=trigger.timezone)
+    except CroniterBadDateError:
+        return None
 
 
 # meiva:note
 # The first fire of a schedule enabled at `now`: an `at` trigger fires at its instant (at once
-# when that is past), a recurring one at its next slot after `now`.
+# when that is past), a recurring one at its next slot after `now`. One without a slot is refused.
 def first_fire(trigger: ScheduleTrigger, *, now: datetime) -> datetime:
     if trigger.run_at is not None:
         return trigger.run_at.astimezone(UTC)
     upcoming = next_after(trigger, now)
     if upcoming is None:
-        raise AssertionError("a recurring trigger always has a next slot")
+        raise ValueError(f"cron expression never fires again: {trigger.cron_expr!r}")
     return upcoming
 
 
 # meiva:note
-# The cursor after slot `nominal` fired at `now`; `None` ends an `at` schedule.
+# The cursor after slot `nominal` fired at `now`; `None` ends the schedule.
 def advance(trigger: ScheduleTrigger, *, nominal: datetime, now: datetime) -> datetime | None:
     return next_after(trigger, catch_up_base(nominal=nominal, now=now))

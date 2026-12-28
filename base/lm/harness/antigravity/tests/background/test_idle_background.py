@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -9,7 +10,12 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.session import AgySession
-from base.lm.harness.antigravity.tests.support import seed_replay_history, start
+from base.lm.harness.antigravity.tests.support import (
+    seed_replay_history,
+    start,
+    trajectory_summary,
+    write_summaries,
+)
 from base.lm.harness.antigravity.transcript.snapshot import transcript_path
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundKind
@@ -257,9 +263,14 @@ async def test_idle_background_turn_tracks_schedule_command_subagent_and_foregro
 
         wall.advance(10.0)
         now2 = wall.now().timestamp()
+        write_summaries(tmp_path, {"idle-child": trajectory_summary(sid, running=True)})
         _echo_planner_frames(session, *_write_idle_wakeup_chain_step2(record, sid))
         session._replay_idle()
         _ = await harness.wait_for_type(TurnCompleted, lambda e: "Chained tasks" in e.text)
+        _assert_round2(session, harness.events, sid, now2)
+        # The spawn makes the session ask the CLI for its sub-agents. The answer changes nothing.
+        if (refresh := session._background._descendant_task) is not None:
+            _ = await asyncio.wait((refresh,))
         _assert_round2(session, harness.events, sid, now2)
 
         await session.deliver([HarnessInput.of("fg", "next")])

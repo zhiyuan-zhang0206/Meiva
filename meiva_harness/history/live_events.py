@@ -101,7 +101,8 @@ class MessageEvents:
             self._calls[call["id"]] = key, source
             written = items[work_item_id("tool_call", key)]
             self._send(TimelineItemAdded(self._turn_id, written))
-            # Rows are shown in the order they are first sent, so the output follows its own call.
+            # The output row opens with its call, to show how long the tool runs. The Host places it
+            # behind all calls of the message.
             running = TimelineItem(
                 item_id=work_item_id("tool_call_output", key),
                 kind="tool_call_output",

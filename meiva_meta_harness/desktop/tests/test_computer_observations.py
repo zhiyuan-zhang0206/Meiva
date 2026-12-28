@@ -54,7 +54,7 @@ async def test_region_snapshot_preserves_global_scale_and_ocr_cache(
     assert (desktop.action("click")["x"], desktop.action("click")["y"]) == (120, 160)
 
 
-async def test_window_snapshot_carries_identity_but_refuses_global_pointer(
+async def test_window_snapshot_carries_identity_and_never_moves_the_pointer(
     desktop: Desktop,
 ) -> None:
     result = payload(await desktop.call("snapshot", {"target": {"pid": 77, "window_id": 42}}))
@@ -65,9 +65,12 @@ async def test_window_snapshot_carries_identity_but_refuses_global_pointer(
     assert frame["coordinate_space"] == "window_pixels"
     assert frame["origin"] == {"x": 30, "y": 40}
     assert desktop.action("screencapture_window")["pid"] == 77
-    response = await desktop.call("click", {"x": 1, "y": 1, "frame": result["frame"]})
-    assert response["ok"] is False and "unsupported" in response["error"]
-    assert desktop.daemon._state.scale == 2
+    response = await desktop.call("move", {"x": 1, "y": 1, "frame": frame})
+    assert response["ok"] is False and "only a single left click" in response["error"]
+    assert (await desktop.call("click", {"x": 1, "y": 1, "frame": frame}))["ok"] is True
+    assert (desktop.action("bg_click")["x"], desktop.action("bg_click")["y"]) == (0.5, 0.5)
+    assert not any(req["method"] in {"click", "move"} for req in desktop.requests)
+    assert desktop.daemon._state.scale == 2 and desktop.daemon._state.pointer is None
 
 
 @pytest.mark.parametrize("target", [{"pid": 77}, {"bundle_id": "org.test.target"}])

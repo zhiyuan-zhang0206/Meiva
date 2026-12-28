@@ -9,7 +9,7 @@ from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.clock import utc_now
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
-from meiva_meta_harness.agent_host.invocation.provider.records.call_order import in_context_order
+from base.lm.harness.session.transcript.call_order import in_context_order
 from meiva_meta_harness.agent_host.invocation.provider.records.claude_record import (
     load_claude_context,
     read_claude_turn_reply_with_work,

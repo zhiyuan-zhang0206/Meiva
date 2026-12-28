@@ -105,6 +105,19 @@ def test_a_dropped_builtin_an_user_enabled_is_kept_with_the_reason(
     assert kept.last_error is not None and "no longer shipped" in kept.last_error
 
 
+def test_a_builtin_that_is_shipped_again_is_no_longer_called_dropped(
+    conn: sqlite3.Connection,
+) -> None:
+    _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
+    _ = conn.execute("UPDATE schedules SET created_by = 'user'")
+    _ = reconcile_builtins(conn, [], timezone="UTC", now=_T0)
+
+    _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
+
+    [daily] = read_schedules(conn)
+    assert daily.last_error is None
+
+
 def test_a_dropped_builtin_that_ran_is_kept_even_when_disabled(conn: sqlite3.Connection) -> None:
     _ = reconcile_builtins(conn, [_DAILY], timezone="UTC", now=_T0)
     _ = conn.execute("UPDATE schedules SET last_fired_at = '2026-12-18T00:00:00+00:00'")
