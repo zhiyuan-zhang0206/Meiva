@@ -5,3 +5,6 @@ exports = ["contracts.py", "source.py", "target.py", "tests"]
 "source.py" = ["contracts.py", "decide.py", "host_task.py", "records.py"]
 "target.py" = ["contracts.py", "decide.py", "host_task.py", "records.py"]
 "tests" = ["contracts.py", "decide.py", "source.py", "target.py"]
+
+[purity]
+"__init__.py" = "strict"

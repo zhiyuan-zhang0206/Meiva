@@ -9,3 +9,6 @@ exports = ["bridge_attachments.py", "claude", "codex_driver.py", "codex_projecti
 "codex_driver.py" = ["codex_projection.py", "codex_reading.py", "codex_rollout_settings.py"]
 "codex_projection.py" = ["codex_reading.py", "inline_media.py"]
 "codex_sender.py" = ["bridge_attachments.py", "bridge_client.py", "codex_driver.py", "codex_reading.py", "codex_socket.py"]
+
+[purity]
+"__init__.py" = "strict"

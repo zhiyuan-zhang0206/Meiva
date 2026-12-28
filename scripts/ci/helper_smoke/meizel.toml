@@ -3,3 +3,6 @@
 
 [roots]
 "signing_smoke.py" = { kinds = ["clock", "environ", "home", "platform", "random", "argv"], why = "process entry of the signing smoke run: reads the home it works in, the helper port and artifact directory from the process settings, and builds the one world the build and install share (the account home, the host's platform, process environment and command runner, the clock and the operating system's random generator the signing keychain password is drawn from); it also reads its command line (argv) once, as the process entry" }
+
+[purity]
+"__init__.py" = "strict"

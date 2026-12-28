@@ -1,4 +1,5 @@
 exports = ["json_text.py"]
 
 [purity]
+"__init__.py" = "strict"
 "json_text.py" = "strict"

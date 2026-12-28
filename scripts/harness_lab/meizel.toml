@@ -30,6 +30,7 @@ exports = [
 ]
 
 [purity]
+"__init__.py" = "strict"
 "fake_llm_protocol.py" = "strict"
 "scenarios.py" = "strict"
 "synthetic_rows.py" = "strict"

@@ -4,4 +4,5 @@ exports = ["browser_origins.py", "peer_exchange.py", "ports.py", "read_snapshot.
 "tests" = ["browser_origins.py", "ports.py"]
 
 [purity]
+"read_snapshot.py" = "strict"
 "browser_origins.py" = "strict"

@@ -1,4 +1,5 @@
 exports = ["preparation.py"]
 
 [purity]
+"preparation.py" = "strict"
 "__init__.py" = "strict"

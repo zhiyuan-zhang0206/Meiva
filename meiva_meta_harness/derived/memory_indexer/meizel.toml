@@ -6,6 +6,7 @@ exports = ["backends", "cli.py", "config.py", "daemon.py", "embeddings", "patrol
 "tests" = ["cli.py", "config.py", "daemon.py", "patrol_plan.py"]
 
 [purity]
+"config.py" = "strict"
 "__init__.py" = "strict"
 "patrol_plan.py" = "strict"
 

@@ -11,4 +11,6 @@ exports = ["__init__.py", "auth.py", "protocol.py", "router.py", "webhooks.py"]
 "webhooks.py" = ["_validation.py", "webhook_target.py"]
 
 [purity]
+"_tool_schemas.py" = "strict"
+"principals.py" = "strict"
 "_validation.py" = "strict"

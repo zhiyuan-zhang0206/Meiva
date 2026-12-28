@@ -113,7 +113,7 @@ peer-request-owners = "names"
 
 [ambient-readers.platform]
 "base.host.system.hostport.Host.system()" = "builds the host of this process: its platform, uid and system commands"
-"base.native_process.os_platform.Platform.current()" = "reads sys.platform and platform.machine()"
+"base.native_process.os_platform.Platform.current()" = "reads sys.platform and sys.executable"
 
 [ambient-readers.pid]
 "base.paths.private_dir.is_foreign_owned()" = "compares with os.geteuid() when no euid is passed"

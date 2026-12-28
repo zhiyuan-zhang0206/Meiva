@@ -8,3 +8,4 @@ exports = ["delivery", "file_hold.py", "file_watch.py", "file_stream.py", "host_
 "tests" = ["file_hold.py", "file_stream.py", "host_links.py", "host_workspace.py", "markdown_images.py"]
 
 [purity]
+"host_links.py" = "strict"

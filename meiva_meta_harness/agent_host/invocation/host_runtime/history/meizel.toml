@@ -1,1 +1,4 @@
 exports = ["__init__.py", "resume.py"]
+
+[purity]
+"__init__.py" = "strict"

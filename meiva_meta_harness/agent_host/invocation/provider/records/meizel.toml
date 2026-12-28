@@ -8,3 +8,6 @@ exports = ["agy_record.py", "claude_record.py", "codex_record.py", "record_analy
 "recorded_calls.py" = ["record_reading.py"]
 "usage_record.py" = ["recorded_calls.py"]
 "work_record.py" = ["work_steps.py"]
+
+[purity]
+"__init__.py" = "strict"

@@ -11,3 +11,6 @@ exports = ["chatgpt_launch.py", "cli.py", "core", "launch_agent.py", "tests"]
 [roots]
 "chatgpt_codex.py" = { kinds = ["argv", "pid"], why = "the ChatGPT app starts this program with its Codex arguments, and the process it starts becomes the App Server" }
 "__main__.py" = { kinds = ["argv", "clock", "environ", "home", "pid"], why = "the Bridge process captures its environment, user home, user id and wall clock" }
+
+[purity]
+"__init__.py" = "strict"

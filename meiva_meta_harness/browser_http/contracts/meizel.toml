@@ -1,4 +1,11 @@
 exports = ["attention.py", "commands.py", "fleet_activity.py", "receipts.py", "routes.py", "schedules.py", "session.py", "user_capability.py"]
 
 [purity]
+"attention.py" = "strict"
+"commands.py" = "strict"
+"fleet_activity.py" = "strict"
+"receipts.py" = "strict"
+"routes.py" = "strict"
+"schedules.py" = "strict"
+"session.py" = "strict"
 "user_capability.py" = "strict"

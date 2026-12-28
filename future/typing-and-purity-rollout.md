@@ -18,7 +18,15 @@ repository.
   in `meiva_harness/` and in `base/` outside `base/api_contracts/host/`, the modules that qualify are declared; most of
   the rest perform an effect or depend on a module that does, so each needs its effect moved out first. In
   `meiva_harness/` the two dependencies that hold back the most modules are `base.log` and `meiva.support.context`.
-  `meiva_builtins/`, `meiva_meta_harness/`, `scripts/` and `packaging/` have not been swept.
+  `meiva_builtins/`, `scripts/` and most of `meiva_meta_harness/` are swept too. Of the modules there that do not
+  qualify, about nine in ten break a rule in their own code, most often a filesystem call, an `async def` or `sqlite3`,
+  so making a shared dependency pure would free few of them. `packaging/` holds one build hook, which reads files and
+  runs Git, so it has nothing to declare. Not swept, because other work is changing them: in `meiva_meta_harness/`,
+  `desktop/`, `host/permissions_helper/`, `host_root/rust_supervisor/`, `agent_host/invocation/composer/`,
+  `entrypoints/` and the files directly in `fleet/`.
+  `meizel` does not see every effect, so read a module before declaring it. Three pass the check and stay undeclared:
+  `agent_host/lifecycle/fatal.py` writes to stderr, `scripts/ci/collection_tracebacks.py` starts a thread that writes a
+  file, and `host/env/registry.py` returns the live `os.environ`.
   The count of recorded debt is `.venv/bin/python -m meizel debt`; each entry names its owner and exit condition.
 - **The frontend.** Nothing checks `ui/web/src` for the same boundaries: import doors, module mocks, and pure state
   reducers that stay pure. It needs a TypeScript scanner in `meizel` first.
