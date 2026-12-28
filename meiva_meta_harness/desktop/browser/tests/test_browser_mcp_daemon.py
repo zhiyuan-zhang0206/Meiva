@@ -17,10 +17,15 @@ from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.env.process_lifecycle import ProcessKind
+from base.host.env.processes import ProcessHomes, process_environment
+from base.native_process.loaded_commit import LoadedCommit
+from base.paths import desktop_peer_socket
 from meiva.support.context.tests.agents import agent_uuid
 from meiva_meta_harness.desktop.browser import page_lifecycle
 from meiva_meta_harness.desktop.browser.mcp_daemon import (
     ChromeMcpDaemon,
+    build_entry_wiring,
     handle_client,
     selected_id,
     text_of,
@@ -34,6 +39,25 @@ from meiva_meta_harness.desktop.browser.tests.fake_browser import (
     MemorySelection,
     MemoryStore,
 )
+from meiva_meta_harness.desktop.sidecar_launch import SidecarLaunch
+
+
+def test_entry_wiring_uses_host_home_from_companion_environment() -> None:
+    root = Path("/fixture")
+    homes = ProcessHomes(root, root / "host", root / "data")
+    env = process_environment(ProcessKind.BROWSER_COMPANION, environ={"TZ": "UTC"}, homes=homes)
+    assert env["MEIVA_NODE_HOME"] == str(homes.host_home)
+    assert env["MEIVA_HOME"] == str(homes.meiva_home)
+    wiring = build_entry_wiring(
+        env=env,
+        image=LoadedCommit(root, None),
+        homes=ProcessHomes.from_environment(env, user_home=root),
+        launch=SidecarLaunch("local"),
+    )
+    assert wiring.process_home == homes.meiva_home
+    assert wiring.host_home == homes.host_home
+    assert wiring.peer_socket == homes.host_home / "run" / "desktop-peer.sock"
+    assert wiring.peer_socket != desktop_peer_socket(homes.meiva_home)
 
 
 class FakeUpstream:

@@ -160,9 +160,11 @@ Both `browser-mcp` and `computer-mcp` advertise an optional `host` string
 argument on every tool (`base.api_contracts.host.desktop_mcp`). Omitting
 `host`, or passing the local unit's `--machine-name`, strips `host` and
 executes locally with zero extra hops. Passing a remote machine name forwards
-the request through the local Host's owner-only (`0600`) `desktop-peer.sock`
-listener (`base.paths.desktop_peer_socket`) over the authenticated `:18282`
-`POST /peer/desktop-mcp` peer RPC route.
+the request through the local Host's owner-only (`0600`) desktop peer socket
+and the authenticated `:18282` `POST /peer/desktop-mcp` peer RPC route.
+Both sidecars resolve the peer socket from the Host home (`MEIVA_NODE_HOME`).
+`base.paths.desktop_peer_socket` uses `<host_home>/run/desktop-peer.sock`
+with a short-path fallback for long Host home paths.
 
 - Unknown or unreachable hosts fail explicitly and never fall back to local
   execution.

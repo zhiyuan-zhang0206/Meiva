@@ -211,11 +211,12 @@ def computer_mcp_socket(home: Path) -> Path:
     return _mcp_socket_path(home, "computer-mcp.sock", "computer")
 
 
-def desktop_peer_socket(home: Path) -> Path:
+def desktop_peer_socket(host_home: Path) -> Path:
     """Owner-only Unix socket of the local Host's desktop MCP peer forwarder
-    (`<home>/run/desktop-peer.sock`, or `/tmp/meiva-mcp-<uid>/desktop-peer-<digest>.sock`
-    when the natural path exceeds `MCP_SUN_PATH_MAX`)."""
-    return _mcp_socket_path(home, "desktop-peer.sock", "desktop-peer")
+    under the Host home. Uses `<host_home>/run/desktop-peer.sock`,
+    or `/tmp/meiva-mcp-<uid>/desktop-peer-<digest>.sock` when the natural path
+    exceeds `MCP_SUN_PATH_MAX`."""
+    return _mcp_socket_path(host_home, "desktop-peer.sock", "desktop-peer")
 
 
 def mcp_daemon_shared_socket(home: Path) -> str:
