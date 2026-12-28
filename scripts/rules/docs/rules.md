@@ -13,21 +13,16 @@ They read their exemptions from tables in `meizel.policy.toml`, and the
 
 ## Runtime boundaries
 
-The structure gate checks meizel's resolved imports and Python AST. Claim
-execution constructs `ReadTimelineSink` and uses its public notification
-methods. Completed-record settlement uses record location helpers. Quote
-admission verifies canonical source identities in its own package.
+`owners/runtime_boundaries.py` judges meizel's resolved imports and, for the claim node, its AST. What
+it can report in this tree:
 
-The usage emitters in `base/lm/usage` hold the row-write capability. The
-database adapter owns ledger appends and replay. The repricing service owns
-historical price updates. Raw ledger mutations and the row-write capability have
-explicit owners in `[single-owner]`.
-The gate checks SQL passed to execution methods and composed with
-SQL templates, concatenation, `Composed`, and `join`. Prompt text,
-SQL parameter values, and SQL keywords inside quoted aliases or string
-literals pass. Quoted identifiers still identify the ledger as a write
-target. The gate resolves single-assignment names in their lexical scope to
-recognize locally assembled queries and paths.
+- `meiva_harness/agent/runtime/control/` and `meiva_harness/agent/preparation/` import the Meiva
+  Harness graph, its runtime, its state or its checkpoint.
+- `meiva_harness/agent/graph/claim/` imports the transcript projection under `base/agents/history/`, or
+  `meiva_harness/agent/llm/usage.py` instead of `meiva_harness/lm/usage`.
+
+Its other checks name modules that no longer exist (`meiva_harness/agent/runtime/external/`,
+`ReadTimelineSink`, `gateway/`), so they report nothing.
 
 ## Contents
 
@@ -35,7 +30,11 @@ recognize locally assembled queries and paths.
   decision has exactly one owning module, every other site is a bypass, and an exemption that
   goes stale fails. The owners and the exemptions are under `[single-owner]`. `clock_lattice.py`
   keeps lattice-vocabulary timing constants inside the clock-lattice family modules, or as
-  aliases of a registered clock. `timing_judgement.py` reports wall-clock comparisons in test
+  aliases of a registered clock. It matches the vocabulary as whole words of a name, and a
+  constant that holds text, a flag or `None` is not a clock. A name cannot say what its number
+  counts, so a byte or token `BUDGET` is reported too: give it another name, or list it under
+  `[clock-lattice.independent-clocks]` with the reason. An entry that silences nothing fails as
+  stale. `timing_judgement.py` reports wall-clock comparisons in test
   assertions ([the timing judgement](timing-judgement.md)); its baseline is
   `meizel.timing_baseline.json` at the root.
 - `state/`: dependency-injection rules.
@@ -43,7 +42,7 @@ recognize locally assembled queries and paths.
     ([ambient state](ambient-state.md)).
   - `env_presence.py` judges an environment variable by its value, never by its presence:
     `"X" in os.environ`, `os.getenv("X") is None`, a `KeyError` handler around `os.environ["X"]`
-    and a shell `[ -v X ]` all read an optional secret that is exported empty as configured. Its CLI
+    and a shell `[ -v X ]` or `[[ ! -v X ]]` all read an optional secret that is exported empty as configured. Its CLI
     (`env_presence_cli.py`) judges production Python, shell scripts and the workflow and action
     files, and its exemptions are under `[env-presence] files`.
     What it does not cover: `os.environ.get(NAME, default)` (and `os.getenv(NAME, default)`) keeps an

@@ -27,8 +27,10 @@ _SHELL_FIX = (
     'judge the variable by its value: `[ -n "${NAME:-}" ]` is false when it is unset or empty'
 )
 # meiva:note
-# `[ -v NAME ]` and `[[ -v NAME ]]`: bash's set-or-not test, true for a variable exported empty.
-_SHELL_PRESENCE = re.compile(r"\[\[?\s+-v\s+([A-Za-z_][A-Za-z0-9_]*)\s")
+# `[ -v NAME ]` and `[[ -v NAME ]]`: bash's set-or-not test, true for a variable exported empty. `-v`
+# is that test where a condition starts: after the bracket, `!`, `&&` or `||`. Elsewhere it is some
+# command's option, as in `[ -z "$(grep -v foo file)" ]`.
+_SHELL_PRESENCE = re.compile(r"(?:\[|!|&&|\|\|)\s+-v\s+([A-Za-z_][A-Za-z0-9_]*)\s")
 
 
 # meiva:note

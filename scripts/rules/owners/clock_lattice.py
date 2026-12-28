@@ -64,8 +64,8 @@ def registered_clocks(
 
 
 # meiva:note
-# Lattice vocabulary: a module-level constant carrying any of these substrings is presumed to be
-# part of the clock lattice until proven otherwise.
+# Lattice vocabulary: a name that carries one of these as whole words is presumed to be part of the
+# clock lattice until proven otherwise.
 _LATTICE_TERMS = (
     "STALL",
     "GRACE",
@@ -81,24 +81,6 @@ _LATTICE_TERMS = (
 )
 
 _CONST_NAME = re.compile(r"^_?[A-Z][A-Z0-9_]*$")
-
-
-# meiva:note
-# A lattice-vocabulary constant outside the family modules, not exempt and not an alias.
-def _is_unregistered_clock(rel: str, name: str, value: ast.expr | None, lattice: Lattice) -> bool:
-    if not _CONST_NAME.match(name) or not any(term in name for term in _LATTICE_TERMS):
-        return False
-    if rel in lattice.family_modules:
-        # meiva:note
-        # rule 1: the lattice's homes
-        return False
-    if (rel, name) in lattice.independent:
-        # meiva:note
-        # rule 3: explicit exemption
-        return False
-    # meiva:note
-    # rule 2: alias of a registered clock
-    return not (isinstance(value, ast.Name) and value.id in lattice.registered)
 
 
 # meiva:note
@@ -118,6 +100,24 @@ def _literal(node: ast.expr | None) -> bool:
     if isinstance(node, ast.BinOp):
         return _literal(node.left) and _literal(node.right)
     return False
+
+
+# meiva:note
+# A literal that is not a number (text, a flag, `None`), which no clock can be. Any other value may be
+# one: `2 * MINUTE`, `timedelta(...)` and another module's constant all count.
+def _literal_of_another_kind(node: ast.expr | None) -> bool:
+    return isinstance(node, (ast.Constant, ast.JoinedStr)) and not _literal(node)
+
+
+# meiva:note
+# A module-level constant that carries the vocabulary, may hold a clock and is not an alias of a
+# registered one.
+def _is_unregistered_clock(name: str, value: ast.expr | None, lattice: Lattice) -> bool:
+    if not _CONST_NAME.match(name) or not _carries_vocabulary(name):
+        return False
+    if _literal_of_another_kind(value):
+        return False
+    return not (isinstance(value, ast.Name) and value.id in lattice.registered)
 
 
 def _bound_names(target: ast.expr) -> list[str]:
@@ -170,13 +170,50 @@ def literal_bindings(tree: ast.Module) -> list[tuple[str, int]]:
     return found
 
 
-def _module_level_names(tree: ast.Module) -> set[str]:
-    names: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            names.update(t.id for t in targets if isinstance(t, ast.Name))
-    return names
+# meiva:note
+# One name the rule reports in a file outside the family modules, before any exemption.
+@dataclass(frozen=True, slots=True)
+class _Finding:
+    name: str
+    line: int
+    message: str
+
+
+def _findings(tree: ast.Module, lattice: Lattice) -> list[_Finding]:
+    registry = lattice.family_modules[0] if lattice.family_modules else "a lattice family module"
+    return [
+        *(
+            _Finding(
+                name,
+                line,
+                "a lattice-vocabulary name bound to a literal outside the lattice family modules; "
+                "give it no value here (take it from a config the root builds) or define the clock "
+                "in a family module and register it in CLOCKS",
+            )
+            for name, line in literal_bindings(tree)
+        ),
+        *(
+            _Finding(
+                name,
+                line,
+                "lattice-vocabulary clock outside the lattice family modules; define it in "
+                f"{registry} (and register it in CLOCKS) or make it an alias of a registered clock",
+            )
+            for name, line in _constants(tree, lattice)
+        ),
+    ]
+
+
+# meiva:note
+# (name, line) of every unregistered clock among the module-level constants.
+def _constants(tree: ast.Module, lattice: Lattice) -> list[tuple[str, int]]:
+    return [
+        (target.id, node.lineno)
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name) and _is_unregistered_clock(target.id, node.value, lattice)
+    ]
 
 
 # meiva:note
@@ -184,48 +221,24 @@ def _module_level_names(tree: ast.Module) -> set[str]:
 # parse is left to the compiler; a family module may define the vocabulary, everything else may
 # only alias a registered clock or name an exempted constant.
 def scan_source(rel: str, source: str, *, lattice: Lattice) -> list[str]:
+    if rel in lattice.family_modules:
+        return []
     try:
         tree = ast.parse(source)
     except SyntaxError:
         return []
-    errors: list[str] = []
-    if rel not in lattice.family_modules:
-        errors.extend(
-            f"{rel}:{line}: {name} — a lattice-vocabulary name bound to a literal outside the "
-            "lattice family modules; give it no value here (take it from a config the root builds) "
-            "or define the clock in a family module and register it in CLOCKS"
-            for name, line in literal_bindings(tree)
-            if (rel, name) not in lattice.independent
-        )
-    errors.extend(_constant_errors(rel, tree, lattice=lattice))
-    return errors
+    return [
+        f"{rel}:{found.line}: {found.name} — {found.message}"
+        for found in _findings(tree, lattice)
+        if (rel, found.name) not in lattice.independent
+    ]
 
 
 # meiva:note
-# The findings for one module-level constant outside the family modules.
-def _constant_errors(rel: str, tree: ast.Module, *, lattice: Lattice) -> list[str]:
-    registry = lattice.family_modules[0] if lattice.family_modules else "a lattice family module"
-    errors: list[str] = []
-    for node in tree.body:
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        for target in targets:
-            if isinstance(target, ast.Name) and _is_unregistered_clock(
-                rel, target.id, node.value, lattice
-            ):
-                errors.append(
-                    f"{rel}:{node.lineno}: {target.id} — lattice-vocabulary clock outside "
-                    f"the lattice family modules; define it in {registry} (and "
-                    "register it in CLOCKS) or make it an alias of a registered clock"
-                )
-    return errors
-
-
-# meiva:note
-# Allowlist entries whose file or exempted constant is gone. `existing` is the checkout's
-# repository-relative file set and `sources` the text of the exempt files the caller could read:
-# a stale entry that outlives its reason is a permission nobody re-checks.
+# Allowlist entries whose file is gone, or that silence nothing: without the entry the rule would
+# report no such name in that file. `existing` is the checkout's repository-relative file set and
+# `sources` the text of the exempt files the caller could read: a stale entry that outlives its
+# reason is a permission nobody re-checks.
 def stale_allowlist_entries(
     existing: Collection[str], sources: Mapping[str, str], *, lattice: Lattice
 ) -> list[str]:
@@ -246,16 +259,10 @@ def stale_allowlist_entries(
             # meiva:note
             # unreadable or a syntax error the compiler owns: cannot judge
             continue
-        if name.islower():
-            if name not in {bound for bound, _ in literal_bindings(tree)}:
-                errors.append(
-                    f"{rel}: stale INDEPENDENT_CLOCKS entry {name} — nothing binds {name} to a "
-                    "literal there any more; drop the exemption"
-                )
-        elif name not in _module_level_names(tree):
+        if name not in {found.name for found in _findings(tree, lattice)}:
             errors.append(
-                f"{rel}: stale INDEPENDENT_CLOCKS entry {name} — no module-level {name} "
-                "is defined there any more; drop the exemption"
+                f"{rel}: stale INDEPENDENT_CLOCKS entry {name} — the rule reports no {name} there "
+                "without it; drop the exemption"
             )
     return errors
 
