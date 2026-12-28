@@ -15,6 +15,9 @@ from .wire import (
     AxActResult,
     AxTreeResult,
     AxWindowInfo,
+    BgClickResult,
+    BgKeyResult,
+    BgTypeResult,
     ClickPoint,
     ClickResult,
     ClipboardReadResult,
@@ -115,6 +118,15 @@ class StatefulCalls:
 
     @overload
     def call(self, method: Literal["ax_act"], **args: object) -> AxActResult: ...
+
+    @overload
+    def call(self, method: Literal["bg_click"], **args: object) -> BgClickResult: ...
+
+    @overload
+    def call(self, method: Literal["bg_type"], **args: object) -> BgTypeResult: ...
+
+    @overload
+    def call(self, method: Literal["bg_key"], **args: object) -> BgKeyResult: ...
 
     @overload
     def call(self, method: Literal["window_info"], **args: object) -> WindowInfo: ...

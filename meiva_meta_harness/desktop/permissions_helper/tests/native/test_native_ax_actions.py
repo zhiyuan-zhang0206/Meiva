@@ -24,7 +24,7 @@ def ax_program() -> str:
                 source, "private let axMaxStringLength =", "private let axTreeFrameworkMarkers:"
             ),
             between(source, "private var axEnabledPids:", "private func fnv1a("),
-            between(source, "private func fnv1a(", "private func axFrameworkHint("),
+            between(source, "private func fnv1a(", "func axFrameworkHint("),
             between(source, "private func axPickWindow(", "// NSString ranges"),
             between(source, "private func axSelectionRange("),
         ]

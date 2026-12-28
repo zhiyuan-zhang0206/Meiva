@@ -146,7 +146,7 @@ struct IndicatorWindow: Equatable {
     let windowID: Int
 }
 
-private struct OnScreenWindow {
+struct OnScreenWindow {
     let pid: Int
     let id: Int
     let layer: Int
@@ -155,7 +155,7 @@ private struct OnScreenWindow {
 
 /// On-screen windows, frontmost first (the order `CGWindowListCopyWindowInfo` returns), without
 /// the desktop. Rows that lack an owner, an ID or usable bounds are skipped.
-private func onScreenWindows() -> [OnScreenWindow] {
+func onScreenWindows() -> [OnScreenWindow] {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let rows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
     return rows.compactMap { row in
@@ -387,7 +387,7 @@ final class CaptureIndicator {
     }
 }
 
-private let captureIndicator = CaptureIndicator()
+let captureIndicator = CaptureIndicator()
 
 /// Mark the window `method`'s input is about to land on. Called after the fail-safe check and
 /// before the input is posted; it returns without waiting for the badge.

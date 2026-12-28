@@ -30,6 +30,7 @@ class PingResult(TypedDict):
     mouse_hold_v1: NotRequired[
         bool
     ]  # serves `mouse_down` / `mouse_up` / `mouse_release_all`; `drag` takes button + modifiers
+    bg_input_v1: NotRequired[bool]  # serves `bg_click` / `bg_type` / `bg_key`
 
 
 class IndicatorStopResult(TypedDict):
@@ -123,6 +124,33 @@ class TypeResult(TypedDict):
 class KeyResult(TypedDict):
     key: int  # the virtual keycode pressed
     cmd: bool
+
+
+class BackgroundResult(TypedDict):
+    """What every background input reports besides its own outcome."""
+
+    frontmost_changed: bool  # another app was in front right after the action
+    pid: int
+    window_id: int
+
+
+class BgClickResult(BackgroundResult):
+    """`unanswered` means the app did not answer in time; the press may still have run. `role` and
+    `label` name the pressed control, when the app exposes them."""
+
+    pressed: bool
+    unanswered: NotRequired[bool]
+    role: NotRequired[str]
+    label: NotRequired[str]
+
+
+class BgTypeResult(BackgroundResult):
+    posted: int  # key presses sent; macOS gives no receipt, so not "typed"
+
+
+class BgKeyResult(BackgroundResult):
+    posted_key: int  # the virtual keycode sent, without a receipt
+    modifiers: list[str]
 
 
 class ScrollResult(TypedDict):

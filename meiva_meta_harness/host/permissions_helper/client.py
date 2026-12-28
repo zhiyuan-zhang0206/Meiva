@@ -42,6 +42,15 @@ from .wire import (
     AxWindowInfo as AxWindowInfo,
 )
 from .wire import (
+    BgClickResult as BgClickResult,
+)
+from .wire import (
+    BgKeyResult as BgKeyResult,
+)
+from .wire import (
+    BgTypeResult as BgTypeResult,
+)
+from .wire import (
     ClickPoint as ClickPoint,
 )
 from .wire import (
@@ -132,6 +141,11 @@ class PermissionsHelperError(RuntimeError):
 class UserAbortError(PermissionsHelperError):
     """The helper refused or stopped a desktop action: the user parked the mouse at the
     main display's top-left corner. The action must not be retried or replayed."""
+
+
+class BackgroundRefusedError(PermissionsHelperError):
+    """The helper refused a background action before performing or posting anything, so another
+    way to do it is safe to try. The message is `background_refused/<reason>: <hint>`."""
 
 
 def connect(path: str, *, sleep: Callable[[float], None] = retry_sleep) -> socket.socket:
@@ -232,9 +246,11 @@ def parse_reply(buf: bytes, method: str) -> Mapping[str, object]:
     # with [] so a wire-format break blows up here instead of being masked.
     if not resp["ok"]:
         # meiva:note
-        # `error_code` is optional: only the helper's user-abort stop sets it.
+        # `error_code` is optional: the user-abort stop and a refused background action set it.
         if resp.get("error_code") == "user_abort":
             raise UserAbortError(str(resp["error"]))
+        if resp.get("error_code") == "background_refused":
+            raise BackgroundRefusedError(str(resp["error"]))
         raise PermissionsHelperError(str(resp["error"]))
     result = resp["result"]
     if not is_object_dict(result):
@@ -384,6 +400,46 @@ class PermissionsHelperClient(StatefulCalls):
         if args:
             self._require_native_input()
         return self.call("key", code=code, cmd=cmd, **args)
+
+    def bg_click(
+        self,
+        pid: int,
+        window_id: int,
+        x: float,
+        y: float,
+        *,
+        expected_width: float | None = None,
+        expected_height: float | None = None,
+        size_tolerance: float | None = None,
+    ) -> BgClickResult:
+        """Press the control at a point of one window (logical points from its top-left corner)
+        while it stays in the background. Give the size the window was seen at to refuse one that
+        was resized since, by more than `size_tolerance` points (1 by default)."""
+        self.require_capability("bg_input_v1", "background input")
+        args: dict[str, object] = {}
+        for name, value in (
+            ("expected_width", expected_width),
+            ("expected_height", expected_height),
+            ("size_tolerance", size_tolerance),
+        ):
+            if value is not None:
+                args[name] = value
+        return self.call("bg_click", pid=pid, window_id=window_id, x=x, y=y, **args)
+
+    def bg_type(self, pid: int, window_id: int, text: str) -> BgTypeResult:
+        """Send `text` as key presses to its app's focused window while that stays in the
+        background. macOS gives no receipt, so check the window afterwards."""
+        self.require_capability("bg_input_v1", "background input")
+        return self.call("bg_type", pid=pid, window_id=window_id, text=text)
+
+    def bg_key(
+        self, pid: int, window_id: int, key: int, *, modifiers: list[str] | None = None
+    ) -> BgKeyResult:
+        """Send one virtual key, with shift and/or alt at most, to its app's focused window while
+        that stays in the background."""
+        self.require_capability("bg_input_v1", "background input")
+        args: dict[str, object] = {} if modifiers is None else {"modifiers": modifiers}
+        return self.call("bg_key", pid=pid, window_id=window_id, key=key, **args)
 
     def scroll(
         self,

@@ -51,6 +51,9 @@ def test_native_input_events_validation_and_release(tmp_path: Path) -> None:
             "mouseDown",
             "mouseUp",
             "mouseReleaseAll",
+            "bgClick",
+            "bgType",
+            "bgKey",
         ]
     )
     checks = r"""

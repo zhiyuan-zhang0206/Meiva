@@ -196,8 +196,13 @@ def input_bodies() -> str:
     )
 
 
+# meiva:note
+# The dispatcher, with the one operation error it names that is declared outside `INPUT_HARNESS`.
 def dispatch_body() -> str:
-    return between(
+    refused = between(
+        helper_source("BackgroundInput.swift"), "struct BackgroundRefused", "/// Longest wait"
+    )
+    return refused + between(
         helper_source("Server.swift"), "func dispatch(", "// MARK: - Single-instance guard"
     )
 

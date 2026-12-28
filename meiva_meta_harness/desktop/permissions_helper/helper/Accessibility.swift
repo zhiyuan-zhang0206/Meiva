@@ -94,7 +94,7 @@ private func dropAXTable(_ pid: pid_t) {
 }
 
 /// Retain the original application objects: a new process can reuse a dead PID.
-private func pruneAXTables() {
+func pruneAXTables() {
     axTableOwners.removeAll { owner in
         guard owner.isTerminated else { return false }
         dropAXTable(owner.processIdentifier)
@@ -102,7 +102,7 @@ private func pruneAXTables() {
     }
 }
 
-private func recordAXWalk(_ app: NSRunningApplication) {
+func recordAXWalk(_ app: NSRunningApplication) {
     let pid = app.processIdentifier
     axTableOwners.removeAll { $0.processIdentifier == pid }
     axTableOwners.append(app)
@@ -142,7 +142,7 @@ private func axSignature(role: String?, values: [AnyObject?]) -> String {
     return fnv1a(parts.map { $0 ?? "" }.joined(separator: "\u{1f}"))
 }
 
-private func axBatch(_ element: AXUIElement, _ attributes: [String]) -> [AnyObject?]? {
+func axBatch(_ element: AXUIElement, _ attributes: [String]) -> [AnyObject?]? {
     var out: CFArray?
     let status = AXUIElementCopyMultipleAttributeValues(
         element, attributes as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &out)
@@ -156,7 +156,7 @@ private func axBatch(_ element: AXUIElement, _ attributes: [String]) -> [AnyObje
     }
 }
 
-private func axString(_ value: AnyObject?) -> String? {
+func axString(_ value: AnyObject?) -> String? {
     var text: String?
     if let s = value as? String { text = s }
     else if let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() { text = n.stringValue }
@@ -164,12 +164,12 @@ private func axString(_ value: AnyObject?) -> String? {
     return t.count > axMaxStringLength ? String(t.prefix(axMaxStringLength)) : t
 }
 
-private func axFlag(_ value: AnyObject?) -> Bool? {
+func axFlag(_ value: AnyObject?) -> Bool? {
     guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
     return n.boolValue
 }
 
-private func axElements(_ value: AnyObject?) -> [AXUIElement] {
+func axElements(_ value: AnyObject?) -> [AXUIElement] {
     guard let array = value as? [AnyObject] else { return [] }
     return array.compactMap { item in
         CFGetTypeID(item) == AXUIElementGetTypeID() ? (item as! AXUIElement) : nil
@@ -189,21 +189,21 @@ private func axFrame(_ position: AnyObject?, _ size: AnyObject?) -> (CGPoint, CG
 }
 
 /// The accessibility frame of a window element (logical points, top-left origin).
-private func axWindowFrame(_ window: AXUIElement) -> CGRect? {
+func axWindowFrame(_ window: AXUIElement) -> CGRect? {
     guard let values = axBatch(window, [kAXPositionAttribute, kAXSizeAttribute]),
           let (position, size) = axFrame(values[0], values[1])
     else { return nil }
     return CGRect(origin: position, size: size)
 }
 
-private func axActionNames(_ element: AXUIElement) -> [String] {
+func axActionNames(_ element: AXUIElement) -> [String] {
     var names: CFArray?
     guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String]
     else { return [] }
     return list
 }
 
-private func axFrameworkHint(_ app: NSRunningApplication) -> String {
+func axFrameworkHint(_ app: NSRunningApplication) -> String {
     guard let bundle = app.bundleURL else { return "" }
     for entry in axTreeFrameworkMarkers {
         let path = bundle.appendingPathComponent("Contents/Frameworks/" + entry.marker).path
@@ -229,7 +229,7 @@ private func axFrameworkHint(_ app: NSRunningApplication) -> String {
 /// window behavior and belongs to VoiceOver). The app builds the tree lazily,
 /// so the first time per process we wait, bounded, for its window to list
 /// children. Returns "set", "already" or "failed".
-private func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t) -> String {
+func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t) -> String {
     if axEnabledPids.contains(pid) { return "already" }
     let status = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     guard status == .success else { return "failed" }
