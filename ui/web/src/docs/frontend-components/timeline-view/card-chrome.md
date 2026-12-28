@@ -11,8 +11,10 @@ A tool output's header names the tool of the call it answers after its own
 status: `Running for 3s · Bash`, `Ran in 1.2s · search_web`, `Output · Read`.
 Parallel calls are listed together before their outputs, so a row's position
 does not say which call it belongs to. The name reads as it does in the call's
-header: the tool of an external harness, or the SDK calls of an `execute_code`
-block (`files.read × 3`), which reads `execute_code` when it recorded none.
+header: the call's `source`, which is the tool of an external harness or the
+first SDK method an `execute_code` block called. A block without a `source`
+reads as its recorded SDK calls (`files.read × 3`), or as `execute_code` when it
+has none, as while it runs.
 `TimelineGroupList` finds the call by the output's `parent_item_id` among all
 loaded items. An output without a parent, or whose call is on an older page that
 is not loaded, shows its status alone. The icon is `Terminal` for every output:
