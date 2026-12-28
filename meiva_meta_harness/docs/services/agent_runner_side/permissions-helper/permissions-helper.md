@@ -79,7 +79,7 @@ calls `focus_app` and the ordinary methods itself.
 | Method | Fields | What it does | Reply |
 |---|---|---|---|
 | `bg_click` | `x`, `y` in logical points from the window's top-left corner; optional `expected_width`, `expected_height`, `size_tolerance` (1 by default) | Accessibility hit test, then `AXPress` on the element or its nearest pressable ancestor, at most eight levels up and never the window itself | `pressed`, `unanswered` when the app did not answer in time (the press may have run), `role` and `label` of the pressed control |
-| `bg_type` | nonempty `text` | One key press per Unicode code point, sent to the process; a line break (CRLF counts as one) and a tab are the real Return and Tab keys | `posted`, the number of key presses |
+| `bg_type` | `text`, 1 to 2048 Unicode code points, without control characters other than line breaks and tabs | One key press per code point, sent to the process; a line break (CRLF counts as one) and a tab are the real Return and Tab keys | `posted`, the number of key presses |
 | `bg_key` | `key`, a virtual keycode other than a modifier key; optional `modifiers`, `shift` and `alt` only | One key press sent to the process | `posted_key`, `modifiers` |
 
 Every reply also has `pid`, `window_id` and `frontmost_changed`. An app may bring itself forward when it
@@ -87,24 +87,35 @@ handles an action, and the helper cannot prevent that; the field describes the m
 action. macOS gives no receipt for keys sent to a process, so the keyboard replies say `posted`: check
 the window afterwards.
 
+Keys are sent to a process (`CGEvent.postToPid`), and the process gives them to whichever of its windows
+has its focus when they arrive. macOS offers no way to address a window or to make the check and the
+delivery one step. The helper therefore checks before every key press that the window is still its app's
+focused window, that the app is running and that the user has not stopped it. A key that was already sent
+can still arrive after the focus moved. When a check fails after the first key, the reply is an ordinary
+error, `bg_type stopped after N of M key presses: <why>`, or `user_abort` for the corner fail-safe.
+
+One request takes at most 8 seconds, of which one accessibility call may take 2. When the time is up the
+request ends with an ordinary error.
+
 A reply with `error_code: "background_refused"` (`BackgroundRefusedError` in Python) means nothing was
 pressed or sent, so another way is safe to try. Its message is `background_refused/<reason>: <hint>`:
 
 | Reason | When |
 |---|---|
 | `window_gone` | The window is closed, minimized or on another Space, or its app quit |
-| `window_changed` | Its size differs from the expected one by more than the tolerance; a window that only moved is found where it is |
-| `window_ambiguous` | Not exactly one accessibility window has this window's frame (to 1 point), or another window shares it |
-| `covered_by_same_app` | The element under the point belongs to another window or a menu of the same app |
+| `window_changed` | Its size differs from the expected one by more than the tolerance, or it moved or was resized while the control was looked up; a window that only moved before the request is found where it is |
+| `window_ambiguous` | Not exactly one accessibility window has this window's frame (to 1 point), or another window of the app shares that frame; also when the app does not answer |
+| `covered_by_same_app` | The element under the point, or one passed on the way up to a pressable one, belongs to another window, a sheet or a menu of the same app |
 | `ax_unavailable` | A Chromium-based app refused to turn on accessibility |
 | `no_press_action` | No element at the point, or nothing pressable there (a canvas, a text field) |
-| `element_disabled` | The pressable element is disabled; the one around it is not tried |
-| `not_focused_window` | Keyboard only: the window is not its app's focused window |
-| `unsupported_app` | Keyboard only: a Chromium, Electron, CEF or Mac Catalyst app |
-| `unsupported_input` | A point outside the window, empty text, a modifier key as `key`, or a modifier other than `shift` and `alt` |
+| `element_disabled` | The element, or one passed on the way up, is disabled; what is around it is not tried |
+| `not_focused_window` | Keyboard only: the window is not confirmed as its app's focused window |
+| `unsupported_app` | Keyboard only: a Chromium, Electron, CEF or Mac Catalyst app, or one whose `Info.plist` cannot be read |
+| `unsupported_input` | A well-formed request for something this path does not do: a point outside the window, text that is empty, too long or has other control characters, a modifier key as `key`, or the modifier `cmd` or `ctrl` |
 
-A malformed request, a missing grant and an action that failed after it was attempted are ordinary
-errors without that code. No error carries the text of `bg_type`. The corner fail-safe and the
+A malformed request (a field that is missing, unknown, of the wrong type or out of range, or a modifier
+that does not exist), a missing grant, an app that did not answer in time and an action that failed after
+it was attempted are ordinary errors without that code. No error carries the text of `bg_type`. The corner fail-safe and the
 Accessibility gate apply as they do to foreground input. The capture badge goes on the target window,
 not on whichever window is on top at that place.
 

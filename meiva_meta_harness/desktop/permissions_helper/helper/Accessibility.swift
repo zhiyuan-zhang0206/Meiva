@@ -196,7 +196,7 @@ func axWindowFrame(_ window: AXUIElement) -> CGRect? {
     return CGRect(origin: position, size: size)
 }
 
-func axActionNames(_ element: AXUIElement) -> [String] {
+private func axActionNames(_ element: AXUIElement) -> [String] {
     var names: CFArray?
     guard AXUIElementCopyActionNames(element, &names) == .success, let list = names as? [String]
     else { return [] }
@@ -228,15 +228,19 @@ func axFrameworkHint(_ app: NSRunningApplication) -> String {
 /// `AXEnhancedUserInterface` is deliberately not touched (it changes native
 /// window behavior and belongs to VoiceOver). The app builds the tree lazily,
 /// so the first time per process we wait, bounded, for its window to list
-/// children. Returns "set", "already" or "failed".
-func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t) -> String {
+/// children. Returns "set", "already" or "failed". `bound` sets the messaging timeout of an
+/// element before each call to it.
+func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t,
+                                   bound: (AXUIElement) throws -> Void) rethrows -> String {
     if axEnabledPids.contains(pid) { return "already" }
+    try bound(axApp)
     let status = AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     guard status == .success else { return "failed" }
     axEnabledPids.insert(pid)
     for _ in 0..<10 {
-        if let window = axPickWindow(axApp).window {
+        if let window = try axPickWindow(axApp, bound: bound).window {
             var children: CFTypeRef?
+            try bound(window)
             if AXUIElementCopyAttributeValue(window, kAXChildrenAttribute as CFString, &children) == .success,
                let list = children as? [AnyObject], !list.isEmpty { break }
         }
@@ -245,14 +249,17 @@ func axEnableChromiumAccessibility(_ axApp: AXUIElement, pid: pid_t) -> String {
     return "set"
 }
 
-private func axPickWindow(_ axApp: AXUIElement) -> (window: AXUIElement?, count: Int) {
+private func axPickWindow(_ axApp: AXUIElement, bound: (AXUIElement) throws -> Void) rethrows
+    -> (window: AXUIElement?, count: Int) {
     var count = 0
     var listRef: CFTypeRef?
+    try bound(axApp)
     if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &listRef) == .success {
         count = (listRef as? [AnyObject])?.count ?? 0
     }
     for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
         var ref: CFTypeRef?
+        try bound(axApp)
         if AXUIElementCopyAttributeValue(axApp, attribute as CFString, &ref) == .success,
            let window = ref, CFGetTypeID(window) == AXUIElementGetTypeID() {
             return ((window as! AXUIElement), count)
@@ -291,7 +298,7 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     let messagingTimeout = Float(max(0.05, min((numericDouble(req["timeout_ms"]) ?? 400) / 1000, 5)))
 
     let axApp = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetMessagingTimeout(axApp, messagingTimeout)
+    func bound(_ element: AXUIElement) { AXUIElementSetMessagingTimeout(element, messagingTimeout) }
     let framework = axFrameworkHint(app)
     // "n/a": not a Chromium-based app; "off": the caller opted out; "set" /
     // "already" / "failed": see axEnableChromiumAccessibility. Scoped walks
@@ -299,9 +306,9 @@ func axTree(_ req: [String: Any]) throws -> [String: Any] {
     var enable = "n/a"
     if !framework.isEmpty && req["scope"] == nil {
         enable = (req["enable_ax"] as? Bool ?? true)
-            ? axEnableChromiumAccessibility(axApp, pid: app.processIdentifier) : "off"
+            ? axEnableChromiumAccessibility(axApp, pid: app.processIdentifier, bound: bound) : "off"
     }
-    let picked = axPickWindow(axApp)
+    let picked = axPickWindow(axApp, bound: bound)
     var meta: [String: Any] = [
         "app": appName, "pid": Int(app.processIdentifier), "windows": picked.count,
         "framework": framework, "ax_enable": enable,

@@ -88,7 +88,7 @@ func axFrameworkHint(_ app: NSRunningApplication) -> String { "" }
 /// Each capture-badge request: the pid, and how many mutations had run by then.
 var axHolds: [(pid: Int, mutationsBefore: Int)] = []
 func holdIndicator(axWindowFrame frame: CGRect?, pid: Int) { axHolds.append((pid, mutations.count)) }
-func axEnableChromiumAccessibility(_ app: AXUIElement, pid: pid_t) -> String {
+func axEnableChromiumAccessibility(_ app: AXUIElement, pid: pid_t, bound: (AXUIElement) -> Void) -> String {
     preconditionFailure("the native test does not enable Chromium")
 }
 func inertApplication(_ pid: pid_t) -> AXUIElement {
