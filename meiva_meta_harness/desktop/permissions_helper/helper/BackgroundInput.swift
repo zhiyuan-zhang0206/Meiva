@@ -117,16 +117,19 @@ private struct BackgroundWindow {
 
 /// Find the accessibility element of a sighted window. Public API has no direct mapping between the
 /// two, so they are matched by frame, both ways within one sighting: one accessibility window has the
-/// window's frame, and no other window of the app has that element's frame.
-private func backgroundWindow(_ app: NSRunningApplication, _ sighting: WindowSighting,
-                              _ deadline: BackgroundDeadline) throws -> BackgroundWindow {
+/// window's frame, and no other window of the app has that element's frame. `unavailable` is the refusal
+/// for an app that shows no accessibility windows at all, when there is a better one than ambiguity.
+private func backgroundWindow(_ app: NSRunningApplication, _ sighting: WindowSighting, _ deadline: BackgroundDeadline,
+                              unavailable: BackgroundRefused? = nil) throws -> BackgroundWindow {
     let axApp = AXUIElementCreateApplication(app.processIdentifier)
     var windows: CFTypeRef?
     _ = try deadline.ask(axApp) {
         AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windows)
     }
+    let elements = axElements(windows)
+    if elements.isEmpty, let unavailable = unavailable { throw unavailable }
     var matches: [(window: AXUIElement, frame: CGRect)] = []
-    for window in axElements(windows) {
+    for window in elements {
         if let frame = try deadline.ask(window, { axWindowFrame(window) }), sameWindowFrame(sighting.bounds, frame) {
             matches.append((window, frame))
         }
@@ -215,7 +218,8 @@ private func offeredActions(_ element: AXUIElement, _ deadline: BackgroundDeadli
 
 /// The element a press at `hit` means: `hit` itself or its nearest ancestor that offers a press. Each
 /// one passed must belong to the target window itself, not to another window or a sheet on it, and the
-/// first disabled one ends the search. The window is never pressed.
+/// first disabled one ends the search. The window is never pressed. A sheet names the window it is on as
+/// its own and need not have a top-level element, so it is also told by its role.
 private func pressable(from hit: AXUIElement, in target: BackgroundWindow) throws
     -> (element: AXUIElement, role: String?, label: String?) {
     let attributes = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXEnabledAttribute,
@@ -225,7 +229,7 @@ private func pressable(from hit: AXUIElement, in target: BackgroundWindow) throw
         guard let element = next, !CFEqual(element, target.window) else { break }
         guard let values = try target.deadline.ask(element, { axBatch(element, attributes) })
         else { throw OpError.bad("bg_click could not read the element at this point") }
-        guard let owner = values[5], CFEqual(owner, target.window),
+        guard let owner = values[5], CFEqual(owner, target.window), axString(values[0]) != kAXSheetRole,
               values[6].map({ CFEqual($0, target.window) }) ?? true
         else {
             throw BackgroundRefused(reason: "covered_by_same_app", hint: "another window, sheet or menu of the "
@@ -258,14 +262,17 @@ func bgClick(_ req: [String: Any]) throws -> [String: Any] {
     let app = try owningApp(id)
     var sighting = try WindowSighting(of: id)
     try requireAsSeen(sighting.bounds.size, expected, holding: point)
+    // Chrome does not know the switch and shows its accessibility tree without it. So an app that refuses
+    // the switch is refused only where its tree turns out to be missing.
+    var unavailable: BackgroundRefused?
     if !axFrameworkHint(app).isEmpty {
         // Forgets the switch of an app that quit, whose PID this one may have.
         pruneAXTables()
         switch try axEnableChromiumAccessibility(AXUIElementCreateApplication(app.processIdentifier),
                                                  app: app, bound: deadline.bound) {
         case "failed":
-            throw BackgroundRefused(reason: "ax_unavailable", hint: "the app refused to turn on accessibility; "
-                + "call focus_app, then click normally")
+            unavailable = BackgroundRefused(reason: "ax_unavailable", hint: "the app shows no accessibility tree "
+                + "and refused to turn it on; call focus_app, then click normally")
         case "set":
             // Waiting for the app's tree can outlast a move or a resize.
             sighting = try WindowSighting(of: id)
@@ -273,16 +280,18 @@ func bgClick(_ req: [String: Any]) throws -> [String: Any] {
         default: break
         }
     }
-    let target = try backgroundWindow(app, sighting, deadline)
+    let target = try backgroundWindow(app, sighting, deadline, unavailable: unavailable)
     var found: AXUIElement?
     let hitStatus = try deadline.ask(target.axApp) {
         AXUIElementCopyElementAtPosition(target.axApp, Float(target.bounds.minX + point.x),
                                          Float(target.bounds.minY + point.y), &found)
     }
     guard hitStatus == .success, let hit = found else {
-        throw BackgroundRefused(reason: "no_press_action", hint: "the app gave no element at this point "
-            + "(AXError \(hitStatus.rawValue))")
+        throw unavailable ?? BackgroundRefused(reason: "no_press_action", hint: "the app gave no element at this "
+            + "point (AXError \(hitStatus.rawValue))")
     }
+    // Nothing inside the window answers for the point.
+    if let unavailable = unavailable, CFEqual(hit, target.window) { throw unavailable }
     let control = try pressable(from: hit, in: target)
     var status = AXError.success
     var result = try actInBackground(target, check: {

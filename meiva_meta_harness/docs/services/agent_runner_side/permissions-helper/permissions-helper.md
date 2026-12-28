@@ -106,8 +106,8 @@ pressed or sent, so another way is safe to try. Its message is `background_refus
 | `window_gone` | The window is closed, minimized or on another Space, or its app quit, also when that happens during the request |
 | `window_changed` | Its size differs from the expected one by more than the tolerance, or it moved or was resized during the request; a window that only moved before the request is found where it is |
 | `window_ambiguous` | Not exactly one accessibility window has this window's frame (to 1 point), or another window of the app shares that frame |
-| `covered_by_same_app` | The element under the point, or one passed on the way up to a pressable one, belongs to another window, a sheet or a menu of the same app |
-| `ax_unavailable` | A Chromium-based app refused to turn on accessibility |
+| `covered_by_same_app` | The element under the point, or one passed on the way up to a pressable one, is a sheet or belongs to another window, a sheet or a menu of the same app |
+| `ax_unavailable` | A Chromium-based app refused to turn on accessibility and shows no tree: no window, or nothing but the window at the point. Chrome refuses as well but always shows its tree, so it is clicked like any other app |
 | `no_press_action` | No element at the point, or nothing pressable there (a canvas, a text field) |
 | `element_disabled` | The element, or one passed on the way up, is disabled; what is around it is not tried |
 | `not_focused_window` | Keyboard only: the window is not confirmed as its app's focused window |

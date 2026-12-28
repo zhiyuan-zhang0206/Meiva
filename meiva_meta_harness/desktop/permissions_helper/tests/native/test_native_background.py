@@ -411,6 +411,8 @@ reset(); nodes[200]!.window = 101; refused("covered_by_same_app", "bg_click", po
 reset(); nodes[200]!.window = nil; refused("covered_by_same_app", "bg_click", point)
 reset(); nodes[200]!.topLevel = 150; refused("covered_by_same_app", "bg_click", point)
 reset(); nodes[200]!.topLevel = nil; _ = done("bg_click", point)
+// The hit test stops at a real sheet, which has no top-level element, and gives none of its buttons.
+reset(); nodes[200] = Node(role: "AXSheet", topLevel: nil); refused("covered_by_same_app", "bg_click", point)
 
 // The nearest element that offers a press, up to eight levels above the hit and below the window.
 func chain(pressableAt level: pid_t, of count: pid_t) {
@@ -429,6 +431,10 @@ chain(pressableAt: 9, of: 9); refused("no_press_action", "bg_click", point)
 chain(pressableAt: 1, of: 2); nodes[301]!.window = 101; refused("covered_by_same_app", "bg_click", point)
 chain(pressableAt: 1, of: 2); nodes[301]!.topLevel = 150; refused("covered_by_same_app", "bg_click", point)
 chain(pressableAt: 2, of: 2); nodes[301]!.window = 101; refused("covered_by_same_app", "bg_click", point)
+for level in [1, 2] as [pid_t] {
+    chain(pressableAt: level, of: 2); nodes[301]!.role = "AXSheet"; nodes[301]!.topLevel = nil
+    refused("covered_by_same_app", "bg_click", point)
+}
 chain(pressableAt: 99, of: 2); refused("no_press_action", "bg_click", point)
 reset(); hit = nil; refused("no_press_action", "bg_click", point)
 // A window that offers a press is still never pressed, whether reached from below or hit directly.
@@ -475,7 +481,25 @@ reset(); front = 9001
 precondition(done("bg_click", point)["frontmost_changed"] as? Bool == false)
 
 // Chromium builds its accessibility tree on request, once per process.
-reset(bundle: "electron"); enableStatus = .attributeUnsupported; refused("ax_unavailable", "bg_click", point)
+// Chrome does not know the request and has the tree anyway: it is pressed like any other app, without a wait.
+func refusing(_ change: () -> Void = {}) {
+    reset(bundle: "electron"); enableStatus = .attributeUnsupported; change()
+}
+refusing(); _ = done("bg_click", point)
+precondition(performed[0].node == 200 && enabled == 1 && windowReads == 2 && clock == requestStart)
+// There, a page with nothing to press at the point, or a window that cannot be told apart, is just that.
+refusing { nodes[200] = Node(role: "AXWebArea") }; refused("no_press_action", "bg_click", point)
+refusing { nodes[100]!.frame = .zero }; refused("window_ambiguous", "bg_click", point)
+// Only an app that refuses and has no tree is out of reach: no window, no element at the point, or none
+// but the window itself.
+refusing { axWindows = [] }; refused("ax_unavailable", "bg_click", point)
+refusing { hit = nil }; refused("ax_unavailable", "bg_click", point)
+refusing { hit = 100 }; refused("ax_unavailable", "bg_click", point)
+refusing { callCost = 3 }; refused("ax_unavailable", "bg_click", point); precondition(timeouts == [2, 2])
+// The same gaps in an app that agreed are not about accessibility being off.
+reset(bundle: "electron"); axWindows = []; refused("window_ambiguous", "bg_click", point)
+reset(bundle: "electron"); hit = nil; refused("no_press_action", "bg_click", point)
+reset(bundle: "electron"); hit = 100; refused("no_press_action", "bg_click", point)
 // The window moved while the tree was being built: it is found again.
 reset(bundle: "electron"); onEnable = { place(home.offsetBy(dx: 5, dy: 7)) }
 _ = done("bg_click", point)
@@ -504,7 +528,7 @@ reset(bundle: "electron")
 for pid in 1...pid_t(axTableLimit) {
     axElementTables[pid] = [:]; recordAXWalk(NSRunningApplication(pid, bundle: nil))
 }
-enableStatus = .attributeUnsupported; refused("ax_unavailable", "bg_click", point)
+enableStatus = .attributeUnsupported; _ = done("bg_click", point)
 precondition(axElementTables.count == axTableLimit && axElementTables[1] != nil)
 enableStatus = .success; clear(); _ = done("bg_click", point)
 precondition(axElementTables[1] == nil && axElementTables[2] != nil)
