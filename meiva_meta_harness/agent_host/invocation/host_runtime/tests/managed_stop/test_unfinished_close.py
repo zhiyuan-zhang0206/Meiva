@@ -2,9 +2,10 @@
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
 from pathlib import Path
+from sqlite3 import connect
 from typing import override
 from uuid import UUID
 
@@ -12,12 +13,14 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import SessionClosed, TurnFaulted
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessStillRunningError
+from base.log import logger
 from meiva_meta_harness.agent_host.invocation.external.resident_policy import ResidentPolicy
 from meiva_meta_harness.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from meiva_meta_harness.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
@@ -47,6 +50,10 @@ class _Session(ScriptedSession):
         self.close_error: Exception | None = None
 
     @override
+    async def steer(self, command: SteerCommand) -> bool:
+        return False
+
+    @override
     async def interrupt(self, *, turn_id: str | None = None) -> CancelReport:
         raise OSError("the interrupt did not reach the harness")
 
@@ -67,6 +74,7 @@ class _Driver(ScriptedDriver):
         self.offered: list[tuple[str, ...]] = []
         self.known: set[HarnessSession] = set()
         self.before_open: Callable[[], None] = lambda: None
+        self.settled: Callable[[], None] = lambda: None
 
     @override
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -95,6 +103,12 @@ class _Driver(ScriptedDriver):
             return RecordDrain(frozenset())
         members = frozenset(fact.receipt.inbox_id for batch in submitted for fact in batch.members)
         return RecordDrain(frozenset(), uncertain=members)
+
+    @override
+    async def record_unread(
+        self, agent: UUID, session: HarnessSession, keys: tuple[str, ...]
+    ) -> None:
+        self.settled()
 
 
 @dataclass
@@ -213,6 +227,40 @@ async def test_a_turn_whose_end_could_not_be_recorded_goes_with_its_session(tmp_
         first.close_error = None
         await lane.until(lambda: len(lane.driver.opened) == 2)
         assert left == [None]
+
+
+async def test_a_turn_end_that_fails_after_the_stop_is_settled_does_not_hold_the_lane(
+    tmp_path: Path,
+) -> None:
+    """The last write of a close fails once, because another writer has the database."""
+    async with _running(tmp_path) as lane:
+        [first] = lane.driver.opened
+        database = lane.writes.node.agent_state_dir / str(AGENT) / "agent.db"
+        with closing(connect(database, isolation_level=None)) as other:
+
+            def hold() -> None:
+                _ = other.execute("BEGIN IMMEDIATE")
+                lane.driver.settled = lambda: None
+
+            failures: list[str] = []
+
+            def let_go(message: object) -> None:
+                failures.append(str(message))
+                if other.in_transaction:
+                    _ = other.execute("ROLLBACK")
+
+            lane.driver.settled = hold
+            sink = logger.add(let_go, level="WARNING", filter=lambda r: "failed" in r["message"])
+            try:
+                first.stream.put_nowait(None)
+                await lane.until(lambda: failures != [])
+                # As the input of a new turn: no session has the turn that ran before.
+                await lane.until(lambda: any(session.inputs for session in lane.driver.opened[1:]))
+            finally:
+                logger.remove(sink)
+        assert len(failures) == 1 and "database is locked" in failures[0]
+        [note] = lane.notes()
+        assert lane.driver.offered == [("first",), (note,)]
 
 
 async def test_a_stop_that_cannot_close_the_session_leaves_the_host_running(

@@ -592,3 +592,98 @@ async def test_a_nesting_of_an_inactive_agent_stores_no_notice(tmp_path: Path) -
     assert _CHILD not in service.windows
     assert _notices(writes) == []
     assert wake.woken == []
+
+
+async def test_a_new_window_gets_its_ancestors_while_a_turn_start_asks_for_missed_memory(
+    tmp_path: Path,
+) -> None:
+    """The first turn of a new session asks twice at once: for what the window before it missed, and
+    for all that its own window gets."""
+    child_layer = _layer(_CHILD, host="air", body="child")
+    missing_grand = (UnreadableAncestor(_GRAND, "mini"),)
+    walker = _GatedWalker()
+    walker.answers[_CHILD] = AncestorChain((child_layer, _readable_root()), missing_grand)
+    service, writes, _ = _memory(tmp_path, walker, depth=2)
+    _ = await service.ancestors_of(_CHILD)
+
+    walker.gate = asyncio.Event()
+    service.request_fill(_CHILD)
+    opening = asyncio.create_task(service.ancestors_of(_CHILD))
+    while len(walker.calls) < 3:
+        await asyncio.sleep(0)
+    walker.gate.set()
+
+    chain = await opening
+    await _finish_fills(service)
+    assert [layer.uuid for layer in chain.layers] == [_ROOT]
+    assert chain.unreadable == missing_grand
+    assert service.windows[_CHILD] == WindowInheritance(frozenset({_ROOT}), missing_grand[0])
+    assert _notices(writes) == []
+
+
+@pytest.mark.parametrize("silent", ["window", "retry"])
+async def test_memory_stays_missing_while_the_agents_own_host_gives_no_answer(
+    tmp_path: Path, silent: str
+) -> None:
+    child_layer = _layer(_CHILD, host="air", body="child")
+    no_answer = AncestorChain((), (UnreadableAncestor(_CHILD, "air"),))
+    missed = AncestorChain((child_layer,), (UnreadableAncestor(_ROOT, "mini"),))
+    walker = _Walker()
+    service, writes, _ = _memory(tmp_path, walker, depth=1)
+    walker.answers[_CHILD] = no_answer if silent == "window" else missed
+    opened = await service.ancestors_of(_CHILD)
+    # The Agent is no ancestor of its own, so its window does not name it as one.
+    assert opened == (
+        AncestorChain() if silent == "window" else AncestorChain((), missed.unreadable)
+    )
+    walker.answers[_CHILD] = no_answer
+    assert not await service.fill_turn(_CHILD)
+
+    walker.answers[_CHILD] = AncestorChain((child_layer, _readable_root()), ())
+    assert await service.fill_turn(_CHILD)
+    [notice] = _notices(writes)
+    assert "root memory body" in notice
+
+
+async def test_a_layer_is_delivered_once_although_a_retry_could_not_read_it(tmp_path: Path) -> None:
+    child_layer = _layer(_CHILD, host="air", body="child")
+    grand = _layer(_GRAND, host="mini", body="grand memory")
+    walker = _Walker()
+    service, writes, _ = _memory(tmp_path, walker, depth=2)
+    walker.answers[_CHILD] = AncestorChain(
+        (child_layer, _readable_root()), (UnreadableAncestor(_GRAND, "mini"),)
+    )
+    _ = await service.ancestors_of(_CHILD)
+    walker.answers[_CHILD] = AncestorChain((child_layer,), (UnreadableAncestor(_ROOT, "mini"),))
+    assert not await service.fill_turn(_CHILD)
+
+    walker.answers[_CHILD] = AncestorChain((child_layer, _readable_root(), grand), ())
+    assert await service.fill_turn(_CHILD)
+    [notice] = _notices(writes)
+    assert "grand memory" in notice
+    assert "root memory body" not in notice
+
+
+async def test_a_notice_that_could_not_be_stored_is_sent_at_a_later_turn(tmp_path: Path) -> None:
+    child_layer = _layer(_CHILD, host="air", body="child")
+    walker = _Walker()
+    service, writes, _ = _memory(tmp_path, walker, depth=1)
+    walker.answers[_CHILD] = AncestorChain((child_layer,), (UnreadableAncestor(_ROOT, "mini"),))
+    _ = await service.ancestors_of(_CHILD)
+    walker.answers[_CHILD] = AncestorChain((child_layer, _readable_root()), ())
+
+    with writes.local_turn_transaction(_CHILD, write=True) as (conn, _hosted):
+        _ = conn.execute(
+            "CREATE TRIGGER refused BEFORE INSERT ON host_inbox "
+            "BEGIN SELECT RAISE(ABORT, 'refused'); END"
+        )
+    service.request_fill(_CHILD)
+    await _finish_fills(service)
+    assert _notices(writes) == []
+
+    with writes.local_turn_transaction(_CHILD, write=True) as (conn, _hosted):
+        _ = conn.execute("DROP TRIGGER refused")
+    service.request_fill(_CHILD)
+    await _finish_fills(service)
+    [notice] = _notices(writes)
+    assert "root memory body" in notice
