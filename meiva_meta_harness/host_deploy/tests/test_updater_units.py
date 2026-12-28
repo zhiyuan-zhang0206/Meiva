@@ -318,3 +318,22 @@ def test_a_sidecar_without_configuration_is_stopped_and_removed(tmp_path: Path) 
     assert supervisor.status(ServiceRef(_BRIDGE, 501)).pid == 101
     doc = _OBJ.validate_json((layout.deploy_runs_dir / "rel-new.json").read_text(encoding="utf-8"))
     assert doc["removed_services"] == ["mcp-daemon", "memory-search"]
+
+
+def test_a_malformed_definition_of_someone_else_is_named_and_the_rest_are_found(
+    tmp_path: Path,
+) -> None:
+    home, agents = tmp_path / "host", tmp_path / "agents"
+    agents.mkdir()
+    arguments = ["/old/interpreter", f"{home}/bin/node_entry.py", "--home", str(home)]
+    _ = (agents / f"{_HOST}.plist").write_bytes(
+        plistlib.dumps({"Label": _HOST, "ProgramArguments": arguments})
+    )
+    # `plistlib` answers these with an IndexError and a LookupError.
+    _ = (agents / "other.key.plist").write_bytes(b"<plist><key>Label</key></plist>")
+    _ = (agents / "other.encoding.plist").write_bytes(
+        b'<?xml version="1.0" encoding="no-such"?><plist/>'
+    )
+    found = find_installed(agents, home, uid=501)
+    assert [one.service.label for one in found.hosts()] == [_HOST]
+    assert [one.label for one in found.unreadable] == ["other.encoding", "other.key"]

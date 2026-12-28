@@ -310,3 +310,17 @@ def test_a_process_tells_its_release_and_its_ports(tmp_path: Path) -> None:
     listening = "p7\nf10\nn127.0.0.1:8280\nf11\nn127.0.0.1:18281\nf15\nn192.0.2.1:18282\n"
     assert loopback_ports(7, _Commands((0, listening))) == (8280, 18281)
     assert loopback_ports(7, _Commands((1, ""))) == ()
+
+
+def test_status_tells_a_job_without_a_process_from_an_unreadable_answer() -> None:
+    ticker = _Ticker()
+    cmds = _Commands(
+        # launchd holds a job that keeps ending back for a while before it starts it again.
+        (0, "\tstate = spawn scheduled\n"),
+        (0, "\tstate = running\n"),
+        (0, ""),
+    )
+    supervisor = LaunchdSupervisor(cmds, ticker.sleep, ticker.monotonic)
+    assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.STOPPED)
+    assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.UNKNOWN)
+    assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.UNKNOWN)

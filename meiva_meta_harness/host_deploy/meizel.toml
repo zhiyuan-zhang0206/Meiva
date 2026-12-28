@@ -11,7 +11,7 @@ exports = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops
 "meiva_entry.py" = ["fs_ops.py", "internal"]
 "node_deploy.py" = ["config.py", "contracts.py", "host_units.py", "launchd.py", "release_package.py"]
 "plist.py" = ["config.py", "contracts.py", "internal"]
-"staging.py" = ["contracts.py", "fs_ops.py"]
+"staging.py" = ["contracts.py", "fs_ops.py", "internal"]
 "tests" = ["__init__.py", "beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "plist.py", "release_package.py", "staging.py", "updater.py"]
 "updater.py" = ["beside_core.py", "config.py", "contracts.py", "fs_ops.py", "host_check.py", "host_units.py", "internal", "launchd.py", "meiva_entry.py", "node_deploy.py", "release_build.py"]
 
