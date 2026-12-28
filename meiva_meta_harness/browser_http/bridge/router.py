@@ -16,7 +16,6 @@ from base.api_contracts.external_bridge.wire import (
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
     BRIDGE_PULL,
-    MAX_BRIDGE_BODY_BYTES,
     BridgeAck,
     BridgeAttachmentRead,
     BridgeBinding,
@@ -49,13 +48,8 @@ def _error(error: BridgeRequestError) -> JSONResponse:
 
 
 async def _json_body[T: BridgeBinding](request: Request, model: type[T]) -> T:
-    data = bytearray()
-    async for chunk in request.stream():
-        if len(data) + len(chunk) > MAX_BRIDGE_BODY_BYTES:
-            raise BridgeRequestError(400, "bad_request", "Bridge request exceeds size limit")
-        data.extend(chunk)
     try:
-        return model.model_validate_json(data, extra="forbid")
+        return model.model_validate_json(await request.body(), extra="forbid")
     except ValidationError as error:
         raise BridgeRequestError(400, "bad_request", "Invalid Bridge request schema") from error
 

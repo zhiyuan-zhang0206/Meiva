@@ -7,10 +7,11 @@ import hmac
 import html
 import json
 import logging
+import threading
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Final, Protocol
+from typing import Annotated, Final, Protocol
 from urllib.parse import parse_qsl, unquote_plus, urlencode, urlparse, urlunparse
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
@@ -38,6 +39,8 @@ _REFRESH_TTL_S: Final[float] = 30 * 86400.0
 _DEFAULT_SCOPE: Final[str] = "mcp:cluster"
 _KIND_ACCESS: Final[str] = "access"
 _KIND_REFRESH: Final[str] = "refresh"
+# Anyone can register, and the URIs are stored and logged. Browsers and servers stop near this length.
+_MAX_REDIRECT_URI_CHARS: Final = 2048
 _log = logging.getLogger(__name__)
 
 
@@ -103,7 +106,9 @@ class OAuthStoreProtocol(Protocol):
 class _DynamicClientRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     client_name: str = Field(min_length=1, max_length=128)
-    redirect_uris: list[str] = Field(min_length=1, max_length=16)
+    redirect_uris: list[Annotated[str, Field(max_length=_MAX_REDIRECT_URI_CHARS)]] = Field(
+        min_length=1, max_length=16
+    )
 
 
 def _sha256_hex(value: str) -> str:
@@ -116,7 +121,13 @@ def _pkce_s256(verifier: str) -> str:
 
 
 def _validate_redirect_uri(uri: str) -> str:
-    parsed = urlparse(uri.strip())
+    try:
+        parsed = urlparse(uri.strip())
+    except ValueError as exc:
+        raise HTTPException(400, "Malformed redirect_uri") from exc
+    # A URI is ASCII; other characters are percent-encoded, or punycode in a host name.
+    if not uri.isascii():
+        raise HTTPException(400, "redirect_uri must be ASCII")
     host = (parsed.hostname or "").casefold()
     if parsed.scheme == "https" and bool(host):
         return uri.strip()
@@ -244,11 +255,14 @@ async def _read_token_params(request: Request) -> dict[str, str] | None:
         try:
             raw = await request.body()
             parsed = object_of(json.loads, raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            if not is_object_dict(parsed):
+                return None
+            params = {key: "" if val is None else str(val) for key, val in parsed.items()}
+            # A lone surrogate is valid JSON, but it can be neither hashed nor stored.
+            _ = "".join(params.values()).encode("utf-8")
+        except (ValueError, RecursionError):
             return None
-        if not is_object_dict(parsed):
-            return None
-        return {key: "" if val is None else str(val) for key, val in parsed.items()}
+        return params
     form = await request.form()
     return {key: val if isinstance(val, str) else "" for key, val in form.items()}
 
@@ -265,6 +279,8 @@ class AuthConfig:
 class McpAuthService:
     config: AuthConfig
     store: OAuthStoreProtocol
+    # Exchanges run on worker threads, and the store checks and revokes in two transactions.
+    _redeeming: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False)
 
     def _now_iso(self) -> str:
         return self.config.clock().astimezone(UTC).isoformat().replace("+00:00", "Z")
@@ -361,7 +377,7 @@ class McpAuthService:
         challenge, method, scope = consumed
         if (
             method != "S256"
-            or not code_verifier.isascii()
+            or not (code_verifier.isascii() and challenge.isascii())
             or not hmac.compare_digest(_pkce_s256(code_verifier), challenge)
         ):
             _log.warning(
@@ -387,24 +403,25 @@ class McpAuthService:
             )
             return JSONResponse({"error": "invalid_request"}, status_code=400, headers=headers)
         refresh_hash = _sha256_hex(refresh_token)
-        verified = self.store.verify_token(
-            token_hash=refresh_hash, token_kind=_KIND_REFRESH, now_ts=self._now_ts()
-        )
-        if verified is None:
-            _log.warning(
-                "External MCP OAuth exchange rejected (invalid_refresh_grant) for client %s",
-                client_id or "<missing>",
+        with self._redeeming:
+            verified = self.store.verify_token(
+                token_hash=refresh_hash, token_kind=_KIND_REFRESH, now_ts=self._now_ts()
             )
-            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
-        token_client_id, scope = verified
-        if client_id and client_id != token_client_id:
-            _log.warning(
-                "External MCP OAuth exchange rejected (client_mismatch) for client %s expected %s",
-                client_id,
-                token_client_id,
-            )
-            return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
-        self.store.revoke_token(token_hash=refresh_hash)
+            if verified is None:
+                _log.warning(
+                    "External MCP OAuth exchange rejected (invalid_refresh_grant) for client %s",
+                    client_id or "<missing>",
+                )
+                return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
+            token_client_id, scope = verified
+            if client_id and client_id != token_client_id:
+                _log.warning(
+                    "External MCP OAuth exchange rejected (client_mismatch) for client %s expected %s",
+                    client_id,
+                    token_client_id,
+                )
+                return JSONResponse({"error": "invalid_grant"}, status_code=400, headers=headers)
+            self.store.revoke_token(token_hash=refresh_hash)
         _log.info(
             "External MCP OAuth grant issued (refresh_token) for client %s scope %s",
             token_client_id,

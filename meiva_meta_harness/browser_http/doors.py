@@ -1,18 +1,23 @@
 """The one front door: who each request is from, and which routes that opens."""
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Final
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.responses import PlainTextResponse
 from starlette.requests import HTTPConnection
 from starlette.routing import BaseRoute, Match
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from base.api_contracts.external_bridge.wire import MAX_BRIDGE_BODY_BYTES
 from meiva_meta_harness.host.net.browser_origins import Admission, Door
 
 type Admit = Callable[[str, str | None, Iterable[tuple[str, str]]], Admission | None]
 
 _ADMISSION = "meiva.admission"
+# A route's body is read before its own login check runs, so this is what a caller nobody signed in
+# can make the Host hold. The Bridge's event batch is the largest body any route takes.
+_MAX_BODY_BYTES: Final = MAX_BRIDGE_BODY_BYTES
 _NOT_SERVED = (
     "This Host does not answer to that address. Open it at localhost or 127.0.0.1, or list the "
     "HTTPS origin in `deploy.host.browser_origins` in host.json."
@@ -24,6 +29,23 @@ def admission_of(connection: HTTPConnection) -> Admission:
     if not isinstance(admission, Admission):
         raise TypeError("This request did not come through the Host's door")
     return admission
+
+
+def _limited(receive: Receive) -> Receive:
+    """`receive`, until the request has sent more than `_MAX_BODY_BYTES`."""
+    size = 0
+
+    async def read() -> Message:
+        nonlocal size
+        message = await receive()
+        body: object = message.get("body")
+        if isinstance(body, bytes):
+            size += len(body)
+        if size > _MAX_BODY_BYTES:
+            raise HTTPException(413, "The request body is too large")
+        return message
+
+    return read
 
 
 class _Gate:
@@ -50,7 +72,7 @@ class _Gate:
         admission = self._admit(connection.url.scheme, peer, connection.headers.items())
         if admission is not None and self._opens(admission, scope):
             scope[_ADMISSION] = admission
-            await self._app(scope, receive, send)
+            await self._app(scope, _limited(receive), send)
         elif scope["type"] == "http":
             text, status = (_NOT_SERVED, 403) if admission is None else ("Not Found", 404)
             refusal = PlainTextResponse(

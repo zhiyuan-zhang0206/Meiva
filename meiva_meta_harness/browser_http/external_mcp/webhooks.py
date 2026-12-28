@@ -28,6 +28,8 @@ from .webhook_target import WebhookTarget, resolve_webhook_target
 
 _log = logging.getLogger(__name__)
 _VERIFY_CACHE_TTL = timedelta(seconds=300)
+# The reply to a verification only echoes the challenge.
+_VERIFY_REPLY_BYTES = 64 << 10
 
 
 def safe_url_host(raw_url: object) -> str:
@@ -123,6 +125,8 @@ class EventHub:
     resolve_host: Callable[[str], Sequence[str]] | None = None
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     retry_base_s: float = 0.5
+    # From the first connection attempt to the end of the reply, for one verification or attempt.
+    exchange_s: float = 30.0
     on_gone: Callable[[str], Awaitable[object] | object] | None = None
     mint_secret: Callable[[], str] | None = None
     _streams: dict[str, set[asyncio.Queue[None]]] = field(default_factory=dict)
@@ -229,7 +233,13 @@ class EventHub:
         _log.warning("Webhook verification start sub_id=%s host=%s", subscription_id, host)
         try:
             async with self._client_session() as client:
-                response = await endpoint.post(client, content=body, headers=headers)
+                response = await endpoint.post(
+                    client,
+                    content=body,
+                    headers=headers,
+                    deadline_s=self.exchange_s,
+                    reply_limit=_VERIFY_REPLY_BYTES,
+                )
         except httpx.TimeoutException as exc:
             _log.warning(
                 "Webhook verification timeout sub_id=%s host=%s error_type=%s",
@@ -262,7 +272,7 @@ class EventHub:
             )
         try:
             parsed = object_of(response.json)
-        except (ValueError, TypeError) as exc:
+        except (ValueError, TypeError, RecursionError) as exc:
             _log.warning(
                 "Webhook verification invalid JSON sub_id=%s host=%s",
                 subscription_id,
@@ -272,7 +282,11 @@ class EventHub:
                 "challenge_failed", "Webhook verification response was not valid JSON"
             ) from exc
         echoed = parsed.get("challenge") if is_object_dict(parsed) else None
-        if not isinstance(echoed, str) or not hmac.compare_digest(echoed, challenge):
+        if (
+            not isinstance(echoed, str)
+            or not echoed.isascii()
+            or not hmac.compare_digest(echoed, challenge)
+        ):
             _log.warning(
                 "Webhook verification challenge mismatch sub_id=%s host=%s",
                 subscription_id,
@@ -304,7 +318,8 @@ class EventHub:
             return
         effective_resolver = resolve_host or self.resolve_host
         try:
-            endpoint = resolve_webhook_target(
+            endpoint = await asyncio.to_thread(
+                resolve_webhook_target,
                 url,
                 allow_loopback=self.allow_loopback_webhooks,
                 allow_fake_ip=self.allow_fake_ip_webhooks,
@@ -333,7 +348,7 @@ class EventHub:
         if inspect.isawaitable(res):
             await res
 
-    def _prepare_delivery(
+    async def _prepare_delivery(
         self, event: WebhookEvent, target: SubscriptionTarget
     ) -> tuple[WebhookTarget, str, str, bytes, str | None] | None:
         now = self.clock().astimezone(UTC)
@@ -343,7 +358,8 @@ class EventHub:
         if not target.hmac_secret or not target.webhook_url:
             return None
         try:
-            endpoint = resolve_webhook_target(
+            endpoint = await asyncio.to_thread(
+                resolve_webhook_target,
                 target.webhook_url,
                 allow_loopback=self.allow_loopback_webhooks,
                 allow_fake_ip=self.allow_fake_ip_webhooks,
@@ -392,7 +408,9 @@ class EventHub:
         }
         host = safe_url_host(endpoint.url)
         try:
-            response = await endpoint.post(client, content=body, headers=headers)
+            response = await endpoint.post(
+                client, content=body, headers=headers, deadline_s=self.exchange_s
+            )
         except httpx.HTTPError as exc:
             _log.warning(
                 "Webhook delivery failed sub_id=%s host=%s event_id=%s error_type=%s",
@@ -441,7 +459,7 @@ class EventHub:
         return "retry"
 
     async def _deliver_one_target(self, event: WebhookEvent, target: SubscriptionTarget) -> None:
-        prepared = self._prepare_delivery(event, target)
+        prepared = await self._prepare_delivery(event, target)
         if prepared is None:
             return
         endpoint, secret, event_id, body, active_prev = prepared

@@ -19,7 +19,14 @@ use their Host bearer on `/mcp`.
 Registration needs no login, so the Host keeps at most 100 clients that nobody
 approved yet; while that many wait, `/oauth/register` answers 503. Each
 registration first removes the ones that have waited for a day. Approved clients
-are neither counted nor removed.
+are neither counted nor removed. A `redirect_uri` is ASCII and at most 2048
+characters long.
+
+A refresh token is worth one new pair of tokens; a second request with it gets
+`invalid_grant`, also while the first is still being answered.
+
+The Host answers 413 to a request body over 16 MiB on every route, because it
+reads the body before it checks the login.
 
 Pass the authorized UUID as `caller` for tools that act as the Agent.
 `get_inbox` reads pending messages and `ack_inbox` marks them consumed.
@@ -34,12 +41,14 @@ provisioned Agent can register `events/subscribe` callbacks for its own Agent.
 `events/list` describes `inbox.message_received`. Callback registration
 verifies a public HTTPS endpoint with the Standard Webhooks challenge and
 supports secret rotation. `events/unsubscribe` removes the client's
-subscription.
+subscription, also when the callback's host no longer resolves.
 
 The Host resolves a callback host before each verification and delivery, refuses
 it when any address is not public, and connects only to the addresses it just
 checked. `Host`, the TLS name and the certificate check keep the callback's own
-name. `external_mcp_allow_fake_ip_webhooks` is for a Host behind a local proxy
+name. One exchange takes at most 30 seconds. A delivery ends with the reply's
+status line; of a verification's reply the Host reads the first 64 KiB, and only
+when it is not compressed. `external_mcp_allow_fake_ip_webhooks` is for a Host behind a local proxy
 that answers DNS with fake addresses from `198.18.0.0/15`. The Host then
 sees only the fake address, and the proxy picks the real one: **with this
 option, a domain that points into a private network is not filtered.**
