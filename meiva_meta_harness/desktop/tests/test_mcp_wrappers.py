@@ -297,7 +297,7 @@ async def test_wrapper_failure_policy_and_wire_messages(side: str) -> None:
             _line({"id": 9, "ok": True, "result": None}),
             RuntimeError,
             f"{label} response id 9 != request 1",
-            side == "computer",
+            True,
         ),
         (
             _line({"id": 1, "ok": False, "error": "daemon refused"}),
