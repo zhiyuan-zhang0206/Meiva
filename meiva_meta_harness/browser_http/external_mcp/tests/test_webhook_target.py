@@ -27,6 +27,7 @@ from meiva_meta_harness.browser_http.external_mcp import (
     CallbackEndpointError,
     EventHub,
     SubscriptionTarget,
+    validate_webhook_url,
 )
 
 from ._fakes import OBJ, fixture_agent_uuid
@@ -148,3 +149,9 @@ async def test_the_receiver_must_hold_a_certificate_for_the_name(tmp_path: Path)
         with pytest.raises(CallbackEndpointError, match="ConnectError"):
             await _verify(_hub(client, "127.0.0.1"), f"https://{_NAME}:{port}/hook")
     assert seen == []
+
+
+@pytest.mark.parametrize("address", ["fec0::1", "::ffff:10.0.0.1", "2002:a00:1::1"])
+def test_a_private_ipv6_form_is_not_a_public_address(address: str) -> None:
+    with pytest.raises(ValueError, match="forbidden"):
+        _ = validate_webhook_url(f"https://{_NAME}/hook", resolve_host=lambda _name: (address,))

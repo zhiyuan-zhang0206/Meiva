@@ -15,6 +15,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.db.sqlite.schema import SchemaVersionError
 from meiva_meta_harness.browser_http.external_mcp import (
     CallbackEndpointError,
     EventHub,
@@ -207,7 +208,8 @@ async def test_a_callback_that_no_longer_resolves_can_still_be_unsubscribed() ->
         assert backend.subs == []
 
 
-async def test_a_malformed_callback_url_is_an_invalid_parameter() -> None:
+@pytest.mark.parametrize("port", ["port", "99999"])
+async def test_a_malformed_callback_url_is_an_invalid_parameter(port: str) -> None:
     app, _now, backend = make_unit_app()
     async with httpx.AsyncClient(
         base_url="https://net.ts.net",
@@ -215,6 +217,142 @@ async def test_a_malformed_callback_url_is_an_invalid_parameter() -> None:
     ) as client:
         agent = str((await backend.provision_agent("Fixture"))["uuid"])
         headers = await init_session(client, backend.oauth_headers(agent))
-        url = "https://hooks.example.test:port/cb"
+        url = f"https://hooks.example.test:{port}/cb"
         reply = await _event(client, "events/subscribe", url, agent, headers)
     assert OBJ.validate_python(reply["error"])["code"] == -32602
+
+
+@asynccontextmanager
+async def _worker(hub: EventHub) -> AsyncGenerator[None]:
+    stop = asyncio.Event()
+    running = asyncio.create_task(hub.run_webhook_worker(stop))
+    try:
+        yield
+    finally:
+        stop.set()
+        await asyncio.wait_for(running, timeout=5)
+
+
+def _queue(hub: EventHub, *names: str) -> None:
+    targets = tuple(
+        SubscriptionTarget(name, _AGENT, (), "webhook", f"https://{name}.example.test/cb", _SECRET)
+        for name in names
+    )
+    _ = hub.queue_webhook_publish(INBOX_MESSAGE_EVENT_TYPE, _AGENT, _PAYLOAD, targets)
+
+
+async def test_a_receiver_that_hangs_delays_only_its_own_webhooks() -> None:
+    hang, arrived = asyncio.Event(), asyncio.Event()
+    received: list[str] = []
+
+    async def receive(request: httpx.Request) -> httpx.Response:
+        name = request.headers["host"].split(".")[0]
+        received.append(name)
+        if name == "slow":
+            _ = await hang.wait()
+        elif received.count("quick") == 2:
+            arrived.set()
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        hub = _hub(client)
+        async with _worker(hub):
+            _queue(hub, "slow", "quick")
+            _queue(hub, "slow", "quick")
+            try:
+                _ = await asyncio.wait_for(arrived.wait(), timeout=2)
+                # Its own webhooks stay in order: the second waits for the first.
+                assert received.count("slow") == 1
+            finally:
+                hang.set()
+
+
+async def test_a_hanging_receiver_does_not_pile_up_webhooks_without_end() -> None:
+    hang, started, sorted_out = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    slow: list[int] = []
+
+    async def receive(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"].startswith("quick"):
+            sorted_out.set()
+            return httpx.Response(200)
+        slow.append(1)
+        started.set()
+        _ = await hang.wait()
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        hub = _hub(client)
+        async with _worker(hub):
+            _queue(hub, "slow")
+            _ = await asyncio.wait_for(started.wait(), timeout=2)
+            for _ in range(150):
+                _queue(hub, "slow")
+            _queue(hub, "quick")
+            try:
+                # The worker takes events in order, so by now it has seen every slow one.
+                _ = await asyncio.wait_for(sorted_out.wait(), timeout=2)
+            finally:
+                hang.set()
+            async with asyncio.timeout(5):
+                while len(slow) < 101:
+                    await asyncio.sleep(0.01)
+            await asyncio.sleep(0.1)
+    # The one under way and the 100 that may wait behind it; the Inbox still holds the others.
+    assert len(slow) == 101
+
+
+@pytest.mark.parametrize("error", [OSError("database is locked"), SchemaVersionError("too new")])
+async def test_a_subscription_that_cannot_be_removed_does_not_stop_the_others(
+    error: BaseException,
+) -> None:
+    arrived = asyncio.Event()
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        if request.headers["host"].startswith("gone"):
+            return httpx.Response(410)
+        arrived.set()
+        return httpx.Response(200)
+
+    def locked(_subscription_id: str) -> None:
+        raise error
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        hub = _hub(client)
+        hub.on_gone = locked
+        async with _worker(hub):
+            _queue(hub, "gone", "quick")
+            _ = await asyncio.wait_for(arrived.wait(), timeout=2)
+
+
+async def test_a_name_server_that_fails_once_does_not_lose_the_webhook() -> None:
+    answers: list[tuple[str, ...]] = [(), ("127.0.0.1",)]
+    received: list[str] = []
+
+    def resolve(_name: str) -> tuple[str, ...]:
+        answer = answers.pop(0)
+        if not answer:
+            raise OSError("temporary failure in name resolution")
+        return answer
+
+    def receive(request: httpx.Request) -> httpx.Response:
+        received.append(request.headers["host"])
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        await _publish(_hub(client, resolve), "https://hooks.example.test/cb")
+    assert received == ["hooks.example.test"]
+
+
+async def test_an_address_that_became_private_is_not_tried_again() -> None:
+    asked: list[str] = []
+
+    def resolve(name: str) -> tuple[str, ...]:
+        asked.append(name)
+        return ("10.0.0.1",)
+
+    def receive(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a private address was contacted")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(receive)) as client:
+        await _publish(_hub(client, resolve), "https://hooks.example.test/cb")
+    assert asked == ["hooks.example.test"]
