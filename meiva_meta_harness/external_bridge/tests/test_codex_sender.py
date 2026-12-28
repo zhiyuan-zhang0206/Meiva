@@ -429,6 +429,19 @@ async def test_message_for_a_closed_app_thread_waits_until_the_app_runs(tmp_path
     assert not _started(daemon_only)
 
 
+async def test_a_host_that_fails_a_request_does_not_end_the_session(tmp_path: Path) -> None:
+    def fail(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200 if request.url.path == BRIDGE_HINTS else 500)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fail)) as http:
+        run = asyncio.create_task(_sender(http, tmp_path, tuple).run())
+        ended, _ = await asyncio.wait({run}, timeout=0.2)
+        assert not ended
+        _ = run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+
+
 async def test_a_message_waits_while_the_host_runs_another_release(tmp_path: Path) -> None:
     """A release replaces the Host first and restarts the Bridge after it. In between the two do not
     understand each other: the Bridge only tries again, and the message arrives once."""

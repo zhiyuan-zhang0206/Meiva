@@ -18,6 +18,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session import describe
 from base.lm.harness.session.transcript import stamp_of
+from base.lm.harness.session.transcript.record_file import scrub
 
 from .liveness import LABEL_LIMIT, ClaudeLivenessTracker
 from .tail import RecordTail
@@ -45,7 +46,7 @@ class _Meta:
 
 def _read_meta(path: Path) -> _Meta | None:
     try:
-        raw = object_of(json.loads, path.read_text(encoding="utf-8"))
+        raw = scrub(object_of(json.loads, path.read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, ValueError):
         return None
     if not is_object_dict(raw):

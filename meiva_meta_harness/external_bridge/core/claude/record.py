@@ -19,6 +19,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
 )
 from base.api_contracts.harness.arp.events import HarnessCause
+from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
@@ -46,7 +47,6 @@ from ..context_order import ContextOrder
 from ..inline_media import ALLOWED_IMAGE_MIMES, pack_inline_refs
 from .input_hold import ClaudeInputHoldBuffer, ClaudeReadyDraft, row_wire_id
 from .liveness import ClaudeLivenessTracker
-from .runner import validate_claude_effort
 from .subagents import SubagentRecords
 from .tail import RecordTail
 
@@ -317,9 +317,9 @@ class ClaudeRecord:
             raw.get("perTurnEffort") if raw.get("perTurnEffort") is not None else raw.get("effort")
         )
         if raw_effort is not None:
-            self.last_effort = validate_claude_effort(
-                raw_effort if isinstance(raw_effort, str) else None
-            )
+            effort = _nonempty_str(raw_effort)
+            # The Host takes no other level, and a newer CLI may write one.
+            self.last_effort = effort if effort in EFFORT_VOCAB else None
 
     def _work_timing(self, draft: TimelineDraft) -> tuple[str | None, str | None]:
         if draft.kind is DraftKind.REASONING:

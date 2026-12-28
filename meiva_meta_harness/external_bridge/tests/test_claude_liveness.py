@@ -406,6 +406,34 @@ def test_a_session_cron_is_reported_until_it_fires_is_deleted_or_expires(tmp_pat
     assert _items(path, _epoch(19) + 31 * 86400) == {}
 
 
+def test_a_cron_the_cli_refused_is_not_reported(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    call, refused = _cron(1, "never", "0 0 31 2 *", recurring=False)
+    block = {
+        "type": "tool_result",
+        "tool_use_id": "call-never",
+        "is_error": True,
+        "content": "Cron expression does not match any calendar date in the next year.",
+    }
+    _append(path, [call, refused | {"message": {"role": "user", "content": [block]}}])
+    reader = ClaudeRecord(path, session_id=_SESSION_ID, cron_zone=UTC)
+    _read(reader)
+    assert _agents(reader) == set()
+
+
+def test_a_sub_agent_label_cut_inside_a_character_is_still_reported(tmp_path: Path) -> None:
+    path = tmp_path / "record.jsonl"
+    _append(path, _launched("one"))
+    # JavaScript cuts strings by UTF-16 units, and JSON can carry the half that is left.
+    _subagent(path, "one", description="Check \ud83d")
+    reader = ClaudeRecord(path, session_id=_SESSION_ID)
+    _read(reader)
+    (item,) = reader.background_items(
+        session_active=True, running_commands=frozenset(), agents_since=None
+    )
+    assert (item.item_id, item.description) == ("one", "Check \ufffd")
+
+
 def test_a_listed_one_shot_job_is_not_taken_for_a_recurring_one(tmp_path: Path) -> None:
     path = tmp_path / "record.jsonl"
     job: dict[str, object] = {

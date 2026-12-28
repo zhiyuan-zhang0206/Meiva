@@ -60,6 +60,9 @@ _CODEX_BINDING = BridgeBinding(
     native_session_id="thread-attachments",
 )
 
+# A lost connection, a file that is gone, a Host error.
+_FAILURES = (0, 404, 500)
+
 
 def _png_bytes(size: tuple[int, int] = (16, 16)) -> bytes:
     buf = BytesIO()
@@ -75,7 +78,7 @@ class _AttachmentHost:
         *,
         chunk_size: int = 1024 * 1024,
         corrupt_digest: bool = False,
-        fail_read: bool = False,
+        fail_read: int | None = None,
     ) -> None:
         self.items = items
         self.blobs = blobs
@@ -93,7 +96,9 @@ class _AttachmentHost:
             self.acks.append(ack)
             return httpx.Response(200, json={"already_acked": False})
         if request.url.path == BRIDGE_ATTACHMENT_READ:
-            if self.fail_read:
+            if self.fail_read is not None:
+                if self.fail_read:
+                    return httpx.Response(self.fail_read)
                 raise httpx.ReadError("simulated network error")
             req = BridgeAttachmentRead.model_validate_json(request.content)
             info, data = self.blobs[req.attachment_id]
@@ -268,7 +273,8 @@ async def test_attached_sender_delivers_images_natively_and_files_as_staged_noti
     assert len(host.acks) == 1
 
 
-async def test_attached_sender_sends_once_the_download_works(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", _FAILURES)
+async def test_attached_sender_sends_once_the_download_works(tmp_path: Path, failure: int) -> None:
     pdf_info = AttachmentInfo(id=uuid4(), name="a.pdf", size=3, content_type="application/pdf")
     item = BridgeInboxItem(
         inbox_id=1,
@@ -277,7 +283,7 @@ async def test_attached_sender_sends_once_the_download_works(tmp_path: Path) -> 
         delivery_mode=InboxDelivery.STEER,
         attachments=(pdf_info,),
     )
-    host = _AttachmentHost([item], {pdf_info.id: (pdf_info, b"pdf")}, fail_read=True)
+    host = _AttachmentHost([item], {pdf_info.id: (pdf_info, b"pdf")}, fail_read=failure)
     sent: list[str] = []
 
     async def send(_text: str, key: str) -> None:
@@ -296,7 +302,7 @@ async def test_attached_sender_sends_once_the_download_works(tmp_path: Path) -> 
         )
         await sender.sweep(frozenset())
         assert (sent, host.acks) == ([], [])
-        host.fail_read = False
+        host.fail_read = None
         await sender.sweep(frozenset())
 
     assert sent == ["op-fail"]
@@ -398,7 +404,8 @@ async def test_codex_sender_delivers_inline_images_and_staged_file_notices(tmp_p
     assert block_dicts[1]["type"] == "image"
 
 
-async def test_codex_sender_sends_nothing_when_download_fails(tmp_path: Path) -> None:
+@pytest.mark.parametrize("failure", _FAILURES)
+async def test_codex_sender_sends_nothing_when_download_fails(tmp_path: Path, failure: int) -> None:
     pdf_info = AttachmentInfo(id=uuid4(), name="doc.pdf", size=5, content_type="application/pdf")
     fail_item = BridgeInboxItem(
         inbox_id=3,
@@ -415,7 +422,7 @@ async def test_codex_sender_sends_nothing_when_download_fails(tmp_path: Path) ->
         "thread-attachments", cast(DaemonAppServer, transport), asyncio.Event()
     )
     driver = CodexDriver(session, reading)
-    fail_host = _AttachmentHost([fail_item], {pdf_info.id: (pdf_info, b"hello")}, fail_read=True)
+    fail_host = _AttachmentHost([fail_item], {pdf_info.id: (pdf_info, b"hello")}, fail_read=failure)
     async with httpx.AsyncClient(transport=httpx.MockTransport(fail_host.handle)) as http:
         sender = CodexSender(
             _client(_CODEX_BINDING, http), state_dir, reading, tuple, lambda _path, _wake: session
