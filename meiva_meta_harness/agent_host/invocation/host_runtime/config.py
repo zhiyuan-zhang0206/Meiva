@@ -28,6 +28,7 @@ from base.api_contracts.host.status import (
 )
 from base.api_contracts.identity import parse_agent_uuid
 from base.api_contracts.runtime_event import MAX_SEQ
+from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
 from meiva.support.credentials import relative_credentials_path
 from meiva_meta_harness.agent_host.invocation.hosted.rows import ENTRY_HARNESS, Runner
 from meiva_meta_harness.host_deploy import LocalDeployConfig
@@ -43,6 +44,9 @@ from .registry_store import (
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type PositiveSeconds = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
+# At 3 open files per connection, 2048 connections leave 4096 of the 10240 files that the Host asks
+# for (`DAEMON_FD_LIMIT`) to everything else.
+type WritePoolSize = Annotated[int, Field(ge=1, le=2048)]
 type HostName = Annotated[str, Field(min_length=1)]
 
 _PROTECTED_STATE = frozenset({"run", "state"})
@@ -205,6 +209,9 @@ class NodeConfig(StrictJSON):
     harness_skip_permissions: bool = False
     # How soon a side service that failed is started again; each further failure doubles it.
     poll_s: PositiveSeconds = 1.0
+    write_pool_max_connections: WritePoolSize = DEFAULT_POOL_MAX_CONNECTIONS
+    """How many `agent.db` files the Host keeps open for writing. Below the number of Agents that
+    write at the same time, writes slow down sharply; lower it where few open files are allowed."""
     external_mcp_issuer_url: str | None = None
     external_mcp_allow_fake_ip_webhooks: bool = False
     memory_search_uri: str | None = None

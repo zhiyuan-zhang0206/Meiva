@@ -7,7 +7,6 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
 from base.paths import repo_root, run_dir
 from base.paths.home import is_prod_install
 from meiva.support.packages.skills import builtin_skills
@@ -127,11 +126,7 @@ class PreparedHost:
 
 
 async def prepare_host(
-    instance: HeldInstanceLock,
-    process: HostProcess,
-    peer_names: frozenset[str],
-    *,
-    write_pool_max_connections: int = DEFAULT_POOL_MAX_CONNECTIONS,
+    instance: HeldInstanceLock, process: HostProcess, peer_names: frozenset[str]
 ) -> PreparedHost:
     """Open the local database and provision local agent owners before transport binding."""
     home = instance.home
@@ -156,12 +151,13 @@ async def prepare_host(
         admit_started(active, unstarted, config.node, user),
         inbox,
         lambda _: {},
-        write_pool_max_connections=write_pool_max_connections,
+        write_pool_max_connections=config.write_pool_max_connections,
     )
 
     writer = boot.open_writer(instance, local_node=config.node, darwin=process.darwin)
     signals = ClientInboxSignals(mcp_hub, loop, WatchedSet[UUID](writer.changes.mark))
     writes = replace(writer, notify_delivery=signals.committed, unstarted=unstarted)
+    _log.info("agent.db write pool: at most %d connections", writes.node.write_pool_max_connections)
     registry = HostRegistry(
         home, darwin=process.darwin, now=process.clock.now, changed=writes.changes.mark
     )

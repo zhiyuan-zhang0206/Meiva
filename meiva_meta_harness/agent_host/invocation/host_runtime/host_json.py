@@ -36,6 +36,7 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "enable_sdk",
     "harness_skip_permissions",
     "poll_s",
+    "write_pool_max_connections",
     "external_mcp_issuer_url",
     "external_mcp_allow_fake_ip_webhooks",
     "memory_search_uri",

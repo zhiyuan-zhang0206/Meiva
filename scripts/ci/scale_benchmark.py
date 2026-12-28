@@ -21,7 +21,7 @@ import tempfile
 import time
 from collections.abc import AsyncGenerator, Callable, Generator, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
@@ -40,6 +40,7 @@ from base.api_contracts.harness.arp.events import (
     Usage,
 )
 from base.clock.tests.fakes import system_clock
+from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
 from base.host.boundary.untyped import object_of
 from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.delivery import HarnessInput
@@ -423,7 +424,12 @@ class _BenchmarkDriver:
 
 
 def _setup_host_dbs(
-    home: Path, agent_ids: Sequence[UUID], *, visible_count: int, cluster_id: str
+    home: Path,
+    agent_ids: Sequence[UUID],
+    *,
+    visible_count: int,
+    cluster_id: str,
+    write_pool_max_connections: int = DEFAULT_POOL_MAX_CONNECTIONS,
 ) -> tuple[HostLocalNode, HostRegistry, dict[UUID, Harness]]:
     resolved = home.resolve()
     agents_dir = resolved / "state" / "agents"
@@ -461,6 +467,7 @@ def _setup_host_dbs(
         darwin,
         _SQLITE_TIMEOUT_S,
         CommitGate(),
+        write_pool_max_connections=write_pool_max_connections,
     )
     return node, registry, agents
 
@@ -621,6 +628,7 @@ def _build_mesh_report(
     base_fd, shut_fd = fd_phases["baseline"], fd_phases["post_shutdown"]
     return MeshReport(
         agents=profile.mesh_agents,
+        write_pool_max_connections=profile.write_pool_max_connections,
         messages_unique=total,
         messages_mesh=profile.mesh_messages,
         concurrent_steers_sent=profile.concurrent_steers,
@@ -673,6 +681,7 @@ async def run_mesh_benchmark(profile: ScaleProfile) -> MeshReport:
             agent_ids,
             visible_count=max(1, min(10, profile.mesh_agents)),
             cluster_id="scale-mesh",
+            write_pool_max_connections=profile.write_pool_max_connections,
         )
         waker = QueueWake(asyncio.get_running_loop())
         writes = HostLocalWrites(node, lambda _p, _a: True, waker)
@@ -875,6 +884,7 @@ def run_benchmark(profile: ScaleProfile) -> BenchmarkReport:
 @dataclass(frozen=True, slots=True)
 class CliArgs:
     quick: bool
+    write_pool_max_connections: int
     json_out: Path | None
     markdown_out: Path | None
 
@@ -886,6 +896,12 @@ def parse_args(argv: Sequence[str] | None = None) -> CliArgs:
     _ = group.add_argument(
         "--full", action="store_true", help="100-agent mesh & N=50..1000 roster (default)"
     )
+    _ = parser.add_argument(
+        "--write-pool-max-connections",
+        type=int,
+        default=DEFAULT_POOL_MAX_CONNECTIONS,
+        help="Most agent.db write connections the mesh keeps open (default: the Host's, %(default)s)",
+    )
     _ = parser.add_argument("--json-out", type=Path, help="Write JSON report to this path")
     _ = parser.add_argument("--markdown-out", type=Path, help="Write Markdown report to this path")
     parsed = parser.parse_args(argv)
@@ -893,6 +909,7 @@ def parse_args(argv: Sequence[str] | None = None) -> CliArgs:
     md_raw: object = getattr(parsed, "markdown_out", None)
     return CliArgs(
         bool(getattr(parsed, "quick", False)),
+        int(getattr(parsed, "write_pool_max_connections", DEFAULT_POOL_MAX_CONNECTIONS)),
         json_raw if isinstance(json_raw, Path) else None,
         md_raw if isinstance(md_raw, Path) else None,
     )
@@ -900,7 +917,11 @@ def parse_args(argv: Sequence[str] | None = None) -> CliArgs:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    report = run_benchmark(QUICK_PROFILE if args.quick else FULL_PROFILE)
+    profile = replace(
+        QUICK_PROFILE if args.quick else FULL_PROFILE,
+        write_pool_max_connections=args.write_pool_max_connections,
+    )
+    report = run_benchmark(profile)
     markdown = render_markdown(report)
     if args.json_out is not None:
         args.json_out.parent.mkdir(parents=True, exist_ok=True)

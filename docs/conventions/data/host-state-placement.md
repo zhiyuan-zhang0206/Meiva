@@ -11,7 +11,8 @@ Every piece of Agent Host data belongs to one of two places:
   write, so an input added behind it stays undelivered.
 - **`host.json`** is the static node bootstrap. Only deploy tooling or the user CLI writes
   it, and the host reads it at startup. It holds only:
-  - what must be known before the database opens;
+  - what must be known before the database opens, such as `write_pool_max_connections`, the number
+    of `agent.db` files the host keeps open for writing (1 to 2048, default 256);
   - what deploy tooling reads while the host is down;
   - what an older release must read when the user returns to it by hand, without a migration.
 

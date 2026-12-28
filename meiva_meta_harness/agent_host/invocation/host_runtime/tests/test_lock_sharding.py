@@ -485,7 +485,7 @@ def test_sqlite_write_pool_max_connections_validation_and_wiring(tmp_path: Path)
     )
     default_writes = HostLocalWrites(default_node, lambda _p, _a: True, _NoWake())
     with closing(default_writes):
-        assert default_writes._agent_write_pool._max_connections == 128
+        assert default_writes._agent_write_pool._max_connections == 256
 
 
 def test_sqlite_write_pool_bounds_fds_under_40_concurrent_agents_and_zero_leak_on_close(
