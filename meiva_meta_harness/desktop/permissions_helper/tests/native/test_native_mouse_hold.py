@@ -11,6 +11,7 @@ from base.host.proc import run_bounded
 from ..support import (
     INPUT_HARNESS,
     between,
+    dispatch_body,
     dispatch_stubs,
     helper_source,
     input_bodies,
@@ -58,15 +59,15 @@ let corner = CGPoint(x: 0, y: 0)
 
 
 def _run(tmp_path: Path, name: str, checks: str) -> str:
-    source = helper_source()
+    source = helper_source("Input.swift")
     program = (
         INPUT_HARNESS
-        + input_bodies(source)
+        + input_bodies()
         + between(source, "func click(", "/// A bounded straight-line")
         + between(source, "/// A bounded straight-line", "/// Post a single key")
-        + between(source, "func key(", "/// Report the geometry")
+        + between(source, "func key(", "/// Type a UTF-8 string")
         + dispatch_stubs(_STUBBED)
-        + between(source, "func dispatch(", "// MARK: - Held mouse monitor")
+        + dispatch_body()
         + _PRELUDE
         + checks
     )

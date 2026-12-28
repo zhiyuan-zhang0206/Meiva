@@ -8,7 +8,7 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ... import lifecycle
+from ..support import between, helper_source, request_fields
 
 _NEEDS_SWIFT = pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
@@ -41,18 +41,8 @@ final class NSPasteboard {
 
 
 def _sources() -> str:
-    source = lifecycle.SOURCE.read_text()
-    unknown = (
-        "func rejectUnknownFields("
-        + source.split("func rejectUnknownFields(", 1)[1].split("func logIndicator(", 1)[0]
-    )
-    clipboard = (
-        "// MARK: - Clipboard"
-        + source.split("// MARK: - Clipboard", 1)[1].split("/// Report the on-screen geometry", 1)[
-            0
-        ]
-    )
-    return _HARNESS + unknown + clipboard
+    clipboard = between(helper_source("Desktop.swift"), "// MARK: - Clipboard")
+    return _HARNESS + request_fields() + clipboard
 
 
 def _run(tmp_path: Path, checks: str) -> str:

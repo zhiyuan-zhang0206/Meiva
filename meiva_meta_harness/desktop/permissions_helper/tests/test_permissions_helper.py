@@ -27,8 +27,10 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from meiva_meta_harness.desktop.permissions_helper import launchd_job, lifecycle, signing_identity
 from meiva_meta_harness.desktop.permissions_helper.tests.support import (
+    between,
     helper_build_env,
     helper_install_env,
+    helper_source,
     launchctl_reply,
     launchd_facts,
     refuse_tools,
@@ -252,11 +254,9 @@ def test_spawn_process_preserves_reused_result(fake_helper: HelperStarter) -> No
 
 
 def test_spawn_core_resets_child_signal_state() -> None:
-    source = (
-        Path(__file__).parents[4]
-        / "meiva_meta_harness/desktop/permissions_helper/helper/main.swift"
-    ).read_text()
-    spawn_source = source.split("func spawnDetachedChild", 1)[1].split("func sessionList", 1)[0]
+    spawn_source = between(
+        helper_source("Sessions.swift"), "func spawnDetachedChild", "func sessionList"
+    )
 
     # Children inherit the calling thread's signal mask through posix_spawn, and a spawn from a
     # GCD worker thread inherits libdispatch's blocked signals including SIGTERM. Without the
@@ -316,8 +316,10 @@ class StagedBundle:
 
 
 def stage_bundle(tmp_path: Path, *, exe_present: bool, identity: bool = True) -> StagedBundle:
-    src = tmp_path / "main.swift"
-    src.write_text("// swift")
+    swift = tmp_path / "swift"
+    swift.mkdir()
+    for name in ("main.swift", "Input.swift"):
+        (swift / name).write_text(f"// {name}")
     info = tmp_path / "Info.plist"
     info.write_bytes(b"<plist/>")
     entitlements = tmp_path / "helper.entitlements"
@@ -330,7 +332,7 @@ def stage_bundle(tmp_path: Path, *, exe_present: bool, identity: bool = True) ->
         exe.parent.mkdir(parents=True)
         exe.write_bytes(b"\x00")  # written last, so its mtime is at least the sources'
     sources = lifecycle.HelperSources(
-        source=src,
+        swift_dir=swift,
         info_plist=info,
         entitlements=entitlements,
     )

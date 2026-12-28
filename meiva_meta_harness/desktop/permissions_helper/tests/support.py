@@ -157,19 +157,48 @@ var abortStops = 0
 """
 
 
-def helper_source() -> str:
+# meiva:note
+# One file of the helper's Swift module, by name: a test slices the file that owns what it runs.
+def helper_source(name: str) -> str:
     from meiva_meta_harness.desktop.permissions_helper import lifecycle
 
-    return lifecycle.SOURCE.read_text()
+    return (lifecycle.SWIFT_DIR / name).read_text()
 
 
-def between(source: str, start: str, end: str) -> str:
-    return start + source.split(start, 1)[1].split(end, 1)[0]
+# meiva:note
+# `source` from `start` up to `end`, or to the end of the file when no `end` is named.
+def between(source: str, start: str, end: str | None = None) -> str:
+    assert start in source, start
+    body = source.split(start, 1)[1]
+    if end is None:
+        return start + body
+    assert end in body, end
+    return start + body.split(end, 1)[0]
 
 
-def input_bodies(source: str) -> str:
-    return between(source, "func rejectUnknownFields(", "func logIndicator(") + between(
-        source, "func inputNumber(", "/// Post a synthetic mouse click"
+def request_fields() -> str:
+    return between(helper_source("Wire.swift"), "// MARK: - Request fields")
+
+
+def input_bodies() -> str:
+    return (
+        request_fields()
+        + between(
+            helper_source("Desktop.swift"),
+            "/// The pointer's live position",
+            "// MARK: - Clipboard",
+        )
+        + between(
+            helper_source("Input.swift"),
+            "// MARK: - Events",
+            "/// Post a synthetic mouse click",
+        )
+    )
+
+
+def dispatch_body() -> str:
+    return between(
+        helper_source("Server.swift"), "func dispatch(", "// MARK: - Single-instance guard"
     )
 
 

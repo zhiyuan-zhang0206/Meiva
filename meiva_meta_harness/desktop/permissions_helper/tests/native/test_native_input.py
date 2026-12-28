@@ -8,18 +8,25 @@ import pytest
 
 from base.host.proc import run_bounded
 
-from ..support import INPUT_HARNESS, between, dispatch_stubs, helper_source, input_bodies
+from ..support import (
+    INPUT_HARNESS,
+    between,
+    dispatch_body,
+    dispatch_stubs,
+    helper_source,
+    input_bodies,
+)
 
 
 @pytest.mark.skipif(
     sys.platform != "darwin" or shutil.which("swift") is None, reason="needs Swift on macOS"
 )
 def test_native_input_events_validation_and_release(tmp_path: Path) -> None:
-    source = helper_source()
-    helpers = input_bodies(source)
+    source = helper_source("Input.swift")
+    helpers = input_bodies()
     click = between(source, "func click(", "/// A bounded straight-line")
-    actions = between(source, "func key(", "/// Report the geometry")
-    dispatch = between(source, "func dispatch(", "// MARK: - Held mouse monitor")
+    actions = between(source, "func key(", "/// Type a UTF-8 string")
+    dispatch = dispatch_body()
     stubs = dispatch_stubs(
         [
             "requestGrants",

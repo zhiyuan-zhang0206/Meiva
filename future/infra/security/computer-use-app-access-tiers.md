@@ -52,7 +52,7 @@ system settings and trading or payment apps, for every agent on the machine.
   bundle id rather than the display name that `frontmost_app` returns.
 - **Checkpoint.** The helper already decides, per input, which window or
   frontmost application the input lands on, for the capture badge
-  (`indicatorWindow`, `dispatch` in `helper/main.swift`): the window under the
+  (`indicatorWindow` in `helper/Indicator.swift`, `dispatch` in `helper/Server.swift`): the window under the
   point for `click` / `move` / `scroll` / `drag`, the frontmost application for
   `type` / `key`, the pinned PID for `ax_act`. A tier check would reuse that
   decision and sit beside the fail-safe check, so a refused action marks and
