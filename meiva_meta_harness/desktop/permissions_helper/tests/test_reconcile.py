@@ -53,6 +53,7 @@ class Login:
         self.failure = ""
         self.events: list[str] = []
         self.wrapped: dict[Path, tuple[list[str], int | None]] = {}
+        self.loaded_programs: dict[Path, str] = {}
         self.wrapped_events: list[tuple[str, str, bytes]] = []
         self.started: list[tuple[bytes, bytes, bytes]] = []
         self.staged: Path | None = None
@@ -121,7 +122,8 @@ class Login:
                 return query
             argv, pid = self.wrapped[path]
             block = "".join(f"\t\t{arg}\n" for arg in argv)
-            lines = f"\targuments = {{\n{block}\t}}\n"
+            program = self.loaded_programs.get(path, argv[0])
+            lines = f"\tprogram = {program}\n\targuments = {{\n{block}\t}}\n"
             if pid is not None:
                 lines += f"\tpid = {pid}\n"
             result.stdout = lines.encode()
@@ -229,6 +231,10 @@ def test_rebuild_restarts_wrapped_jobs_only_while_replacing_image(
         pid=1236,
     )
     login.wrap("meiva.bridge.stopped", login.exe, pid=1237, loaded=False)
+    login.wrap("meiva.bridge.program-override", login.exe, pid=1238)
+    login.loaded_programs[login.plist.with_name("meiva.bridge.program-override.plist")] = (
+        "/bin/false"
+    )
     if bootstrap_fails:
         login.failure = "bootstrap"
         with pytest.raises(lifecycle.PermissionsHelperBuildError, match="helper activation failed"):

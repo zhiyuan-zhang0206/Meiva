@@ -129,7 +129,23 @@ fn launchd_uses_permissions_launcher(output: &str) -> bool {
         return false;
     }
     let args: Vec<&str> = lines.take_while(|line| *line != "}").take(3).collect();
-    launcher_prefix_length(&args) != 0
+    let program = output
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("program = "));
+    launcher_prefix_length(&args) != 0 && program.is_none_or(|path| path == args[0])
+}
+
+#[cfg(test)]
+#[test]
+fn launchd_wrapper_detection_checks_which_program_launchd_executes() {
+    let helper = "/home/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper";
+    let args = format!("arguments = {{\n{helper}\n--run\n--\n/bin/true\n}}");
+    assert!(launchd_uses_permissions_launcher(&format!(
+        "program = {helper}\n{args}"
+    )));
+    assert!(!launchd_uses_permissions_launcher(&format!(
+        "program = /bin/false\n{args}"
+    )));
 }
 
 fn launchd_service_pid(output: &str) -> Option<u32> {

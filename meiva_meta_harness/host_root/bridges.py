@@ -67,7 +67,7 @@ def _bridge_definition(plist_path: Path) -> dict[str, object]:
 
 def _bridge_arguments(loaded: dict[str, object], plist_path: Path) -> list[str]:
     try:
-        args = _STR_LIST.validate_python(loaded.get("ProgramArguments"))
+        args = _STR_LIST.validate_python(loaded.get("ProgramArguments"), strict=True)
     except ValueError as exc:
         raise ValueError(
             f"Bridge plist ProgramArguments must be a non-empty string list: {plist_path}"

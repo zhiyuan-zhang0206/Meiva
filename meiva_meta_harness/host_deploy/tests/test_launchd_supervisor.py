@@ -92,15 +92,18 @@ def test_launchd_supervisor_status_command_lines() -> None:
 
 
 def test_wrapped_probe_uses_child_while_stop_targets_the_launchd_job() -> None:
-    output = (
+    helper = "/home/helper/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper"
+    arguments = (
         "\tstate = running\n"
         "\targuments = {\n"
-        "\t\t/home/helper/MeivaPermissionsHelper.app/Contents/MacOS/MeivaPermissionsHelper\n"
+        f"\t\t{helper}\n"
         "\t\t--run\n\t\t--\n\t\t/bin/python\n\t}\n"
         "\tpid = 4242\n"
     )
+    output = f"\tprogram = {helper}\n{arguments}"
     ticker = _Ticker()
     cmds = _Commands(
+        (0, f"\tprogram = /bin/false\n{arguments}"),
         (0, output),
         (0, "4243\n"),
         (0, output),
@@ -109,9 +112,11 @@ def test_wrapped_probe_uses_child_while_stop_targets_the_launchd_job() -> None:
         (113, ""),
     )
     supervisor = LaunchdSupervisor(cmds, ticker.sleep, ticker.monotonic)
+    assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.RUNNING, 4242)
     assert supervisor.status(_SERVICE) == ProcessStatus(ServiceState.RUNNING, 4243)
     supervisor.stop(_SERVICE)
     assert cmds.calls == [
+        ["launchctl", "print", _TARGET],
         ["launchctl", "print", _TARGET],
         ["/usr/bin/pgrep", "-P", "4242"],
         ["launchctl", "print", _TARGET],

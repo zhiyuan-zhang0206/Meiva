@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import plistlib
 from pathlib import Path
 
@@ -44,6 +45,9 @@ def test_preflight_parses_the_payload_of_a_wrapped_unit(tmp_path: Path, kind: st
     argv = TypeAdapter(list[str]).validate_python(plist["ProgramArguments"])
     plist["ProgramArguments"] = [*_PREFIX, *argv]
     validate_rendered_unit(kind, plistlib.dumps(plist), ctx, uid=501)
+    plist["ProgramArguments"] = [os.fsencode(_PREFIX[0]), *_PREFIX[1:], *argv]
+    with pytest.raises(ValueError, match="invalid ProgramArguments"):
+        validate_rendered_unit(kind, plistlib.dumps(plist), ctx, uid=501)
     plist["ProgramArguments"] = list(_PREFIX)
     with pytest.raises(ValueError, match="must contain an executable"):
         validate_rendered_unit(kind, plistlib.dumps(plist), ctx, uid=501)

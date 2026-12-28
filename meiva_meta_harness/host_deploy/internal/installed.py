@@ -43,7 +43,7 @@ def parse_definition(raw: bytes) -> Definition:
 
 def _program_arguments(definition: Definition) -> tuple[str, ...]:
     try:
-        return tuple(_ARGUMENTS.validate_python(definition.get("ProgramArguments")))
+        return tuple(_ARGUMENTS.validate_python(definition.get("ProgramArguments"), strict=True))
     except ValueError:
         return ()
 

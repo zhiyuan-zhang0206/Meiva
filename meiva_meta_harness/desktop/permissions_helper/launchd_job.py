@@ -178,10 +178,14 @@ def _launches_helper(args: Sequence[str], executable: Path) -> bool:
 def _wrapped_definition(path: Path, executable: Path) -> bool:
     try:
         unit = _PLIST_DICT.validate_python(plistlib.loads(path.read_bytes()))
-        args = _PLIST_ARGS.validate_python(unit.get("ProgramArguments"))
+        args = _PLIST_ARGS.validate_python(unit.get("ProgramArguments"), strict=True)
     except (OSError, ExpatError, ValueError):
         return False
-    return unit.get("Label") == path.stem and _launches_helper(args, executable)
+    return (
+        unit.get("Label") == path.stem
+        and _launches_helper(args, executable)
+        and unit.get("Program", args[0]) == args[0]
+    )
 
 
 @dataclass(frozen=True, slots=True)

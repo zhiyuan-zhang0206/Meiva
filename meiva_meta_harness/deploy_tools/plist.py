@@ -62,7 +62,7 @@ _PLIST_ARGS = TypeAdapter(list[str])
 def _program_arguments(raw: bytes) -> list[str]:
     try:
         loaded = _PLIST_OBJECT.validate_python(plistlib.loads(raw))
-        args = _PLIST_ARGS.validate_python(loaded.get("ProgramArguments"))
+        args = _PLIST_ARGS.validate_python(loaded.get("ProgramArguments"), strict=True)
     except (plistlib.InvalidFileException, ValueError) as exc:
         raise ValueError(f"Rendered plist has invalid ProgramArguments: {exc}") from None
     payload = args[launcher_prefix_length(args) :]

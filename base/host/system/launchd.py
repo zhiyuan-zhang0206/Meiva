@@ -24,11 +24,16 @@ def launcher_prefix_length(argv: Sequence[str]) -> int:
 
 
 def launchd_program_arguments(print_output: str) -> tuple[str, ...]:
-    """The argument block of a loaded job reported by launchctl print."""
-    lines = iter(print_output.splitlines())
+    """Arguments whose first entry names the loaded job's executable."""
+    fields = tuple(map(str.strip, print_output.splitlines()))
+    program = next(
+        (line.removeprefix("program = ") for line in fields if line.startswith("program = ")), None
+    )
+    lines = iter(fields)
     for line in lines:
-        if line.strip() == "arguments = {":
-            return tuple(takewhile(lambda arg: arg != "}", map(str.strip, lines)))
+        if line == "arguments = {":
+            args = tuple(takewhile(lambda arg: arg != "}", lines))
+            return args if program is None or args[:1] == (program,) else ()
     return ()
 
 
