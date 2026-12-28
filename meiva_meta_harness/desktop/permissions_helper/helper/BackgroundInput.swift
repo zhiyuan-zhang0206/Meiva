@@ -227,10 +227,10 @@ private func post(_ events: [CGEvent], to target: BackgroundWindow) -> [String: 
     }
 }
 
-/// `bg_type`: send `text` to the window as one key press per Unicode code point, so that no event
-/// comes near the 20 UTF-16 units it can carry. A line break (CRLF counts as one) and a tab are the
-/// real Return and Tab keys. The reply says `posted`, not typed: macOS gives no receipt. No error
-/// here carries the text, which may be a secret.
+/// `bg_type`: send `text` to the window as one key press per Unicode code point, so that delivery
+/// never depends on how much text one event may carry. A line break (CRLF counts as one) and a tab
+/// are the real Return and Tab keys. The reply says `posted`, not typed: macOS gives no receipt. No
+/// error here carries the text, which may be a secret.
 func bgType(_ req: [String: Any]) throws -> [String: Any] {
     try rejectUnknownFields(req, allowed: ["pid", "window_id", "text"])
     guard let text = req["text"] as? String, !text.isEmpty else {

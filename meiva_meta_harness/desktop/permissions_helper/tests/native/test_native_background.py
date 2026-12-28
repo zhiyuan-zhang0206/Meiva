@@ -382,7 +382,7 @@ precondition(result["posted"] as? Int == 6 && result["frontmost_changed"] as? Bo
 // CRLF is one Return, and a CR before it is another.
 reset(); result = done("bg_type", ["text": "a\r\nb\r\r\n"])
 precondition(presses().map { $0.key } == [0, 36, 0, 36, 36] && result["posted"] as? Int == 5)
-// One visible character can be longer than an event may carry; its code points are sent one by one.
+// One visible character can hold any number of code points; they are sent one by one.
 let stacked = "e" + String(repeating: "\u{301}", count: 40)
 reset(); result = done("bg_type", ["text": stacked])
 precondition(stacked.count == 1 && result["posted"] as? Int == 41)
