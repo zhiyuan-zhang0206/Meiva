@@ -61,7 +61,7 @@ AGENT_SETTING_DEFAULTS: Mapping[str, tuple[str, SettingValue]] = {
     "message_timestamps": ("general", True),
     "passive_memory_recall_enabled": ("agent", False),
     "prompt_action_caution_enabled": ("agent", None),
-    "prompt_codeact_enabled": ("agent", True),
+    "prompt_code_mode_enabled": ("agent", True),
     "prompt_delegation_check_enabled": ("agent", None),
     "prompt_invest_future_enabled": ("agent", None),
     "prompt_keep_it_simple_enabled": ("agent", None),
@@ -130,7 +130,7 @@ class Prompt:
     system_prompt_extra: tuple[str, ...]
     skills_to_inject_into_system_prompt: tuple[str, ...]
     skills_to_expand_at_start: tuple[str, ...]
-    prompt_codeact_enabled: bool
+    prompt_code_mode_enabled: bool
     prompt_sequential_tool_calls_enabled: bool
     fast_acknowledgement: bool
     sdk_disable: tuple[str, ...]

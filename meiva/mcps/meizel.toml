@@ -10,4 +10,4 @@ exports = ["clients.py", "tests"]
 "_tools.py" = "ServerProxy exposes <server>.<tool> for the tools the MCP server itself lists; the tool names are the server's"
 
 [roots]
-"__init__.py" = { kinds = ["clock", "environ"], why = "CodeAct turns without a bound PG process context resolve MEIVA_CHROME_MCP_SOCKET / MEIVA_COMPUTER_MCP_SOCKET / MEIVA_HOST_SDK_SOCKET directly from the process environment and stamp DiskCache TTL with wall-clock time" }
+"__init__.py" = { kinds = ["clock", "environ"], why = "Code Mode turns without a bound PG process context resolve MEIVA_CHROME_MCP_SOCKET / MEIVA_COMPUTER_MCP_SOCKET / MEIVA_HOST_SDK_SOCKET directly from the process environment and stamp DiskCache TTL with wall-clock time" }

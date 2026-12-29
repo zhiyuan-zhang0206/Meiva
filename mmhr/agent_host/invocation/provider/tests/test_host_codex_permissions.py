@@ -162,7 +162,7 @@ def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None
     assert "meiva.agents.send_message" not in session.config.developer_instructions
 
 
-_NODE_CODEACT = """
+_NODE_CODE_MODE = """
 import os
 from pathlib import Path
 import meiva
@@ -187,13 +187,13 @@ meiva.ui.close_question(1)
 """
 
 
-async def test_codeact_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
+async def test_code_mode_sdk_without_settings_or_postgres(tmp_path: Path) -> None:
     # A Unix socket path is limited to about 100 bytes, so the listener lives under /tmp.
-    with TemporaryDirectory(prefix="meiva-codeact-", dir="/tmp") as directory:
-        await _codeact_round_trip(tmp_path.resolve(), Path(directory) / "s")
+    with TemporaryDirectory(prefix="meiva-code-mode-", dir="/tmp") as directory:
+        await _code_mode_round_trip(tmp_path.resolve(), Path(directory) / "s")
 
 
-async def _codeact_round_trip(work: Path, socket: Path) -> None:
+async def _code_mode_round_trip(work: Path, socket: Path) -> None:
     tools = HostToolLaunch(socket, Path(sys.executable), UUID(int=1), lambda _: nullcontext())
     replies: dict[str, dict[str, object]] = {
         "identity": {
@@ -248,7 +248,7 @@ async def _codeact_round_trip(work: Path, socket: Path) -> None:
         child = await asyncio.create_subprocess_exec(
             env["MEIVA_PYTHON"],
             "-c",
-            _NODE_CODEACT,
+            _NODE_CODE_MODE,
             cwd=work,
             env=env,
             stdout=asyncio.subprocess.PIPE,

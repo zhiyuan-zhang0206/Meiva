@@ -234,7 +234,7 @@ def _permission_reply() -> str:
         {
             "mode": "default" if scrubbed else mode,
             "host_mcp": "meiva_host" in mcp,
-            "codeact": "Meiva Python SDK (CodeAct)" in instruction,
+            "code_mode": "Meiva Python SDK (Code Mode)" in instruction,
             "send_advertised": "meiva.agents.send_message(" in instruction,
             "sdk_env": [
                 os.environ.get(key)

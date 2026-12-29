@@ -30,7 +30,7 @@ def _established_agent_id(ctx: HarnessContext, note: str) -> UUID | None:
 
 def exec_timeout_note(ctx: HarnessContext) -> HumanMessage | None:
 
-    if not INPUT_PROFILES[ctx.harness].codeact_timeout:
+    if not INPUT_PROFILES[ctx.harness].code_mode_timeout:
         return None
     if _established_agent_id(ctx, "exec-timeout") is None:
         return None

@@ -1,6 +1,6 @@
 # meiva:note
 # Run by `test_memory.py` in a clean interpreter that binds no context, as an external harness's
-# CodeAct subprocess does: reads `SHARED_PATH` and `PERSONAL_PATH` and runs one `search`, printing
+# Code Mode subprocess does: reads `SHARED_PATH` and `PERSONAL_PATH` and runs one `search`, printing
 # each outcome (its value, or the error's type and message) as one JSON object, so the test can
 # assert both the host-launched answers and the refusals outside a host.
 

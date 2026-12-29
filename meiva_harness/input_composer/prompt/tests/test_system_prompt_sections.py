@@ -34,3 +34,12 @@ def test_every_registered_section_renders_from_the_same_inputs() -> None:
     assert all(isinstance(text, str) for text in rendered)
     assert len(rendered) == len(sections)
     assert any(text for text in rendered)
+
+
+def test_code_mode_guidance_can_be_disabled() -> None:
+    heading = "# Code Mode — batch work into fewer calls"
+    default = _inputs()
+    disabled = _inputs(agent__prompt_code_mode_enabled=False)
+
+    assert any(heading in section.build(default) for section in FRAMEWORK_SECTIONS)
+    assert all(heading not in section.build(disabled) for section in FRAMEWORK_SECTIONS)
