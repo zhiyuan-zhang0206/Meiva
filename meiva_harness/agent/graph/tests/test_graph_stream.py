@@ -194,6 +194,7 @@ async def test_llm_node_keeps_the_usage_reading(
 
 
 async def test_exec_node_protects_archives_referenced_by_its_current_state(
+    tmp_path: Path,
     unit_home: Path,
     hosted_resources: HostedTurnResources,
 ) -> None:
@@ -217,7 +218,7 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
         ),
         runtime,
         config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
     )
     prior_output = messages_of(first)[0]
     directory = overflow_dir(fixture_workspace(7, unit_home))
@@ -230,7 +231,10 @@ async def test_exec_node_protects_archives_referenced_by_its_current_state(
         halted=False,
     )
     result = await exec_node(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        state,
+        runtime,
+        config,
+        process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
     )
 
     assert new_body in messages_of(result)[0].content

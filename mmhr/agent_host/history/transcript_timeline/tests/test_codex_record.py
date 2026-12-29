@@ -62,10 +62,6 @@ SESSION_KINDS = [
 ]
 
 
-def _text(name: str) -> str:
-    return (FIXTURES / f"{name}.jsonl").read_text()
-
-
 def _sent() -> dict[str, list[TimelineItem]]:
     return {key: [inbound(row, f"input {key}")] for key, row in INPUTS.items()}
 
@@ -77,7 +73,7 @@ def _read(tmp_path: Path, text: str) -> RecordFile:
 
 
 def test_a_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -> None:
-    text = _text("session")
+    text = (FIXTURES / "session.jsonl").read_text()
     result = window(_read(tmp_path, text), harness=CODEX, sent=_sent())
     items = [projected.item for projected in result.items]
     assert [item.kind for item in items] == SESSION_KINDS
@@ -104,7 +100,9 @@ def test_a_thread_reads_as_the_conversation_in_file_order(tmp_path: Path) -> Non
 
 
 def test_a_message_added_to_a_running_turn_is_its_own_input_in_file_order(tmp_path: Path) -> None:
-    items = window(_read(tmp_path, _text("session")), harness=CODEX, sent=_sent()).items
+    items = window(
+        _read(tmp_path, (FIXTURES / "session.jsonl").read_text()), harness=CODEX, sent=_sent()
+    ).items
     texts = [(p.item.kind, p.item.payload) for p in items]
     steer = texts.index(("user_message", "input cid-session-added"))
     assert texts[steer - 1][1] == "\u793a\u4f8b\u547d\u4ee4\u6b63\u5728\u6267\u884c\u3002"
@@ -115,18 +113,24 @@ def test_a_message_added_to_a_running_turn_is_its_own_input_in_file_order(tmp_pa
 def test_a_file_change_a_web_search_an_image_view_and_a_sub_agent_are_calls_with_results(
     tmp_path: Path,
 ) -> None:
-    session = window(_read(tmp_path, _text("session")), harness=CODEX, sent=_sent()).items
+    session = window(
+        _read(tmp_path, (FIXTURES / "session.jsonl").read_text()), harness=CODEX, sent=_sent()
+    ).items
     patch = next(p for p in session if p.item.source == "patch")
     assert patch.item.payload == "# add: /sample/list.txt\napples"
     tools = window(
-        _read(tmp_path, _text("tools")), harness=CODEX, sent={"cid-tools-1": [inbound(30)]}
+        _read(tmp_path, (FIXTURES / "tools.jsonl").read_text()),
+        harness=CODEX,
+        sent={"cid-tools-1": [inbound(30)]},
     ).items
     assert [(p.item.kind, p.item.source) for p in tools if p.item.kind == "tool_call"] == [
         ("tool_call", "web_search"),
         ("tool_call", "view_image"),
     ]
     spawn = window(
-        _read(tmp_path, _text("spawn")), harness=CODEX, sent={"cid-child-1": [inbound(31)]}
+        _read(tmp_path, (FIXTURES / "spawn.jsonl").read_text()),
+        harness=CODEX,
+        sent={"cid-child-1": [inbound(31)]},
     ).items
     call = next(p for p in spawn if p.item.source == "spawnAgent")
     result = spawn[spawn.index(call) + 1]
@@ -151,7 +155,10 @@ def _inflate(node: object, url: str) -> None:
 
 
 def test_a_picture_in_a_row_never_reaches_an_item(tmp_path: Path) -> None:
-    rows = [object_of(json.loads, line) for line in _text("session").splitlines()]
+    rows = [
+        object_of(json.loads, line)
+        for line in (FIXTURES / "session.jsonl").read_text().splitlines()
+    ]
     huge = "data:image/png;base64," + "A" * 4_000_000
     for row in rows:
         _inflate(row, huge)
@@ -168,7 +175,7 @@ def test_a_row_the_reader_does_not_know_is_skipped_and_reported_once(tmp_path: P
     messages: list[str] = []
     sink = logger.add(lambda message: messages.append(str(message)), level="WARNING")
     try:
-        text = unknown + _text("session") + unknown + unknown
+        text = unknown + (FIXTURES / "session.jsonl").read_text() + unknown + unknown
         items = window(_read(tmp_path, text), harness=CODEX, sent=_sent()).items
     finally:
         logger.remove(sink)

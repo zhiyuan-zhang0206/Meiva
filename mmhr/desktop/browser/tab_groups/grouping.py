@@ -198,11 +198,12 @@ def stage_extension(extension_dir: Path) -> None:
         return
     extension_dir.mkdir(parents=True, exist_ok=True)
     worker_name = _worker_file()
-    write_bytes_atomic(
-        extension_dir / worker_name,
-        (EXTENSION_DIR / worker_name).read_bytes(),
-        mode=0o644,
-    )
+    for worker in EXTENSION_DIR.glob("group-*.js"):
+        if worker.name == worker_name:
+            write_bytes_atomic(extension_dir / worker_name, worker.read_bytes(), mode=0o644)
+            break
+    else:
+        raise FileNotFoundError(EXTENSION_DIR / worker_name)
     write_bytes_atomic(
         extension_dir / "manifest.json",
         (EXTENSION_DIR / "manifest.json").read_bytes(),

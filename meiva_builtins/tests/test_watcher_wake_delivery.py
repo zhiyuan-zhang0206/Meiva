@@ -243,19 +243,11 @@ def agent_home(sdk_environment: object, unit_home: Path) -> UUID:
 
 
 def test_lite_script_handoff_dir_uses_workspace_dir(agent_home: UUID, unit_home: Path) -> None:
-    suffix = "codebase_sweep_lite"
-    target = "HD"
-    filename = "codebase_sweep_lite.py"
-    """Importing a lite script only defines functions at module top level
-    (unlike the full orchestrators below), so a full exec is safe here."""
-    namespace: dict[str, object] = {"__name__": f"{filename}_under_test"}
-    exec(
-        compile(
-            (_DYNAMIC_WORKFLOW_SCRIPTS / filename).read_text(encoding="utf-8"), filename, "exec"
-        ),
-        namespace,
-    )
-    assert namespace[target] == fixture_workspace(1, unit_home) / suffix
+    script = _DYNAMIC_WORKFLOW_SCRIPTS / "codebase_sweep_lite.py"
+    # A lite script defines its functions at import and only launches agents when asked to run a wave.
+    namespace: dict[str, object] = {"__name__": f"{script.stem}_under_test"}
+    exec(compile(script.read_text(encoding="utf-8"), str(script), "exec"), namespace)
+    assert namespace["HD"] == fixture_workspace(1, unit_home) / "codebase_sweep_lite"
 
 
 def test_orchestrator_template_handoff_dir_uses_workspace_dir(

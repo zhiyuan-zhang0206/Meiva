@@ -8,6 +8,7 @@ from __future__ import annotations
 import os
 import random
 from collections.abc import AsyncIterator, Mapping
+from pathlib import Path
 
 import pytest
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -46,10 +47,10 @@ class _Counter(BaseModel):
     seen: int = 0
 
 
-def test_every_node_receives_the_plugins_state_channels() -> None:
+def test_every_node_receives_the_plugins_state_channels(tmp_path: Path) -> None:
     registry = ExtensionRegistry((("demo", FeatureContributions(state=(_Counter,))),))
 
-    graph = build_graph(None, registry, parent=live_parent_facts(), rng=_rng())
+    graph = build_graph(None, registry, parent=live_parent_facts(tmp_path), rng=_rng())
 
     state_cls = graph.builder.state_schema
     assert state_cls is not agent_state.BaseAgentState
@@ -91,8 +92,8 @@ async def _stream(
         yield object_mapping(chunk)
 
 
-async def test_the_built_in_loop_runs_its_meiva_harness_nodes() -> None:
-    graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
+async def test_the_built_in_loop_runs_its_meiva_harness_nodes(tmp_path: Path) -> None:
+    graph = build_graph(None, EMPTY, parent=live_parent_facts(tmp_path), rng=_rng())
     state = AgentState(
         messages=[
             SystemMessage(content="prompt"),
@@ -117,9 +118,9 @@ async def test_the_built_in_loop_runs_its_meiva_harness_nodes() -> None:
     assert "harness_turn" not in seen
 
 
-async def test_compiled_graph_rejects_external_harnesses() -> None:
+async def test_compiled_graph_rejects_external_harnesses(tmp_path: Path) -> None:
     harness = Harness.CODEX
-    graph = build_graph(None, EMPTY, parent=live_parent_facts(), rng=_rng())
+    graph = build_graph(None, EMPTY, parent=live_parent_facts(tmp_path), rng=_rng())
     state = AgentState(messages=[SystemMessage(content="prompt"), HumanMessage(content="hi")])
 
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
@@ -127,7 +128,7 @@ async def test_compiled_graph_rejects_external_harnesses() -> None:
             pass
 
 
-async def test_every_graph_node_rejects_external_harnesses() -> None:
+async def test_every_graph_node_rejects_external_harnesses(tmp_path: Path) -> None:
     harness = Harness.CODEX
     ctx = make_context(harness)
     rt = Runtime(context=ctx)
@@ -146,5 +147,5 @@ async def test_every_graph_node_rejects_external_harnesses() -> None:
         _ = await llm_node(state, rt, cfg, rng=_rng())
     with pytest.raises(RuntimeError, match="Meiva Harness turns"):
         _ = await exec_node(
-            state, rt, cfg, process=SubprocessExecProcess(live_parent_facts(), _rng())
+            state, rt, cfg, process=SubprocessExecProcess(live_parent_facts(tmp_path), _rng())
         )

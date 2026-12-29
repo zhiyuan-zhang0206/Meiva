@@ -15,6 +15,7 @@ keys (`"<plugin>__<field>"`) because state_update is the LangGraph reducer input
 
 import random
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Annotated, cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -200,7 +201,7 @@ def test_plugin_state_schema_rejects_non_messages_core_key() -> None:
         build_agent_state(_registry(delta_test=_Halting))
 
 
-async def test_exec_node_merges_plugin_messages_with_framework_toolmessage():
+async def test_exec_node_merges_plugin_messages_with_framework_toolmessage(tmp_path: Path):
     """A plugin that declared `messages` and wrote it this turn must not lose
     the exec ToolMessage: merge_exec_notes combines both deltas into the
     Command — the exec result FIRST, plugin notes after (Anthropic-compat
@@ -229,7 +230,10 @@ async def test_exec_node_merges_plugin_messages_with_framework_toolmessage():
     runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        state,
+        runtime,
+        config,
+        process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
     )
 
     update = command_update(cmd)
@@ -307,7 +311,7 @@ def ai_message_with_code(code: str) -> AIMessage:
     )
 
 
-async def test_exec_node_merges_plugin_state_update_into_command():
+async def test_exec_node_merges_plugin_state_update_into_command(tmp_path: Path):
     """user code writes meiva.state_update[key]=value → Command(update) contains key:value."""
 
     class _StateWithPlugin(BaseAgentState):
@@ -324,7 +328,7 @@ async def test_exec_node_merges_plugin_state_update_into_command():
         cast(BaseAgentState, state),
         runtime,
         config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
     )
 
     update = command_update(cmd)
@@ -333,7 +337,7 @@ async def test_exec_node_merges_plugin_state_update_into_command():
     assert "halted" in update
 
 
-async def test_exec_node_commits_a_core_field_the_sdk_writes():
+async def test_exec_node_commits_a_core_field_the_sdk_writes(tmp_path: Path):
     """The SDK itself writes a few core channels: no plugin declares them and they still pass the
     key guard into Command(update)."""
     code = "import meiva\nmeiva.state_update['ended_with_reason'] = 'done'"
@@ -341,7 +345,10 @@ async def test_exec_node_commits_a_core_field_the_sdk_writes():
     runtime, config = make_runtime_and_config(AsyncMock())
 
     cmd = await exec_node_impl(
-        state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+        state,
+        runtime,
+        config,
+        process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
     )
 
     assert command_update(cmd)["ended_with_reason"] == "done"
@@ -354,7 +361,7 @@ async def test_exec_node_commits_a_core_field_the_sdk_writes():
 # `_BASE_STATE_FIELDS` is derived from BaseAgentState.model_fields, so the guard covers every
 # base field, including the nested compact / memory sub-states. A plugin writing any of these
 # via state_update without declaring it raises.
-async def test_state_update_base_field_key_raises() -> None:
+async def test_state_update_base_field_key_raises(tmp_path: Path) -> None:
     """plugin missing prefix typo writes base field name into state_update → ValueError
     immediately blows up. Without this check, Python dict literal **spread would overwrite,
     plugin silently clobbers framework's base channel (messages / halted / compact / memory)
@@ -368,11 +375,14 @@ async def test_state_update_base_field_key_raises() -> None:
 
     with pytest.raises(ValueError, match=r"base field.*halted"):
         await exec_node_impl(
-            state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+            state,
+            runtime,
+            config,
+            process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
         )
 
 
-async def test_state_update_unknown_key_raises():
+async def test_state_update_unknown_key_raises(tmp_path: Path):
     """plugin writes unregistered key → ValueError listing known plugin fields, not
     entering Command(update=...) letting LangGraph silently drop."""
 
@@ -391,11 +401,11 @@ async def test_state_update_unknown_key_raises():
             cast(BaseAgentState, state),
             runtime,
             config,
-            process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+            process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
         )
 
 
-async def test_state_update_non_dict_raises_type_error():
+async def test_state_update_non_dict_raises_type_error(tmp_path: Path):
     """plugin inside the exec child sets meiva.state_update to None / list /
     str → TypeError, not silent (`or {}` fallback against AGENTS.md fail-fast)."""
 
@@ -407,7 +417,10 @@ async def test_state_update_non_dict_raises_type_error():
 
     with pytest.raises(TypeError, match=r"plugin tampered with meiva.state_update"):
         await exec_node_impl(
-            state, runtime, config, process=SubprocessExecProcess(live_parent_facts(), rng=_rng())
+            state,
+            runtime,
+            config,
+            process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
         )
 
 

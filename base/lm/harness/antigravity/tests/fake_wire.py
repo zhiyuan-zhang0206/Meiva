@@ -207,10 +207,6 @@ def exit_reactive_prompt(mode: str) -> None:
         sys.stdout.flush()
     elif mode == "invalid_envelope":
         frame({})
-    elif mode == "delayed_eof":
-        os.close(sys.stdout.fileno())
-        while not Path("allow-natural-exit").exists():
-            time.sleep(0.005)
     elif mode == "unknown":
         os.close(sys.stdout.fileno())
         return

@@ -53,7 +53,8 @@ def turn_text(params: object) -> str:
 # `$thread` and `$turn` stand for the ids this test's fake server hands out, so one sample works
 # against any turn name.
 def replay(server: FakeAppServer, fixture: str, group: str, *, turn: str | None = None) -> None:
-    path = Path(__file__).parent / "fixtures" / f"{fixture}.json"
+    fixtures = Path(__file__).resolve().parent / "fixtures"
+    path = next(path for path in fixtures.glob("*.json") if path.stem == fixture)
     parsed = object_of(json.loads, path.read_text())
     frames = as_object(as_object(parsed).get("frames")).get(group)
     if not is_object_list(frames):

@@ -33,7 +33,7 @@ async def _run(
         30.0,
         state=state,
         exec_dir=tmp_path / "exec",
-        parent=real_parent(),
+        parent=real_parent(cwd=tmp_path),
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),

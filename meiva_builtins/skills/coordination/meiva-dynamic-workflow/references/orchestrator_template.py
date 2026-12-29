@@ -96,7 +96,7 @@ watcher_code = watcher_code.replace(
     'ORCHESTRATOR_ID = ""', f'ORCHESTRATOR_ID = "{orchestrator_id}"'
 )
 
-checkpoint_script = Path("orchestrator-checkpoint.py").resolve()
+checkpoint_script = handoff / "orchestrator-checkpoint.py"
 meiva.files.write(str(checkpoint_script), watcher_code)
 meiva.shell.run_background(
     '"$MEIVA_PYTHON" ' + shlex.quote(str(checkpoint_script)),

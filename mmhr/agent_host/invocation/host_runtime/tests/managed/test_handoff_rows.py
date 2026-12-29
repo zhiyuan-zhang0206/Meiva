@@ -15,7 +15,10 @@ from mmhr.agent_host.invocation.host_runtime.tests.managed.runtime_fixture impor
 from mmhr.domain.peer_contract.tests.ids import AGENT
 from mmhr.domain.timeline.v4_store import TimelineStoreV4
 
-_FIXTURE = Path("base/api_contracts/tests/fixtures/harness_handoff_pages.json")
+_FIXTURE = (
+    Path(__file__).resolve().parents[6]
+    / "base/api_contracts/tests/fixtures/harness_handoff_pages.json"
+)
 _AT = "2026-12-21T00:00:00Z"
 _LETTER = """## Where things stand
 

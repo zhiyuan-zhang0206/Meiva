@@ -15,7 +15,7 @@ import pytest
 from scripts.provision.project_python import main, refusal
 
 _REPO = Path(__file__).resolve().parents[3]
-_FLOOR = "base/db/sqlite/write.py"
+_FLOOR = _REPO / "base/db/sqlite/write.py"
 _UV = """\
 #!/bin/sh
 here="$(dirname "$0")"
@@ -31,10 +31,10 @@ esac
 class _Machine:
     def __init__(self, root: Path) -> None:
         self.checkout = root / "checkout"
-        for rel in (".python-version", _FLOOR):
-            target = self.checkout / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(_REPO / rel, target)
+        floor = self.checkout / _FLOOR.relative_to(_REPO)
+        floor.parent.mkdir(parents=True)
+        _ = shutil.copy2(_REPO / ".python-version", self.checkout)
+        _ = shutil.copy2(_FLOOR, floor)
         self.bin = root / "bin"
         self.bin.mkdir()
         self.home = root / "meiva-home"
@@ -102,7 +102,7 @@ def test_uv_installs_one_when_nothing_on_the_machine_fits(
 
 def test_the_floor_is_the_one_the_write_stores_enforce(machine: _Machine) -> None:
     assert refusal(sys.executable, machine.checkout) is None
-    owner = machine.checkout / _FLOOR
+    owner = machine.checkout / _FLOOR.relative_to(_REPO)
     owner.write_text(owner.read_text().replace("(3, 51, 3)", "(99, 0, 0)"))
 
     reason = refusal(sys.executable, machine.checkout)

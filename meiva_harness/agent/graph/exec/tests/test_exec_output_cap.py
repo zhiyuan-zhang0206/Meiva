@@ -115,7 +115,7 @@ async def test_runaway_print_loop_is_truncated_and_the_run_completes(tmp_path: P
         cancel_event=asyncio.Event(),
         timeout=60.0,
         accumulation_max_chars=budget,
-        parent=real_parent(),
+        parent=real_parent(cwd=tmp_path),
         exec_dir=tmp_path / "exec",
         request_id=UUID(int=1),
         result_id=UUID(int=2),

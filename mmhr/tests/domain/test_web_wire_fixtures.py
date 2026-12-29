@@ -58,7 +58,9 @@ from mmhr.domain.upload_delivery.host_attachments import (
     AttachmentWindow,
 )
 
-_FIXTURE = Path("base/api_contracts/tests/fixtures/web_wire_cases.json")
+_FIXTURE = (
+    Path(__file__).resolve().parents[3] / "base/api_contracts/tests/fixtures/web_wire_cases.json"
+)
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 _ATTACHMENT = UUID("00000000-0000-4000-9000-00000000f019")
 _AT = datetime(2026, 12, 16, tzinfo=UTC)

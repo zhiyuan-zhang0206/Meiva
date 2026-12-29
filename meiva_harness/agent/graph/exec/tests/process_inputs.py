@@ -77,14 +77,12 @@ class ReportingExecProcess(ScriptedExecProcess):
 
 
 # meiva:note
-# This process as a spawning parent, using the same fields as HarnessRuntime: the live environment, the working
-# directory, the interpreter, the checkout that interpreter belongs to and the extra checkout its
-# editable install may name.
-def live_parent_facts() -> ParentFacts:
+# This process as a spawning parent, with the working directory supplied by the test.
+def live_parent_facts(cwd: Path) -> ParentFacts:
     account_home = user_home()
     return ParentFacts(
         environ=dict(os.environ),
-        cwd=Path.cwd().resolve(),
+        cwd=cwd,
         executable=sys.executable,
         source_root=editable_install.current_interpreter_source_root(sys.executable),
         editable_roots=(Path.home() / "Meiva",),
@@ -101,15 +99,15 @@ def live_parent_facts() -> ParentFacts:
 def real_parent(
     *,
     environ: Mapping[str, str] | None = None,
-    cwd: Path | None = None,
+    cwd: Path,
     executable: str | None = None,
     source_root: Path | None = None,
     editable_roots: tuple[Path, ...] | None = None,
 ) -> ParentFacts:
-    facts = live_parent_facts()
+    facts = live_parent_facts(cwd)
     return ParentFacts(
         environ=facts.environ if environ is None else environ,
-        cwd=facts.cwd if cwd is None else cwd,
+        cwd=facts.cwd,
         executable=facts.executable if executable is None else executable,
         source_root=source_root,
         editable_roots=facts.editable_roots if editable_roots is None else editable_roots,
