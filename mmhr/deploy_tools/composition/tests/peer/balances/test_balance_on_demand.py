@@ -283,7 +283,7 @@ async def test_receive_refresh_returns_429_on_rate_limit_and_503_on_unavailable(
     assert (await unavailable_peer.receive_refresh(b'{"provider":"codex"}'))[0] == 503
 
 
-async def test_claude_idle_over_30_minutes_checks_login_once_and_cools_down_unknown(
+async def test_claude_idle_host_refreshes_usage_once_and_cools_down_unknown_login(
     tmp_path: Path,
 ) -> None:
     now = _NOW
@@ -296,6 +296,12 @@ async def test_claude_idle_over_30_minutes_checks_login_once_and_cools_down_unkn
         expires_at=now - timedelta(minutes=15),
         windows=(SubscriptionWindow(name="session", duration_minutes=300, remaining_percent=70.0),),
     )
+    readings = [stale_reading]
+
+    def persist(reading: SubscriptionBalance) -> bool:
+        readings[:] = [reading]
+        return True
+
     calls_file = tmp_path / "claude-calls"
     status_file = tmp_path / "claude-status.json"
     _ = status_file.write_text(
@@ -308,9 +314,25 @@ async def test_claude_idle_over_30_minutes_checks_login_once_and_cools_down_unkn
         ),
         encoding="utf-8",
     )
+    usage_file = tmp_path / "claude-usage.json"
+    _ = usage_file.write_text(
+        json.dumps(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "num_turns": 0,
+                "result": "Current session: 24% used",
+            }
+        ),
+        encoding="utf-8",
+    )
     claude_bin = tmp_path / "claude"
     _ = claude_bin.write_text(
-        f"#!/bin/sh\necho x >> '{calls_file}'\ncat '{status_file}'\n",
+        (
+            f"#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{calls_file}'\n"
+            f"if [ \"$1\" = auth ]; then cat '{status_file}'; else cat '{usage_file}'; fi\n"
+        ),
         encoding="utf-8",
     )
     claude_bin.chmod(stat.S_IRWXU)
@@ -319,30 +341,31 @@ async def test_claude_idle_over_30_minutes_checks_login_once_and_cools_down_unkn
         node="host-a",
         aliases={},
         clock=lambda: now,
-        read_stored=lambda: (stale_reading,),
-        persist=lambda _entry: True,
+        read_stored=lambda: tuple(readings),
+        persist=persist,
         discard_prior=lambda _provider, _account: None,
         claude=(claude_bin, tmp_path),
     )
-    offer = BalanceOffer(provider="claude", account=account)
     status = HostStatusService(
         "host-a",
         frozenset({"host-a"}),
         lambda: now,
         None,
         local_balances=store.read,
-        local_offers=lambda: (offer,),
+        local_offers=lambda: tuple(BalanceOffer(provider=p, account=a) for p, a in store.offers()),
         local_refresh=store.refresh_checked,
     )
     stop = asyncio.Event()
     async with asyncio.TaskGroup() as tasks:
         _ = tasks.create_task(status.run(stop))
+        assert (await status.read_balances())[0] == 200
+        await _until(lambda: readings[0] != stale_reading)
         for _ in range(10):
-            assert (await status.read_balances())[0] == 200
-            await asyncio.sleep(0.05)
             now += timedelta(minutes=1)
+            assert (await status.read_balances())[0] == 200
         stop.set()
-    assert len(calls_file.read_text(encoding="utf-8").splitlines()) == 1
+    assert calls_file.read_text(encoding="utf-8").splitlines() == ["auth", "-p"]
+    assert readings[0].windows[0].remaining_percent == 76.0
 
     # Unknown login state must trigger the 5-minute provider cooldown.
     _ = status_file.write_text(json.dumps({"authMethod": "none"}), encoding="utf-8")
@@ -353,7 +376,7 @@ async def test_claude_idle_over_30_minutes_checks_login_once_and_cools_down_unkn
     except BalanceRateLimitedError:
         raised = True
     assert raised
-    assert len(calls_file.read_text(encoding="utf-8").splitlines()) == 2
+    assert calls_file.read_text(encoding="utf-8").splitlines() == ["auth", "-p", "auth"]
     now += timedelta(minutes=2)
     raised = False
     try:
@@ -361,7 +384,7 @@ async def test_claude_idle_over_30_minutes_checks_login_once_and_cools_down_unkn
     except BalanceRateLimitedError:
         raised = True
     assert raised
-    assert len(calls_file.read_text(encoding="utf-8").splitlines()) == 2
+    assert calls_file.read_text(encoding="utf-8").splitlines() == ["auth", "-p", "auth"]
 
 
 async def test_codex_refresh_short_circuits_before_spawning_process(tmp_path: Path) -> None:

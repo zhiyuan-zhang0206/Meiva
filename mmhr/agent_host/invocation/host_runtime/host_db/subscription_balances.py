@@ -37,9 +37,14 @@ from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.lm.harness import RateLimitObserved
 from base.lm.harness.antigravity import antigravity_usage_command
+from base.lm.harness.claude import claude_usage_command
 from base.lm.harness.codex import JsonRpcError, TransportClosedError
 from base.lm.harness.codex.probe import probe_rate_limits
 from base.log import logger
+from mmhr.agent_host.invocation.host_runtime.host_db.claude_subscription_windows import (
+    claude_observed_window,
+    parse_claude_usage_json,
+)
 from mmhr.domain.birth.harness_cli_login import cli_login
 
 _FRESHNESS = SUBSCRIPTION_PROBE_REFRESH_AGE
@@ -47,12 +52,9 @@ _RETRY_DELAY = SUBSCRIPTION_LOCAL_RETRY_DELAY
 _PROVIDER_COOLDOWN = SUBSCRIPTION_PROVIDER_COOLDOWN
 _MANUAL_COOLDOWN = SUBSCRIPTION_MANUAL_REFRESH_COOLDOWN
 ANTIGRAVITY_CLI_TIMEOUT_S = 15.0
+_CLAUDE_USAGE_TIMEOUT_S = 15.0
 _CODEX_RPC_TIMEOUT_S = 10.0
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-_CLAUDE_WINDOWS: dict[str, tuple[Literal["session", "weekly"], int]] = {
-    "five_hour": ("session", 300),
-    "seven_day": ("weekly", 10080),
-}
 _AGY_GROUPS: dict[str, Literal["gemini", "claude_gpt"]] = {
     "gemini models": "gemini",
     "claude and gpt models": "claude_gpt",
@@ -71,8 +73,7 @@ class _ProbeState:
     retry_at: datetime | None = None
     cooldown_kind: Literal["provider", "local"] | None = None
     last_probe_at: datetime | None = None
-    # When the Claude login was last confirmed.
-    checked_at: datetime | None = None
+    signed_out_at: datetime | None = None
 
 
 def _manual_cooldown_active(
@@ -186,8 +187,7 @@ class LocalSubscriptionBalances:
                 else subscription_account_key(auth.user_id, kind="user")
             )
             offers.append(("codex", account))
-        # Claude has no usage request: there is only a stored reading's login to confirm.
-        if self.claude is not None and any(row.provider == "claude" for row in stored):
+        if self.claude is not None:
             offers.append(("claude", self._known_account("claude", stored, now)))
         return tuple(offers)
 
@@ -235,7 +235,7 @@ class LocalSubscriptionBalances:
             case "claude" if self.claude is not None:
                 return await self._refresh_once(
                     self._claude_probe,
-                    partial(self._refresh_claude_login, *self.claude, force=force),
+                    partial(self._refresh_claude, *self.claude, force=force),
                 )
             case _:
                 return False
@@ -354,46 +354,77 @@ class LocalSubscriptionBalances:
         windows = parse_codex_rate_limits_json(payload)
         return await self._store_probe("codex", account, windows, self._codex_probe)
 
-    async def _refresh_claude_login(
+    async def _refresh_claude(
         self, executable: Path, user_home: Path, *, force: bool = False
     ) -> bool:
-        # Claude Code has no usage endpoint; its windows arrive with ordinary turns. This check
-        # keeps the stored sample tied to the login the CLI reports now, so a signed-out or
-        # switched Host stops serving an old account's reading.
         now = self.clock()
-        checked = self._claude_probe.checked_at
-        if (
-            checked is not None
-            and now - checked < SUBSCRIPTION_PROBE_REFRESH_AGE
-            and (
-                not force or _manual_cooldown_active(now, self._claude_probe.last_probe_at, checked)
-            )
+        state = self._claude_probe
+        if force and _manual_cooldown_active(now, state.last_probe_at, None):
+            return True
+        if not force and state.signed_out_at is not None and now - state.signed_out_at < _FRESHNESS:
+            return True
+
+        stored = await asyncio.to_thread(self.read_stored)
+        reading = self._cached_reading(
+            "claude", self._fallback_account("claude"), stored, now, allow_provider_identity=True
+        )
+        if self._should_skip_recent(state, reading, now, force=force):
+            return True
+
+        environment = self._probe_environment(Harness.CLAUDE_CODE, user_home)
+        login = await asyncio.to_thread(
+            cli_login, Harness.CLAUDE_CODE, str(executable), environment=environment, now=now
+        )
+        if login.signed_in is False:
+            _ = await asyncio.to_thread(self._confirm_claude_account, None)
+            state.signed_out_at = state.last_probe_at = self.clock()
+            return True
+        if login.signed_in is None or login.account_email is None:
+            state.retry_at = self.clock() + _PROVIDER_COOLDOWN
+            raise BalanceRateLimitedError("Claude login status could not be confirmed")
+
+        state.signed_out_at = None
+        account = subscription_account_key(login.account_email, kind="email")
+        reading = await asyncio.to_thread(self._confirm_claude_account, account)
+        if reading is not None and self._should_skip_recent(
+            state, reading, self.clock(), force=force
         ):
             return True
-        self._claude_probe.last_probe_at = now
-        login = await asyncio.to_thread(
-            cli_login,
-            Harness.CLAUDE_CODE,
-            str(executable),
-            environment=self._probe_environment(Harness.CLAUDE_CODE, user_home),
-            now=now,
+        state.last_probe_at = self.clock()
+        windows = await asyncio.to_thread(
+            self._probe_claude_cli, executable, user_home, environment
         )
-        if login.signed_in is None or (login.signed_in and login.account_email is None):
-            self._claude_probe.retry_at = self.clock() + _PROVIDER_COOLDOWN
-            self._claude_probe.cooldown_kind = "provider"
-            raise BalanceRateLimitedError("Claude login status could not be confirmed")
-        account = (
-            None
-            if login.account_email is None
-            else subscription_account_key(login.account_email, kind="email")
-        )
-        await asyncio.to_thread(self._confirm_claude_account, account)
-        self._claude_probe.checked_at = self.clock()
-        return True
+        return await self._store_probe("claude", account, windows, state)
 
-    def _confirm_claude_account(self, account: str | None) -> None:
+    def _confirm_claude_account(self, account: str | None) -> SubscriptionBalance | None:
         with self._claude_lock:
-            _ = self._select_account("claude", account)
+            return self._select_account("claude", account)
+
+    def _probe_claude_cli(
+        self, executable: Path, user_home: Path, environment: Mapping[str, str]
+    ) -> tuple[SubscriptionWindow, ...]:
+        try:
+            proc = run_bounded(
+                ProcessKind.EXTERNAL_PROBE,
+                claude_usage_command(executable),
+                _CLAUDE_USAGE_TIMEOUT_S,
+                harness=Harness.CLAUDE_CODE.value,
+                cwd=user_home,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                env=environment,
+            )
+        except (FileNotFoundError, PermissionError):
+            raise
+        except (OSError, subprocess.SubprocessError, UnicodeError) as error:
+            logger.warning("Claude balance probe failed ({})", type(error).__name__)
+            return ()
+        if proc.returncode != 0:
+            logger.warning("Claude balance probe exited with status {}", proc.returncode)
+            return ()
+        return parse_claude_usage_json(proc.stdout, now=self.clock())
 
     async def _store_probe(
         self,
@@ -484,7 +515,7 @@ class LocalSubscriptionBalances:
     def _observe_claude(self, event: RateLimitObserved) -> None:
         with self._claude_lock:
             now = self.clock()
-            window = _claude_window(event, now)
+            window = claude_observed_window(event, now)
             if window is not None:
                 self._write_claude(
                     event.account_key or self._fallback_account("claude"), window, now
@@ -624,23 +655,6 @@ def _parse_codex_reset(raw: object) -> datetime | None:
             return None
         return None if parsed == _EPOCH else parsed
     return _parse_reset(raw)
-
-
-def _claude_window(event: RateLimitObserved, now: datetime) -> SubscriptionWindow | None:
-    slot = _CLAUDE_WINDOWS.get(event.rate_limit_type or "")
-    utilization = event.utilization
-    if slot is None or utilization is None or not 0 <= utilization <= 1:
-        return None
-    reset = None if event.resets_at is None else datetime.fromtimestamp(event.resets_at, tz=UTC)
-    if reset is not None and reset <= now:
-        return None
-    name, minutes = slot
-    return SubscriptionWindow(
-        name=name,
-        duration_minutes=minutes,
-        remaining_percent=(1 - utilization) * 100,
-        resets_at=reset,
-    )
 
 
 def _extract_agy_groups(payload: object) -> list[object]:

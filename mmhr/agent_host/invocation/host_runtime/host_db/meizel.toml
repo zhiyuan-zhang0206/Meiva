@@ -5,7 +5,9 @@ exports = ["__init__.py", "attention.py", "bridge_contracts.py", "bridge_identit
 "attention.py" = ["migrate.py", "usage_balances.py"]
 "bridge_identity.py" = ["bridge_contracts.py", "migrate.py"]
 "mcp_subscriptions.py" = ["migrate.py"]
-"tests" = ["__init__.py", "bridge_contracts.py", "bridge_identity.py", "fleet_aliases.py", "mcp_subscriptions.py", "oauth_store.py"]
+"subscription_balances.py" = ["claude_subscription_windows.py"]
+"tests" = ["__init__.py", "bridge_contracts.py", "bridge_identity.py", "claude_subscription_windows.py", "fleet_aliases.py", "mcp_subscriptions.py", "oauth_store.py"]
 
 [purity]
 "bridge_contracts.py" = "strict"
+"claude_subscription_windows.py" = "strict"
