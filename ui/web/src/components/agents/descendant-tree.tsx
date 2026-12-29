@@ -53,7 +53,6 @@ function DescendantRow({ node, depth, onSelect, onInspect }: RowHandlers & {
                 agent={{
                   active_shells_count: node.shellsCount,
                   active_schedules_count: node.schedulesCount,
-                  active_descendants_count: node.descendantsCount,
                 }}
                 onInspect={agent && onInspect ? (section) => onInspect(agent, section) : undefined}
               />
