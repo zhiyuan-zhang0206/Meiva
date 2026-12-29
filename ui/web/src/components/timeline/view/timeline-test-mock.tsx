@@ -238,6 +238,7 @@ export function revealCollapsedCards() {
 // clock are the model's), and every ResizeObserver is delivered on `resize()` with the model's heights.
 export interface TimelineLayoutOptions {
   viewportHeight?: number;
+  devicePixelRatio?: number;
   rowHeight?: number | ((row: HTMLElement) => number | undefined);
   // meiva:note
   // Height of any element the model should not derive (return undefined to derive it).
@@ -345,9 +346,16 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
 
   const scrollHeightOf = (vp: HTMLElement, memo = new Map<Element, number>()) =>
     Math.max(viewportHeight, columnHeight(vp, memo));
-  const maxTop = (vp: HTMLElement, memo?: Map<Element, number>) => Math.max(0, scrollHeightOf(vp, memo) - viewportHeight);
+  // meiva:note
+  // At a native device scale the browser snaps the scroll range to physical pixels, while
+  // CSSOM exposes scrollHeight and clientHeight as whole CSS pixels.
+  const dpr = options.devicePixelRatio;
+  const cssomHeight = (height: number) => dpr === undefined ? height : Math.round(height);
+  const snap = (value: number) => dpr === undefined ? value : Math.round(value * dpr) / dpr;
+  const maxTop = (vp: HTMLElement, memo?: Map<Element, number>) =>
+    Math.max(0, snap(scrollHeightOf(vp, memo)) - snap(viewportHeight));
   const clamp = (vp: HTMLElement, value: number, memo?: Map<Element, number>) =>
-    Math.min(Math.max(0, value), maxTop(vp, memo));
+    Math.min(Math.max(0, snap(value)), maxTop(vp, memo));
 
   const descriptor = (key: string) => {
     for (let proto: object | null = HTMLElement.prototype; proto; proto = Object.getPrototypeOf(proto) as object | null) {
@@ -408,19 +416,19 @@ export function timelineLayout(options: TimelineLayoutOptions = {}) {
   });
   install("scrollHeight", {
     get(this: HTMLElement) {
-      return isViewport(this) ? scrollHeightOf(this) : original.scrollHeight.get.call(this);
+      return isViewport(this) ? cssomHeight(scrollHeightOf(this)) : original.scrollHeight.get.call(this);
     },
   });
   install("clientHeight", {
     get(this: HTMLElement) {
-      if (isViewport(this)) return viewportHeight;
-      return viewportOf(this) ? heightOf(this, new Map()) : original.clientHeight.get.call(this);
+      if (isViewport(this)) return cssomHeight(viewportHeight);
+      return viewportOf(this) ? cssomHeight(heightOf(this, new Map())) : original.clientHeight.get.call(this);
     },
   });
   install("offsetHeight", {
     get(this: HTMLElement) {
-      if (isViewport(this)) return viewportHeight;
-      return viewportOf(this) ? heightOf(this, new Map()) : original.offsetHeight.get.call(this);
+      if (isViewport(this)) return cssomHeight(viewportHeight);
+      return viewportOf(this) ? cssomHeight(heightOf(this, new Map())) : original.offsetHeight.get.call(this);
     },
   });
   install("getBoundingClientRect", {

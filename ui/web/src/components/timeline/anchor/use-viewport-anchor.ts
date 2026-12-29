@@ -22,7 +22,9 @@ export type AnchorChangeCause = "reader" | "placement";
 // meiva:note
 // A row inside a collapsed turn is shown through the block: keep the block below the header bar.
 const COLLAPSED_MIN_OFFSET_PX = BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX;
-const TAIL_ROUNDING_PX = 1;
+// meiva:note
+// CSSOM reports whole-pixel heights even when the scroll offset is fractional at a device scale.
+const SCROLL_END_ROUNDING_PX = 1;
 const TOUCH_UPWARD_INTENT_PX = 2;
 
 interface Args {
@@ -190,8 +192,8 @@ export function useViewportAnchor({
     const distance = vp.scrollHeight - vp.scrollTop - vp.clientHeight;
     const natural = naturalEnd(vp) - vp.scrollTop;
     const anchor = anchorRef.current;
-    const next = anchor?.kind === "bounded-tail" ? natural <= 1 :
-      rideRef.current !== null || distance <= 1 || natural <= bottomZone(vp.clientHeight, latest.current.thresholds);
+    const next = anchor?.kind === "bounded-tail" ? natural <= SCROLL_END_ROUNDING_PX :
+      rideRef.current !== null || distance <= SCROLL_END_ROUNDING_PX || natural <= bottomZone(vp.clientHeight, latest.current.thresholds);
     setAtEnd((previous) => (previous === next ? previous : next));
   }, [naturalEnd]);
 
@@ -230,7 +232,7 @@ export function useViewportAnchor({
   }, []);
 
   const derive = useCallback((vp: HTMLElement) => {
-    if (naturalEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX) {
+    if (naturalEnd(vp) - vp.scrollTop <= SCROLL_END_ROUNDING_PX) {
       freeRef.current = false;
       setAnchor(TAIL, "reader");
       return;
@@ -258,8 +260,9 @@ export function useViewportAnchor({
     const last = lastWrittenRef.current;
     if (last === null) return 0;
     const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
-    const clamped = last > max + 0.5 && Math.abs(vp.scrollTop - max) < 0.5;
-    return clamped ? 0 : vp.scrollTop - last;
+    const top = vp.scrollTop;
+    const clamped = last > max + 0.5 && Math.abs(top - max) <= SCROLL_END_ROUNDING_PX;
+    return clamped ? 0 : top - last;
   }, []);
 
   const applyOnce = useCallback(() => {
@@ -348,7 +351,7 @@ export function useViewportAnchor({
       const rowTop = vp.scrollTop + offsetOf(vp, hit.node) - offset;
       if (anchor.kind === "row" && anchor.clampToTail) {
         const natural = naturalEnd(vp);
-        if (rowTop >= natural - TAIL_ROUNDING_PX) {
+        if (rowTop >= natural - SCROLL_END_ROUNDING_PX) {
           write(vp, natural);
           setAnchor(TAIL, "reader");
         } else {
@@ -589,7 +592,7 @@ export function useViewportAnchor({
   const atTail = useCallback(() => {
     const vp = viewport();
     return anchorRef.current?.kind === "tail" ||
-      (anchorRef.current?.kind === "bounded-tail" && vp !== null && naturalEnd(vp) - vp.scrollTop <= TAIL_ROUNDING_PX);
+      (anchorRef.current?.kind === "bounded-tail" && vp !== null && naturalEnd(vp) - vp.scrollTop <= SCROLL_END_ROUNDING_PX);
   }, [naturalEnd, viewport]);
   const controls = useMemo<ViewportAnchor>(() => ({
     viewport, current, place, apply, runwayHeight, riding, atTail,

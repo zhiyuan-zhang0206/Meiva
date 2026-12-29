@@ -17,9 +17,12 @@ A phone keyboard, a browser toolbar or a rotation changes the viewport's height
 under the reader. When the viewport grows, the browser clamps a position past
 the new end of the range. That clamp is not the reader's scroll: the writer
 tells the two apart against the range the browser clamped to, before it resizes
-either band. So opening and closing the keyboard keeps a reader on the tail with
-the last row above the dock, keeps a reader in history on their row, and
-requests no older page.
+either band. The clamp check allows 1 CSS pixel between the reported end and
+the actual scroll offset, because CSSOM reports whole-pixel heights even when
+the browser scrolls in fractional CSS pixels. Otherwise, the runway can grow
+under a tail that was just mistaken for reader movement. Opening and closing
+the keyboard keeps the last row above the dock for a reader following the tail,
+preserves an unread bound or a reader's row, and requests no older page.
 
 A reader's scroll is read back from the DOM. Within 1px of the natural end,
 the reader resumes following the tail. Before reaching it, the first readable

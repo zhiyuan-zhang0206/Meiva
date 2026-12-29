@@ -20,11 +20,18 @@ const rowAt = (itemId: string, offset: number): Extract<ViewAnchor, { kind: "row
 function harness(
   initial: string[],
   heights: Record<string, number> = {},
-  options: { thresholds?: StickyThresholds; viewportHeight?: number; overlay?: number } = {},
+  options: {
+    thresholds?: StickyThresholds;
+    viewportHeight?: number;
+    devicePixelRatio?: number;
+    overlay?: number;
+    onReaderInRunway?: () => void;
+  } = {},
 ) {
   const thresholds = options.thresholds ?? POINTER_STICKY_THRESHOLDS;
   const layout = timelineLayout({
     viewportHeight: options.viewportHeight,
+    devicePixelRatio: options.devicePixelRatio,
     rowHeight: (row) => heights[row.dataset.itemId ?? ""] ?? 100,
   });
   const changes: { anchor: ViewAnchor; cause: AnchorChangeCause }[] = [];
@@ -36,8 +43,11 @@ function harness(
     const viewportRef = useRef<HTMLDivElement>(null);
     const contentRef = useRef<HTMLDivElement>(null);
     const overlaySlackRef = useRef<HTMLDivElement>(null);
+    const runwayRef = useRef<HTMLDivElement>(null);
     const result = useViewportAnchor({
-      wrapperRef, viewportRef, contentRef, overlaySlackRef, thresholds,
+      wrapperRef, viewportRef, contentRef, overlaySlackRef, runwayRef, thresholds,
+      olderAbove: options.onReaderInRunway !== undefined, onReaderInRunway: options.onReaderInRunway,
+      overlayHeight: options.overlay,
       onChange, onUnresolved: () => undefined,
     });
     const anchor = result.controls;
@@ -51,12 +61,13 @@ function harness(
         <div data-slot="scroll-area-scrollbar"><div data-testid="scrollbar-thumb" /></div>
         <div ref={viewportRef} data-testid="scroll-viewport" data-slot="scroll-area-viewport">
           <div data-timeline-column>
+            <div ref={runwayRef} data-timeline-runway />
             <div ref={contentRef} role="log" className="space-y-3">
               {rows.map((id) => (
                 <div key={id} className="timeline-item" data-item-id={id} data-display-rank="0" />
               ))}
             </div>
-            <div ref={overlaySlackRef} data-timeline-overlay-slack style={{ height: options.overlay ?? 0 }} />
+            <div ref={overlaySlackRef} data-timeline-overlay-slack />
           </div>
         </div>
       </div>
@@ -79,6 +90,56 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+
+describe.each<ViewAnchor>([TAIL, { kind: "bounded-tail", row: { itemId: "20", rank: 0 } }])(
+  "closing the Android keyboard while holding $kind",
+  (anchor) => {
+    it.each(["scroll", "resize"])("keeps the last row clear of the dock when %s arrives first", (firstEvent) => {
+      const dockOverlap = 43;
+      const onReaderInRunway = vi.fn();
+      const view = harness(ids(1, 20), { "20": 100.7 }, {
+        thresholds: TOUCH_STICKY_THRESHOLDS,
+        viewportHeight: 400.3,
+        devicePixelRatio: 2.625,
+        overlay: dockOverlap,
+        onReaderInRunway,
+      });
+      view.place(anchor);
+      const runway = view.viewport().querySelector("[data-timeline-runway]");
+      expect(runway?.getBoundingClientRect().height).toBe(200);
+      expect(view.atEnd()).toBe(true);
+      const clampDeltas: number[] = [];
+
+      for (const height of [448.3, 508.3, 608.3, 748.3]) {
+        view.setViewportHeight(height);
+        const viewport = view.viewport();
+        clampDeltas.push(view.top() - (viewport.scrollHeight - viewport.clientHeight));
+        if (firstEvent === "scroll") view.echo();
+        view.resize();
+        if (firstEvent === "resize") view.echo();
+
+        expect(runway?.getBoundingClientRect().height).toBe(Math.ceil(viewport.clientHeight / 2));
+        expect(view.current()).toEqual(anchor);
+        expect(view.atEnd()).toBe(true);
+        expect(view.rowNode("20")!.getBoundingClientRect().bottom)
+          .toBeLessThan(viewport.getBoundingClientRect().bottom - dockOverlap);
+        expect(Math.abs(view.naturalEnd() - view.top())).toBeLessThanOrEqual(1);
+      }
+
+      expect(clampDeltas.some((delta) => Math.abs(delta) >= 0.5 && !Number.isInteger(delta))).toBe(true);
+      expect(onReaderInRunway).not.toHaveBeenCalled();
+
+      // A real scroll during the next resize is taken over by the reader.
+      const readerTop = view.top() - 280;
+      view.setViewportHeight(760.3);
+      view.drift(readerTop);
+      view.resize();
+      view.echo();
+      expect(view.current()?.kind).toBe("row");
+      expect(view.atEnd()).toBe(false);
+    });
+  },
+);
 
 describe("the viewport anchor writer", () => {
   it("pins the tail to the natural end as content grows, from rows or from heights", () => {
