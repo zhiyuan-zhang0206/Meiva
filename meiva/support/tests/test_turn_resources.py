@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from meiva.support.turn_resources import HostedServiceResources
 
 
