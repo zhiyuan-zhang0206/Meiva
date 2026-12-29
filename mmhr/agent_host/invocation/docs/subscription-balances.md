@@ -47,17 +47,23 @@ switching a login whose official client cannot identify the account.
   `subscription_account_aliases` entry; when the log line is absent or
   unparseable, the probe fails closed to the configured alias or a
   Host-specific key.
-- **Claude Code** records five-hour and all-model weekly windows reported by
-  the official SDK during ordinary turns on any active local Claude Code Agent.
-  If the SDK's existing initialization response supplies an account email,
-  the adapter uses it to derive the key. A newly initialized SDK session can
-  report a changed login. A merged reading keeps the older observation time.
-  A requested reading runs `claude auth status --json`, at most once in thirty
-  minutes, so that the stored reading stays tied to the current login.
-  An unknown login state or missing email changes nothing and cools down for
-  five minutes. A confirmed sign-out discards the stored Claude reading; a
-  signed-in login that reports an email discards readings stored under any other
-  account key, including a configured alias.
+- **Claude Code** records five-hour and all-model weekly windows from
+  `rate_limit_event` in ordinary local Agent turns. The SDK initialization can
+  identify the account and signal a changed login. A reading that combines two
+  observations keeps the older observation time.
+  When a Host needs to refresh, it confirms the login with
+  `claude auth status --json` and runs `claude -p /usage --output-format json`
+  for the signed-in account. The probe leaves the CLI's stored login available
+  and disables session persistence, tools, MCP servers, and settings sources.
+  Its 15-second timeout bounds a stalled CLI while allowing it to fetch the
+  provider's quota. Only a successful zero-turn result is accepted. It may omit
+  the five-hour window while that window is inactive. Model-specific limits
+  and the usage breakdown are ignored. Reset times are converted from the
+  CLI's timezone to UTC when they can be parsed.
+  An unknown login state or missing email retains the prior reading and cools
+  down for five minutes. A confirmed sign-out discards the Claude reading. A
+  confirmed email change discards readings for other accounts, including
+  configured aliases, before probing for usage.
 
 Meiva derives account keys before persisting or sharing a reading. The probes
 use the official CLI and SDK and leave login credentials in those clients'
@@ -69,10 +75,10 @@ A browser snapshot returns the stored readings at once and then, in the
 background, refreshes each account whose reading is thirty minutes old or
 missing (and whose account-level cooldown has expired). For Codex, when the
 stored login identity in `~/.codex/auth.json` matches a recent local reading,
-the Host short-circuits without spawning `codex app-server`. For Claude, which
-has no balance endpoint, a successful login check is cached per account for
-thirty minutes so idle periods never rotate checks across Hosts every minute.
-It asks one Host logged into that account, chosen at random, and fails over to
+the Host short-circuits before spawning `codex app-server`. A recent Claude
+reading also short-circuits before either CLI command, and a confirmed
+sign-out suppresses automatic checks for thirty minutes.
+The ingress asks one Host logged into each account, chosen at random, and fails over to
 the next one only when that Host cannot be reached or cannot serve the request;
 an upstream provider error or active cooldown returns HTTP `429`, stops the
 cascade immediately, and cools down that `(provider, account)` for five minutes.
@@ -81,8 +87,7 @@ A second request for the same account joins the probe in flight.
 An explicit manual refresh (`POST /api/status/balances/refresh`) bypasses the
 thirty-minute cache window so the user can request a fresh reading on demand,
 while remaining guarded by singleflight, a one-minute minimum manual cooldown,
-and any active five-minute upstream provider cooldown. For Claude, manual
-refresh only re-checks login status when the cooldown allows.
+and any active five-minute upstream provider cooldown.
 
 A Host answers a request with a reading younger than thirty minutes without
 probing again. A failed usage request retains the same account's previous
@@ -94,8 +99,8 @@ one minute.
 
 `host.db.subscription_balances` holds the latest local reading for each
 provider. A confirmed account change discards the previous account's sample
-(before requesting quota for Codex, and before storing the new sample for
-Antigravity). Samples have a 30-minute expiry and retain the provider's reset
+(before requesting quota for Claude and Codex, and before storing the new
+sample for Antigravity). Samples have a 30-minute expiry and retain the provider's reset
 times.
 
 The browser snapshot pulls cached readings from enrolled Hosts under a

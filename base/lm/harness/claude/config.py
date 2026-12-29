@@ -11,6 +11,29 @@ DEFAULT_MODEL = "claude-sonnet-5-6"
 MIN_AUTOCOMPACT_TOKENS = 100_000
 
 
+def claude_usage_command(executable: Path) -> tuple[str, ...]:
+    """Build a headless usage probe with access to the CLI's existing login."""
+    # /usage needs the built-in slash command and the stored login. Disable tools,
+    # external MCP and settings so the probe can run without the user's extensions.
+    return (
+        str(executable),
+        "-p",
+        "/usage",
+        "--output-format",
+        "json",
+        "--no-session-persistence",
+        "--max-turns",
+        "1",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        '{"mcpServers":{}}',
+        "--setting-sources",
+        "",
+    )
+
+
 def _validate_autocompact_tokens(tokens: int | None) -> None:
     if tokens is not None and (type(tokens) is not int or tokens < MIN_AUTOCOMPACT_TOKENS):
         raise ValueError(

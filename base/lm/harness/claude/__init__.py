@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from base.lm.harness.cancel import CancelReport
-from base.lm.harness.claude.config import DEFAULT_MODEL, BridgeConfig
+from base.lm.harness.claude.config import DEFAULT_MODEL, BridgeConfig, claude_usage_command
 from base.lm.harness.session import SessionTotals
 
 # meiva:note
@@ -14,4 +14,5 @@ __all__ = [
     "BridgeConfig",
     "CancelReport",
     "SessionTotals",
+    "claude_usage_command",
 ]
