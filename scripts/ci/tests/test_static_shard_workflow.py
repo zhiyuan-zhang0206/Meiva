@@ -120,15 +120,15 @@ def test_partial_retry_takes_the_latest_receipt_of_each_shard(tmp_path: Path) ->
     assert not (tmp_path / "tmp/static-verified/junit-backend-static-1.xml").exists()
 
 
-def test_shadow_jobs_observe_static_pytest_without_owning_its_verdict() -> None:
+def test_static_pytest_requires_proof_when_a_pr_uses_a_cache_selection() -> None:
     jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
     plan = jobs["backend-static-cache-plan"]
     static = jobs["backend-static-tests"]
     report = jobs["backend-static-cache-report"]
 
     assert plan["continue-on-error"] is True
-    assert static["needs"] == ["classify"]
-    assert static["if"] == "${{ needs.classify.outputs.backend == 'true' }}"
+    assert static["needs"] == ["classify", "backend-static-cache-plan"]
+    assert "needs.classify.result == 'success'" in _string(static["if"], "static condition")
     assert {"backend-static-cache-plan", "backend-static-tests"} <= set(
         cast("list[str]", report["needs"])
     )
@@ -139,22 +139,43 @@ def test_shadow_jobs_observe_static_pytest_without_owning_its_verdict() -> None:
     planned = _string(_step(plan, "Plan the whole static lane")["run"], "shadow plan")
     assert "scripts.ci.test_cache_evidence plan pytest" in planned
 
-    assert report["continue-on-error"] is True
+    tolerance = _string(report["continue-on-error"], "static proof tolerance")
+    assert "needs.backend-static-cache-plan.outputs.active != 'true'" in tolerance
     assert "backend-static-cache-report" not in cast("list[str]", jobs["pr-result"]["needs"])
-    assert "backend-static-cache-report" not in cast("list[str]", jobs["backend"]["needs"])
+    backend = jobs["backend"]
+    assert "backend-static-cache-report" in cast("list[str]", backend["needs"])
+    gate = _step(backend, "Require verified static cache selection")
+    assert "needs.backend-static-cache-plan.outputs.active == 'true'" in _string(
+        gate["if"], "active gate"
+    )
     report_step = _string(
         _step(report, "Report shadow results and refresh passes")["run"], "report"
     )
     assert f"--shards {len(_GROUPS)} " in report_step
+    proof_gate = _step(report, "Require the active static selection proof")
+    assert "outputs.active == 'true'" in _string(proof_gate["if"], "proof condition")
 
 
-def test_vitest_observer_is_outside_the_frontend_dependency_chain() -> None:
+def test_only_pr_plans_with_verified_hits_can_select_tests() -> None:
+    jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
+    for lane, artifact in (("backend-static", "snapshot"), ("frontend", "plan-artifact")):
+        plan = jobs[f"{lane}-cache-plan"]
+        outputs = _mapping(plan["outputs"], "cache plan outputs")
+        active = _string(outputs["active"], "when cache selection is active")
+        assert "github.event_name == 'pull_request'" in active
+        assert f"steps.{artifact}.outputs.artifact-id != ''" in active
+        assert "steps.plan.outputs.decision == 'SELECTED'" in active
+        assert "fromJSON(steps.plan.outputs.skippable-count || '0') > 0" in active
+
+
+def test_vitest_selection_has_a_required_evidence_gate() -> None:
     jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
     frontend = jobs["frontend"]
     plan = jobs["frontend-cache-plan"]
     report = jobs["frontend-cache-report"]
 
-    assert frontend["needs"] == plan["needs"] == ["classify"]
+    assert frontend["needs"] == ["classify", "frontend-cache-plan"]
+    assert plan["needs"] == ["classify"]
     assert report["needs"] == ["classify", "frontend-cache-plan", "frontend"]
     assert plan["continue-on-error"] is True
     assert report["continue-on-error"] is True
@@ -162,6 +183,8 @@ def test_vitest_observer_is_outside_the_frontend_dependency_chain() -> None:
     assert "scripts.ci.test_cache_evidence observe vitest" in _string(
         _step(frontend, "Unit tests (vitest run)")["run"], "native Vitest"
     )
+    verify = _step(frontend, "Verify the active Vitest evidence")
+    assert "outputs.mode == 'active'" in _string(verify["if"], "active verification")
     assert "scripts.ci.test_cache_evidence plan vitest" in _string(
         _step(plan, "Plan the whole Vitest lane")["run"], "Vitest plan"
     )
@@ -169,10 +192,11 @@ def test_vitest_observer_is_outside_the_frontend_dependency_chain() -> None:
 
 def test_vitest_receipt_output_is_outside_the_input_snapshot() -> None:
     ignored = subprocess.run(
-        ["git", "check-ignore", "--no-index", "ui/web/junit.json"],
+        ["git", "check-ignore", "--no-index", "ui/web/junit.json", "ui/web/junit.selection.json"],
         cwd=_REPO_ROOT,
         capture_output=True,
         text=True,
         check=False,
     )
     assert ignored.returncode == 0, ignored.stderr
+    assert ignored.stdout.splitlines() == ["ui/web/junit.json", "ui/web/junit.selection.json"]

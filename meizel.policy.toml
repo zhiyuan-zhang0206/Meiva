@@ -374,6 +374,34 @@ tooling = [
 # a host service put a test in the native lane.
 [test-graph]
 native-markers = ["requires_host", "flaky", "native_permissions_helper"]
+# The primary Vitest setup replaces these network entry points.
+guarded-globals = ["fetch", "XMLHttpRequest", "EventSource"]
+
+[[test-graph.contract-edges]]
+consumers = ["tests/ci/test_structure_codegen.py", "tests/ci/test_version_pins.py"]
+inputs = ["ui/web/openapi.json", "ui/web/src/lib/contracts/types-generated.ts"]
+
+[[test-graph.contract-edges]]
+consumers = ["mmhr/host_deploy/internal/shared_pools.py", "tests/ui/browser_e2e/"]
+inputs = [
+    "ui/web/next.config.ts",
+    "ui/web/package.json",
+    "ui/web/pnpm-lock.yaml",
+    "ui/web/pnpm-workspace.yaml",
+    "ui/web/src/app/live-conversation/fixtures/",
+    "ui/web/src/components/content/fixtures/",
+    "ui/web/src/lib/transport/host/",
+    "ui/web/tsconfig.json",
+]
+
+[[test-graph.contract-edges]]
+consumers = ["scripts/provision/prepush_frontend.py"]
+inputs = [
+    "ui/web/tests/vitest.config.mts",
+    "ui/web/tests/vitest.flaky.config.mts",
+    "ui/web/tests/vitest.setup.ts",
+]
+
 
 # These variables can alter pytest selection or the process-wide leak guard.
 # The root pytest environment fixes TZ to UTC. Static pytest blocks external
@@ -387,38 +415,6 @@ inlined-env-roots = [
 ]
 package-dir = [
     "ui/web",
-]
-# `ui/web/src/components` is enumerated child by child: every subdirectory is judged. Add every
-# new subdirectory here: a file placed directly in `components/` belongs to no scope and is not
-# judged.
-scopes = [
-    "ui/web/next.config.ts",
-    "ui/web/scripts",
-    "ui/web/src/app",
-    "ui/web/src/components/agent-sidebar",
-    "ui/web/src/components/agents",
-    "ui/web/src/components/app",
-    "ui/web/src/components/auth",
-    "ui/web/src/components/connection",
-    "ui/web/src/components/content",
-    "ui/web/src/components/context",
-    "ui/web/src/components/conversation",
-    "ui/web/src/components/inspector",
-    "ui/web/src/components/new-agent",
-    "ui/web/src/components/notifications",
-    "ui/web/src/components/quote",
-    "ui/web/src/components/shell",
-    "ui/web/src/components/timeline",
-    "ui/web/src/components/ui",
-    "ui/web/src/lib",
-    "ui/web/src/proxy.ts",
-    "ui/web/src/test-support",
-    "ui/web/tests",
-]
-import-sources = [
-    "ui/web/src/app",
-    "ui/web/src/components",
-    "ui/web/src/proxy.ts",
 ]
 aliases = [
     "@/=ui/web/src/",

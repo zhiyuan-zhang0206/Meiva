@@ -3,10 +3,10 @@
 [`ci.yml`](workflows/ci.yml) gates ready pull requests with `PR CI result`.
 The `classify` job runs the diff checks and a bounded Gitleaks scan, and
 [decides which side a change touches](../scripts/ci/pull_requests/classify_paths.py).
-A backend change runs the whole backend suite, a frontend change runs the whole
-frontend suite, and documentation-only changes run neither. Changes to the CI
-workflow or to its frontend cache wiring also run the frontend suite. No test
-is chosen from the diff. The macOS helper and host-mark smoke jobs run when
+A backend change selects backend checks, a frontend change selects frontend
+checks, and documentation-only changes run neither. Changes to the CI
+workflow or to its frontend cache wiring also run the frontend suite. Eligible test files can reuse a prior pass through the
+[test cache gate](test-gate.md#test-result-cache). The macOS helper and host-mark smoke jobs run when
 their paths change.
 
 The nightly run of `main` owns whole-tree Ruff and BasedPyright and every

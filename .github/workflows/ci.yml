@@ -1,6 +1,5 @@
-# A pull request with backend changes runs the whole backend suite, and one with
-# frontend changes runs the whole frontend suite; documentation-only and
-# frontend-only changes skip the backend.
+# Classify changes before running the applicable suites. Pull requests may
+# reuse verified file passes. Scheduled and manual CI execute the full suites.
 
 name: CI
 
@@ -599,7 +598,7 @@ jobs:
           time uv run basedpyright --threads 2 "${targets[@]}"
 
   backend-static-cache-plan:
-    name: backend static test cache plan (shadow)
+    name: backend static test cache plan
     runs-on: ubuntu-24.04
     container:
       image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
@@ -611,7 +610,11 @@ jobs:
     needs: [classify]
     if: needs.classify.outputs.backend == 'true'
     outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+      run-count: ${{ steps.plan.outputs.run-count }}
+      skippable-count: ${{ steps.plan.outputs.skippable-count }}
       artifact-id: ${{ steps.snapshot.outputs.artifact-id }}
+      active: ${{ github.event_name == 'pull_request' && steps.snapshot.outputs.artifact-id != '' && steps.plan.outputs.decision == 'SELECTED' && fromJSON(steps.plan.outputs.skippable-count || '0') > 0 }}
     steps:
       - id: checkout
         continue-on-error: true
@@ -639,9 +642,10 @@ jobs:
         id: plan
         if: steps.deps.outcome == 'success'
         continue-on-error: true
-        run: >-
-          uv run --no-sync python -m scripts.ci.test_cache_evidence plan pytest
-          --output tmp/static-shadow
+        run: |
+          uv run --no-sync python -m scripts.ci.test_cache_evidence plan pytest --output tmp/static-shadow
+          jq -r '"decision=\(.decision)", "run-count=\(.run | length)", "skippable-count=\(.skippable | length)"' \
+            tmp/static-shadow/plan.json >> "$GITHUB_OUTPUT"
 
       - name: Upload the static shadow snapshot
         id: snapshot
@@ -652,6 +656,8 @@ jobs:
           name: static-test-cache-plan-${{ github.run_attempt }}
           path: |
             tmp/static-shadow/plan.json
+            tmp/static-shadow/execution.json
+            tmp/static-shadow/run-files.txt
             tmp/static-shadow/passes.jsonl
           if-no-files-found: error
 
@@ -665,8 +671,8 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 25
-    needs: [classify]
-    if: ${{ needs.classify.outputs.backend == 'true' }}
+    needs: [classify, backend-static-cache-plan]
+    if: ${{ !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.backend == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -709,16 +715,26 @@ jobs:
         timeout-minutes: 10
         run: timeout 300 uv run playwright install chromium
 
+      - name: Download the active pytest plan
+        if: ${{ needs.backend-static-cache-plan.outputs.active == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.backend-static-cache-plan.outputs.artifact-id }}
+          path: tmp/active-static-plan
+
       - name: Run static pytest contracts
         id: pytest-static
-        run: >-
-          uv run --no-sync python -m scripts.ci.test_cache_evidence observe pytest
-          --output tmp/static-runner
-          --junit tmp/junit-backend-static-${{ matrix.group }}.xml
-          --shards ${{ strategy.job-total }} --group ${{ matrix.group }}
+        env:
+          ACTIVE_PLAN: ${{ needs.backend-static-cache-plan.outputs.active == 'true' }}
+        run: |
+          selection=()
+          if [[ "$ACTIVE_PLAN" == "true" ]]; then selection=(--plan-dir tmp/active-static-plan); fi
+          uv run --no-sync python -m scripts.ci.test_cache_evidence observe pytest --output tmp/static-runner --junit tmp/junit-backend-static-${{ matrix.group }}.xml --shards ${{ strategy.job-total }} --group ${{ matrix.group }} "${selection[@]}"
+          jq -r '"empty=\(.empty)", "mode=\(.mode)"' tmp/junit-backend-static-${{ matrix.group }}.selection.json >> "$GITHUB_OUTPUT"
 
       - name: Report executed test counts
-        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
+        if: ${{ !cancelled() && steps.pytest-static.outputs.empty != 'true' }}
         run: >
           python3 scripts/ci/shard_counts.py shard --group static-${{ matrix.group }}
           --junit tmp/junit-backend-static-${{ matrix.group }}.xml
@@ -726,7 +742,7 @@ jobs:
           --summary "$GITHUB_STEP_SUMMARY" --min-tests 1
 
       - name: Upload executed test counts
-        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
+        if: ${{ !cancelled() && steps.pytest-static.outputs.empty != 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -736,11 +752,12 @@ jobs:
 
       - name: Validate static test results
         id: validate-static
-        if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
+        if: ${{ !cancelled() && steps.pytest-static.outputs.empty != 'true' }}
         uses: ./.github/actions/require-test-gate
         with:
           test-outcome: ${{ steps.pytest-static.outcome }}
           junit-patterns: '["tmp/junit-backend-static-${{ matrix.group }}.xml"]'
+          min-tests: ${{ steps.pytest-static.outputs.mode == 'active' && '0' || '1' }}
 
       - name: Upload static failure diagnostics
         if: ${{ !cancelled() && failure() }}
@@ -752,17 +769,18 @@ jobs:
           if-no-files-found: warn
 
       - name: Name the validated static shard report
-        if: ${{ success() && steps.validate-static.outcome == 'success' }}
+        if: ${{ success() && (steps.validate-static.outcome == 'success' || steps.pytest-static.outputs.empty == 'true') }}
         run: |
           junit=tmp/junit-backend-static-${{ matrix.group }}
-          cp "$junit.xml" "tmp/$STATIC_PASS.xml"
+          cp "$junit.selection.json" "tmp/$STATIC_PASS.selection.json"
+          if [[ -f "$junit.xml" ]]; then cp "$junit.xml" "tmp/$STATIC_PASS.xml"; fi
           if [[ -f "$junit.json" ]]; then
             cp "$junit.json" "tmp/$STATIC_PASS.json" || echo "::warning::Could not copy shadow evidence."
           fi
 
       - name: Publish static shard pass
         id: static-pass-upload
-        if: ${{ success() && steps.validate-static.outcome == 'success' }}
+        if: ${{ success() && (steps.validate-static.outcome == 'success' || steps.pytest-static.outputs.empty == 'true') }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -793,6 +811,8 @@ jobs:
         run: |
           junit=tmp/junit-backend-static-${{ matrix.group }}.xml
           if [[ -f "$junit" ]]; then cp "$junit" "tmp/failed-$STATIC_PASS.xml"; fi
+          selection="${junit%.xml}.selection.json"
+          if [[ -f "$selection" ]]; then cp "$selection" "tmp/failed-$STATIC_PASS.selection.json"; fi
           evidence="${junit%.xml}.json"
           if [[ -f "$evidence" ]]; then cp "$evidence" "tmp/failed-$STATIC_PASS.json"; fi
 
@@ -1298,7 +1318,7 @@ jobs:
     name: backend (pytest + pyright)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-serial, helper-signing-smoke, host-marks]
+    needs: [classify, backend-static, backend-static-tests, backend-structure, backend-shard, backend-serial, helper-signing-smoke, host-marks, backend-static-cache-plan, backend-static-cache-report]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.classify.outputs.backend == 'true') }}
     steps:
       - name: Verify backend job results
@@ -1326,6 +1346,12 @@ jobs:
           check_lane host-marks "${{ needs.host-marks.result }}" "${{ needs.classify.outputs.run_host_marks }}"
           if [ "$ok" = "false" ]; then exit 1; fi
           echo "backend jobs verified"
+
+      - name: Require verified static cache selection
+        if: ${{ needs.backend-static-cache-plan.outputs.active == 'true' }}
+        env:
+          VERIFIED: ${{ needs.backend-static-cache-report.result }}
+        run: test "$VERIFIED" = success
 
       # Partial retries retain classify outputs; re-running classify starts a new set of passes.
       - name: Download static shard passes
@@ -1383,10 +1409,10 @@ jobs:
           PY
 
   backend-static-cache-report:
-    name: backend static test cache report (shadow)
+    name: backend static test cache report
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    continue-on-error: true
+    continue-on-error: ${{ needs.backend-static-cache-plan.outputs.active != 'true' }}
     needs: [classify, backend-static-cache-plan, backend-static-tests]
     if: ${{ !cancelled() && needs.backend-static-cache-plan.outputs.artifact-id != '' }}
     env:
@@ -1413,7 +1439,7 @@ jobs:
 
       - name: Download static JUnit reports
         id: junit
-        if: steps.snapshot.outcome == 'success'
+        if: steps.meizel.outcome == 'success'
         continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1427,16 +1453,26 @@ jobs:
         continue-on-error: true
         env:
           RUNNER_OUTCOME: ${{ needs.backend-static-tests.result }}
-        run: >-
-          python3 -m scripts.ci.test_cache_shadow --runner pytest
-          --snapshot tmp/static-shadow-input --reports tmp/static-shadow-reports
-          --prefix "$STATIC_PASS_PREFIX" --shards 5 --summary "$GITHUB_STEP_SUMMARY"
-          --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --outcome "$RUNNER_OUTCOME"
-          --export-cache tmp/static-shadow/passes.jsonl
+          ACTIVE_PLAN: ${{ needs.backend-static-cache-plan.outputs.active == 'true' }}
+        run: |
+          mode=()
+          if [[ "$ACTIVE_PLAN" == "true" ]]; then mode=(--active); fi
+          python3 -m scripts.ci.test_cache_shadow --runner pytest --snapshot tmp/static-shadow-input --reports tmp/static-shadow-reports --prefix "$STATIC_PASS_PREFIX" --shards 5 --summary "$GITHUB_STEP_SUMMARY" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --outcome "$RUNNER_OUTCOME" --export-cache tmp/static-shadow/passes.jsonl "${mode[@]}"
+
+      - name: Require the active static selection proof
+        if: ${{ !cancelled() && needs.backend-static-cache-plan.outputs.active == 'true' }}
+        env:
+          PROOF: ${{ steps.report.outcome }}
+        run: |
+          if [[ "$PROOF" != success ]]; then
+            echo "::error::The active pytest selection has no verified report."
+            exit 1
+          fi
 
       - name: Save static test passes
         if: ${{ steps.report.outcome == 'success' && hashFiles('tmp/static-shadow/passes.jsonl') != '' }}
         continue-on-error: true
+        timeout-minutes: 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tmp/static-shadow/passes.jsonl
@@ -1510,8 +1546,8 @@ jobs:
     name: frontend (eslint + tsc + vitest)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    needs: [classify]
-    if: ${{ needs.classify.outputs.frontend == 'true' }}
+    needs: [classify, frontend-cache-plan]
+    if: ${{ !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.frontend == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1556,9 +1592,31 @@ jobs:
         timeout-minutes: 1
         uses: ./.github/actions/meizel
 
+      - name: Download the active vitest plan
+        if: ${{ needs.frontend-cache-plan.outputs.active == 'true' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.frontend-cache-plan.outputs.artifact-id }}
+          path: tmp/active-vitest-plan
+
       - name: Unit tests (vitest run)
         id: vitest
-        run: python3 -m scripts.ci.test_cache_evidence observe vitest --output tmp/vitest-runner
+        env:
+          ACTIVE_PLAN: ${{ needs.frontend-cache-plan.outputs.active == 'true' }}
+        run: |
+          selection=()
+          if [[ "$ACTIVE_PLAN" == "true" ]]; then selection=(--plan-dir tmp/active-vitest-plan); fi
+          python3 -m scripts.ci.test_cache_evidence observe vitest --output tmp/vitest-runner --shards 1 "${selection[@]}"
+          jq -r '"empty=\(.empty)", "mode=\(.mode)"' ui/web/junit.selection.json >> "$GITHUB_OUTPUT"
+
+      - name: Verify the active Vitest evidence
+        if: steps.vitest.outputs.mode == 'active'
+        run: >-
+          python3 -m scripts.ci.test_cache_shadow --runner vitest --active
+          --snapshot tmp/active-vitest-plan --reports ui/web --shards 1
+          --summary "$GITHUB_STEP_SUMMARY" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          --outcome success
 
       - name: Flaky unit tests (vitest run, serial)
         id: vitest-flaky
@@ -1567,11 +1625,12 @@ jobs:
         run: pnpm exec vitest run --config tests/vitest.flaky.config.mts
 
       - name: Validate native test results
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.vitest.outputs.empty != 'true' }}
         uses: ./.github/actions/require-test-gate
         with:
           test-outcome: ${{ steps.vitest.outcome }}
           junit-patterns: '["ui/web/junit.xml"]'
+          min-tests: ${{ steps.vitest.outputs.mode == 'active' && '0' || '1' }}
 
       - name: Validate flaky frontend results
         if: ${{ !cancelled() }}
@@ -1601,18 +1660,23 @@ jobs:
           path: |
             ui/web/junit.xml
             ui/web/junit.json
+            ui/web/junit.selection.json
           overwrite: true
           if-no-files-found: ignore
 
   frontend-cache-plan:
-    name: frontend Vitest cache plan (shadow)
+    name: frontend Vitest cache plan
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     continue-on-error: true
     needs: [classify]
     if: needs.classify.outputs.frontend == 'true'
     outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+      run-count: ${{ steps.plan.outputs.run-count }}
+      skippable-count: ${{ steps.plan.outputs.skippable-count }}
       artifact-id: ${{ steps.plan-artifact.outputs.artifact-id }}
+      active: ${{ github.event_name == 'pull_request' && steps.plan-artifact.outputs.artifact-id != '' && steps.plan.outputs.decision == 'SELECTED' && fromJSON(steps.plan.outputs.skippable-count || '0') > 0 }}
     steps:
       - id: checkout
         continue-on-error: true
@@ -1661,7 +1725,10 @@ jobs:
         id: plan
         if: steps.meizel.outcome == 'success'
         continue-on-error: true
-        run: python3 -m scripts.ci.test_cache_evidence plan vitest --output tmp/vitest-shadow
+        run: |
+          python3 -m scripts.ci.test_cache_evidence plan vitest --output tmp/vitest-shadow
+          jq -r '"decision=\(.decision)", "run-count=\(.run | length)", "skippable-count=\(.skippable | length)"' \
+            tmp/vitest-shadow/plan.json >> "$GITHUB_OUTPUT"
 
       - name: Upload the Vitest shadow plan
         id: plan-artifact
@@ -1672,11 +1739,13 @@ jobs:
           name: vitest-shadow-plan-${{ github.run_attempt }}
           path: |
             tmp/vitest-shadow/plan.json
+            tmp/vitest-shadow/execution.json
+            tmp/vitest-shadow/run-files.txt
             tmp/vitest-shadow/passes.jsonl
           if-no-files-found: error
 
   frontend-cache-report:
-    name: frontend Vitest cache report (shadow)
+    name: frontend Vitest cache report
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     continue-on-error: true
@@ -1716,16 +1785,16 @@ jobs:
         continue-on-error: true
         env:
           RUNNER_OUTCOME: ${{ needs.frontend.result }}
-        run: >-
-          python3 -m scripts.ci.test_cache_shadow --runner vitest
-          --snapshot tmp/vitest-shadow-input --reports tmp/vitest-shadow-reports
-          --shards 1 --summary "$GITHUB_STEP_SUMMARY"
-          --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --outcome "$RUNNER_OUTCOME"
-          --export-cache tmp/vitest-shadow/passes.jsonl
+          ACTIVE_PLAN: ${{ needs.frontend-cache-plan.outputs.active == 'true' }}
+        run: |
+          mode=()
+          if [[ "$ACTIVE_PLAN" == "true" ]]; then mode=(--active); fi
+          python3 -m scripts.ci.test_cache_shadow --runner vitest --snapshot tmp/vitest-shadow-input --reports tmp/vitest-shadow-reports --shards 1 --summary "$GITHUB_STEP_SUMMARY" --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --outcome "$RUNNER_OUTCOME" --export-cache tmp/vitest-shadow/passes.jsonl "${mode[@]}"
 
       - name: Save Vitest passes
         if: ${{ steps.report.outcome == 'success' && hashFiles('tmp/vitest-shadow/passes.jsonl') != '' }}
         continue-on-error: true
+        timeout-minutes: 1
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tmp/vitest-shadow/passes.jsonl

@@ -18,3 +18,6 @@ classification of passed, failed and incomplete files. Meiva supplies the
 evidence and publishes passes only after strict verification.
 
 [CI test gate](../../../.github/test-gate.md)
+
+The next rollout enables [verified reuse in pull requests](../2026-12-30/active-test-result-cache.md)
+and retains full execution on the nightly run.
