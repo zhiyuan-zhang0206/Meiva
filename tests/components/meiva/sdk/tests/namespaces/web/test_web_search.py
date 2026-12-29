@@ -13,8 +13,9 @@ from pydantic import SecretStr
 
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.provider_keys import ProviderKeys
-from meiva.web import SearchError, wiring
-from meiva.web.wire import Hit
+from base.lm.web import config
+from base.lm.web.providers.wire import Hit
+from meiva.web import SearchError
 from meiva_harness.sdk.web import wiring as fetch_wiring
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
     WAITED_ATTEMPTS,
@@ -107,7 +108,7 @@ def test_the_deps_take_the_provider_keys_from_the_credentials_object(
     )
     model = web_harness.fetch_deps.fetch_model
 
-    search = wiring.search_deps_for(keys, rng=seeded_rng())
+    search = config.search_deps_for(keys, rng=seeded_rng())
     fetch = fetch_wiring.fetch_deps_for(
         keys,
         catalog=model.catalog,
@@ -118,7 +119,7 @@ def test_the_deps_take_the_provider_keys_from_the_credentials_object(
 
     assert search.brave.api_key is not None
     assert search.brave.api_key.get_secret_value() == "brave-key"
-    assert search.brave.endpoint == wiring.BRAVE_SEARCH_ENDPOINT
+    assert search.brave.endpoint == config.BRAVE_SEARCH_ENDPOINT
     assert search.deepseek.api_key is not None
     assert search.deepseek.api_key.get_secret_value() == "ds-key"
     assert fetch.jina.api_key is not None

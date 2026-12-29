@@ -10,9 +10,9 @@ from base.clock.tests.fakes import system_clock
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import SettingValues
 from base.lm.provider_keys import ProviderKeys
+from base.lm.understand.plans import Plan, TargetSpec
 from base.paths import meiva_home
 from meiva.support.context.extensions import ExtensionRegistry
-from meiva.understand.plans import Plan, TargetSpec
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.catalog.provider_contract import BuildContext
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys

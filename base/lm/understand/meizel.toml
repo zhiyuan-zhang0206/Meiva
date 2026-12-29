@@ -1,0 +1,4 @@
+exports = ["errors.py", "plans.py"]
+
+[purity]
+"." = "strict"

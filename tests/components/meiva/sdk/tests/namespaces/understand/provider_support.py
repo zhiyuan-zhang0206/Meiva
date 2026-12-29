@@ -17,19 +17,19 @@ from langchain_core.messages import BaseMessage
 from PIL import Image
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
+from base.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from base.batching.targets import TargetFailure
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import model_overrides
-from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from base.lm.understand import plans
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedModels
-from meiva.understand import plans
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
-from meiva_harness.sdk.targets import TargetFailure
 from meiva_harness.sdk.understand import answer, wiring
 from meiva_harness.sdk.understand.answer import OutputSite, RetryPolicy, UnderstandDeps
-from meiva_harness.sdk.understand.routing import UnderstandModels
+from meiva_harness.sdk.understand.planning.routing import UnderstandModels
 
 __all__ = [
     "UnderstandHarness",

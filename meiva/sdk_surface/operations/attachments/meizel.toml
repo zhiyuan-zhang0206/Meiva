@@ -1,4 +1,4 @@
-exports = ["attach_model.py", "attach_plan.py", "attach_request.py", "attachment_transport.py"]
+exports = ["attach_model.py", "attach_request.py", "attachment_transport.py"]
 
 [roots]
 "attachment_transport.py" = { kinds = ["environ", "home"], why = "The Node SDK client reads the private host socket address established by its own provider launch, before any legacy bootstrap; the shell of an external harness binds no context, so its Meiva home is resolved here from the same environment and the account's home" }

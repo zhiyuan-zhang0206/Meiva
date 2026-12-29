@@ -11,9 +11,9 @@ __all_for_meiva__ = [
 
 from typing import Literal
 
-from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
-from meiva.understand import plans
-from meiva.understand.errors import UnderstandError
+from base.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from base.lm.understand import plans
+from base.lm.understand.errors import UnderstandError as UnderstandError
 
 
 def understand(

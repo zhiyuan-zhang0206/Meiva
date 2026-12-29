@@ -1,10 +1,11 @@
-exports = ["attach", "decision", "decision_types.py", "harness", "pricing", "prompt_tags.py", "provider_keys.py", "system_note.py", "usage"]
+exports = ["attach", "decision", "decision_types.py", "harness", "pricing", "prompt_tags.py", "provider_keys.py", "system_note.py", "understand", "usage", "web"]
 
 [uses]
 "decision" = ["decision_types.py", "pricing", "provider_keys.py", "usage"]
 "decision_types.py" = ["pricing", "provider_keys.py"]
 "tests" = ["system_note.py"]
 "usage" = ["pricing"]
+"web" = ["provider_keys.py"]
 
 [purity]
 "__init__.py" = "strict"

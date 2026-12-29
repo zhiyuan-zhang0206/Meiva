@@ -8,9 +8,14 @@ from datetime import datetime
 
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.provider_keys import ProviderKeys
-from meiva.web.configs import DeepSeekFetchConfig, JinaConfig
-from meiva.web.deps import reader_provider
-from meiva.web.wiring import DEEPSEEK_FETCH_ENDPOINT, DEEPSEEK_QPS, optional_secret
+from base.lm.web.config import (
+    DEEPSEEK_FETCH_ENDPOINT,
+    DEEPSEEK_QPS,
+    DeepSeekFetchConfig,
+    JinaConfig,
+    optional_secret,
+    reader_provider,
+)
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.sdk.web.deps import FetchDeps, FetchModel
 

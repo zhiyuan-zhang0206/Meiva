@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from base.clock.tests.seeded_rng import seeded_rng
+from base.lm.web.config import search_deps_for
 from meiva import boot
 from meiva.sdk_surface.context import settings as sdk_settings
 from meiva.sdk_surface.context.process import process_context
@@ -16,7 +17,6 @@ from meiva.sdk_surface.lifecycle import install
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.credentials import HostCredentials
-from meiva.web import wiring as web_wiring
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def test_the_sdk_reads_provider_and_web_keys_from_the_host_credentials_file(
     assert keys.get("OPENAI_API_KEY") == "model-key"
     assert keys.get("ANTHROPIC_API_KEY") == "other-model-key"
     assert keys.get("GEMINI_API_KEY") == "gemini-key"
-    search = web_wiring.search_deps(rng=seeded_rng())
+    search = search_deps_for(keys, rng=seeded_rng())
     assert search.brave.api_key is not None
     assert search.brave.api_key.get_secret_value() == "brave-key"
 

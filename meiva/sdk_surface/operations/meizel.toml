@@ -1,4 +1,4 @@
-exports = ["attachments", "batching", "harness_cli.py", "model_endpoint.py"]
+exports = ["attachments", "harness_cli.py", "model_endpoint.py"]
 
 [purity]
 "harness_cli.py" = { mode = "off", why = "runs the bounded source CLI and validates its response" }

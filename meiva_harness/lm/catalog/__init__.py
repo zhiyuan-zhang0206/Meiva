@@ -143,6 +143,20 @@ class ModelCatalog:
         return None
 
 
+def model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
+    """The name of the provider credential `model` needs, or None for an unknown model."""
+    if model not in catalog.models:
+        return None
+    return next(
+        (
+            binding.key_env
+            for prefix, binding in catalog.bindings.items()
+            if model.startswith(prefix)
+        ),
+        None,
+    )
+
+
 def _check_prefix(
     plugin: str,
     binding: ProviderBinding,

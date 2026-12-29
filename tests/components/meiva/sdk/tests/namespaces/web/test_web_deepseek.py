@@ -11,7 +11,7 @@ import json
 import pytest
 from pydantic import SecretStr
 
-from meiva.web.deps import ReaderProvider, SearchProvider, reader_provider, search_provider
+from base.lm.web.config import ReaderProvider, SearchProvider, reader_provider, search_provider
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
     WebHarness,
 )

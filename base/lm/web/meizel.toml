@@ -1,0 +1,7 @@
+exports = ["config.py", "http", "plans.py", "providers"]
+
+[purity]
+"." = "strict"
+
+[uses]
+"providers" = ["config.py", "http", "plans.py"]

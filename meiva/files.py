@@ -24,13 +24,13 @@ from types import SimpleNamespace
 from typing import TypeGuard
 
 from base.host.atomic_io import write_text_atomic
+from base.host.boundary.arguments import coerce_str, coerce_typed
 from base.log import logger
+from base.paths.expand import resolve_in
 from base.paths.home import user_home
 from meiva.sdk_surface.context.installation.state import installed
 from meiva.sdk_surface.context.process import agent_identity, process_context
-from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
 from meiva.sdk_surface.operations.attachments import attachment_transport
-from meiva.sdk_surface.operations.attachments.attach_plan import resolve_in
 from meiva.support.context import MeivaContext
 
 
