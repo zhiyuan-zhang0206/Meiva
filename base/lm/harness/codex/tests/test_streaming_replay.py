@@ -25,7 +25,11 @@ _SKIPPED = {"turn/started", "thread/status/changed"}
 
 
 def _lines(scenario: str, name: str) -> list[dict[str, object]]:
-    path = STREAMING / scenario / name
+    path = next(
+        path
+        for path in STREAMING.glob("*/*.jsonl")
+        if path.parent.name == scenario and path.name == name
+    )
     rows: list[dict[str, object]] = []
     for line in path.read_text().splitlines():
         if not line.strip():

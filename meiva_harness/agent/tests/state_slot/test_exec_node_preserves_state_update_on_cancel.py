@@ -65,7 +65,7 @@ async def test_exec_node_preserves_state_update_on_cancel(
             cast(BaseAgentState, state),
             runtime,
             config,
-            process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+            process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
         )
     )
     deadline = time.monotonic() + 20.0

@@ -16,7 +16,6 @@ from typing import cast
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-_SCRIPTS = ("scripts/hooks/prod-source.sh", "scripts/hooks/refuse-prod-source.sh")
 
 
 def _env(home: Path, **extra: str) -> dict[str, str]:
@@ -49,9 +48,10 @@ def _git(cwd: Path, home: Path, *args: str) -> subprocess.CompletedProcess[str]:
 def _clone(path: Path, home: Path) -> Path:
     path.mkdir(parents=True)
     assert _git(path, home, "init", "-q", "--initial-branch=main").returncode == 0
-    for rel in _SCRIPTS:
-        (path / rel).parent.mkdir(parents=True, exist_ok=True)
-        _ = shutil.copy2(ROOT / rel, path / rel)
+    hooks = path / "scripts/hooks"
+    hooks.mkdir(parents=True)
+    _ = shutil.copy2(ROOT / "scripts/hooks/prod-source.sh", hooks)
+    _ = shutil.copy2(ROOT / "scripts/hooks/refuse-prod-source.sh", hooks)
     assert _git(path, home, "add", "-A").returncode == 0
     assert _git(path, home, "commit", "-q", "--no-verify", "-m", "seed").returncode == 0
     hook = path / ".git/hooks/pre-commit"

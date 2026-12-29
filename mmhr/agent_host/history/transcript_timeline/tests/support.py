@@ -159,7 +159,8 @@ def inbound(row_id: int, text: str = "hello") -> TimelineItem:
 
 
 def fixture_text(scenario: str) -> str:
-    return (FIXTURES / scenario / "main.jsonl").read_text()
+    path = next(path for path in FIXTURES.glob("*/main.jsonl") if path.parent.name == scenario)
+    return path.read_text()
 
 
 # meiva:note

@@ -90,7 +90,7 @@ async def run_exec_child(
             timeout,
             state=state,
             exec_dir=tmp_path / "exec",
-            parent=parent or real_parent(),
+            parent=parent or real_parent(cwd=tmp_path),
             accumulation_max_chars=1_000_000,
             request_id=UUID(int=1),
             result_id=UUID(int=2),
@@ -170,13 +170,14 @@ async def test_exec_child_gets_host_credentials_lazily_from_its_launch_home(tmp_
     credentials = host_home / "credentials"
     parent = replace(
         real_parent(
+            cwd=tmp_path,
             environ={
                 "HOME": "/ambient-home",
                 "MEIVA_NODE_HOME": "/ambient-host",
                 "ANTHROPIC_API_KEY": "ambient-key",
                 "CLAUDE_CONFIG_DIR": "/ambient-claude",
                 "HTTPS_PROXY": "https://fixture.invalid:8443",
-            }
+            },
         ),
         host_home=host_home,
         user_home=user_home,
@@ -222,7 +223,9 @@ async def test_subprocess_bootstrap_forces_utf8_when_python_env_is_ignored(tmp_p
             "print('stdout-encoding', sys.stdout.encoding)\n"
             "print('cjk', '\u5b50\u8fdb\u7a0b')\n"
         ),
-        parent=real_parent(environ={**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}),
+        parent=real_parent(
+            cwd=tmp_path, environ={**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+        ),
     )
 
     assert isinstance(result, ExecDone)
@@ -415,7 +418,7 @@ async def test_outer_task_cancel_reaps_child_and_descendant(tmp_path: Path) -> N
             asyncio.Event(),
             60.0,
             exec_dir=tmp_path / "exec",
-            parent=real_parent(),
+            parent=real_parent(cwd=tmp_path),
             accumulation_max_chars=1_000_000,
             request_id=UUID(int=1),
             result_id=UUID(int=2),

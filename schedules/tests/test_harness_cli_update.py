@@ -34,8 +34,10 @@ def test_manifest_declares_harness_cli_update() -> None:
     manifest = load_manifest(_REPO_ROOT / "schedules" / "manifest.json")
     entry = next(item for item in manifest if item.name == "harness-cli-update")
 
-    assert entry.script == "jobs/harness/harness-cli-update-schedule.py"
-    assert (_REPO_ROOT / "schedules" / entry.script).is_file()
+    schedules = _REPO_ROOT / "schedules"
+    script = schedules / "jobs/harness/harness-cli-update-schedule.py"
+    assert entry.script == script.relative_to(schedules).as_posix()
+    assert script.is_file()
 
 
 def test_decide_round_success() -> None:

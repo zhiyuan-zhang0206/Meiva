@@ -32,7 +32,7 @@ def _rng() -> random.Random:
     return random.Random(0)  # noqa: S311
 
 
-async def test_exec_node_preserves_state_update_on_lifecycle():
+async def test_exec_node_preserves_state_update_on_lifecycle(tmp_path: Path):
     """Merge plugin state updates staged before an exec signals a restart."""
 
     class _State(BaseAgentState):
@@ -51,7 +51,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle():
         cast(BaseAgentState, state),
         runtime,
         config,
-        process=SubprocessExecProcess(live_parent_facts(), rng=_rng()),
+        process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
     )
 
     update = command_update(cmd)
@@ -81,7 +81,7 @@ async def test_exec_node_checkpoints_child_attachment(tmp_path: Path):
     runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
     home = tmp_path / "home"
     install_harness_entrypoint(home)
-    facts = replace(live_parent_facts(), meiva_home=home)
+    facts = replace(live_parent_facts(tmp_path), meiva_home=home)
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(facts, rng=_rng())
@@ -135,7 +135,7 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
     runtime, config = make_runtime_and_config(AsyncMock(), {"llm_model": "claude-sonnet-5"})
     home = tmp_path / "home"
     install_harness_entrypoint(home)
-    facts = replace(live_parent_facts(), meiva_home=home)
+    facts = replace(live_parent_facts(tmp_path), meiva_home=home)
 
     cmd = await exec_node_impl(
         state, runtime, config, process=SubprocessExecProcess(facts, rng=_rng())

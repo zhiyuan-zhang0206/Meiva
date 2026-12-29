@@ -27,36 +27,41 @@ def _str(value: object) -> str:
     return value
 
 
-def _toml(relative: str) -> dict[str, object]:
-    return _dict(object_of(tomllib.loads, (_REPO_ROOT / relative).read_text(encoding="utf-8")))
+def _toml(text: str) -> dict[str, object]:
+    return _dict(object_of(tomllib.loads, text))
 
 
-def _json(relative: str) -> dict[str, object]:
-    return _dict(object_of(json.loads, (_REPO_ROOT / relative).read_text(encoding="utf-8")))
+def _json(text: str) -> dict[str, object]:
+    return _dict(object_of(json.loads, text))
 
 
-def _locked_package(relative: str, name: str) -> str:
-    packages = _toml(relative).get("package", [])
+def _locked_package(text: str, name: str) -> str:
+    packages = _toml(text).get("package", [])
     assert is_object_list(packages)
     matches = [
         package
         for raw in packages
         if is_object_dict(package := raw) and package.get("name") == name
     ]
-    assert len(matches) == 1, f"{relative} must list exactly one {name!r} package"
+    assert len(matches) == 1, f"lockfile must list exactly one {name!r} package"
     return _str(matches[0]["version"])
 
 
 def test_the_product_version_agrees_everywhere() -> None:
-    version = _str(_dict(_toml("pyproject.toml")["project"])["version"])
+    project = _toml((_REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    version = _str(_dict(project["project"])["version"])
     assert _SEMVER.fullmatch(version), f"version {version!r} is not X.Y.Z"
+
+    cargo = _toml((_REPO_ROOT / "ui/app/src-tauri/Cargo.toml").read_text(encoding="utf-8"))
+    cargo_lock = (_REPO_ROOT / "ui/app/src-tauri/Cargo.lock").read_text(encoding="utf-8")
+    web = _json((_REPO_ROOT / "ui/web/package.json").read_text(encoding="utf-8"))
+    openapi = _json((_REPO_ROOT / "ui/web/openapi.json").read_text(encoding="utf-8"))
+    python_lock = (_REPO_ROOT / "uv.lock").read_text(encoding="utf-8")
     copies = {
-        "ui/app/src-tauri/Cargo.toml": _str(
-            _dict(_toml("ui/app/src-tauri/Cargo.toml")["package"])["version"]
-        ),
-        "ui/app/src-tauri/Cargo.lock": _locked_package("ui/app/src-tauri/Cargo.lock", "meiva-app"),
-        "ui/web/package.json": _str(_json("ui/web/package.json")["version"]),
-        "ui/web/openapi.json": _str(_dict(_json("ui/web/openapi.json")["info"])["version"]),
-        "uv.lock": _locked_package("uv.lock", "meiva"),
+        "ui/app/src-tauri/Cargo.toml": _str(_dict(cargo["package"])["version"]),
+        "ui/app/src-tauri/Cargo.lock": _locked_package(cargo_lock, "meiva-app"),
+        "ui/web/package.json": _str(web["version"]),
+        "ui/web/openapi.json": _str(_dict(openapi["info"])["version"]),
+        "uv.lock": _locked_package(python_lock, "meiva"),
     }
     assert copies == dict.fromkeys(copies, version)

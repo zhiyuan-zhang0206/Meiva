@@ -76,7 +76,8 @@ def _page(target_id: str, url: str = "https://example.com/") -> dict[str, str]:
     return {"id": target_id, "type": "page", "url": url}
 
 
-SHIPPED_WORKER = next(EXTENSION_DIR.glob("group-*.js")).name
+SHIPPED_WORKER_PATH = next(EXTENSION_DIR.glob("group-*.js"))
+SHIPPED_WORKER = SHIPPED_WORKER_PATH.name
 
 
 class ChromeModel:
@@ -401,7 +402,7 @@ def test_staged_extension_dir_syncs_manifest_and_prunes_stale_workers(tmp_path: 
     stage_extension(staged)
     assert sorted(p.name for p in staged.iterdir()) == sorted(["manifest.json", SHIPPED_WORKER])
     assert (staged / "manifest.json").read_bytes() == (EXTENSION_DIR / "manifest.json").read_bytes()
-    assert (staged / SHIPPED_WORKER).read_bytes() == (EXTENSION_DIR / SHIPPED_WORKER).read_bytes()
+    assert (staged / SHIPPED_WORKER).read_bytes() == SHIPPED_WORKER_PATH.read_bytes()
 
 
 def test_worker_is_stateless_and_only_ever_ungroups_an_agents_last_tab() -> None:

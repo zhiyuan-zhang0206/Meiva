@@ -49,8 +49,10 @@ _FAKE_KEY = "sk-ant-oat01-ABCDEFGHIJKLMNOP"
 def test_manifest_declares_the_keepalive() -> None:
     manifest = load_manifest(_REPO_ROOT / "schedules" / "manifest.json")
     entry = next(item for item in manifest if item.name == "claude-auth-keepalive")
-    assert entry.script == "jobs/harness/claude-auth-keepalive-schedule.py"
-    assert (_REPO_ROOT / "schedules" / entry.script).is_file()
+    schedules = _REPO_ROOT / "schedules"
+    script = schedules / "jobs/harness/claude-auth-keepalive-schedule.py"
+    assert entry.script == script.relative_to(schedules).as_posix()
+    assert script.is_file()
 
 
 def test_schedule_fires_every_six_hours_off_the_workday_peaks() -> None:
@@ -78,14 +80,15 @@ def test_keepalive_command_is_one_cheap_toolless_turn() -> None:
 
 
 def test_the_round_never_names_an_oauth_endpoint_or_a_credentials_path() -> None:
-    sources = [
-        _REPO_ROOT / "schedules" / "plans" / "harness" / "claude_keepalive.py",
-        _REPO_ROOT / "schedules" / "jobs" / "harness" / "claude_auth_keepalive.py",
-    ]
-    for path in sources:
-        text = path.read_text(encoding="utf-8")
+    plan = _REPO_ROOT / "schedules/plans/harness/claude_keepalive.py"
+    runner = _REPO_ROOT / "schedules/jobs/harness/claude_auth_keepalive.py"
+    sources = {
+        plan.name: plan.read_text(encoding="utf-8"),
+        runner.name: runner.read_text(encoding="utf-8"),
+    }
+    for name, text in sources.items():
         for forbidden in ("oauth/token", "console.anthropic.com", ".credentials.json", "Keychain"):
-            assert forbidden not in text.replace("`", ""), f"{path.name} mentions {forbidden}"
+            assert forbidden not in text.replace("`", ""), f"{name} mentions {forbidden}"
 
 
 @pytest.mark.parametrize(

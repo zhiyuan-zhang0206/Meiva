@@ -31,12 +31,11 @@ def _object(text: str) -> dict[str, object]:
 
 
 def rows(scenario: str, record: str | None = None) -> list[dict[str, object]]:
-    path = FIXTURES / scenario / (f"subagents/{record}.jsonl" if record else "main.jsonl")
+    name = f"{scenario}/subagents/{record}.jsonl" if record else f"{scenario}/main.jsonl"
+    path = next(
+        path for path in FIXTURES.rglob("*.jsonl") if path.relative_to(FIXTURES).as_posix() == name
+    )
     return [_object(line) for line in path.read_text().splitlines()]
-
-
-def source(scenario: str) -> dict[str, object]:
-    return _object((FIXTURES / scenario / "source.json").read_text())
 
 
 def parse_all(

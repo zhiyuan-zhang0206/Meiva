@@ -16,10 +16,12 @@ STREAMING = Path(__file__).parent / "fixtures" / "streaming"
 
 
 def _lines(scenario: str, name: str) -> list[dict[str, object]]:
-    rows = [
-        object_of(json.loads, line)
-        for line in (STREAMING / scenario / name).read_text().splitlines()
-    ]
+    path = next(
+        path
+        for path in STREAMING.glob("*/*.jsonl")
+        if path.parent.name == scenario and path.name == name
+    )
+    rows = [object_of(json.loads, line) for line in path.read_text().splitlines()]
     return [row for row in rows if is_object_dict(row)]
 
 

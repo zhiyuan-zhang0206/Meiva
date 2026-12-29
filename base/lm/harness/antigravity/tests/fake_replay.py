@@ -11,7 +11,12 @@ STREAMING = Path(__file__).parent / "fixtures" / "streaming"
 
 
 def _lines(scenario: str, name: str) -> list[dict[str, object]]:
-    text = (STREAMING / scenario / name).read_text()
+    path = next(
+        path
+        for path in STREAMING.glob("*/*.jsonl")
+        if path.parent.name == scenario and path.name == name
+    )
+    text = path.read_text()
     rows: list[dict[str, object]] = []
     for line in text.splitlines():
         if not line.strip():

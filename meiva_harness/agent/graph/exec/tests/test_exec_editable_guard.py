@@ -37,7 +37,7 @@ async def test_a_real_poisoned_checkout_refuses_the_run_without_repairing_files(
         asyncio.Event(),
         30.0,
         exec_dir=tmp_path / "exec",
-        parent=real_parent(source_root=source, editable_roots=()),
+        parent=real_parent(cwd=tmp_path, source_root=source, editable_roots=()),
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),

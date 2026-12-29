@@ -29,7 +29,7 @@ and the deadline, and supervises the child's process group. It then decodes the
 result envelope, maps it with `result_from_payload`, and deletes the request and
 result files. A test that must change what the child inherits
 constructs the adapter with its own `ParentFacts` (a changed copy of
-`live_parent_facts()` from `tests/process_inputs.py`) or hands one to the backend; none subclasses the adapter or
+`live_parent_facts(cwd)` from `tests/process_inputs.py`) or hands one to the backend; none subclasses the adapter or
 patches the environment. Graph tests can supply scripted
 sum/envelope outcomes without replacing interruption, payload validation, elapsed
 measurement or reducer commits. A feature's base messages channel still requires

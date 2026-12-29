@@ -93,7 +93,7 @@ async def test_a_run_keeps_its_files_under_the_contexts_home(tmp_path: Path) -> 
         meiva_home=other_home,
         agent=fixture_slices(default_reader=defaults()),
     )
-    process = SubprocessExecProcess(real_parent(), rng=seeded_rng())
+    process = SubprocessExecProcess(real_parent(cwd=tmp_path), rng=seeded_rng())
 
     result, _payload = await process.run(
         "print('ran')",
@@ -126,7 +126,7 @@ async def test_a_detached_output_holder_cannot_hold_the_run_past_the_drain_bound
             asyncio.Event(),
             30.0,
             exec_dir=tmp_path / "exec",
-            parent=real_parent(),
+            parent=real_parent(cwd=tmp_path),
             accumulation_max_chars=1_000_000,
             request_id=UUID(int=1),
             result_id=UUID(int=2),
@@ -149,7 +149,7 @@ async def test_real_missing_executable_crashes_the_exec_without_a_child(tmp_path
         asyncio.Event(),
         2,
         exec_dir=tmp_path,
-        parent=real_parent(executable=str(tmp_path / "absent")),
+        parent=real_parent(cwd=tmp_path, executable=str(tmp_path / "absent")),
         accumulation_max_chars=1_000_000,
         request_id=UUID(int=1),
         result_id=UUID(int=2),

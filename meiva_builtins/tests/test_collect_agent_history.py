@@ -465,7 +465,11 @@ def test_the_first_command_of_the_guide_runs_from_the_installed_skills(tmp_path:
     guide_skill = builtin_skills(Path(__file__).resolve().parents[2])["meiva-guide"]
     _ = converge_skills(tmp_path / ".meiva/skills", {guide_skill.name: guide_skill})
     _ = _write(tmp_path / ".claude/CLAUDE.md", "Use tabs.\n")
-    guide = guide_skill.source / "onboarding/migrate-from/import-history.md"
+    guide = (
+        Path(__file__).resolve().parents[1]
+        / "skills/platform/meiva-guide/onboarding/migrate-from/import-history.md"
+    )
+    assert guide.is_relative_to(guide_skill.source)
     command = re.search(r"```bash\n(.*?)```", guide.read_text(encoding="utf-8"), re.DOTALL)
     assert command is not None
 
