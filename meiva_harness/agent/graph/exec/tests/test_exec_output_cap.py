@@ -22,11 +22,11 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from meiva_harness.agent.graph.exec._stream import StreamingTextIO
 from meiva_harness.agent.graph.exec.output import OutputLimits, wrap_code_output
 from meiva_harness.agent.graph.exec.tests.process_inputs import real_parent
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 # ---------------------------------------------------------------------------
 # The accumulator: head + rolling tail under a fixed budget

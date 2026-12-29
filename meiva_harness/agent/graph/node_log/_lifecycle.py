@@ -9,8 +9,8 @@ from uuid import UUID
 from langchain_core.messages import BaseMessage
 
 from base.log import logger
-from meiva.support.turn_progress import TurnProgress
-from meiva.support.turn_resources import MeivaHarnessTurn
+from meiva_harness.context.turn.progress import TurnProgress
+from meiva_harness.context.turn.resources import MeivaHarnessTurn
 
 _NODE_EXIT_AGGREGATE: dict[UUID, list[dict[str, str | float]]] = {}
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from meiva.boot import ClientInputs, process_clients
-from meiva.support.context.clients import ClientSet
+from meiva.sdk_surface.context.process.model.clients import ClientSet
 
 __all__ = ["default_clients"]
 

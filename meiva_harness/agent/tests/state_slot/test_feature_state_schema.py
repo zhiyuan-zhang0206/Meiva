@@ -12,11 +12,11 @@ import pytest
 from pydantic import BaseModel, Field
 
 from base.host.boundary.untyped import object_mapping, object_of
-from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva_harness.agent.state import (
     build_agent_state,
     plugin_state_schema,
 )
+from meiva_harness.context.extensions import ExtensionRegistry, FeatureContributions
 
 
 def _namespace_values(namespace: object) -> Mapping[str, object]:

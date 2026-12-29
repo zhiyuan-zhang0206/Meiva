@@ -11,9 +11,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Protocol
 
-import meiva
 from base.host.boundary.untyped import object_of
-from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface import PluginStateOutsideTurnError, get_state, in_exec_turn
 
 
 class _StateSnapshot(Protocol):
@@ -44,12 +43,12 @@ class _StateHandle(Protocol):
 # without importing the agent runtime.
 def _handle(method: str, slot: str) -> _StateHandle:
     """The face's handle, with a live lazy state slot materialized first."""
-    if not process_context.in_exec_turn():
-        raise process_context.PluginStateOutsideTurnError(
+    if not in_exec_turn():
+        raise PluginStateOutsideTurnError(
             f"PluginStateHandle[MeivaCodeState].{method}() called outside exec turn—"
             f"{slot} only valid inside execute_code (the exec turn)."
         )
-    state_slot = object_of(getattr, meiva, "state")
+    state_slot = get_state()
     materialize = object_of(getattr, state_slot, "materialize", None)
     if callable(materialize):
         _ = materialize()

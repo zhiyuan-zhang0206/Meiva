@@ -8,11 +8,11 @@ def launched_imports_share_boot() -> None:
     import meiva
     from meiva.agents import spawn
     from meiva.sdk_surface.context.installation.state import Installation, installed
-    from meiva.support.context import MeivaContext
-    from meiva.support.context.clients import ClientSet
+    from meiva.sdk_surface.context.process.model.clients import ClientSet
+    from meiva.sdk_surface.context.process.model.context import MeivaContext
 
     def _assert_runtime_resources_cold(context: MeivaContext, installation: Installation) -> None:
-        del installation
+        assert installation.catalog is None
         assert isinstance(context.clients, ClientSet)
         assert context.clients._made == {}
 
@@ -20,7 +20,6 @@ def launched_imports_share_boot() -> None:
     # This proves the launched SDK retains the clock of its launch environment across later
     # imports. It observes the real environment snapshot, not the number of internal method calls.
     def _assert_captured_timezone(context: MeivaContext, installation: Installation) -> None:
-        assert context.catalog is installation.catalog
         assert installation.clock is not None
         assert installation.clock.authoritative_timezone == "UTC"
         assert context.require_clock().authoritative_timezone == "UTC"

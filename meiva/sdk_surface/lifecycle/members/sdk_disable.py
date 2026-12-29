@@ -14,9 +14,9 @@ import importlib.util
 import inspect
 import sys as _sys
 import types as _types
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from typing import Never
+from typing import Never, TypeGuard
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
@@ -210,3 +210,29 @@ def _disable_dotted_entry(entry: str, undo: list[Reversal]) -> None:
     _remove_attribute(parent, leaf, target, undo)
     if inspect.ismodule(target):
         _replace_module(f"meiva.{entry}", undo)
+
+
+# meiva:note
+# The tuple twin of `base.host.boundary.json_values.is_object_list`: the registry hands a list
+# setting back as a tuple (`agent_slices._value`), and a TypeGuard is what turns `object` into a
+# sequence of `object` instead of a sequence of `Unknown`.
+def _is_sequence(value: object) -> TypeGuard[Sequence[object]]:
+    return isinstance(value, list | tuple)
+
+
+# meiva:note
+# A per-agent setting the config registry declares as a list of names. `agent_setting` answers
+# `object` (its reader is the SDK config authority), so a value of another shape stops the boot
+# naming the setting instead of iterating a string into single characters.
+def _names(value: object, setting: str) -> list[str]:
+    if not _is_sequence(value):
+        raise TypeError(f"{setting} must be a list of names, got {type(value).__name__}")
+    names = [item for item in value if isinstance(item, str)]
+    if len(names) != len(value):
+        raise TypeError(f"{setting} must hold only names")
+    return names
+
+
+def apply_configured_disable(configured: object) -> None:
+    """Apply the resolved per-agent SDK disable setting after installation."""
+    apply_sdk_disable(_names(configured, "sdk_disable"))

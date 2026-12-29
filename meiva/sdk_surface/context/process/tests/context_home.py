@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 __all__ = ["context_over_unit_home"]
 

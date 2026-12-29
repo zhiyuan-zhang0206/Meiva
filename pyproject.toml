@@ -208,7 +208,7 @@ check-typed-exception = true
 # contextvar mechanism owners — the only files allowed to import contextvars
 # (allowlist lock). New use points must be
 # justified in the PR description before joining this list.
-"meiva/support/turn_resources.py" = ["TID251"]
+"meiva_harness/context/turn/resources.py" = ["TID251"]
 "meiva/sdk_surface/introspection/help.py" = ["TID251"]
 # A user CLI: its report on stdout is the contract.
 # tests may import contextvars to exercise the propagation contracts

@@ -19,9 +19,15 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import assert_never
+from uuid import UUID
 
 from base.api_contracts.runtime.agent.agent_contract import (
     DEFAULT_HARNESS,
+)
+from base.api_contracts.runtime.agent.identity import (
+    AgentIdentity,
+    InvalidAgentIdentityError,
+    parse_agent_uuid,
 )
 from base.api_contracts.runtime.machine_identity import MachineFacts, MachineIdentityReader
 from base.clock import SYSTEM_TIMERS, Clock
@@ -51,11 +57,10 @@ from meiva.sdk_surface.context.installation.plans.load_plan import (
 )
 from meiva.sdk_surface.context.installation.state import NO_SURFACE, SdkSurface
 from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.process.model.clients import ClientSet
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.sdk_surface.context.settings import FieldReader
 from meiva.sdk_surface.operations.model_endpoint import ModelEndpoint
-from meiva.support.context import MeivaContext
-from meiva.support.context.clients import ClientSet
-from meiva.support.context.identity import launched_identity
 
 
 # meiva:note
@@ -106,10 +111,48 @@ def process_clients(*, inputs: ClientInputs, home: Path | None = None) -> Client
     return ClientSet(factories={McpClients: mcp_clients})
 
 
-# meiva:note
-# The context of a process the host launched, built from its launch environment `env` alone: its
-# identity, harness and machine read that mapping, and its clock is the system clock it names.
+def _parse_schedule_id(raw: str | None) -> int:
+    if raw is None or not raw.strip():
+        raise ValueError(f"{SCHEDULE_ID_ENV} is not set")
+    try:
+        schedule_id = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{SCHEDULE_ID_ENV} must be an integer, got {raw!r}") from exc
+    if schedule_id <= 0:
+        raise ValueError(f"schedule_id must be positive, got {schedule_id}")
+    return schedule_id
+
+
+def _parse_agent_id(raw: str | None) -> UUID | None:
+    if raw is None:
+        return None
+    try:
+        return parse_agent_uuid(raw)
+    except InvalidAgentIdentityError as exc:
+        raise ValueError(f"{AGENT_ID_ENV} must be the Agent's UUID, got {raw!r}") from exc
+
+
+def launched_identity(env: Mapping[str, str]) -> AgentIdentity | None:
+    """The identity a host-launched script, schedule or shell inherits from its launch env.
+
+    A process the host launched as an agent (``MEIVA_AGENT_ID``) or a schedule
+    (``MEIVA_SCHEDULE_ID``) acts with ``owns_loop=False``: it is never the agent's own turn path.
+    A schedule keeps its ``schedule:<id>`` provenance even when it also names an owner agent.
+    """
+
+    agent_id = _parse_agent_id(env.get(AGENT_ID_ENV))
+    schedule_id = _parse_schedule_id(env.get(SCHEDULE_ID_ENV)) if SCHEDULE_ID_ENV in env else None
+    if agent_id is None and schedule_id is None:
+        return None
+    return AgentIdentity(
+        agent_id=agent_id,
+        owns_loop=False,
+        actor=None if schedule_id is None else f"schedule:{schedule_id}",
+    )
+
+
 def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
+    """Build the SDK process context from its launch environment."""
     guard_default_logging()
     identity = launched_identity(env)
     if identity is None:
@@ -411,7 +454,6 @@ def load_surface(inputs: LoadInputs) -> None:
     try:
         _ = load_extensions(
             inputs.sdk,
-            catalog=None if inputs.context is None else inputs.context.catalog,
             model_endpoint=inputs.model_endpoint,
             credentials=inputs.credentials,
             authority=inputs.authority,

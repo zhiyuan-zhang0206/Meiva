@@ -18,8 +18,8 @@ from datetime import UTC, datetime, timedelta
 from langchain_core.messages import AIMessageChunk
 
 from base.tests.agent_ids import agent_uuid
-from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph._callbacks import StreamObserver
+from meiva_harness.context.turn.progress import TurnProgress
 
 _EPOCH = datetime(2026, 1, 1, tzinfo=UTC)
 

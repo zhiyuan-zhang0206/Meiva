@@ -24,7 +24,7 @@ Automatic compaction runs in the LLM node via `meiva_harness/agent/graph/hooks/c
 after the before_llm hooks commit. Claim still dispatches explicit compaction
 requests.
 
-Deps injected via `runtime.context: MeivaContext` (see meiva_harness/agent/graph/_context.py).
+Deps injected via `runtime.context: HarnessContext` (see meiva_harness/agent/graph/_context.py).
 agent_id read from RunnableConfig (LangGraph checkpointer standard).
 
 State type hint (`state: _state.AgentState`): static only; see `meiva_harness/agent/graph/exec/node.py` — the
@@ -41,7 +41,6 @@ from langgraph.types import Command
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.native_process.runtime_incarnation import ClaimAttempt, RowDisposition
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._attach_drain import build_attach_drain
 from meiva_harness.agent.graph._shared import require_meiva_harness
@@ -52,6 +51,7 @@ from meiva_harness.agent.graph.node_log import (
 from meiva_harness.agent.messages import has_conversation
 from meiva_harness.agent.nodes import BEFORE_TURN, CLAIM, END
 from meiva_harness.agent.runtime.meiva_harness_contract import RuntimeOwnershipLostError
+from meiva_harness.context.turn.run import HarnessContext
 
 from ._decide import decide
 from ._dispatch import (
@@ -85,7 +85,7 @@ def claim_will_idle(state: _state.AgentState) -> bool:
 
 async def claim_node_impl(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
 ) -> Command[ClaimGoto]:
     """Claim-node pipeline: container early-return → batch → dispatch → decide.
@@ -141,7 +141,7 @@ async def claim_node_impl(
     return await settle_claimed_batch(ctx, state, agent_id, batch)
 
 
-def _record_meiva_harness_reservations(ctx: MeivaContext, batch: list[ClaimedInbound]) -> None:
+def _record_meiva_harness_reservations(ctx: HarnessContext, batch: list[ClaimedInbound]) -> None:
     turn = ctx.meiva_harness_turn
     if turn is None:
         return
@@ -160,7 +160,7 @@ def _record_meiva_harness_reservations(ctx: MeivaContext, batch: list[ClaimedInb
 # Command, publish the end snapshot, and stamp the turn and exit channels. It takes the batch as a
 # value so the dispatch rules can be exercised independently of the claim.
 async def settle_claimed_batch(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     state: _state.AgentState,
     agent_id: UUID,
     batch: list[ClaimedInbound],
@@ -189,7 +189,7 @@ async def settle_claimed_batch(
 
 async def claim_node(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
 ) -> Command[ClaimGoto]:
     """Public entry point: wraps claim_node_impl with node-lifecycle logging.

@@ -15,7 +15,6 @@ the stable production P95 module set.
 from pathlib import Path
 
 from base.agents.prompt.sdk_scope import CAPABILITY_SURFACES
-from base.agents.prompt.skill_selection import SkillView
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.skills.indexing.tests.homes import start_without_builtins
@@ -23,13 +22,11 @@ from meiva.sdk_surface.context.process.tests.context_home import (
     context_over_unit_home as context_over_unit_home,
 )
 from meiva_harness.agent.graph.tests.prompt.skill_support import write_skill
-from meiva_harness.input_composer.prompt.live import (
-    LiveSdk,
-    SectionInputs,
+from meiva_harness.input_composer.prompt.sdk_adapter import (
     discover_all_namespaces,
     effective_sdk_expand,
+    render_configured_reference,
 )
-from meiva_harness.input_composer.prompt.system_prompt import sdk_expand_section
 from meiva_harness.lm.catalog import ModelCatalog
 
 # The framework-owned top-level namespaces the wildcard must always surface.
@@ -46,10 +43,6 @@ FRAMEWORK_NAMESPACES = {
     "schedules",
     "web",
 }
-
-
-def _live(disabled: tuple[str, ...] = ()) -> LiveSdk:
-    return LiveSdk(SkillView(("*",), (), disabled, ()), ())
 
 
 def _slices(
@@ -87,7 +80,7 @@ def test_wildcard_skips_capability_surfaces(model_catalog: ModelCatalog) -> None
 
     assert {"skills", "mcps"} == set(CAPABILITY_SURFACES)
     assert not (set(CAPABILITY_SURFACES) & set(result))
-    text = sdk_expand_section(SectionInputs(_slices(["*"]), model_catalog, _live()))
+    text = render_configured_reference(_slices(["*"]), catalog=model_catalog, disabled=())
     assert "## meiva.skills" not in text
     assert "## meiva.mcps" not in text
 
@@ -108,7 +101,7 @@ def test_capability_surface_expands_when_named_explicitly(
     )
     assert "skills" in _expand(["*", "skills"])
 
-    text = sdk_expand_section(SectionInputs(_slices(["*", "skills"]), model_catalog, _live()))
+    text = render_configured_reference(_slices(["*", "skills"]), catalog=model_catalog, disabled=())
 
     assert "## meiva.skills" in text
     assert "SECRET_MARKER" not in text
@@ -131,8 +124,8 @@ def test_wildcard_respects_sdk_disable() -> None:
 def test_section_hides_attach_for_text_only_model(model_catalog: ModelCatalog) -> None:
     """A text-only model's expanded SDK reference carries no attach contract —
     the member is unavailable to it."""
-    text = sdk_expand_section(
-        SectionInputs(_slices(["*"], llm_model="deepseek-v4-pro"), model_catalog, _live())
+    text = render_configured_reference(
+        _slices(["*"], llm_model="deepseek-v4-pro"), catalog=model_catalog, disabled=()
     )
 
     assert "## meiva.self" in text

@@ -4,12 +4,12 @@ import pytest
 
 from base.log.tests.log_records import LogRecords
 from base.tests.agent_ids import agent_uuid
-from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 from meiva_harness.agent.graph.interrupt import subscribe_interrupt
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import (
     ParkedStops,
     ScriptedStops,
 )
+from meiva_harness.context.turn.resources import HostedServiceResources, HostedTurnResources
 
 _POLL_S = 0.02
 _ARRIVAL_TIMEOUT_S = 5.0

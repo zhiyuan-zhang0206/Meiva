@@ -21,8 +21,6 @@ from base.api_contracts.harness.values import OpenQuestion
 from base.host.env.agent_slices import AgentSlices
 from base.lm.prompt_tags import HARNESS_NOTICE_TAG
 from base.log import logger
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import ExtensionRegistry, activation
 from meiva_harness.agent.graph.interrupt import (
     ModelInterruptedError,
     interruptible_model,
@@ -40,7 +38,9 @@ from meiva_harness.agent.nodes import CLAIM, INIT_CONTEXT, NodeName
 from meiva_harness.agent.preparation.prompt.compaction import compact_contract
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
-from meiva_harness.input_composer.prompt.live import read_compact_doc
+from meiva_harness.context.extensions import ExtensionRegistry, activation
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.input_composer.prompt.sdk_adapter import read_compact_doc
 from meiva_harness.lm.attach.context_budget import resolve_context_budget
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
 from meiva_harness.lm.errors import ErrorClass, classify_error, is_retryable_provider_error
@@ -88,7 +88,7 @@ def compaction_failure(exc: Exception) -> bool:
 
 # meiva:note
 # The harness notice that tells an agent its compaction did not happen and why, so the failure is part of the history and the timeline rather than a live event only. The history is untouched.
-def compact_failure_note(ctx: MeivaContext, reason: str) -> HumanMessage:
+def compact_failure_note(ctx: HarnessContext, reason: str) -> HumanMessage:
     clock = ctx.require_clock()
     now = clock.now()
     return harness_note_message(
@@ -291,7 +291,7 @@ async def summarize_with_retries(
 # meiva:link meiva_harness/agent/graph/docs/context-window/replacement.md
 async def auto_compact_for_llm(
     state: AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
 ) -> dict[str, object] | None:
     del config
@@ -405,7 +405,7 @@ def build_compact_transition(
 # before it is cleared.
 def replace_history(
     state: AgentState,
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     summary: str,
     *,
     agent_id: UUID,
@@ -547,7 +547,7 @@ class _CompactReminderHook(Hook):
     async def __call__(
         self,
         state: AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         _config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:

@@ -8,9 +8,9 @@ from langgraph.runtime import Runtime
 
 from base.log import logger
 from base.paths import workspaces_root
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.run import HarnessContext
 
 
 def _logical_cwd_error(cwd: Path) -> OSError | None:
@@ -41,7 +41,7 @@ def _is_workspace_name(name: str) -> bool:
         return False
 
 
-def _cwd_fallback(context: MeivaContext, aid: UUID | None, home: Path) -> str:
+def _cwd_fallback(context: HarnessContext, aid: UUID | None, home: Path) -> str:
     if aid is None:
         return str(context.user_home if context.user_home is not None else home)
     return str(context.agent_workspace())
@@ -73,7 +73,7 @@ class ValidateCwdAfterInitHook(Hook):
     async def __call__(
         self,
         state: AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         _config: object,
         /,
     ) -> dict[str, object] | None:

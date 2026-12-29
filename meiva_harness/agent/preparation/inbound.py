@@ -3,14 +3,14 @@ from langchain_core.messages import BaseMessage
 from base.agents.messages.envelope import sender_class
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.api_contracts.harness.arp.jsonl import OpeningNote
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.messages import NoteTag, system_note_message
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.input_composer.chat_inbound import build_chat_inbound
 from meiva_harness.input_composer.message import opening_note_message
 
 
 # meiva:link meiva_harness/agent/messages/docs/message-format.md
-def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
+def prepare_chat_inbound(ctx: HarnessContext, item: ClaimedInbound) -> list[BaseMessage]:
     if not item.content.strip() and item.attachment_notice is None:
         # A harness switch: the handoff is the context that came with it.
         return []
@@ -24,7 +24,7 @@ def prepare_chat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMe
     ]
 
 
-def context_message(ctx: MeivaContext, item: ClaimedInbound) -> BaseMessage:
+def context_message(ctx: HarnessContext, item: ClaimedInbound) -> BaseMessage:
     """What MMHR says in front of an input, already rendered."""
     note = OpeningNote(
         text=item.content,
@@ -35,7 +35,7 @@ def context_message(ctx: MeivaContext, item: ClaimedInbound) -> BaseMessage:
     return opening_note_message(note)
 
 
-def prepare_system_note_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
+def prepare_system_note_inbound(ctx: HarnessContext, item: ClaimedInbound) -> list[BaseMessage]:
     now = ctx.require_clock().now()
     return [
         system_note_message(
@@ -48,7 +48,7 @@ def prepare_system_note_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list
     ]
 
 
-def prepare_heartbeat_inbound(ctx: MeivaContext, item: ClaimedInbound) -> list[BaseMessage]:
+def prepare_heartbeat_inbound(ctx: HarnessContext, item: ClaimedInbound) -> list[BaseMessage]:
     now = ctx.require_clock().now()
     return [
         system_note_message(

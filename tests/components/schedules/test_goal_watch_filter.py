@@ -26,9 +26,9 @@ from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     IdentifyCaller,
 )
 from base.daemon.tests.host_sdk_stub import HostSDKStub, host_sdk_stub
+from base.tests.agent_identity import fixture_identity
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _SNIPPET_PATH = "meiva_builtins/skills/coordination/meiva-goal/scripts/watch_idle.py"

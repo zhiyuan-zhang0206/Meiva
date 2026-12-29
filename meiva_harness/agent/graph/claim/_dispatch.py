@@ -13,7 +13,6 @@ from langchain_core.messages import BaseMessage
 
 from base.agents.messages.inbound import PASSIVE_INBOUND_KEY, ClaimedInbound, InboundKind
 from base.log import logger
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.hooks import compact
 from meiva_harness.agent.graph.hooks.compact import conversation_messages
@@ -27,6 +26,7 @@ from meiva_harness.agent.preparation.inbound import (
 from meiva_harness.agent.preparation.inbound import (
     prepare_system_note_inbound as prepare_system_note_inbound,
 )
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.catalog import require_model_catalog
 
 
@@ -47,7 +47,7 @@ class BatchState:
 
 
 async def _handle_chat(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     item: ClaimedInbound,
     st: BatchState,
 ) -> None:
@@ -59,7 +59,7 @@ async def _handle_chat(
 # meiva:note
 # SYSTEM_NOTE inbound: render as a system note (system_marker), not chat.
 async def _handle_system_note(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     item: ClaimedInbound,
     st: BatchState,
 ) -> None:
@@ -73,7 +73,7 @@ async def _handle_system_note(
 # meiva:note
 # COMPACT_REQUEST: run the compaction LLM to generate the summary. A request that cannot be satisfied ends in a failure note, not an exception (see `_record_compact_request_failure`). An empty conversation is a normal state for a user-issued /compact (fresh agent), not a fault: consumed as a logged no-op. Past the no-op check the handler ends by overwriting the batch's summary or recording a failure. A newer summary overwrites an earlier one; a failed request supersedes nothing, and the earlier run is still applied. The compaction call can fail (provider error, empty output, a stalled or truncated stream); an exception that is none of those is a programming error and propagates. Only what the auto path retries (an empty summary, a transient provider error) is asked again, since a stall or protocol failure repeats on the same request. When the request cannot be satisfied the batch carries on: the history stays as it is, a system note says why, and the chats claimed beside the request are still delivered. The request row is already consumed ('done'), so the requester asks again after reading the note.
 async def _handle_compact_request(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     agent_id: UUID,
     state: _state.AgentState,
     st: BatchState,
@@ -127,7 +127,7 @@ async def _handle_compact_request(
 # in a system note, so the requester and the timeline both see the cause. The batch goes on: the
 # chats claimed beside the request are delivered, and a batch with nothing else to answer idles.
 def _record_compact_request_failure(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     failure: Exception,
     st: BatchState,
 ) -> None:
@@ -150,13 +150,13 @@ async def _handle_interrupt(st: BatchState) -> None:
     st.interrupted = True
 
 
-async def handle_heartbeat(ctx: MeivaContext, item: ClaimedInbound, st: BatchState) -> None:
+async def handle_heartbeat(ctx: HarnessContext, item: ClaimedInbound, st: BatchState) -> None:
     """HEARTBEAT: check-in delivered as a system note."""
     st.new_msgs.extend(prepare_heartbeat_inbound(ctx, item))
 
 
 async def _dispatch_item(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     state: _state.AgentState,
     agent_id: UUID,
     item: ClaimedInbound,
@@ -181,7 +181,7 @@ async def _dispatch_item(
 
 
 async def dispatch_batch(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     state: _state.AgentState,
     agent_id: UUID,
     batch: list[ClaimedInbound],

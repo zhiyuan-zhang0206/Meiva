@@ -10,21 +10,21 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.values import NoteTag
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.input_composer.prompt.context_notes import exec_timeout_note
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
 def _context(
     agent_id: int | None = 7, *, exec_timeout_seconds: float | None = None
-) -> MeivaContext:
+) -> HarnessContext:
     pins = {} if exec_timeout_seconds is None else {"exec_timeout_seconds": exec_timeout_seconds}
-    return MeivaContext(
+    return HarnessContext(
         identity=AgentIdentity(agent_id=agent_uuid(agent_id), owns_loop=True)
         if agent_id is not None
         else None,

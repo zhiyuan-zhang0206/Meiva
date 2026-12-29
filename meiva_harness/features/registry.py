@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from meiva.support.context.extensions import ExtensionRegistry
+from meiva_harness.context.extensions import ExtensionRegistry
 
 from .code import agent_runtime as code_runtime
 from .fleet import agent_runtime as fleet_runtime

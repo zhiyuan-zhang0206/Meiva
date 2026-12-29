@@ -56,7 +56,7 @@ def test_path_under_unit_home() -> None:
 
 
 def test_personal_path_is_the_memory_folder_of_the_agent_workspace() -> None:
-    from meiva.support.context.tests.agents import fixture_workspace
+    from base.tests.agent_identity import fixture_workspace
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     pin_agent(17)

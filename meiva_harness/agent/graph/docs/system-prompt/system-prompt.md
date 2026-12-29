@@ -18,11 +18,16 @@ are not built for them.
 
 ### What the prompt reads, and where
 
-The prompt decides from values. `build_system_prompt` reads the running process once, in `meiva_harness/input_composer/prompt/live.py:read_live_sdk(prompt, home=...)`, with the home its turn context carries: the skill catalog (`meiva.skills.names_under(home)`, the same scan `meiva.skills.names()` makes for the bound context, which a hosted turn does not have), the configured MCP servers (`load_mcp_config(home=...)`), the plugin-declared expansions and the disable entries (the configured `MEIVA_SDK_DISABLE` list followed by the removals applied at run time). Those four facts travel as one `LiveSdk` value, and the decisions over them are functions of values: `sdk_scope.py` (disable matching, `expand_plan`), `skill_selection.py` (`SkillView`, which skills a list selects, the drift diff) and `capabilities.py` (the index text, recall candidates, the drift note). The three modules are `strict` in `meizel.toml`, so a read of the process, the clock or the environment cannot creep back in. Names a configured list cannot resolve are returned, not logged, by the decision; the reader that built the view reports them. Tests build the catalog on disk (real skill folders scanned by the production scanner), hand the resulting `SkillView` in and assert the text; none of them patches `settings`, the install registry or the SDK installation.
+The Harness asks its SDK adapter for the live namespace overview, the rendered
+expansion and the configured skill and MCP indexes. The adapter applies the
+installed SDK's disable entries and model-dependent help visibility. The same
+adapter classifies skipped expansion entries for the standing warning and reads
+the SDK's compact contract. The renderer receives the resulting data as
+`PromptSdk`, so prompt assembly can run independently of SDK installation.
 
 ### Feature Declaration (`FeatureContributions.system_prompt_sections`)
 
-The builder passes its catalog to sections from `MeivaContext.extensions` after the framework groups.
+The builder passes its catalog to sections from `HarnessContext.extensions` after the framework groups.
 The public signature and declaration order live in
 [Feature Contributions](../../../../../meiva_builtins/features/docs/contributions.md).
 
@@ -31,8 +36,8 @@ The public signature and declaration order live in
 `FRAMEWORK_SECTIONS` registers the Conduct group first and the Capabilities group
 last; the Capabilities group lives in `capabilities.py` and is registered by
 `system_prompt` so the render order stays the reading order. Every framework
-section takes the same frozen `SectionInputs` (`meiva_harness/input_composer/prompt/live.py:SectionInputs`:
-the agent slices, the model catalog and the `LiveSdk` read) and ignores the parts
+section takes the same frozen `SectionInputs` (`meiva_harness/input_composer/prompt/_inputs.py:SectionInputs`:
+the agent slices, the model catalog, the capability index inputs and the rendered SDK expansion) and ignores the parts
 it does not need, so a registered section can never be called with the wrong
 shape. Feature sections keep their declared `(slices, catalog=...)` contract. Each section's
 wording and toggle: [framework built-in sections](framework-sections.md).
@@ -46,10 +51,10 @@ gap. [Capability index freshness](capability-index-freshness.md).
 
 ## Entry Points
 
-- `meiva_harness/input_composer/prompt/system_prompt.py:build_system_prompt(extensions, slices)` — Build the complete prompt
-- `meiva/support/context/extensions/__init__.py:FeatureContributions` — what a feature's `contribute()` declares
+- `meiva_harness/input_composer/prompt/system_prompt.py:build_system_prompt` — Build the complete prompt
+- `meiva_harness/context/extensions/__init__.py:FeatureContributions` — what a feature's `contribute()` declares
 - `base/agents/prompt/capabilities.py:capabilities_section(view, servers)` / `base/agents/prompt/skill_selection.py:resolve_prompt_skills(wanted, view)` — the `# Capabilities` index and the name→skill resolver it shares with the preloaded-skills note
-- `base/agents/prompt/skill_selection.py:indexed_skills(view)` / `index_drift(known, view)` — what the index covers right now, and the diff against a snapshot of it; `meiva_harness/input_composer/prompt/live.py:skill_view(prompt, home=...)` reads the view
+- `base/agents/prompt/skill_selection.py:indexed_skills(view)` / `index_drift(known, view)` — what the index covers right now, and the diff against a snapshot of it; `meiva_harness/input_composer/prompt/sdk_adapter.py:skill_view(prompt, home=...)` reads the view
 - `meiva_harness/agent/graph/hooks/capabilities.py:newly_installed_skills` — the `before_llm` hook that names skills installed since the index was built
 - `meiva_harness/agent/graph/_init_context.py:init_context_node()` — caller of `build_system_prompt()`, and where the snapshot is recorded
 

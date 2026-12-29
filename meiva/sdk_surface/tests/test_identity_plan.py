@@ -19,7 +19,7 @@ from meiva.sdk_surface.context.installation.plans.load_plan import (
     plan_load,
     plan_missing_name,
 )
-from meiva.sdk_surface.context.process.identity_plan import (
+from meiva.sdk_surface.context.process.model.identity_plan import (
     CallerFacts,
     self_action_refusal,
 )

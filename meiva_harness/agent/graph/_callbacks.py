@@ -47,7 +47,7 @@ from langchain_core.messages.tool import ToolCallChunk
 from langchain_core.utils.json import parse_partial_json
 
 from base.host.boundary.untyped import object_of
-from meiva.support.turn_progress import TurnProgress
+from meiva_harness.context.turn.progress import TurnProgress
 from meiva_harness.lm.reasoning import to_canonical_reasoning
 
 

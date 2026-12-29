@@ -3,53 +3,21 @@
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from uuid import UUID
 
 from base.agents.prompt.capabilities import capabilities_section
 from base.host.env.agent_slices import AgentSlices
-from meiva.support.context.extensions import ExtensionRegistry, activation
+from meiva_harness.context.extensions import ExtensionRegistry, activation
 from meiva_harness.lm.catalog import ModelCatalog
 
-from ._base_prompt import (
-    capture_meiva_overview as capture_meiva_overview,
-)
-from ._base_prompt import (
-    get_meiva_overview as get_meiva_overview,
-)
-from ._codeact import codeact_section as codeact_section
+from ._code_mode import code_mode_section
+from ._inputs import PromptSdk, SectionInputs, resolved_setting
 from .history_dump_hint import workspace_section_hint
-from .live import (
-    SectionInputs,
-    effective_sdk_expand,
-    read_live_sdk,
-    render_expanded_reference,
-)
-from .live import (
-    resolved_setting as _resolved,
-)
-
-
-def sdk_expand_section(inputs: SectionInputs) -> str:
-
-    wanted = effective_sdk_expand(
-        inputs.slices.read("agent", "sdk_expand_in_system_prompt"),
-        disabled=inputs.live.view.disabled,
-    )
-    if not wanted:
-        return ""
-    return render_expanded_reference(
-        wanted,
-        disabled=inputs.live.view.disabled,
-        model=inputs.slices.brain.llm_model,
-        catalog=inputs.catalog,
-        report=True,
-    )
 
 
 def _prefer_sdk_section(inputs: SectionInputs) -> str:
 
-    if not _resolved("prompt_prefer_sdk_enabled", inputs):
+    if not resolved_setting("prompt_prefer_sdk_enabled", inputs):
         return ""
     return (
         "# Prefer your SDK\n\n"
@@ -60,7 +28,7 @@ def _prefer_sdk_section(inputs: SectionInputs) -> str:
 
 def ui_delivery_section(inputs: SectionInputs) -> str:
 
-    if not _resolved("prompt_ui_delivery_enabled", inputs):
+    if not resolved_setting("prompt_ui_delivery_enabled", inputs):
         return ""
     return (
         "# Deliver through the UI\n\n"
@@ -104,7 +72,7 @@ class FrameworkSection:
 
 RANK_SDK_EXPAND = 10
 RANK_PREFER_SDK = 15
-RANK_CODEACT = 20
+RANK_CODE_MODE = 20
 RANK_UI_DELIVERY = 55
 RANK_LONG_COMMANDS = 70
 RANK_WORKSPACE = 90
@@ -112,9 +80,9 @@ RANK_CAPABILITIES = 200
 
 
 FRAMEWORK_SECTIONS: tuple[FrameworkSection, ...] = (
-    FrameworkSection(sdk_expand_section, RANK_SDK_EXPAND),
+    FrameworkSection(lambda inputs: inputs.sdk_reference, RANK_SDK_EXPAND),
     FrameworkSection(_prefer_sdk_section, RANK_PREFER_SDK),
-    FrameworkSection(codeact_section, RANK_CODEACT),
+    FrameworkSection(code_mode_section, RANK_CODE_MODE),
     FrameworkSection(ui_delivery_section, RANK_UI_DELIVERY),
     FrameworkSection(_long_commands_section, RANK_LONG_COMMANDS),
     FrameworkSection(_capabilities_section, RANK_CAPABILITIES),
@@ -166,35 +134,28 @@ def build_system_prompt(
     *,
     agent_id: UUID | None,
     catalog: ModelCatalog,
-    home: Path,
-    user_home: Path,
-    workspace: Path | None = None,
+    sdk: PromptSdk,
 ) -> str:
 
     from ._base_prompt import (
         BASE_SYSTEM_PROMPT,
         CODE_ACTION_PREAMBLE,
         SEQUENTIAL_TOOL_CALLS_NOTE,
-        get_meiva_overview,
     )
 
     sequential = (
         SEQUENTIAL_TOOL_CALLS_NOTE if slices.prompt.prompt_sequential_tool_calls_enabled else ""
     )
-    if slices.read("agent", "prompt_sdk_overview_enabled"):
+    if sdk.overview is not None:
         parts = [
             BASE_SYSTEM_PROMPT.format(
-                _SEQUENTIAL_TOOL_CALLS=sequential, _MEIVA_OVERVIEW=get_meiva_overview()
+                _SEQUENTIAL_TOOL_CALLS=sequential, _MEIVA_OVERVIEW=sdk.overview
             )
         ]
     else:
         parts = [CODE_ACTION_PREAMBLE.format(_SEQUENTIAL_TOOL_CALLS=sequential)]
 
-    inputs = SectionInputs(
-        slices,
-        catalog,
-        read_live_sdk(slices.prompt, home=home, user_home=user_home, workspace=workspace),
-    )
+    inputs = SectionInputs(slices, catalog, sdk.live, sdk.expanded_reference)
     parts.extend(
         _assemble_sections(
             FRAMEWORK_SECTIONS,

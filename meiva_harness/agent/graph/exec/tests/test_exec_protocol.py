@@ -29,13 +29,13 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.usage.reading import UsageReading
 from base.tests.agent_ids import agent_uuid
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
     MAX_ENVELOPE_BYTES,
     REQUEST_VERSION,
     RESULT_VERSION,
     STALE_FILE_AGE_S,
     ResultPayload,
+    describe_context,
     dumps_typed,
     loads_typed,
     make_request_path,
@@ -48,13 +48,14 @@ from meiva_harness.agent.execution.protocol import (
     write_result_stdlib,
 )
 from meiva_harness.agent.execution.tests.launch import exec_launch
+from meiva_harness.context.turn.tests.fixtures import exec_context
 from meiva_harness.lm.usage_reading import reading_kwargs
 
 _NOW = datetime(2026, 10, 27, 12, 0, tzinfo=UTC)
 
 
 def _context_description(agent_id: int | None) -> dict[str, object]:
-    return exec_context(agent_id).describe()
+    return describe_context(exec_context(agent_id).require_identity())
 
 
 def _load_json(text: str) -> dict[str, object]:

@@ -35,10 +35,10 @@ unknown or late failure for service stop/join. A retained turn may register its
 necessary settlement after service stop starts, and the same remaining join
 deadline still applies.
 Direct graph embedders with a database interrupt pool must create this service,
-obtain a turn scope, pass it as `MeivaContext.hosted_resources`, and join the service
+obtain a turn scope, pass it as `HarnessContext.hosted_resources`, and join the service
 before closing their clients. `pool=None` subscriptions need no watcher owner.
 Neither primitive exposes an ambient current getter or uses a ContextVar.
-Graph identity comes from `Runtime[MeivaContext]` and SDK identity from the
+Graph identity comes from `Runtime[HarnessContext]` and SDK identity from the
 execution process entry. Native ownership and resource-settlement fences remain
 distinct from ordinary log attribution.
 

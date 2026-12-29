@@ -17,7 +17,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, NoReturn, Protocol, TextIO
+from typing import TYPE_CHECKING, Literal, NoReturn, Protocol, TextIO
 from uuid import UUID
 
 from base.api_contracts.runtime.agent.identity import parse_agent_uuid
@@ -26,13 +26,10 @@ from base.clock import Clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import AGENT_ID_ENV
-from base.host.env.agent_slices import LaunchedFields
+from base.host.env.agent_slices import LaunchedFields, agent_setting
 from base.log import logger
 from base.paths.home import user_home
 from base.paths.host_home import host_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.clients import ClientSet
-from meiva.support.context.extensions import ExtensionRegistry
 from meiva_harness.agent.execution.agent_traceback import (
     AGENT_CODE_FILENAME,
     exception_message,
@@ -41,6 +38,11 @@ from meiva_harness.agent.execution.agent_traceback import (
     register_agent_source,
 )
 from meiva_harness.agent.execution.protocol import RequestPayload, ResultPayload
+from meiva_harness.context.extensions import ExtensionRegistry
+
+if TYPE_CHECKING:
+    from meiva.sdk_surface.context.process.model.clients import ClientSet
+    from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 WATCHDOG_MARGIN_S = 5.0
 
@@ -340,8 +342,8 @@ def run_code(
 ) -> None:
     import meiva
     from meiva.sdk_surface.context.process import process_context
+    from meiva.sdk_surface.context.process.model.tally import SdkCallTally, tally_entries
     from meiva.sdk_surface.introspection.help import HelpRouter
-    from meiva.support.sdk.tally import SdkCallTally, tally_entries
 
     register_agent_source(code)
     import builtins
@@ -361,63 +363,34 @@ def run_code(
     tally = SdkCallTally()
     execution_context = process_context.current_context()
     operation_ids = None if execution_identity is None else OperationIds(execution_identity)
-    process_context.bind_context(
+    with process_context.using_context(
         replace(execution_context, sdk_calls=tally, operation_ids=operation_ids)
-    )
-    stdout = sys.stdout
-    try:
-        payload.code_reached = True
-        _execute(code, fresh_globals, stdout)
-    except BaseException as exc:
-        from base.api_contracts.runtime.execution.lifecycle_signals import LifecycleExit, SystemHalt
+    ):
+        stdout = sys.stdout
+        try:
+            payload.code_reached = True
+            _execute(code, fresh_globals, stdout)
+        except BaseException as exc:
+            from base.api_contracts.runtime.execution.lifecycle_signals import (
+                LifecycleExit,
+                SystemHalt,
+            )
 
-        if isinstance(exc, LifecycleExit):
-            payload.kind = "lifecycle"
-            payload.lifecycle_type = type(exc).__name__
-            if isinstance(exc, SystemHalt):
-                payload.compact_summary = exc.summary
-            return
+            if isinstance(exc, LifecycleExit):
+                payload.kind = "lifecycle"
+                payload.lifecycle_type = type(exc).__name__
+                if isinstance(exc, SystemHalt):
+                    payload.compact_summary = exc.summary
+                return
 
-        payload.kind = _RESULT_KIND.get(type(exc), "crashed")
-        payload.exc_type = type(exc).__name__
-        payload.exc_msg = exception_message(exc)
-        payload.full_traceback = format_full_traceback(exc)
-        payload.agent_traceback = format_agent_traceback(exc)
-        _print_traceback(payload.agent_traceback, stdout)
-    finally:
-        payload.sdk_calls = tally_entries(tally.snapshot())
-        process_context.bind_context(execution_context)
-
-
-# meiva:note
-# The context the child binds for its request: the host's description of it, joined with the roots
-# this process reads once at start (clock, homes, generator and bus), none of which crosses the
-# request envelope.
-def _request_context(
-    request: RequestPayload,
-    *,
-    home: Path,
-    clock: Clock,
-    context: MeivaContext,
-    model: object,
-) -> MeivaContext:
-    rng = context.require_rng()
-    account_home = user_home()
-    return replace(
-        MeivaContext.from_description(
-            request.context,
-            clients=context.clients,
-            host_identity=context.require_host_identity(),
-            environ=os.environ,
-        ),
-        clock_factory=lambda: clock,
-        meiva_home=home,
-        exec_model=model if isinstance(model, str) else None,
-        user_home=account_home,
-        host_home=host_home(os.environ, user_home=account_home),
-        environ=os.environ,
-        rng=rng,
-    )
+            payload.kind = _RESULT_KIND.get(type(exc), "crashed")
+            payload.exc_type = type(exc).__name__
+            payload.exc_msg = exception_message(exc)
+            payload.full_traceback = format_full_traceback(exc)
+            payload.agent_traceback = format_agent_traceback(exc)
+            _print_traceback(payload.agent_traceback, stdout)
+        finally:
+            payload.sdk_calls = tally_entries(tally.snapshot())
 
 
 def builtin_exec_surface() -> object:
@@ -435,7 +408,7 @@ def run_child(
     boot_started_at: float,
     *,
     clock: Clock,
-    context: MeivaContext,
+    clients: ClientSet,
 ) -> None:
     child = import_runtime(boot_started_at)
     from base.paths.home import resolve_meiva_home
@@ -447,35 +420,41 @@ def run_child(
     payload = ResultPayload(kind="done")
 
     settings = LaunchedFields(request.launch.settings)
-    from meiva.sdk_surface.context.process import process_context
-
-    process_context.bind_context(
-        _request_context(
-            request,
-            home=home,
-            clock=clock,
-            context=context,
-            model=settings.service_field_value("llm_model"),
-        )
-    )
-
-    import meiva
+    from base.api_contracts.runtime.machine_identity import MachineFacts
     from meiva.boot import initialize_context
     from meiva.sdk_surface.context.installation.state import require_surface
+    from meiva.sdk_surface.context.process import process_context
+    from meiva.sdk_surface.context.process.model.context import MeivaContext
+
+    account_home = user_home()
+    model = settings.service_field_value("llm_model")
+    context = MeivaContext(
+        identity=request.context.identity.identity(),
+        clients=clients,
+        host_identity=MachineFacts.of(name=request.launch.machine),
+        clock_factory=lambda: clock,
+        meiva_home=home,
+        exec_model=model if isinstance(model, str) else None,
+        user_home=account_home,
+        host_home=host_home(os.environ, user_home=account_home),
+        environ=os.environ,
+        rng=random.SystemRandom(),
+    )
+    process_context.bind_context(context)
 
     init_logger(request.agent_id, now=clock.now, home=home)
     initialize_context(
-        meiva.context,
+        context,
         launched=settings,
-        clients=meiva.context.clients,
+        clients=clients,
         sdk=require_surface(builtin_exec_surface()),
     )
-    from meiva_harness.agent.process_boot import apply_per_agent_sdk_disable
+    from meiva.sdk_surface.lifecycle.members.sdk_disable import apply_configured_disable
 
     def read_agent_default(_domain: str, field: str) -> object:
         return settings.service_field_value(field)
 
-    apply_per_agent_sdk_disable(default_reader=read_agent_default)
+    apply_configured_disable(agent_setting("sdk_disable", default_reader=read_agent_default))
     build_state_slot(child, request)
 
     if request.timeout_s > 0:
@@ -530,31 +509,20 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
     try:
         line_buffered_output()
         _install_signal_handlers()
-        from base.api_contracts.runtime.machine_identity import MachineFacts
-        from meiva.boot import ClientInputs, launched_clock, process_clients
         from meiva_harness.agent.execution.protocol import read_request_deferring_report
 
         request, report_request_read = read_request_deferring_report(Path(request_path))
-        launch = request.launch
-        host_identity = MachineFacts.of(name=launch.machine)
+        from meiva.boot import ClientInputs, launched_clock, process_clients
+
         clock = launched_clock(os.environ)
         clients = process_clients(inputs=ClientInputs.launched())
-        # meiva:note
-        # The generator this process reads once at start: the keyed SDK requests a child makes
-        # (pin-or-mint idempotency keys) mint from the context's `rng`.
-        context = MeivaContext(
-            clients=clients,
-            host_identity=host_identity,
-            environ=os.environ,
-            rng=random.SystemRandom(),
-        )
         run_child(
             request,
             report_request_read,
             result_path,
             boot_started_at,
             clock=clock,
-            context=context,
+            clients=clients,
         )
     except BaseException as exc:
         write_crashed_result(result_path, exc)

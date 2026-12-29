@@ -3,7 +3,7 @@
 # startup-path laziness work.
 #
 # The exec child imports `meiva_harness.agent.execution.protocol` (request envelope),
-# `meiva_harness.agent.process_boot` (SDK helpers), and the media-gate resolution on
+# `meiva.sdk_surface.lifecycle.members.sdk_disable` (SDK helpers), and the media-gate resolution on
 # `base.api_contracts.harness.model.model_catalog` before any user code runs. Each probe runs in a clean
 # subprocess (isolated interpreter, agent-launch env vars stripped, repo root
 # prepended to `sys.path`) and reports the heavy modules the touch left in

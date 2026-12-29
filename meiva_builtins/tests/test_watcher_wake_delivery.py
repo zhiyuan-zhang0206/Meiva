@@ -31,7 +31,7 @@ from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     IdentifyCaller,
 )
 from base.daemon.tests.host_sdk_stub import HostSDKStub
-from meiva.support.context.tests.agents import fixture_workspace
+from base.tests.agent_identity import fixture_workspace
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 

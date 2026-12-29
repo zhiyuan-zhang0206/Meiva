@@ -10,8 +10,6 @@ from base.native_process.runtime_incarnation import (
     StopReceipt,
     StopRequest,
 )
-from meiva.support.context import MeivaContext
-from meiva.support.turn_resources import HostedTurnResources, MeivaHarnessTurn
 from meiva_harness.agent.runtime.meiva_harness.seal import (
     MEIVA_HARNESS_SETTLEMENT_MARKER,
     MEIVA_HARNESS_TIMELINE_TURN,
@@ -19,11 +17,13 @@ from meiva_harness.agent.runtime.meiva_harness.seal import (
     with_final_checkpoint_writes,
 )
 from meiva_harness.agent.runtime.meiva_harness_contract import MeivaHarnessStopAuthority
+from meiva_harness.context.turn.resources import HostedTurnResources, MeivaHarnessTurn
+from meiva_harness.context.turn.run import HarnessContext
 
 
 async def bind_meiva_harness_turn(
     scope: HostedTurnResources,
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     config: RunnableConfig,
     input_update: dict[str, object],
     *,

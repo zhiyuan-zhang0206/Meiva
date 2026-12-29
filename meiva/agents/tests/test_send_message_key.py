@@ -16,14 +16,14 @@ from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     HostSDKRequest,
     HostSDKResult,
 )
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
 from base.daemon.host_sdk import HostSDKError
 from base.daemon.tests.host_sdk_stub import HostSDKStub, host_sdk_stub
 from base.tests.agent_ids import agent_uuid
 from meiva import agents
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 
 @pytest.fixture

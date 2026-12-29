@@ -1,26 +1,22 @@
-"""Identity derived from the SDK's local context or an explicit host context.
-
-The execution child and a launched script initialize ``meiva.context``. Host code passes its own ``MeivaContext``; Meiva Harness turn metadata is
-never an SDK identity source.
-"""
+"""Identity derived from the bound or explicitly supplied SDK process context."""
 
 from __future__ import annotations
 
 from uuid import UUID
 
 from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from meiva.sdk_surface.context.process import process_context
-from meiva.sdk_surface.context.process.identity_plan import (
+from meiva.sdk_surface.context.process.model.context import MeivaContext
+from meiva.sdk_surface.context.process.model.identity_plan import (
     caller_facts,
     meiva_harness_refusal,
     self_action_refusal,
 )
-from meiva.sdk_surface.context.process.process_context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
 
 
 def _bound(context: MeivaContext | None = None) -> AgentIdentity | None:
-    """Read an explicit host context or the SDK's process-local entry."""
+    """Read an explicit SDK context or the SDK's process-local entry."""
     context = context if context is not None else process_context.ambient_context()
     return None if context is None else context.identity
 

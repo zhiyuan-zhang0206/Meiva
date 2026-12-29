@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -26,12 +26,12 @@ from pydantic import (
     model_validator,
 )
 
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.log import logger
-from meiva.support.context.identity import ContextDescription
 from meiva_harness.agent.execution.result_kind import RESULT_KINDS, ResultKind
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 
@@ -79,6 +79,41 @@ def _is_none(value: object) -> bool:
 # agent's resolved overlay (framework pins and plugin pins), the map that used to ride the
 # `MEIVA_AGENT_CONFIG_OVERLAY` environment variable. Secrets never ride here: the child reads the
 # host credentials file named by host.json through its SDK boot.
+class IdentityDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    agent_id: Annotated[UUID, Field(strict=False)] | None
+    owns_loop: bool
+    actor: str | None
+    workspace: Annotated[Path, Field(strict=False)] | None
+
+    def identity(self) -> AgentIdentity:
+        return AgentIdentity(
+            agent_id=self.agent_id,
+            owns_loop=self.owns_loop,
+            actor=self.actor,
+            workspace=self.workspace,
+        )
+
+
+class ContextDescription(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    identity: IdentityDescription
+
+
+def describe_context(identity: AgentIdentity) -> dict[str, object]:
+    """Serialize the validated identity facts carried by an exec request."""
+    return ContextDescription(
+        identity=IdentityDescription(
+            agent_id=identity.agent_id,
+            owns_loop=identity.owns_loop,
+            actor=identity.actor,
+            workspace=identity.workspace,
+        )
+    ).model_dump(mode="json")
+
+
 class ExecLaunch(_Wire):
     machine: str
     settings: dict[str, object]

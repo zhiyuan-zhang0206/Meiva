@@ -30,8 +30,8 @@ from base.paths.expand import resolve_in
 from base.paths.home import user_home
 from meiva.sdk_surface.context.installation.state import installed
 from meiva.sdk_surface.context.process import agent_identity, process_context
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.sdk_surface.operations.attachments import attachment_transport
-from meiva.support.context import MeivaContext
 
 
 def _home() -> Path:

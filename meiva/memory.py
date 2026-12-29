@@ -45,8 +45,7 @@ def __getattr__(name: str) -> Path:
     """`SHARED_PATH` and `PERSONAL_PATH`, resolved when read so the module never captures the home or
     the agent identity at import.
 
-    An assignment (`memory.SHARED_PATH = ...`, the isolated-evaluation boot in
-    `meiva_harness/agent/process_boot.py`) creates a real attribute that shadows this hook.
+    An assignment to either name creates a real attribute that shadows this hook.
     """
     if name == "SHARED_PATH":
         return _documented_pool(_shared_root())

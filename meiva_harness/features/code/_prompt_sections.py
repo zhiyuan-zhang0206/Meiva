@@ -1,44 +1,15 @@
-# meiva:note
-# `_prompt_sections.py` is kept separate from `agent_runtime.py` because `coding_tools_section` renders `cwd`, `files`, and `shell` stubs through `meiva.help`, whereas `agent_runtime.py` does not import `meiva`. Modules already in `effective_sdk_expand` (exact path match) are skipped so their contracts are not rendered twice, while the coding preamble (`AGENTS.md`, `rg` over recursive `grep`/`find`, isolated git worktree + PR workflow, narrowest-first verification, and persistent shell sessions) always renders. `engineering_workflow_section` is off by default and renders only when `meiva_code_workflow` is in `system_prompt_extra`.
-# meiva:link meiva_builtins/features/code/docs/meiva_code.md
+"""Prompt sections contributed by the coding feature."""
+
 from __future__ import annotations
 
-import contextlib
-import io
-
-import meiva
 from base.api_contracts.harness.model.operations import ModelFacts
-from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import AgentSlices
+from meiva_harness.input_composer.prompt.sdk_adapter import coding_tool_stubs
 
 
 def coding_tools_section(slices: AgentSlices, *, catalog: ModelFacts) -> str:
     del catalog
-    from meiva_harness.input_composer.prompt.live import (
-        effective_sdk_disable,
-        effective_sdk_expand,
-        fence_sdk_stub,
-    )
-
-    expanded = set(
-        effective_sdk_expand(
-            slices.read("agent", "sdk_expand_in_system_prompt"),
-            disabled=effective_sdk_disable(slices.prompt.sdk_disable),
-        )
-    )
-    pieces: list[str] = []
-    for name, mod in (
-        ("cwd", object_of(getattr, meiva, "cwd")),
-        ("files", meiva.files),
-        ("shell", meiva.shell),
-    ):
-        if name in expanded:
-            continue
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            meiva.help(mod)
-        pieces.append(fence_sdk_stub(buf.getvalue()))
-    body = "\n\n".join(pieces)
+    body = "\n\n".join(coding_tool_stubs(slices))
     preamble = (
         "Use the Meiva file and shell tools for coding work. "
         "When you start a coding task:\n\n"

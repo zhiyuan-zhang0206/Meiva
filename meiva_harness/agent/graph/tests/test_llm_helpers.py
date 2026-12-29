@@ -19,13 +19,13 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
+from base.tests.agent_identity import fixture_identity
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
@@ -48,10 +48,10 @@ def make_runtime(
     llm: BaseChatModel | None = None,
     execution_info: ExecutionInfo | None = None,
     pins: Mapping[str, object] | None = None,
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     if llm is None:
         llm = ScriptedModel()
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         identity=fixture_identity(1),
         hosted_resources=resources,
         llm=llm,

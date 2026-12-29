@@ -7,3 +7,4 @@ exports = ["frontmatter.py", "notes.py"]
 
 [uses]
 "notes.py" = ["frontmatter.py"]
+"tests" = ["frontmatter.py", "notes.py"]

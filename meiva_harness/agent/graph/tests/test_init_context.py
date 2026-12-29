@@ -6,7 +6,6 @@ claim's compact return, the auto-compact hook); the drift between those copies
 is what these tests pin down now that there is one owner.
 """
 
-import os
 import random
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -29,26 +28,25 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.packages.skills.indexing.tests.homes import start_without_builtins
 from base.paths import skills_dir
+from base.tests.agent_identity import fixture_identity, fixture_workspace
 from meiva.sdk_surface.context.process.tests.context_home import (
     context_over_unit_home as context_over_unit_home,
 )
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import (
-    EMPTY,
-    ExtensionRegistry,
-    FeatureContributions,
-    PromptSection,
-)
-from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
-from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.hooks.tests.scripted_model import closing_chunk
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.node_output import messages_of
 from meiva_harness.agent.state import AgentState, CapabilitiesState, ContextReset
+from meiva_harness.context.extensions import (
+    EMPTY,
+    ExtensionRegistry,
+    FeatureContributions,
+    PromptSection,
+)
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
@@ -78,15 +76,13 @@ def _runtime(
     pins: Mapping[str, object] | None = None,
     llm: BaseChatModel | None = None,
     catalog: ModelCatalog | None = None,
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     """Without a Meiva Harness host the node takes the container path."""
     _ = start_without_builtins(home)
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         meiva_home=home,
-        environ=os.environ,
         user_home=Path.home(),
         identity=fixture_identity(_TID if agent_id is None else agent_id, home=home),
-        clients=snapshot_clients(),
         harness=harness,
         hosted_resources=resources,
         llm=llm if llm is not None else AsyncMock(),

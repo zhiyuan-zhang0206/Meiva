@@ -14,7 +14,7 @@ Hook signature (aligned with the business node three-arg signature):
         async def __call__(
             self,
             state: _state.AgentState,
-            runtime: Runtime[MeivaContext],
+            runtime: Runtime[HarnessContext],
             config: RunnableConfig,
             /,
         ) -> dict | None: ...
@@ -31,7 +31,7 @@ instances, so a hook that needs a threshold, a counter, or a handle keeps it on
 `self` rather than in a module global.
 
 `config` is used to get agent_id via
-`meiva.support.context.runtime.context.require_agent_id()` — hooks that need agent
+`runtime.context.require_agent_id()` — hooks that need agent
 identity for things like INSERT inbound / marking agent-scoped events use
 this. Hooks that don't need agent_id (such as pure state-watching
 auto_compact) also take config but don't read; signature unified to keep
@@ -59,10 +59,10 @@ from pydantic.fields import FieldInfo
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_sequence
 from base.log import logger
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import GraphHook, HookPoint, activation
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.nodes import NodeName, node_name
+from meiva_harness.context.extensions import GraphHook, HookPoint, activation
+from meiva_harness.context.turn.run import HarnessContext
 
 HookName = HookPoint
 
@@ -90,7 +90,7 @@ class Hook(ABC):
     async def __call__(
         self,
         state: _state.AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
         /,
     ) -> dict[str, object] | None: ...
@@ -198,7 +198,7 @@ def make_hook_runner(
     default_next: NodeName | Callable[[_state.AgentState], NodeName],
     hooks: Sequence[tuple[str | None, GraphHook]],
 ) -> Callable[
-    [_state.AgentState, Runtime[MeivaContext], RunnableConfig], Awaitable[Command[NodeName]]
+    [_state.AgentState, Runtime[HarnessContext], RunnableConfig], Awaitable[Command[NodeName]]
 ]:
     """Generate a LangGraph Node function that runs the given hooks at one graph edge.
 
@@ -237,7 +237,7 @@ def make_hook_runner(
     - Each hook returning None → skip
     - A **plugin** hook returning a non-empty dict also emits one
       `plugin_activation` event naming the keys it wrote
-      (`meiva.support.context.extensions.activation`) — a pure side channel, and silent for
+      (`meiva_harness.context.extensions.activation`) — a pure side channel, and silent for
       framework hooks and for `None` returns.
     - Final return Command(update=update_minus_goto, goto=next_node)
     """
@@ -245,7 +245,7 @@ def make_hook_runner(
 
     async def run(
         state: _state.AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
     ) -> Command[NodeName]:
         update: dict[str, object] = {}

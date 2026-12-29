@@ -1,6 +1,0 @@
-exports = ["context", "sdk", "turn_progress.py", "turn_resources.py"]
-
-
-[uses]
-"context" = ["sdk", "turn_progress.py", "turn_resources.py"]
-"tests" = ["turn_resources.py"]

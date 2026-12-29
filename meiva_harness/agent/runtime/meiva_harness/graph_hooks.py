@@ -4,9 +4,9 @@ from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
 
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.runtime.meiva_harness_contract import MeivaHarnessCompletion
+from meiva_harness.context.turn.run import HarnessContext
 
 
 class CompleteAbort(Protocol):
@@ -14,14 +14,14 @@ class CompleteAbort(Protocol):
 
 
 class MeivaHarnessGraphHooks(Protocol):
-    def configure(self, thread_id: str, ctx: MeivaContext) -> RunnableConfig: ...
+    def configure(self, thread_id: str, ctx: HarnessContext) -> RunnableConfig: ...
     def prepare_abort(
         self,
         error: Exception,
         graph: AgentGraph,
         saver: object,
         agent_id: UUID,
-        ctx: MeivaContext,
+        ctx: HarnessContext,
         config: RunnableConfig,
         /,
     ) -> CompleteAbort | None: ...

@@ -28,7 +28,6 @@ from base.clock.ids import new_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log import logger
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._callbacks import StreamObserver
 from meiva_harness.agent.graph._shared import require_meiva_harness
@@ -45,6 +44,7 @@ from meiva_harness.agent.llm.errors import (
 )
 from meiva_harness.agent.llm.usage import log_llm_usage
 from meiva_harness.agent.nodes import CLAIM, EXEC
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.input_composer.message import harness_note_message
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
 from meiva_harness.lm.reasoning import dropped_thinking_model
@@ -120,7 +120,7 @@ async def _finalize_turn_observability(
 
 async def llm_node(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
     *,
     rng: random.Random,
@@ -164,7 +164,7 @@ def _enforce_retry_budget(attempt: Attempt, policy: RetryPolicy, *, now: float) 
 def _note_failed_attempt(
     exc: BaseException,
     attempt: Attempt,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     agent_id: UUID,
     policy: RetryPolicy,
 ) -> None:
@@ -213,7 +213,7 @@ def _spent_budget(exc: BaseException) -> bool:
 # meiva:link meiva_harness/agent/graph/llm/docs/turn-records.md
 async def llm_attempt(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
     attempt: Attempt,
 ) -> Command[LlmGoto]:
@@ -282,7 +282,7 @@ async def llm_attempt(
 # and the timeline; the replies after it carry the same mark and add nothing. The recovery itself is
 # the provider's (`lm/providers/anthropic/prefix_recovery.py`).
 def _dropped_thinking_notes(
-    history: Sequence[BaseMessage], reply: AIMessage, ctx: MeivaContext
+    history: Sequence[BaseMessage], reply: AIMessage, ctx: HarnessContext
 ) -> list[HumanMessage]:
     if dropped_thinking_model(reply) is None or any(map(dropped_thinking_model, history)):
         return []
@@ -305,7 +305,7 @@ def _dropped_thinking_notes(
 
 async def _llm_node_impl(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
 ) -> Command[LlmGoto]:
     ctx = runtime.context

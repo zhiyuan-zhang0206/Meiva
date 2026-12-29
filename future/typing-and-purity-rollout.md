@@ -8,7 +8,7 @@ repository.
 - **`purity = "strict"` for the modules that already qualify**, and `"ratchet"` for the ones that nearly do. In `meiva/`,
   in `meiva_harness/` and in `base/` outside `base/api_contracts/host/`, the modules that qualify are declared; most of
   the rest perform an effect or depend on a module that does, so each needs its effect moved out first. In
-  `meiva_harness/` the two dependencies that hold back the most modules are `base.log` and `meiva.support.context`.
+  `meiva_harness/` further strict coverage depends on keeping logging and turn resources at their effect boundaries.
   `meiva_builtins/`, `scripts/` and most of `mmhr/` are swept too. Of the modules there that do not
   qualify, about nine in ten break a rule in their own code, most often a filesystem call, an `async def` or `sqlite3`,
   so making a shared dependency pure would free few of them. `packaging/` holds one build hook, which reads files and

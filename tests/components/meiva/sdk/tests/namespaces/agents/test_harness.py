@@ -17,7 +17,7 @@ from base.api_contracts.host.capabilities.host_capability_wire.messages import (
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva import agents
 from meiva.agents.overlay_columns import InvalidConfigOverlay
-from meiva.support.context import MeivaContext
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.tests.fixtures.host_sdk import bound_host
 
 _CHILD = UUID("0190a000-0000-7000-8000-000000000042")

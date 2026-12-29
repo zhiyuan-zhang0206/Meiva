@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import types
-from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
@@ -75,19 +74,6 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see base/packages/skills/indexing/index.py.
 # Frontmatter requires name + description; other files in a skill dir are read
 # by the agent via meiva.files.read.
-
-
-# Plugin-contributed skill-root providers: the installed list lives in
-# `meiva.sdk_surface.lifecycle.skill_sources` (framework-internal, written only by `meiva.sdk_surface.lifecycle.install`), off
-# this disable-able `meiva.skills` module.
-
-
-def names_under(
-    home: Path, *, show: Callable[[Path], str], workspace: Path | None = None
-) -> list[Skill]:
-    from base.packages.skills.indexing import names_under as indexed_names
-
-    return indexed_names(home, workspace=workspace, provider_roots=skill_sources.roots(), show=show)
 
 
 # meiva:note

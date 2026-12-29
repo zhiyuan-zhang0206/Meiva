@@ -1,7 +1,0 @@
-exports = ["tally.py", "tests"]
-
-[uses]
-"tests" = ["tally.py"]
-
-[purity]
-"tally.py" = "strict"

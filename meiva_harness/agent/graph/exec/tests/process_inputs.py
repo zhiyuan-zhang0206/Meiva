@@ -14,20 +14,20 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
 from base.paths.home import user_home
 from base.paths.host_home import host_home
+from base.tests.agent_identity import fixture_identity
 from base.toolchain import editable_install
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.turn_resources import HostedTurnResources
 from meiva_harness.agent.execution.protocol import ResultPayload
 from meiva_harness.agent.graph.exec._child_boundary import ParentFacts
 from meiva_harness.agent.graph.exec.node import ExecDone, ExecResult
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
 @dataclass(frozen=True)
 class ProcessCall:
     code: str
-    context: MeivaContext
+    context: HarnessContext
     cancel_event: asyncio.Event
     state: Mapping[str, object]
     settings: Mapping[str, object]
@@ -47,7 +47,7 @@ class ScriptedExecProcess:
     def run(
         self,
         code: str,
-        context: MeivaContext,
+        context: HarnessContext,
         cancel_event: asyncio.Event,
         *,
         state: Mapping[str, object],
@@ -126,9 +126,9 @@ def exec_runtime(
     *,
     hosted_resources: HostedTurnResources | None = None,
     agent: AgentSlices | None = None,
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     return Runtime(
-        context=MeivaContext(
+        context=HarnessContext(
             identity=fixture_identity(1),
             meiva_home=resolve_meiva_home(),
             hosted_resources=hosted_resources,

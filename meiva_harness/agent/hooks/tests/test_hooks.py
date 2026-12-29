@@ -19,12 +19,12 @@ from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.langgraph_views import command_update, update_messages
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions.activation import PLUGIN_ACTIVATION_EVENT
-from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.hooks import Hook, make_hook_runner
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.extensions.activation import PLUGIN_ACTIVATION_EVENT
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
@@ -51,7 +51,7 @@ class _ReturnHook(Hook):
         self._result = result
 
     async def __call__(
-        self, state: AgentState, runtime: Runtime[MeivaContext], config: RunnableConfig, /
+        self, state: AgentState, runtime: Runtime[HarnessContext], config: RunnableConfig, /
     ) -> dict[str, object] | None:
         return self._result
 
@@ -64,7 +64,7 @@ class _RecordHook(Hook):
         self._calls = calls
 
     async def __call__(
-        self, state: AgentState, runtime: Runtime[MeivaContext], config: RunnableConfig, /
+        self, state: AgentState, runtime: Runtime[HarnessContext], config: RunnableConfig, /
     ) -> dict[str, object] | None:
         self._calls.append(self._tag)
         return None
@@ -74,9 +74,9 @@ def _empty_state() -> AgentState:
     return AgentState(messages=[], halted=False)
 
 
-def _empty_runtime() -> Runtime[MeivaContext]:
-    """Test runtime — MeivaContext fields are all mocks, hook doesn't touch them is fine."""
-    ctx = MeivaContext(
+def _empty_runtime() -> Runtime[HarnessContext]:
+    """Test runtime — HarnessContext fields are all mocks, hook doesn't touch them is fine."""
+    ctx = HarnessContext(
         identity=fixture_identity(1),
         llm=MagicMock(),
         agent=fixture_slices(default_reader=defaults()),
@@ -113,13 +113,13 @@ async def test_runner_same_key_co_write_raises():
 
     class _HookFirst(Hook):
         async def __call__(
-            self, state: AgentState, runtime: Runtime[MeivaContext], config: RunnableConfig, /
+            self, state: AgentState, runtime: Runtime[HarnessContext], config: RunnableConfig, /
         ) -> dict[str, object] | None:
             return {"halted": True}
 
     class _HookSecond(Hook):
         async def __call__(
-            self, state: AgentState, runtime: Runtime[MeivaContext], config: RunnableConfig, /
+            self, state: AgentState, runtime: Runtime[HarnessContext], config: RunnableConfig, /
         ) -> dict[str, object] | None:
             return {"halted": False}  # same key co-write -> raise
 
@@ -160,7 +160,7 @@ async def test_runner_propagates_hook_exceptions():
 
     class _BoomHook(Hook):
         async def __call__(
-            self, state: AgentState, runtime: Runtime[MeivaContext], config: RunnableConfig, /
+            self, state: AgentState, runtime: Runtime[HarnessContext], config: RunnableConfig, /
         ) -> dict[str, object] | None:
             raise RuntimeError("plugin bug")
 

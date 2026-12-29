@@ -26,11 +26,7 @@ from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
 from base.paths import resolve_meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
-from meiva.tests.fixtures.pin_agent import snapshot_clients
+from base.tests.agent_identity import fixture_identity, fixture_workspace
 from meiva_harness.agent.graph.exec.node import exec_node
 from meiva_harness.agent.graph.exec.output import overflow_dir
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
@@ -39,6 +35,9 @@ from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.node_output import messages_of
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.usage_reading import reading_kwargs, usage_of
 
@@ -59,16 +58,15 @@ def _make_runtime(
     agent_id: int = 7,
     config_defaults: Mapping[str, object] | None = None,
     home: Path | None = None,
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     home = resolve_meiva_home() if home is None else home
     if llm is None:
         llm = ScriptedModel()
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         meiva_home=home,
         hosted_resources=hosted_resources,
         llm=llm,
         agent=fixture_slices(default_reader=defaults(**(config_defaults or {}))),
-        clients=snapshot_clients(),
         identity=fixture_identity(agent_id, home=home),
         catalog=build_model_catalog(home=home),
         clock_factory=system_clock,

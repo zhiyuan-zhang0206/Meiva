@@ -42,7 +42,7 @@ every time:
    shims ([design principle](architecture/design-principles.md) 3); a shim that pays for itself today lives in a built-in feature
    (`meiva_builtins/features/`), removable, maintained at full standard while alive, and measures its own
    obsolescence (activation telemetry per model) — "removable" as a gauge, not
-   a vibe. The gauge is `meiva/support/context/extensions/activation.py`: every feature hook
+   a vibe. The gauge is `meiva_harness/context/extensions/activation.py`: every feature hook
    and prompt section that fires emits one event carrying the model in force,
    counted per contribution by the `plugin_activation` metric.
 

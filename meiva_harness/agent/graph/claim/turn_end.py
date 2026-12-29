@@ -30,9 +30,9 @@ from langgraph.types import Command
 from base.api_contracts.runtime.execution.ended_with import NO_INPUT
 from base.log import logger
 from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.nodes import END
+from meiva_harness.context.turn.run import HarnessContext
 
 
 # meiva:note
@@ -77,7 +77,7 @@ def settle_turn_end[G: Hashable](
 
 
 def with_meiva_harness_checkpoint[G: Hashable](
-    ctx: MeivaContext, command: Command[G]
+    ctx: HarnessContext, command: Command[G]
 ) -> Command[G]:
     turn = ctx.meiva_harness_turn
     if turn is None:
@@ -91,7 +91,7 @@ def with_meiva_harness_checkpoint[G: Hashable](
     return replace(command, update=update)
 
 
-def record_stop_evidence[G: Hashable](ctx: MeivaContext, command: Command[G]) -> Command[G]:
+def record_stop_evidence[G: Hashable](ctx: HarnessContext, command: Command[G]) -> Command[G]:
     if ctx.meiva_harness_turn is not None and ctx.meiva_harness_turn.first_stop is not None:
         return with_meiva_harness_checkpoint(ctx, command)
     return command

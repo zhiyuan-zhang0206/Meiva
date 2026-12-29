@@ -12,14 +12,18 @@ from langgraph.types import Command
 from base.agents.prompt.question_render import reinjection_text
 from base.agents.prompt.skill_selection import indexed_skill_identifiers
 from base.log import logger
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.nodes import INIT_CONTEXT, NodeName
 from meiva_harness.agent.preparation.question_context import read_agent_open_questions
 from meiva_harness.agent.state import CapabilitiesState, ContextReset
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.input_composer.prompt.context_notes import context_notes
-from meiva_harness.input_composer.prompt.live import skill_view
+from meiva_harness.input_composer.prompt.sdk_adapter import (
+    read_expand_warnings,
+    read_prompt_sdk,
+    skill_view,
+)
 from meiva_harness.input_composer.prompt.system_prompt import build_system_prompt
 from meiva_harness.lm.catalog import require_model_catalog
 
@@ -29,7 +33,7 @@ from .node_log import node_lifecycle
 
 
 async def _open_questions_note(
-    ctx: MeivaContext, agent_id: UUID, reset: ContextReset
+    ctx: HarnessContext, agent_id: UUID, reset: ContextReset
 ) -> list[BaseMessage]:
     if not reset.tail:
         return []
@@ -53,7 +57,7 @@ async def _open_questions_note(
 
 async def init_context_node(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
 ) -> Command[NodeName]:
     ctx = runtime.context
@@ -99,9 +103,11 @@ async def init_context_node(
         # order would mark it known and drop it silently until the next
         # compaction.
         workspace = None if ctx.identity is None else ctx.identity.workspace
+        slices = ctx.require_agent()
+        catalog = require_model_catalog(ctx.require_catalog())
         indexed = indexed_skill_identifiers(
             skill_view(
-                runtime.context.require_agent().prompt,
+                slices.prompt,
                 home=runtime.context.require_meiva_home(),
                 user_home=runtime.context.require_user_home(),
                 workspace=workspace,
@@ -110,7 +116,7 @@ async def init_context_node(
 
         # MMHR delivers its standing context with the next input, or into the turn that compacted.
         # An eval has no host and gets neither.
-        notes = context_notes(ctx) if standing else []
+        notes = context_notes(ctx, skipped=read_expand_warnings(slices)) if standing else []
         logger.info(
             "[init-context] establishing: {} note(s) + {} tail message(s), resume={}",
             len(notes),
@@ -121,14 +127,18 @@ async def init_context_node(
             SystemMessage(
                 content=build_system_prompt(
                     runtime.context.feature_registry(),
-                    runtime.context.require_agent(),
-                    catalog=require_model_catalog(runtime.context.require_catalog()),
+                    slices,
+                    catalog=catalog,
                     agent_id=runtime.context.identity.agent_id
                     if runtime.context.identity is not None
                     else None,
-                    home=runtime.context.require_meiva_home(),
-                    user_home=runtime.context.require_user_home(),
-                    workspace=workspace,
+                    sdk=read_prompt_sdk(
+                        slices,
+                        catalog=catalog,
+                        home=runtime.context.require_meiva_home(),
+                        user_home=runtime.context.require_user_home(),
+                        workspace=workspace,
+                    ),
                 )
             ),
             *notes,

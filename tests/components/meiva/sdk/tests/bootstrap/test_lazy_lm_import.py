@@ -45,7 +45,7 @@ _FORBIDDEN_PREFIXES = (
     "langchain",
     "langgraph",
     "langsmith",
-    "meiva_harness.lm.provider_api",
+    "meiva_harness",
     "base.packages.skills.indexing",
 )
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import random
 from collections import deque
 from collections.abc import Sequence
@@ -27,12 +26,9 @@ from base.lm.usage.reading import UsageReading
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.indexing.tests.homes import start_without_builtins
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.agent_ids import agent_uuid
 from base.tests.langgraph_views import command_update, update_messages
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.claim.node import claim_node
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire, compact_reminder
@@ -41,6 +37,9 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiv
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.state import AgentState, CompactState
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.history.checkpoint_serde import STATIC_CHECKPOINT_MSGPACK_TYPES
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
@@ -85,7 +84,7 @@ def _runtime(
     *,
     hosted_resources: HostedTurnResources,
     inbox: Sequence[list[ClaimedInbound]] = (),
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     pending = deque(inbox)
 
     async def claim(*, ending: bool) -> list[ClaimedInbound]:
@@ -93,9 +92,8 @@ def _runtime(
         return pending.popleft() if pending else []
 
     _ = start_without_builtins(resolve_meiva_home())
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         meiva_home=resolve_meiva_home(),
-        environ=os.environ,
         identity=fixture_identity(_TID),
         user_home=Path.home(),
         hosted_resources=hosted_resources,

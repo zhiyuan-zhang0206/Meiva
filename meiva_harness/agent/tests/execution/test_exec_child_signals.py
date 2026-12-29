@@ -9,8 +9,8 @@ from uuid import UUID
 
 import pytest
 
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
+    describe_context,
     make_request_path,
     make_result_path,
     read_result,
@@ -22,6 +22,7 @@ from meiva_harness.agent.tests.execution.test_exec_child import (
     child_env,
     spawn_real_child,
 )
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 
 def _text_stream(stream: IO[str]) -> IO[str]:
@@ -61,7 +62,7 @@ def test_child_sigterm_writes_timed_out_envelope(tmp_path: Path) -> None:
     write_request(
         request_path,
         code="import time\nprint('before sleep', flush=True)\ntime.sleep(60)",
-        context=exec_context(424242).describe(),
+        context=describe_context(exec_context(424242).require_identity()),
         timeout_s=60.0,
         state=None,
         launch=exec_launch(),

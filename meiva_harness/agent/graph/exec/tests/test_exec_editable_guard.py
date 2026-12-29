@@ -6,10 +6,10 @@ from pathlib import Path
 from uuid import UUID
 
 from base.toolchain import editable_install
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from meiva_harness.agent.graph.exec._subprocess import run_in_subprocess
 from meiva_harness.agent.graph.exec.tests.process_inputs import real_parent
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 _AGENT_ID = 424242
 

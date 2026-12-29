@@ -37,7 +37,7 @@ def exec_turn() -> Iterator[dict[str, object]]:
 
 
 def _pin_exec_model(model: str) -> None:
-    from meiva.support.context import MeivaContext
+    from meiva.sdk_surface.context.process.model.context import MeivaContext
 
     context = process_context.ambient_context() or MeivaContext()
     process_context.bind_context(replace(context, exec_model=model))
@@ -92,8 +92,8 @@ def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
     exec_turn: dict[str, object],
     unit_home: Path,
 ) -> None:
+    from base.tests.agent_identity import fixture_workspace
     from meiva.self import attach
-    from meiva.support.context.tests.agents import fixture_workspace
     from meiva.tests.fixtures.pin_agent import pin_agent
 
     _pin_exec_model(_MEDIA_MODEL)

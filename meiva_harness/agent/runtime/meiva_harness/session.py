@@ -12,7 +12,6 @@ from base.native_process.runtime_incarnation import (
     CheckpointSeal,
     StopRequest,
 )
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.runtime.meiva_harness_contract import (
     MeivaHarnessCompletion,
@@ -20,6 +19,7 @@ from meiva_harness.agent.runtime.meiva_harness_contract import (
     MeivaHarnessStopAuthority,
     StallTiming,
 )
+from meiva_harness.context.turn.run import HarnessContext
 
 from .execution import run_invocation_with_stall_guard
 from .graph_hooks import CompleteAbort, MeivaHarnessGraphHooks
@@ -34,7 +34,7 @@ class TurnCheckpoints:
     def session(
         self,
         thread_id: str,
-        ctx: MeivaContext,
+        ctx: HarnessContext,
         timing: StallTiming,
         *,
         stops: MeivaHarnessStopAuthority | None = None,
@@ -55,7 +55,7 @@ class MeivaRuntimeSession:
         self,
         checkpoints: TurnCheckpoints,
         thread_id: str,
-        ctx: MeivaContext,
+        ctx: HarnessContext,
         timing: StallTiming,
         stops: MeivaHarnessStopAuthority | None,
     ) -> None:

@@ -13,14 +13,15 @@ from langchain_core.messages import HumanMessage
 from base.host.boundary.untyped import object_of
 from base.native_process.tests.host_pipe import live_host_control
 from base.tests.agent_ids import agent_uuid
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
+    describe_context,
     make_request_path,
     make_result_path,
     read_result,
     write_request,
 )
 from meiva_harness.agent.execution.tests.launch import exec_launch, install_harness_entrypoint
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 AGENT_ID = agent_uuid(424242)
 
@@ -61,7 +62,7 @@ def spawn_real_child(
     request_path = make_request_path(exec_dir, agent_id=AGENT_ID, request_id=UUID(int=1))
     result_path = make_result_path(exec_dir, agent_id=AGENT_ID, result_id=UUID(int=2))
     if write_request_file:
-        desc = context or exec_context(424242).describe()
+        desc = context or describe_context(exec_context(424242).require_identity())
         write_request(
             request_path,
             code=code,
@@ -109,7 +110,9 @@ def test_child_context_matches_the_hosts_context(tmp_path: Path) -> None:
         "    seen = list(pool.map(lambda _: str(meiva.context.identity.agent_id), range(3)))\n"
         "print(json.dumps([str(who.agent_id), who.owns_loop, who.actor, seen]))\n"
     )
-    proc, _request, result = spawn_real_child(tmp_path, code, context=host.describe())
+    proc, _request, result = spawn_real_child(
+        tmp_path, code, context=describe_context(host.require_identity())
+    )
     assert proc.returncode == 0, proc.stderr
     assert read_result(result).kind == "done"
     seen = object_of(json.loads, proc.stdout.strip().splitlines()[-1])

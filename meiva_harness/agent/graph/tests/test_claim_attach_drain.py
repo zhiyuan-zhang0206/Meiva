@@ -17,14 +17,14 @@ from base.host.boundary.untyped import object_mapping, object_sequence
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES
 from base.paths import meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.langgraph_views import command_update
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._attach_drain import build_attach_drain
 from meiva_harness.agent.graph._attach_merge import merge_attachments
 from meiva_harness.agent.graph.claim.node import claim_node_impl
 from meiva_harness.agent.nodes import CLAIM
 from meiva_harness.agent.state import AttachEntry, AttachState, BaseAgentState
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.messages.kwargs import MeivaMsgType
 
@@ -35,8 +35,8 @@ def _write_png(path: Path) -> None:
     Image.new("RGB", (1, 1)).save(path)
 
 
-def _context(model_name: str) -> MeivaContext:
-    return MeivaContext(
+def _context(model_name: str) -> HarnessContext:
+    return HarnessContext(
         identity=fixture_identity(1),
         llm=cast("BaseChatModel", SimpleNamespace(model_name=model_name)),
         agent=fixture_slices(default_reader=defaults()),
@@ -90,7 +90,7 @@ def test_drain_keeps_text_only_models_informed(tmp_path: Path) -> None:
 
 # meiva:note
 # A hosted claim whose inbox is empty: the attach drain runs before the turn-boundary wait.
-def _claiming(model_name: str) -> Runtime[MeivaContext]:
+def _claiming(model_name: str) -> Runtime[HarnessContext]:
     async def empty_inbox(*, ending: bool) -> list[ClaimedInbound]:
         del ending
         return []

@@ -13,26 +13,25 @@ import meiva
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.execution.protocol import (
     ResultPayload,
+    describe_context,
     make_request_path,
     make_result_path,
     read_result,
     write_request,
 )
 from meiva_harness.agent.execution.tests.launch import exec_launch
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
 def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[str], Path]:
-    context = MeivaContext(
+    context = HarnessContext(
         identity=fixture_identity(agent_id),
         catalog=build_model_catalog(home=meiva_home()),
-        clients=snapshot_clients(),
     )
     request = make_request_path(
         tmp_path / "exec", agent_id=agent_uuid(agent_id), request_id=UUID(int=1)
@@ -43,7 +42,7 @@ def _start(tmp_path: Path, agent_id: int, code: str) -> tuple[subprocess.Popen[s
     write_request(
         request,
         code=code,
-        context=context.describe(),
+        context=describe_context(context.require_identity()),
         timeout_s=30,
         state={"messages": [], "halted": False},
         launch=exec_launch(),

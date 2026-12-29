@@ -14,14 +14,14 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 import meiva
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.paths import agent_workspace_path
+from base.tests.agent_ids import agent_uuid
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import ExtensionRegistry
-from meiva.support.context.identity import AgentIdentity
-from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import BaseAgentState, build_agent_state
+from meiva_harness.context.extensions import ExtensionRegistry
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.features.code import agent_runtime
 from meiva_harness.features.code.tests.test_meiva_code_plugin import (
     get_injected_context_notes,
@@ -32,12 +32,12 @@ from meiva_harness.features.code.tests.test_meiva_code_plugin import (
 )
 
 
-def _cwd_runtime(home: Path, agent_id: int = 11) -> Runtime[MeivaContext]:
+def _cwd_runtime(home: Path, agent_id: int = 11) -> Runtime[HarnessContext]:
     uuid = agent_uuid(agent_id)
     workspace = agent_workspace_path(home, uuid)
     workspace.mkdir(parents=True, exist_ok=True)
     return Runtime(
-        context=MeivaContext(
+        context=HarnessContext(
             identity=AgentIdentity(uuid, owns_loop=True, workspace=workspace),
             meiva_home=home,
             user_home=Path.home(),
@@ -55,7 +55,7 @@ class _CompiledGraph(Protocol):
         input: dict[str, object],
         config: RunnableConfig,
         *,
-        context: MeivaContext,
+        context: HarnessContext,
     ) -> Awaitable[dict[str, object]]: ...
 
     def aget_state(self, config: RunnableConfig) -> Awaitable[_GraphSnapshot]: ...
@@ -65,7 +65,7 @@ class _StateGraphBuilder(Protocol):
     def add_node(
         self,
         node: str,
-        action: Callable[[BaseAgentState, Runtime[MeivaContext]], Awaitable[dict[str, object]]],
+        action: Callable[[BaseAgentState, Runtime[HarnessContext]], Awaitable[dict[str, object]]],
         *,
         input_schema: type[BaseAgentState],
     ) -> object: ...
@@ -82,7 +82,6 @@ def no_sdk_context() -> Iterator[None]:
         yield
     finally:
         if held is not None:
-            assert isinstance(held, MeivaContext)
             process_context.bind_context(held)
 
 
@@ -94,13 +93,13 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
     hook = agent_runtime.ValidateCwdAfterInitHook()
 
     async def after_init(
-        state: BaseAgentState, runtime: Runtime[MeivaContext]
+        state: BaseAgentState, runtime: Runtime[HarnessContext]
     ) -> dict[str, object]:
         assert not hasattr(meiva, "context")
         return await hook(state, runtime, None) or {}
 
     # LangGraph's model-schema typing omits the partial channel dictionaries used at invoke.
-    builder = cast(_StateGraphBuilder, StateGraph(state_cls, context_schema=MeivaContext))
+    builder = cast(_StateGraphBuilder, StateGraph(state_cls, context_schema=HarnessContext))
     _ = builder.add_node("after_init", after_init, input_schema=state_cls)
     _ = builder.add_edge(START, "after_init")
     _ = builder.add_edge("after_init", END)
@@ -131,7 +130,7 @@ async def test_after_init_no_agent_initializes_home(unit_home: Path, no_sdk_cont
     """An eval context without an agent persists its documented HOME cwd."""
     identity = AgentIdentity(None, owns_loop=False)
     runtime = Runtime(
-        context=MeivaContext(identity=identity, meiva_home=unit_home, user_home=Path.home())
+        context=HarnessContext(identity=identity, meiva_home=unit_home, user_home=Path.home())
     )
     state_cls = build_agent_state(ExtensionRegistry((("meiva_code", agent_runtime.contribute()),)))
     state = state_cls(messages=[], halted=False)

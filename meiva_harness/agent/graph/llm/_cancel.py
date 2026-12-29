@@ -19,7 +19,6 @@ from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 from base.log import logger
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.graph.interrupt import (
     ModelInterruptedError,
     interruptible_model,
@@ -27,6 +26,7 @@ from meiva_harness.agent.graph.interrupt import (
 )
 from meiva_harness.agent.llm.errors import LLMStreamError, classify_and_log_provider_error
 from meiva_harness.agent.nodes import CLAIM
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.catalog import require_model_catalog
 
 from .goto import LlmGoto
@@ -71,7 +71,7 @@ from .goto import LlmGoto
 # terminated. TRANSIENT errors reach the explicit retry predicate;
 # UNKNOWN errors propagate once with their original traceback.
 async def race_stream_vs_cancel(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     agent_id: UUID,
     settling: Coroutine[object, object, AIMessage | None],
 ) -> Command[LlmGoto] | AIMessage | None:

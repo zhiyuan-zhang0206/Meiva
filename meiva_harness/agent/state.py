@@ -39,7 +39,7 @@
 # Usage (in a plugin's agent_runtime.py):
 #
 #     from meiva_harness.agent.state import PluginStateHandle
-#     from meiva.support.context.extensions import FeatureContributions
+#     from meiva_harness.context.extensions import FeatureContributions
 #     from pydantic import BaseModel, Field
 #     from typing import Annotated
 #

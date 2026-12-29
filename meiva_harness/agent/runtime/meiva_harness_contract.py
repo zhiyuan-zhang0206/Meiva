@@ -5,7 +5,7 @@ from typing import Protocol
 from base.api_contracts.runtime.agent.agent_contract import TurnFailureReport
 from base.native_process.background_work import BackgroundWork
 from base.native_process.runtime_incarnation import CheckpointSeal, StopReceipt, StopRequest
-from meiva.support.turn_resources import MeivaHarnessTurn
+from meiva_harness.context.turn.resources import MeivaHarnessTurn
 
 
 # meiva:note

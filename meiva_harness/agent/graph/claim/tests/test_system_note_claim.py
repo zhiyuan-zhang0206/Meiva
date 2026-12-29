@@ -8,15 +8,15 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.graph.claim._dispatch import BatchState, dispatch_batch
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 
 
-def _ticking_context(timers: ManualTimers) -> MeivaContext:
-    return MeivaContext(
+def _ticking_context(timers: ManualTimers) -> HarnessContext:
+    return HarnessContext(
         agent=fixture_slices(default_reader=defaults()),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=lambda: Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now),

@@ -375,7 +375,7 @@ Which package may import which, and how it is enforced:
 
 ## contextvars are allowlisted, not free
 
-Use LangGraph's existing `Runtime[MeivaContext]` for graph-run dependencies rather
+Use LangGraph's existing `Runtime[HarnessContext]` for graph-run dependencies rather
 than creating a second implicit context with `ContextVar`. Nodes receive the
 runtime explicitly; helpers receive the values they need as parameters. Outside
 a graph run, use the caller's explicit context or resource authority: `get_runtime()`
@@ -387,8 +387,8 @@ imports and threads in that one execution use those same child-local slots.
 SDK modules read context through `meiva.context` (framework and built-in feature access; it is not
 in the agent-visible surface), not a separate context variable,
 thread inheritance patch or hidden host-current getter. Shared-host code receives
-`Runtime[MeivaContext]`, an explicit context or the narrower dependency it needs.
-Feature context-note builders receive `MeivaContext` explicitly. See the
+`Runtime[HarnessContext]`, an explicit context or the narrower dependency it needs.
+Feature context-note builders receive `HarnessContext` explicitly. See the
 [process-local SDK decision](../decisions/agents/context/2026-10-09-process-local-sdk-context.md).
 
 

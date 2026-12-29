@@ -33,7 +33,7 @@ from meiva_harness.lm.usage_reading import reading_kwargs
 #
 # The regression this catches is removing usage reporting from the compact path, which is the
 # largest individual agent provider call. The billing span that usage feeds is pinned by the
-# provider billing tests in `meiva/support/packages/tests/lm/providers`.
+# provider billing tests in `meiva_harness/lm/tests/packages/providers`.
 def _now() -> datetime:
     return datetime(2026, 8, 17, tzinfo=UTC)
 

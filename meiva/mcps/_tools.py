@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
 
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.host.boundary.fields import bool_field, str_field
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.host.net.mcp.transport import MCPCallError, MCPConnectError, ToolInfo
-from meiva.support.context.identity import AgentIdentity
 
 __all__ = [
     "DiskCache",

@@ -46,9 +46,8 @@ from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
+from base.tests.agent_identity import fixture_identity, fixture_workspace
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
 from meiva_harness.agent.graph.hooks.compact import (
     auto_compact_for_llm,
     compose_summary_message,
@@ -59,6 +58,7 @@ from meiva_harness.agent.messages import NoteTag, system_note_message
 from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
 from meiva_harness.agent.tests.test_compact import owning_inbox
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 from meiva_harness.lm.usage_reading import reading_kwargs
@@ -173,9 +173,9 @@ def _runtime_with_llm(
     home: Path,
     enabled: bool = True,
     timestamps_enabled: bool | None = None,
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     return Runtime(
-        context=MeivaContext(
+        context=HarnessContext(
             identity=fixture_identity(1),
             meiva_home=home,
             user_home=home.parent,
@@ -218,8 +218,8 @@ def _make_runtime(
     home: Path,
     enabled: bool = True,
     timestamps_enabled: bool | None = None,
-) -> Runtime[MeivaContext]:
-    ctx = MeivaContext(
+) -> Runtime[HarnessContext]:
+    ctx = HarnessContext(
         identity=fixture_identity(1),
         meiva_home=home,
         user_home=home.parent,

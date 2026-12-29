@@ -7,14 +7,14 @@ from __future__ import annotations
 
 from langchain_core.messages import BaseMessage
 
-from meiva.support.context import MeivaContext
-from meiva.support.turn_resources import ClaimedInput
 from meiva_harness.agent.state import BaseAgentState
+from meiva_harness.context.turn.resources import ClaimedInput
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.history.timeline import build_timeline_items
 
 
 def observe_claimed_inputs(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     state: BaseAgentState,
     new_msgs: list[BaseMessage],
 ) -> None:
