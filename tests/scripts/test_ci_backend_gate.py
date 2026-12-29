@@ -19,6 +19,8 @@ from base.host.boundary.untyped import object_of
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _WORKFLOW = _REPO_ROOT / ".github" / "workflows" / "ci.yml"
 _OPTIONAL = ("helper-signing-smoke", "host-marks")
+_CACHE_PLAN = "backend-static-cache-plan"
+_CACHE_REPORT = "backend-static-cache-report"
 
 
 def _dict(value: object) -> dict[str, object]:
@@ -67,24 +69,58 @@ def _bash(script: str, **env: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _backend_verdict(results: dict[str, str], *, optional: str) -> int:
-    script = _str(_step(_workflow_jobs()["backend"], "Verify backend job results")["run"])
+def _static_cache_verdict(backend: Mapping[str, object], *, active: str, report: str) -> int:
+    gate = _step(backend, "Require verified static cache selection")
+    assert gate["if"] == "${{ needs.backend-static-cache-plan.outputs.active == 'true' }}"
+    assert _dict(gate["env"])["VERIFIED"] == "${{ needs.backend-static-cache-report.result }}"
+    return _bash(_str(gate["run"]), VERIFIED=report).returncode if active == "true" else 0
+
+
+def _backend_verdict(results: dict[str, str], *, optional: str, active: str = "") -> int:
+    backend = _workflow_jobs()["backend"]
+    script = _str(_step(backend, "Verify backend job results")["run"])
     for output in ("run_helper_smoke", "run_host_marks"):
         script = script.replace("${{ needs.classify.outputs." + output + " }}", optional)
     for job, result in results.items():
         script = script.replace("${{ needs." + job + ".result }}", result)
     assert "${{" not in script
-    return _bash(script).returncode
+    return _bash(script).returncode or _static_cache_verdict(
+        backend, active=active, report=results[_CACHE_REPORT]
+    )
 
 
 @pytest.mark.parametrize("outcome", ["failure", "cancelled", "skipped"])
-def test_every_backend_job_must_succeed(outcome: str) -> None:
+def test_every_required_backend_job_must_succeed(outcome: str) -> None:
     results: dict[str, str] = dict.fromkeys(
         _str_list(_workflow_jobs()["backend"]["needs"]), "success"
     )
     assert _backend_verdict(results, optional="true") == 0
-    for job in results:
+    for job in results.keys() - {_CACHE_PLAN, _CACHE_REPORT}:
         assert _backend_verdict(results | {job: outcome}, optional="true") == 1, job
+
+
+@pytest.mark.parametrize(
+    ("active", "plan_outcome"),
+    [
+        ("true", "success"),
+        ("false", "success"),
+        ("", "failure"),
+        ("", "skipped"),
+        ("", "cancelled"),
+    ],
+)
+@pytest.mark.parametrize("report_outcome", ["success", "failure", "cancelled", "skipped"])
+def test_static_cache_selection_requires_a_successful_report_only_when_active(
+    active: str, plan_outcome: str, report_outcome: str
+) -> None:
+    needs = _str_list(_workflow_jobs()["backend"]["needs"])
+    assert {_CACHE_PLAN, _CACHE_REPORT} <= set(needs)
+    results = dict.fromkeys(needs, "success") | {
+        _CACHE_PLAN: plan_outcome,
+        _CACHE_REPORT: report_outcome,
+    }
+    expected = int(active == "true" and report_outcome != "success")
+    assert _backend_verdict(results, optional="true", active=active) == expected
 
 
 def test_a_lane_the_change_does_not_reach_may_be_skipped_but_not_fail() -> None:
