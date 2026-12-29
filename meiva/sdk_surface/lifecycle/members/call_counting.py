@@ -29,6 +29,7 @@ from typing import TypeGuard, assert_never
 
 from base.host.boundary.untyped import object_of
 from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.process.model.tally import SdkCallTally
 from meiva.sdk_surface.introspection.discovery import agent_visible_names
 from meiva.sdk_surface.lifecycle.members.plans.recorder_plan import (
     RECORDER_MARK,
@@ -40,7 +41,6 @@ from meiva.sdk_surface.lifecycle.members.plans.surface_plan import (
     mcp_call_name,
     member_kind,
 )
-from meiva.support.sdk.tally import SdkCallTally
 
 
 def _recorder[F: Callable[..., object]](fn: F) -> F:

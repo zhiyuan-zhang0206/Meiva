@@ -20,15 +20,13 @@ from langchain_core.messages import (
 from langchain_core.runnables import RunnableConfig
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
-from base.agents.prompt.profile import display_path
 from base.api_contracts.harness.arp.jsonl import (
     CompactFrame,
     MeivaPrompt,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
-from base.api_contracts.runtime.agent.agent_contract import Harness
-from base.api_contracts.runtime.machine_identity import MachineFacts
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping
@@ -48,11 +46,6 @@ from base.native_process.stop_timing import (
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill
 from base.toolchain.editable_install import current_interpreter_source_root
-from meiva import skills as meiva_skills
-from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
-from meiva.support.context.clients import ClientSet
-from meiva.support.context.identity import AgentIdentity
-from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.execution.parent_facts import HostExecAttachment, ParentFacts
 from meiva_harness.agent.graph.build import build_graph
@@ -74,8 +67,11 @@ from meiva_harness.agent.runtime.meiva_harness_contract import StallTiming
 from meiva_harness.agent.runtime.meiva_harness_faults import TurnStallTimeoutError
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 from meiva_harness.agent.turn.runloop import graph_config
+from meiva_harness.context.turn.resources import HostedServiceResources, HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext, MeivaHarnessHostPrompt
 from meiva_harness.features.registry import builtin_registry
 from meiva_harness.history.live_events import MessageEvents
+from meiva_harness.input_composer.prompt.sdk_adapter import read_skills
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 from meiva_harness.messages.occupancy import context_occupancy
@@ -114,7 +110,7 @@ class HarnessOutcome:
 class _GraphHooks:
     flush_node_logs = staticmethod(flush_node_exit_aggregate)
 
-    def configure(self, thread_id: str, ctx: MeivaContext) -> RunnableConfig:
+    def configure(self, thread_id: str, ctx: HarnessContext) -> RunnableConfig:
         return graph_config(
             thread_id,
             ["meiva", "meiva-harness"],
@@ -128,7 +124,7 @@ class _GraphHooks:
         _graph: object,
         _saver: object,
         _agent_id: UUID,
-        _ctx: MeivaContext,
+        _ctx: HarnessContext,
         _config: object,
     ) -> CompleteAbort | None:
         return None
@@ -287,16 +283,15 @@ class HarnessRuntime:
             )
         return float(value)
 
-    def _context(self, resources: HostedTurnResources) -> MeivaContext:
+    def _context(self, resources: HostedTurnResources) -> HarnessContext:
         spec = self._spec
-        environment = self._environment()
         observer = self._observer
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
             if "skills" in self._slices.prompt.sdk_disable
             else _skills_reader(spec.meiva_home, spec.user_home, spec.workspace)
         )
-        return MeivaContext(
+        return HarnessContext(
             clock_factory=lambda: self._clock,
             hosted_resources=resources,
             original_incarnation=self._incarnation,
@@ -311,12 +306,8 @@ class HarnessRuntime:
             ),
             catalog=self._catalog,
             identity=AgentIdentity(spec.agent, owns_loop=True, workspace=spec.workspace),
-            host_identity=MachineFacts.of(name=spec.node),
-            clients=ClientSet(),
             meiva_home=spec.meiva_home,
-            host_home=spec.host_home,
             user_home=spec.user_home,
-            environ=environment,
             rng=self._rng,
             llm=self._llm,
             observe_message=None if observer is None else observer.observe,
@@ -417,7 +408,7 @@ class HarnessRuntime:
     async def _seal_stall_checkpoint(
         self,
         graph: AgentGraph,
-        ctx: MeivaContext,
+        ctx: HarnessContext,
         hooks: _GraphHooks,
     ) -> None:
         turn = ctx.meiva_harness_turn
@@ -477,9 +468,10 @@ def _no_skills() -> Sequence[Skill]:
 
 def _skills_reader(home: Path, user_home: Path, workspace: Path) -> Callable[[], Sequence[Skill]]:
     return partial(
-        meiva_skills.names_under,
-        home,
-        show=partial(display_path, home=user_home, harness=Harness.MEIVA),
+        read_skills,
+        (),
+        home=home,
+        user_home=user_home,
         workspace=workspace,
     )
 

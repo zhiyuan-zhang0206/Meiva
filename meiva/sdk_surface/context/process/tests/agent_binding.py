@@ -14,10 +14,10 @@ import pytest
 
 from base.clock import Clock
 from base.paths.home import resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.clients import ClientSet
-from meiva.support.context.tests.agents import fixture_identity
+from meiva.sdk_surface.context.process.model.clients import ClientSet
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 __all__ = ["BindAgent", "agent_binder", "bound_agent", "no_agent"]
 

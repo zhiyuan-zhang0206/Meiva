@@ -1,7 +1,7 @@
 """Internal config — the SDK's composition root helpers.
 
 `agent_setting()` reads what an `meiva.*` function needs from this process's settings; the
-clients a process holds live on its bound `MeivaContext` (`meiva.support.context.clients`).
+clients a process holds live on its bound `MeivaContext` (`meiva.sdk_surface.context.process.model.clients`).
 """
 
 import random
@@ -98,8 +98,6 @@ def model_overrides() -> ModelOverrides:
 def agent_model() -> str:
     """The model bound to this agent run."""
     context = process_context.ambient_context()
-    if context is not None and context.agent is not None:
-        return context.agent.brain.llm_model
     model = None if context is None else context.exec_model
     if not isinstance(model, str) or not model.strip():
         raise RuntimeError("this process has no configured agent llm_model")
@@ -118,8 +116,7 @@ def agent_setting(name: str) -> object:
 
 
 # meiva:note
-# An SDK operation has the delivered setting and the SDK clock, even when its
-# partial process context carries no graph AgentSlices. Keep policy assembly at this root.
+# An SDK operation uses the delivered setting and the SDK clock.
 def timestamp_policy() -> TimestampPolicy:
     enabled = agent_setting("message_timestamps")
     if not isinstance(enabled, bool):

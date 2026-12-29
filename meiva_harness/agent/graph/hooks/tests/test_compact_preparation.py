@@ -7,13 +7,13 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
 from base.paths import meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
 from meiva_harness.agent.graph.hooks.compact import (
     auto_compact_will_fire,
     compact_reminder,
 )
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
@@ -21,9 +21,9 @@ from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
 def _runtime(
     extensions: ExtensionRegistry = EMPTY, *, hard_ceiling: int = 0
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     return Runtime(
-        context=MeivaContext(
+        context=HarnessContext(
             agent=AgentSlices.resolve(
                 {"llm_model": "deepseek-flash"},
                 default_reader=defaults(),

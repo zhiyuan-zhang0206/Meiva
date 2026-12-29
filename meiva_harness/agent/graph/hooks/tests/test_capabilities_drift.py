@@ -12,7 +12,6 @@ meiva_harness/agent/graph/tests/prompt/test_capabilities_index.py.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
@@ -31,16 +30,14 @@ from base.packages.skills.indexing.tests.homes import start_without_builtins
 from meiva.sdk_surface.context.process.tests.context_home import (
     context_over_unit_home as context_over_unit_home,
 )
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.graph.hooks.capabilities import newly_installed_skills
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.agent.state import AgentState, CapabilitiesState
-from meiva_harness.input_composer.prompt.live import skill_view
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.input_composer.prompt.sdk_adapter import skill_view
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
-
-ENVIRON = dict(os.environ)
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "1042"}}
 
@@ -59,13 +56,12 @@ def _runtime(
     hosted: bool,
     pins: Mapping[str, object] | None = None,
     catalog: ModelCatalog | None = None,
-) -> Runtime[MeivaContext]:
-    ctx = MeivaContext(
+) -> Runtime[HarnessContext]:
+    ctx = HarnessContext(
         meiva_home=home,
         agent=_slices(pins),
         catalog=catalog or build_model_catalog(home=home),
         clock_factory=system_clock,
-        environ=ENVIRON,
         user_home=home,
     )
     return Runtime(context=as_meiva_harness_host(ctx, home) if hosted else ctx)

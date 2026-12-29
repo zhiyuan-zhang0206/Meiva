@@ -28,7 +28,7 @@ from uuid import UUID
 from base.agents.messages.inbound import InterruptReason, InterruptScope
 from base.log import logger
 from base.native_process.stop_timing import INTERRUPT_POLL_S
-from meiva.support.turn_resources import HostedTurnResources, MeivaHarnessTurn
+from meiva_harness.context.turn.resources import HostedTurnResources, MeivaHarnessTurn
 
 from ._model import InterruptEvent
 from ._plan import (

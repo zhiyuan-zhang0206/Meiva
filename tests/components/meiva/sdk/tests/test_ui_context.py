@@ -28,14 +28,14 @@ from base.api_contracts.host.capabilities.host_capability_wire.operations.questi
     QuestionClosed,
     QuestionsAsked,
 )
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
 from base.daemon.tests.host_sdk_stub import host_sdk_stub
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from base.tests.agent_ids import agent_uuid
 from meiva import ui
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 
 @pytest.fixture

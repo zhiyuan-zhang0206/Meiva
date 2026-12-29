@@ -22,7 +22,7 @@ Schedule SDK readers and writers share the closed `Schedule` row from
 `base/api_contracts/host/capabilities/schedule_capability.py`. The MCP tool bindings and external
 bridge use the shared capability query and result models. Exec requests validate
 their non-secret context and identity through the models in
-`meiva/support/context/identity.py`.
+`meiva_harness/agent/execution/protocol.py`.
 
 The browser inbox body is specialized with the agent-owned quote and attachment
 contracts in `mmhr/domain/upload_delivery/browser_submission.py`.

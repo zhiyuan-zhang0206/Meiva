@@ -1,0 +1,10 @@
+exports = ["clients.py", "context.py", "identity_plan.py", "tally.py"]
+
+[uses]
+"context.py" = ["clients.py", "tally.py"]
+
+[purity]
+"clients.py" = { mode = "off", why = "Owns the live SDK client cache, synchronized construction and resource cleanup." }
+"context.py" = { mode = "off", why = "Constructs the SDK process's default client set and reads the injected clock and call identity source." }
+"identity_plan.py" = "strict"
+"tally.py" = "strict"

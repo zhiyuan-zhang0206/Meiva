@@ -26,11 +26,11 @@ from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.sdk_surface import meiva_module
 from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.process.model.clients import ClientSet
+from meiva.sdk_surface.context.process.model.context import MeivaContext
+from meiva.sdk_surface.context.process.model.tally import SdkCallTally
 from meiva.sdk_surface.lifecycle.members import call_counting
 from meiva.sdk_surface.lifecycle.members.plans.recorder_plan import is_recorder
-from meiva.support.context import MeivaContext
-from meiva.support.context.clients import ClientSet
-from meiva.support.sdk.tally import SdkCallTally
 
 
 @pytest.fixture

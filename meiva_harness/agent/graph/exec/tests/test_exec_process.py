@@ -19,13 +19,13 @@ from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import exec_run_dir
 from base.tests.agent_ids import agent_uuid
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.domain import ExecProcessDomain
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from meiva_harness.agent.graph.exec import _subprocess
 from meiva_harness.agent.graph.exec._result import ExecCrashed, ExecDone
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import real_parent
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 _AGENT_ID = 424242
 

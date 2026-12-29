@@ -20,8 +20,7 @@ from langgraph.runtime import Runtime
 
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
+from base.tests.agent_identity import fixture_identity
 from meiva_harness.agent.hooks import repair as repair_module
 from meiva_harness.agent.hooks.repair import (
     dangling_tool_pairing_repairs,
@@ -29,10 +28,11 @@ from meiva_harness.agent.hooks.repair import (
     repair_dangling_tool_pairing,
     unpaired_tool_calls,
 )
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.messages.kwargs import ExecStatus
 
 _CREATED_AT = datetime(2026, 10, 1, tzinfo=UTC)
-_RUNTIME = Runtime(context=MeivaContext(identity=fixture_identity(1), clock_factory=system_clock))
+_RUNTIME = Runtime(context=HarnessContext(identity=fixture_identity(1), clock_factory=system_clock))
 
 
 def _ai_tool_use(*ids: str) -> AIMessage:

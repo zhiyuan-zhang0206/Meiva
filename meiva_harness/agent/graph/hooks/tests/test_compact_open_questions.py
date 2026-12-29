@@ -14,9 +14,9 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
 from base.paths import meiva_home
-from meiva.support.context.extensions import EMPTY
 from meiva_harness.agent.graph.hooks.compact import compact_reminder_update
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.extensions import EMPTY
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 

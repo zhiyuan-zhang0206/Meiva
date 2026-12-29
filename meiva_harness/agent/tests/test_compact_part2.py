@@ -30,11 +30,11 @@ from langgraph.runtime import Runtime
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import fixture_identity
+from base.tests.agent_identity import fixture_identity
 from meiva_harness.agent.graph.hooks.compact import auto_compact_for_llm
 from meiva_harness.agent.state import AgentState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
 
@@ -54,9 +54,9 @@ def _fake_llm(
 _LONG_SUMMARY = "## Requests\nfollow the template. " * 60
 
 
-def _runtime_with_llm(llm: BaseChatModel) -> Runtime[MeivaContext]:
+def _runtime_with_llm(llm: BaseChatModel) -> Runtime[HarnessContext]:
     # These unit tests have no DB and no inbox: the container-mode context.
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),

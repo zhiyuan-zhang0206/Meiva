@@ -5,7 +5,6 @@ from __future__ import annotations
 # channels (a node annotated with the static base class would silently drop them), the topology
 # contains only Meiva Harness nodes (no `harness_turn`), and every graph entry rejects external harnesses.
 # meiva:link meiva_harness/agent/graph/docs/graph.md
-import os
 import random
 from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
@@ -23,10 +22,8 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_mapping
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
-from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.build import build_graph
 from meiva_harness.agent.graph.claim.node import claim_node, settle_claimed_batch
@@ -37,6 +34,8 @@ from meiva_harness.agent.graph.hooks.node import hook_node
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel, end_turn_chunk
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
@@ -63,11 +62,10 @@ def test_every_node_receives_the_plugins_state_channels(tmp_path: Path) -> None:
     assert agent_state.AgentState is agent_state.BaseAgentState
 
 
-def make_context(harness: Harness = Harness.MEIVA) -> MeivaContext:
-    return MeivaContext(
+def make_context(harness: Harness = Harness.MEIVA) -> HarnessContext:
+    return HarnessContext(
         identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
-        environ=os.environ,
         harness=harness,
         llm=ScriptedModel(scripts=[[end_turn_chunk()]]),
         rng=_rng(),
@@ -78,9 +76,9 @@ def make_context(harness: Harness = Harness.MEIVA) -> MeivaContext:
 
 
 async def _stream(
-    graph: CompiledStateGraph[AgentState, MeivaContext, AgentState, AgentState],
+    graph: CompiledStateGraph[AgentState, HarnessContext, AgentState, AgentState],
     state: AgentState,
-    context: MeivaContext,
+    context: HarnessContext,
     *,
     agent_id: int = 6201,
 ) -> AsyncIterator[Mapping[str, object]]:

@@ -19,8 +19,8 @@ def non_agent_import_unbound_context() -> None:
 
     assert getattr(meiva, "context", None) is None
     assert installation.installed() is None
-    from meiva.support.context import MeivaContext
-    from meiva.support.context.clients import ClientSet
+    from meiva.sdk_surface.context.process.model.clients import ClientSet
+    from meiva.sdk_surface.context.process.model.context import MeivaContext
 
     manual = MeivaContext(clients=ClientSet())
     process_context.bind_context(manual)
@@ -51,10 +51,10 @@ def launched_identity() -> None:
     import json
 
     import meiva
+    from base.api_contracts.runtime.agent.identity import AgentIdentity
     from base.tests.agent_ids import agent_uuid
     from meiva.sdk_surface.context.process import agent_identity
-    from meiva.support.context import MeivaContext
-    from meiva.support.context.identity import AgentIdentity
+    from meiva.sdk_surface.context.process.model.context import MeivaContext
 
     ambient_id = agent_identity.agent_id()
     context: object = getattr(meiva, "context", None)

@@ -10,13 +10,13 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import GraphHook
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph._shared import require_meiva_harness
 from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.hooks import HookName, make_hook_runner
 from meiva_harness.agent.nodes import NodeName
+from meiva_harness.context.extensions import GraphHook
+from meiva_harness.context.turn.run import HarnessContext
 
 
 def hook_node(
@@ -24,14 +24,14 @@ def hook_node(
     default_next: NodeName | Callable[[_state.AgentState], NodeName],
     hooks: Sequence[tuple[str | None, GraphHook]],
 ) -> Callable[
-    [_state.AgentState, Runtime[MeivaContext], RunnableConfig], Awaitable[Command[NodeName]]
+    [_state.AgentState, Runtime[HarnessContext], RunnableConfig], Awaitable[Command[NodeName]]
 ]:
     """A LangGraph node that runs `hooks` at one edge, wrapped in the node lifecycle events."""
     runner = make_hook_runner(hook_name, default_next, hooks)
 
     async def run(
         state: _state.AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
     ) -> Command[NodeName]:
         require_meiva_harness(runtime.context.harness)

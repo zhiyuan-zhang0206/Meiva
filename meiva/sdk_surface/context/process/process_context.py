@@ -26,6 +26,9 @@ if parallel branches (fan-out) are introduced, this one-slot model must be re-ev
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
+
 from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
 from meiva.sdk_surface import (
@@ -54,13 +57,13 @@ from meiva.sdk_surface import (
 from meiva.sdk_surface import (
     outside_process as outside_process,
 )
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.sdk_surface.context.validation import (
     set_state as set_state,
 )
 from meiva.sdk_surface.context.validation import (
     set_state_update as set_state_update,
 )
-from meiva.support.context import MeivaContext as MeivaContext
 
 
 def _slots() -> dict[str, object]:
@@ -131,6 +134,20 @@ def unbind_context() -> MeivaContext | None:
     if isinstance(value, MeivaContext):
         return value
     raise TypeError(f"meiva.{CONTEXT_KEY} must be a MeivaContext, got {type(value).__name__}")
+
+
+@contextmanager
+def using_context(context: MeivaContext) -> Generator[None]:
+    """Bind a context for a scope and restore the process slot on exit."""
+    previous = bound_context()
+    bind_context(context)
+    try:
+        yield
+    finally:
+        if previous is None:
+            _slots().pop(CONTEXT_KEY, None)
+        else:
+            bind_context(previous)
 
 
 # meiva:note

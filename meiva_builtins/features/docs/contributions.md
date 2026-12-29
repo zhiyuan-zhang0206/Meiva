@@ -1,7 +1,7 @@
 # Feature Contributions
 
 A built-in feature does not register anything at import time. Its `agent_runtime.py` exports
-`contribute() -> FeatureContributions` (`meiva/support/context/extensions/__init__.py`), a pure
+`contribute() -> FeatureContributions` (`meiva_harness/context/extensions/__init__.py`), a pure
 function returning a frozen declaration. `meiva_harness/features/registry.py:builtin_registry()`
 lists the features by name and returns an `ExtensionRegistry` (feature id beside its
 contributions), so attribution is the registry entry, not a ContextVar. There is no discovery,
@@ -35,7 +35,7 @@ signature, subclasses fill the body) rather than a bare function:
 
 ```python
 from meiva_harness.agent.hooks import Hook
-from meiva.support.context.extensions import FeatureContributions
+from meiva_harness.context.extensions import FeatureContributions
 
 class MyHook(Hook):
     async def __call__(self, state, runtime, config, /) -> dict | None:
@@ -63,7 +63,7 @@ keys.
 
 ## Activation Telemetry
 
-The registry records what a feature declared; `meiva/support/context/extensions/activation.py`
+The registry records what a feature declared; `meiva_harness/context/extensions/activation.py`
 records what fired. A hook that returns a non-empty state update and a system-prompt section that renders non-empty text at build time each emit one
 `plugin_activation` event keyed by `(feature, surface, identifier)` plus the model in force.
 Framework hooks and sections record nothing. Recording is a side channel: failures are swallowed.

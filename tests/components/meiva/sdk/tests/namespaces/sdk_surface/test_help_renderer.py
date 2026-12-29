@@ -20,6 +20,7 @@ from typing import cast
 import pytest
 
 import meiva
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.sdk_surface.introspection.discovery import (
     Constant,
     module_children,
@@ -29,7 +30,6 @@ from meiva.sdk_surface.introspection.help import (
     NotHelpTargetError,
     render,
 )
-from meiva.support.context import MeivaContext
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")
 
@@ -77,6 +77,8 @@ def test_help_refuses_a_live_object_instead_of_printing_it() -> None:
         render(context, profile=ModelHelpProfile())
 
     assert buf.getvalue() == ""
+    assert "environ=<1 entries>" in repr(context)
+    assert "sk-CANARY-DO-NOT-LEAK" not in repr(context)
     assert "sk-CANARY-DO-NOT-LEAK" not in str(refused.value)
     for shape in ("meiva.shell", "meiva.shell.run", "meiva.memory.SHARED_PATH"):
         assert shape in str(refused.value)

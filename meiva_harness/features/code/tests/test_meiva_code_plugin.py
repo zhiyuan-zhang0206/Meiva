@@ -13,14 +13,14 @@ import pytest
 
 import meiva
 from base.host.env.tests.configuration import SettingValues
+from base.tests.agent_identity import fixture_workspace
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.lifecycle import install
-from meiva.support.context.extensions import ExtensionRegistry
-from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.scripted_chat_model import Script, ScriptedModels, scripted
 from meiva_harness.agent.state import BaseAgentState, CompactState, build_agent_state
+from meiva_harness.context.extensions import ExtensionRegistry
 from meiva_harness.features.code.tests.surface_support import (
     authority_with,
     catalog_answering,

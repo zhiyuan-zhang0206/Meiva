@@ -14,8 +14,8 @@ import psutil
 import pytest
 
 import meiva
+from base.tests.agent_identity import fixture_workspace
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent
 
 pytestmark = [pytest.mark.usefixtures("sdk_model_owner")]

@@ -16,8 +16,8 @@ from base.agents.messages.inbound import InterruptReason
 from base.clock import Clock
 from base.native_process.runtime_incarnation import StopReceipt, StopRequest
 from base.native_process.stop_timing import CANCEL_UNWIND_TIMEOUT_S
-from meiva.support.turn_resources import MeivaHarnessTurn
 from meiva_harness.agent.runtime.meiva_harness_contract import MeivaHarnessStopAuthority
+from meiva_harness.context.turn.resources import MeivaHarnessTurn
 
 
 @dataclass(slots=True)

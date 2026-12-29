@@ -13,8 +13,6 @@ from pydantic import SkipValidation
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.tests.agent_ids import agent_uuid
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.llm.node import Attempt, llm_attempt, llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.test_llm_helpers import (
@@ -24,6 +22,8 @@ from meiva_harness.agent.graph.tests.test_llm_helpers import (
     make_runtime,
 )
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.errors import is_retryable_provider_error
 from meiva_harness.lm.usage_reading import reading_kwargs
 

@@ -1,5 +1,5 @@
 # meiva:note
-# The readers in `meiva_harness/agent/graph/prompt/live.py` are the one place the prompt builder looks at the
+# The SDK prompt adapter reads the
 # live `meiva` SDK; these tests run them against a per-test unit home with real skill folders,
 # a real install registry and a real machine `mcp.json`.
 from __future__ import annotations
@@ -15,7 +15,7 @@ from meiva.sdk_surface.context.process.tests.context_home import (
     context_over_unit_home as context_over_unit_home,
 )
 from meiva_harness.agent.graph.tests.prompt.skill_support import write_skill
-from meiva_harness.input_composer.prompt.live import (
+from meiva_harness.input_composer.prompt.sdk_adapter import (
     read_mcp_servers,
     read_skills,
 )

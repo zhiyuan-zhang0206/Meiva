@@ -21,8 +21,6 @@ from langgraph.types import Command
 
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.execution.protocol import ResultPayload
 from meiva_harness.agent.graph.exec._result import ExecCompacted
 from meiva_harness.agent.graph.exec.node import (
@@ -42,6 +40,8 @@ from meiva_harness.agent.graph.exec.tests.process_inputs import (
 )
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from meiva_harness.agent.state import AgentState, ContextReset
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.usage_reading import reading_kwargs
 
 _CONFIG: RunnableConfig = {"configurable": {"thread_id": "7"}}

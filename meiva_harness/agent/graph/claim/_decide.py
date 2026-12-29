@@ -8,7 +8,6 @@ from langchain_core.messages import AnyMessage, BaseMessage, RemoveMessage
 from langgraph.types import Command
 
 from base.native_process.runtime_incarnation import RowDisposition
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.claim._dispatch import BatchState
 from meiva_harness.agent.graph.claim._routing import ClaimGoto
@@ -18,6 +17,7 @@ from meiva_harness.agent.graph.hooks.compact import (
 )
 from meiva_harness.agent.hooks.history_dump import dump_history, history_dump_note
 from meiva_harness.agent.nodes import BEFORE_TURN, CLAIM, INIT_CONTEXT
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 
 
@@ -61,7 +61,7 @@ def _is_any_message(msg: BaseMessage) -> TypeGuard[AnyMessage]:
 # the next message opens it.
 # meiva:link meiva_harness/agent/graph/docs/context-window/replacement.md
 async def _compact_outcome(
-    ctx: MeivaContext, state: _state.AgentState, agent_id: UUID, st: BatchState
+    ctx: HarnessContext, state: _state.AgentState, agent_id: UUID, st: BatchState
 ) -> _Outcome:
     if st.compact_summary is None:
         raise RuntimeError("decide compact path requires a compact summary")
@@ -114,7 +114,7 @@ async def _compact_outcome(
     )
 
 
-def _defer_compacted_chats(ctx: MeivaContext, row_ids: list[int]) -> None:
+def _defer_compacted_chats(ctx: HarnessContext, row_ids: list[int]) -> None:
     turn = ctx.meiva_harness_turn
     if turn is None:
         return
@@ -143,7 +143,7 @@ def _fallthrough_outcome(st: BatchState, *, agent_idle: bool) -> _Outcome:
 
 
 async def decide(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     state: _state.AgentState,
     agent_id: UUID,
     st: BatchState,

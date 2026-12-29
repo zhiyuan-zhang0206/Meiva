@@ -42,14 +42,10 @@ from base.cluster.tests.machine_identity import machine_identity as machine_iden
 from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.langgraph_views import command_update
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
-from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
@@ -60,6 +56,9 @@ from meiva_harness.agent.tests.state_slot_views import (
     nonexistent_namespace,
     state_update,
 )
+from meiva_harness.context.extensions import ExtensionRegistry, FeatureContributions
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.messages.guard import MessagesMutationError
 
@@ -280,13 +279,12 @@ def make_runtime_and_config(
     *,
     agent_id: int = 42,
     hosted_resources: HostedTurnResources | None = None,
-) -> tuple[Runtime[MeivaContext], RunnableConfig]:
-    ctx = MeivaContext(
+) -> tuple[Runtime[HarnessContext], RunnableConfig]:
+    ctx = HarnessContext(
         meiva_home=resolve_meiva_home(),
         hosted_resources=hosted_resources,
         llm=MagicMock(),
         agent=fixture_slices(pins, default_reader=defaults()),
-        clients=snapshot_clients(),
         identity=fixture_identity(agent_id),
         catalog=build_model_catalog(home=meiva_home()),
         clock_factory=system_clock,

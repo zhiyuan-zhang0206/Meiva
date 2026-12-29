@@ -12,8 +12,6 @@ from unittest.mock import AsyncMock
 
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess
 from meiva_harness.agent.graph.exec.tests.process_inputs import live_parent_facts
@@ -21,6 +19,8 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import Script
 from meiva_harness.agent.state import BaseAgentState
 from meiva_harness.agent.tests.test_state_slot import ai_message_with_code, make_runtime_and_config
 from meiva_harness.agent.tests.test_state_slot import reset_state_slot as reset_state_slot
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 
 _TID = 7
 

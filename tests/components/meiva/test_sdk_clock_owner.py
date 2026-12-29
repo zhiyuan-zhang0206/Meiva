@@ -8,9 +8,9 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from meiva.sdk_surface.context import settings
 from meiva.sdk_surface.context.installation.state import NO_SURFACE
 from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.process.model.clients import ClientSet
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.sdk_surface.lifecycle import install
-from meiva.support.context import MeivaContext
-from meiva.support.context.clients import ClientSet
 
 
 @pytest.fixture

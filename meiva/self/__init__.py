@@ -84,7 +84,7 @@ def __getattr__(name: str) -> object:
 # decision is `identity_plan.meiva_harness_refusal`.
 def _assert_meiva_harness_self_action(action: str) -> None:
     from meiva.sdk_surface.context.installation.failure import raise_load_failure
-    from meiva.sdk_surface.context.process.identity_plan import meiva_harness_refusal
+    from meiva.sdk_surface.context.process.model.identity_plan import meiva_harness_refusal
 
     ctx = process_context.ambient_context()
     harness: str | None

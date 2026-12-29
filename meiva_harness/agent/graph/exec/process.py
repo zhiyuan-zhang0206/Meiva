@@ -7,8 +7,8 @@ from uuid import UUID
 
 from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.paths import exec_run_dir
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.execution.protocol import ResultPayload
+from meiva_harness.context.turn.run import HarnessContext
 
 from ._child_boundary import ParentFacts, result_from_payload
 from ._result import ExecCrashed, ExecDone, ExecResult
@@ -30,7 +30,7 @@ class ExecProcess(Protocol):
     def run(
         self,
         code: str,
-        context: MeivaContext,
+        context: HarnessContext,
         cancel_event: asyncio.Event,
         *,
         state: Mapping[str, object],
@@ -55,7 +55,7 @@ class SubprocessExecProcess:
     def run(
         self,
         code: str,
-        context: MeivaContext,
+        context: HarnessContext,
         cancel_event: asyncio.Event,
         *,
         state: Mapping[str, object],

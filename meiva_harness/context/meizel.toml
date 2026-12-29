@@ -1,1 +1,5 @@
-exports = ["external_attachment"]
+exports = ["extensions", "external_attachment", "turn"]
+
+[uses]
+"external_attachment" = ["extensions"]
+"turn" = ["extensions"]

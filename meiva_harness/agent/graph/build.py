@@ -1,9 +1,9 @@
 # meiva:note
 # build_graph: assemble the self-cycling topology, all Command(goto=) routing.
 #
-# Deps (llm / the Meiva Harness host hooks) are injected via `Runtime[MeivaContext]` —
+# Deps (llm / the Meiva Harness host hooks) are injected via `Runtime[HarnessContext]` —
 # build_graph does not take them; the caller passes them via
-# `graph.ainvoke(..., context=MeivaContext(...))`. Node functions access them via
+# `graph.ainvoke(..., context=HarnessContext(...))`. Node functions access them via
 # `runtime.context.X`.
 #
 # The built-in features reach the graph as a value: the caller passes the `ExtensionRegistry` of
@@ -23,12 +23,12 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import ExtensionRegistry
 from meiva_harness.agent.graph.hooks.framework import hooks_at
 from meiva_harness.agent.graph.hooks.node import hook_node
 from meiva_harness.agent.nodes import BEFORE_TURN, CLAIM, END, EXEC, INIT_CONTEXT, LLM, NodeName
 from meiva_harness.agent.state import BaseAgentState, build_agent_state
+from meiva_harness.context.extensions import ExtensionRegistry
+from meiva_harness.context.turn.run import HarnessContext
 
 from ._init_context import init_context_node
 from .claim.node import claim_node
@@ -45,9 +45,9 @@ def build_graph(
     *,
     parent: ParentFacts,
     rng: random.Random,
-) -> CompiledStateGraph[BaseAgentState, MeivaContext, BaseAgentState, BaseAgentState]:
+) -> CompiledStateGraph[BaseAgentState, HarnessContext, BaseAgentState, BaseAgentState]:
     # meiva:note
-    # Build the self-cycling Meiva Harness graph — deps injected via ainvoke(context=MeivaContext);
+    # Build the self-cycling Meiva Harness graph — deps injected via ainvoke(context=HarnessContext);
     #     this function takes the checkpointer and the plugin registry, plus what the process
     #     root read for it: the parent facts every exec child is launched from, and the
     #     generator the llm node's retry jitter and the exec envelope identities are drawn from.
@@ -85,23 +85,23 @@ def build_graph(
     # meiva:link meiva_harness/agent/graph/docs/graph.md
 
     state_cls = build_agent_state(extensions)
-    g = StateGraph(state_cls, context_schema=MeivaContext)
+    g = StateGraph(state_cls, context_schema=HarnessContext)
     process = SubprocessExecProcess(parent, rng)
 
     async def execute(
-        state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
+        state: BaseAgentState, runtime: Runtime[HarnessContext], config: RunnableConfig
     ) -> Command[ExecGoto]:
         command = await exec_node(state, runtime, config, process=process)
         return record_stop_evidence(runtime.context, command)
 
     async def llm(
-        state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
+        state: BaseAgentState, runtime: Runtime[HarnessContext], config: RunnableConfig
     ) -> Command[LlmGoto]:
         command = await llm_node(state, runtime, config, rng=rng)
         return record_stop_evidence(runtime.context, command)
 
     async def init_context(
-        state: BaseAgentState, runtime: Runtime[MeivaContext], config: RunnableConfig
+        state: BaseAgentState, runtime: Runtime[HarnessContext], config: RunnableConfig
     ) -> Command[NodeName]:
         command = await init_context_node(state, runtime, config)
         return (

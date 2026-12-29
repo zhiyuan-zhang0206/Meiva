@@ -3,36 +3,20 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import Callable
 from pathlib import Path
 from random import SystemRandom
-
-import pytest
 
 import meiva
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from base.clock import Clock
-from base.clock.system_zone import system_clock
-from base.cluster.configured_machine import ConfiguredMachineIdentity
-from base.cluster.tests.machine_identity import TestMachineConfig
 from base.paths.home import resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.context import MeivaContext
-from meiva.support.context.clients import ClientSet
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
+from meiva.sdk_surface.context.process.model.clients import ClientSet
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.tests.fixtures.sdk_clients import default_clients
-
-
-@pytest.fixture
-async def hosted_resources() -> AsyncGenerator[HostedTurnResources]:
-    """An explicit test service owns watcher/completion results until fixture join."""
-    service = HostedServiceResources()
-    try:
-        yield await service.turn()
-    finally:
-        await service.aclose()
 
 
 # meiva:note
@@ -83,22 +67,3 @@ def pin_agent(
 
 def pin_no_identity() -> None:
     process_context.unbind_context()
-
-
-def exec_context(
-    agent_id: int | None,
-    *,
-    actor: str | None = None,
-    resources: HostedTurnResources | None = None,
-) -> MeivaContext:
-    host_identity = ConfiguredMachineIdentity(TestMachineConfig())
-    return MeivaContext(
-        meiva_home=resolve_meiva_home(),
-        identity=fixture_identity(agent_id, actor=actor),
-        host_identity=host_identity,
-        hosted_resources=resources,
-        clients=default_clients(),
-        clock_factory=lambda: system_clock(os.environ),
-        user_home=Path.home(),
-        environ=os.environ,
-    )

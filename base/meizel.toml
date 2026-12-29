@@ -13,7 +13,7 @@ exports = ["agents", "api_contracts", "batching", "clock", "cluster", "daemon", 
 "native_process" = ["log"]
 "packages" = ["host", "log", "native_process", "paths"]
 "telemetry" = ["api_contracts", "cluster", "host", "log", "native_process", "paths"]
-"tests" = ["host"]
+"tests" = ["api_contracts", "host", "paths"]
 "toolchain" = ["host"]
 
 [purity]

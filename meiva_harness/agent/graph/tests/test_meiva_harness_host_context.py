@@ -12,12 +12,12 @@ from base.api_contracts.harness.values import OpenQuestion, QuestionType, TextQu
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.skills.indexing.tests.homes import start_without_builtins
+from base.tests.agent_identity import fixture_identity
 from base.tests.langgraph_views import command_update
-from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
-from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.state import AgentState, ContextReset
+from meiva_harness.context.turn.run import HarnessContext, MeivaHarnessHostPrompt
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
@@ -56,10 +56,9 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
             )
         ]
 
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         meiva_home=home,
         user_home=tmp_path,
-        environ={},
         identity=replace(fixture_identity(7), workspace=workspace),
         agent=fixture_slices(
             {"skills_to_inject_into_system_prompt": ["*"]}, default_reader=defaults()

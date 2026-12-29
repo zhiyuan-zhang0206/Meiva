@@ -5,18 +5,19 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.values import NoteTag
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
-from meiva.support.context.identity import AgentIdentity
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.input_composer.prompt.context_notes import sdk_expand_note
+from meiva_harness.input_composer.prompt.sdk_adapter import read_expand_warnings
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 
-def _context(expand: list[str], *, disable: list[str] | None = None) -> MeivaContext:
-    return MeivaContext(
+def _context(expand: list[str], *, disable: list[str] | None = None) -> HarnessContext:
+    return HarnessContext(
         identity=AgentIdentity(agent_id=agent_uuid(7), owns_loop=True),
         agent=fixture_slices(
             {
@@ -35,7 +36,8 @@ def _context(expand: list[str], *, disable: list[str] | None = None) -> MeivaCon
 # one whose namespace exists but whose member does not: the note names the two that will not render,
 # under the path the configuration wrote, and leaves the one that rendered out of the list.
 def test_names_each_entry_that_will_not_render() -> None:
-    note = sdk_expand_note(_context(["shell", "context", "shell.no_such_member"]))
+    ctx = _context(["shell", "context", "shell.no_such_member"])
+    note = sdk_expand_note(ctx, read_expand_warnings(ctx.require_agent()))
 
     assert note is not None
     content = str(note.content)  # pyright: ignore[reportUnknownArgumentType, reportUnknownMemberType]

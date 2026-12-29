@@ -13,7 +13,7 @@ import pytest
 
 import meiva
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context.identity import AgentIdentity
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     HostSDKRefusal,
     HostSDKRequest,

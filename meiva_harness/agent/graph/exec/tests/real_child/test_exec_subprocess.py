@@ -19,7 +19,6 @@ from base.clock import Clock, ClockConfig, Timers
 from base.host.proc import kill_process_tree
 from base.log.tests.log_records import LogRecords
 from base.tests.agent_ids import agent_uuid
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import STALE_FILE_AGE_S
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from meiva_harness.agent.graph.exec._child_boundary import ParentFacts
@@ -32,6 +31,7 @@ from meiva_harness.agent.graph.exec.node import (
     ExecTimedOut,
 )
 from meiva_harness.agent.graph.exec.tests.process_inputs import real_parent
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 AGENT_ID = 424242
 

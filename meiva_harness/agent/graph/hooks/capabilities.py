@@ -36,13 +36,13 @@ from langgraph.runtime import Runtime
 from base.agents.prompt.capabilities import new_skills_note_text
 from base.agents.prompt.skill_selection import index_drift, skill_identifiers
 from base.log import logger
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.graph.hooks.compact import auto_compact_will_fire
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.messages import NoteTag, harness_note_message
 from meiva_harness.agent.state import CapabilitiesState
-from meiva_harness.input_composer.prompt.live import skill_view
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.input_composer.prompt.sdk_adapter import skill_view
 from meiva_harness.lm.catalog import require_model_catalog
 
 
@@ -58,7 +58,7 @@ class _NewlyInstalledSkillsHook(Hook):
     async def __call__(
         self,
         state: _state.AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         _config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:

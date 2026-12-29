@@ -23,7 +23,7 @@ from base.api_contracts.runtime.machine_identity import (
 )
 from base.host.boundary.untyped import object_mapping
 from base.log import guard_default_logging as _guard_default_logging
-from meiva.support.context import MeivaContext
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 
 from .sdk_surface.context.process import process_context
 from .sdk_surface.introspection.help import ModelHelpProfile as _ModelHelpProfile
@@ -192,8 +192,7 @@ def __getattr__(name: str) -> object:
 # Submodule imports come after the module class and `__getattr__` above: a submodule can read
 # `meiva` while it is imported. The `# isort: split` keeps ruff from merging the two import blocks.
 # `meiva.sdk_surface.wraps` is a public name (agent visibility is the `__all_for_meiva__` whitelist
-# below, not the underscore) reached across the `meiva` package boundary by the agent kernel
-# (`meiva_harness/agent/state.py`, `meiva_harness/agent/process_boot.py`).
+# below, not the underscore) reached across the `meiva` package boundary by SDK-facing features.
 # ruff: noqa: E402 — submodule imports come after the module class above
 from . import agents as agents
 from . import boot as boot

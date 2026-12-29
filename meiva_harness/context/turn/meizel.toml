@@ -1,0 +1,5 @@
+exports = ["progress.py", "resources.py", "run.py", "tests"]
+
+[uses]
+"run.py" = ["progress.py", "resources.py"]
+"tests" = ["resources.py", "run.py"]

@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.clock import SYSTEM_TIMERS, Timers
 from base.host.boundary.json_values import is_object_dict
 from base.host.net.mcp.transport import ToolInfo
 from meiva.mcps._tools import DiskCache, ToolSource
 from meiva.mcps.clients import McpClients
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, ok_line
-from meiva.support.context.identity import AgentIdentity
 
 
 # meiva:note

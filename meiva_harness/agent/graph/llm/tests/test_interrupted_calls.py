@@ -11,9 +11,6 @@ from langgraph.runtime import Runtime
 
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
-from meiva.support.context import MeivaContext
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import ScriptedStops
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import (
@@ -26,6 +23,9 @@ from meiva_harness.agent.graph.llm.tests.llm_support import (
 from meiva_harness.agent.graph.llm_stream.stream import settle_stream
 from meiva_harness.agent.llm.errors import LLMStreamStallTimeoutError
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.usage_reading import usage_of
 
@@ -35,7 +35,7 @@ _STOPPED = AIMessageChunk(
 _LOST = ModelConnectionError("connection lost")
 
 
-async def _turn(runtime: Runtime[MeivaContext]) -> NodeCommand:
+async def _turn(runtime: Runtime[HarnessContext]) -> NodeCommand:
     return await llm_node(
         AgentState(messages=[HumanMessage(content="hi")], halted=False),
         runtime,

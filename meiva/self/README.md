@@ -32,7 +32,7 @@ Change the model, harness or reasoning effort for subsequent turns with
 
 The self SDK reads identity and settings from its bound context. Compaction uses
 `meiva/self/lifecycle_plans.py` for notice text and `meiva/self/plans.py` for
-its inbound row; harness rules live in `meiva/sdk_surface/context/process/identity_plan.py`.
+its inbound row; harness rules live in `meiva/sdk_surface/context/process/model/identity_plan.py`.
 
 ## Role label
 

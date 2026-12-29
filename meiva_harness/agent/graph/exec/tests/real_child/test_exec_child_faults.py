@@ -12,13 +12,13 @@ from uuid import UUID
 
 import pytest
 
-from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import ResultPayload
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
 from meiva_harness.agent.graph.exec._dispatch import plan_dispatch
 from meiva_harness.agent.graph.exec._result import ExecCrashed, ExecDone, ExecResult
 from meiva_harness.agent.graph.exec._subprocess import run_in_subprocess
 from meiva_harness.agent.graph.exec.tests.process_inputs import real_parent
+from meiva_harness.context.turn.tests.fixtures import exec_context
 
 _EMPTY_STATE: Mapping[str, object] = {"messages": [], "halted": False}
 

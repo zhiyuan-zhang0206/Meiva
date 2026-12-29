@@ -40,7 +40,7 @@ peer-request-owners = "names"
 
 [dynamic-attrs]
 "meiva_harness/agent/execution/child.py" = "_LazyStateSlot forwards every attribute read and write to the agent state object it builds on first use; the names are the plugin-declared state fields, which exist only once the plugins have loaded"
-"meiva_harness/input_composer/prompt/live.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+"meiva_harness/input_composer/prompt/sdk_adapter.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
 "meiva_harness/agent/state.py" = "plugin state handles read and write the graph-state channels named <plugin>__<field>; the fields come from each plugin's own declared state class, which exists only after the plugins load"
 "meiva_harness/context/external_attachment/state_schema.py" = "builds the meiva.state.<plugin> namespace from the fields each plugin declares; the plugins and their fields are known only at run time"
 "meiva_harness/lm/factory.py" = "resolves the 'module:factory_name' reference in MEIVA_LLM_OVERRIDE; the attribute name is user input"
@@ -281,7 +281,7 @@ peer-request-owners = ["mmhr/fleet/ask.py", "mmhr/fleet/agents/agent_message_htt
 "meiva_harness/lm/providers/openai/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/xiaomi/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/zhipu/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
-"meiva/support/context/__init__.py" = "The exec child builds an `MeivaContext` from its request envelope: the handle types (chat model, messages) are annotation-only fields it never holds, and importing them would put the LM stack on its boot path."
+"meiva_harness/agent/execution/child.py" = "The child validates the request envelope before loading the SDK. Its SDK client and context types are annotations at entry."
 "meiva_harness/messages/kwargs.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."
 "meiva_harness/lm/catalog/provider_contract.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/compat/stop.py" = "LangChain message-stack trim on the same registration path: message types appear in annotations only, or (pricing) import at the call site of a runtime isinstance."

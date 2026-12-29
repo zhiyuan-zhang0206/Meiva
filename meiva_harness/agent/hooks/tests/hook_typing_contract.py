@@ -26,9 +26,9 @@ To see the errors directly, delete an ignore comment and run:
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.run import HarnessContext
 
 
 class _Ok(Hook):
@@ -37,7 +37,7 @@ class _Ok(Hook):
     async def __call__(
         self,
         state: AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:
@@ -50,7 +50,7 @@ class _BadParamType(Hook):
     async def __call__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
         state: int,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:
@@ -63,7 +63,7 @@ class _BadReturn(Hook):
     async def __call__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
         state: AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
         /,
     ) -> object:
@@ -76,7 +76,7 @@ class _BadArity(Hook):
     async def __call__(  # pyright: ignore[reportIncompatibleMethodOverride]
         self,
         state: AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         /,
     ) -> dict[str, object] | None:
         return None

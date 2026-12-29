@@ -1,6 +1,5 @@
 """The claim-node test harness: a runtime around a fake LLM, a direct inbound INSERT of any kind, the thread config and the pool-visibility barrier."""
 
-import os
 from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import replace
@@ -15,18 +14,17 @@ from langchain_core.runnables import Runnable, RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.runtime import Runtime
 
-import meiva
 from base.agents.messages.inbound import ClaimedInbound
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import EMPTY, ExtensionRegistry
-from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.tests.scripted_model import asks_for_summary, closing_chunk
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
+from meiva_harness.context.extensions import EMPTY, ExtensionRegistry
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 
 __all__ = [
@@ -96,7 +94,7 @@ def scalar_int(row: tuple[object, ...] | None) -> int:
 
 
 # meiva:note
-# Assembles a claim Runtime borrowing the test SDK root's clients and machine. It carries no Meiva Harness
+# Assembles a claim Runtime with its own graph dependencies. It carries no Meiva Harness
 # inbox, so the claim node takes the container early-return path.
 def make_runtime(
     *,
@@ -105,15 +103,10 @@ def make_runtime(
     agent_id: int | None = None,
     timestamps_enabled: bool | None = None,
     inbox: list[ClaimedInbound] | None = None,
-) -> Runtime[MeivaContext]:
-    retained = meiva.context
-    ctx = MeivaContext(
+) -> Runtime[HarnessContext]:
+    ctx = HarnessContext(
         meiva_home=resolve_meiva_home(),
-        environ=os.environ,
         user_home=Path.home(),
-        clients=retained.clients,
-        host_identity=retained.host_identity,
-        original_incarnation=retained.original_incarnation,
         identity=fixture_identity(1 if agent_id is None else agent_id),
         llm=llm if llm is not None else make_fake_llm(),
         agent=fixture_slices(
@@ -141,14 +134,16 @@ def make_runtime(
 # meiva:note
 # The Meiva Harness inbox as a script: each claim takes the next batch, and an exhausted script is an empty
 # inbox, which is what a consumed row looks like to the next claim.
-def scripted_inbox(*batches: list[ClaimedInbound], agent_id: int) -> Runtime[MeivaContext]:
+def scripted_inbox(*batches: list[ClaimedInbound], agent_id: int) -> Runtime[HarnessContext]:
     return _owning(make_runtime(agent_id=agent_id).context, batches)
 
 
 # meiva:note
 # A Meiva Harness host's context over `batches`: the host prompt its turn carries, and an inbox
 # where each claim takes the next batch.
-def _owning(ctx: MeivaContext, batches: Sequence[list[ClaimedInbound]]) -> Runtime[MeivaContext]:
+def _owning(
+    ctx: HarnessContext, batches: Sequence[list[ClaimedInbound]]
+) -> Runtime[HarnessContext]:
     pending = deque(batches)
 
     async def claim(*, ending: bool) -> list[ClaimedInbound]:

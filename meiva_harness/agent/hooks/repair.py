@@ -59,10 +59,10 @@ from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.runtime import Runtime
 
 from base.log import logger
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.hooks._registry import Hook
 from meiva_harness.agent.messages import exec_output_message
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.messages.kwargs import ExecStatus
 
 INTERRUPTED_TOOL_RESULT = (
@@ -197,7 +197,7 @@ class _RepairDanglingToolPairingHook(Hook):
     async def __call__(
         self,
         state: _state.AgentState,
-        runtime: Runtime[MeivaContext],
+        runtime: Runtime[HarnessContext],
         config: RunnableConfig,
         /,
     ) -> dict[str, object] | None:

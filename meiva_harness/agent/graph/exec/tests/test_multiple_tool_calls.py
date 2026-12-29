@@ -24,10 +24,7 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
-from meiva.support.context import MeivaContext
-from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
-from meiva.support.context.tests.agents import fixture_identity
-from meiva.tests.fixtures.pin_agent import snapshot_clients
+from base.tests.agent_identity import fixture_identity
 from meiva_harness.agent.execution.protocol import ResultPayload
 from meiva_harness.agent.graph.exec.node import ExecDone, ExecGoto, exec_node_impl
 from meiva_harness.agent.graph.exec.process import ExecProcess, SubprocessExecProcess
@@ -37,6 +34,8 @@ from meiva_harness.agent.graph.exec.tests.process_inputs import (
     live_parent_facts,
 )
 from meiva_harness.agent.state import AgentState, build_agent_state
+from meiva_harness.context.extensions import ExtensionRegistry, FeatureContributions
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.messages.kwargs import read_meiva_kwargs
@@ -54,13 +53,13 @@ def _rng() -> random.Random:
 # read only through the signatures declared here.
 class _RuntimeNode(Protocol):
     def __call__(
-        self, state: AgentState, *, runtime: Runtime[MeivaContext]
+        self, state: AgentState, *, runtime: Runtime[HarnessContext]
     ) -> Awaitable[object]: ...
 
 
 class _Compiled(Protocol):
     def ainvoke(
-        self, input: AgentState | None, config: RunnableConfig, *, context: MeivaContext
+        self, input: AgentState | None, config: RunnableConfig, *, context: HarnessContext
     ) -> Awaitable[object]: ...
 
     def aget_state(self, config: RunnableConfig) -> Awaitable[StateSnapshot]: ...
@@ -85,10 +84,10 @@ def _wire(
     checkpointer: BaseCheckpointSaver[str] | None,
     interrupt_after: list[str] | None,
 ) -> _Compiled:
-    async def execute(state: AgentState, *, runtime: Runtime[MeivaContext]) -> Command[ExecGoto]:
+    async def execute(state: AgentState, *, runtime: Runtime[HarnessContext]) -> Command[ExecGoto]:
         return await exec_node_impl(state, runtime, get_config(), process=process)
 
-    async def claim(state: AgentState, *, runtime: Runtime[MeivaContext]) -> dict[str, object]:
+    async def claim(state: AgentState, *, runtime: Runtime[HarnessContext]) -> dict[str, object]:
         return {}
 
     _ = builder.add_node("exec", execute, input_schema=state_cls)
@@ -107,7 +106,7 @@ def _graph(
     checkpointer: BaseCheckpointSaver[str] | None = None,
     interrupt_after: list[str] | None = None,
 ) -> _Compiled:
-    builder = StateGraph(state_cls, context_schema=MeivaContext)
+    builder = StateGraph(state_cls, context_schema=HarnessContext)
     return _wire(builder, state_cls, process, checkpointer, interrupt_after)
 
 
@@ -147,7 +146,7 @@ def _run_of(raw: object) -> _Run:
 
 async def _run_calls(
     state: AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
     *,
     process: ExecProcess,
@@ -217,12 +216,11 @@ def _state(*codes: str) -> AgentState:
     )
 
 
-def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
+def _runtime(agent: AgentSlices | None = None) -> Runtime[HarnessContext]:
     return Runtime(
-        context=MeivaContext(
+        context=HarnessContext(
             meiva_home=resolve_meiva_home(),
             agent=agent or fixture_slices(default_reader=defaults()),
-            clients=snapshot_clients(),
             identity=fixture_identity(7),
             catalog=build_model_catalog(home=meiva_home()),
             clock_factory=system_clock,
@@ -230,9 +228,9 @@ def _runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
     )
 
 
-def _node_runtime(agent: AgentSlices | None = None) -> Runtime[MeivaContext]:
+def _node_runtime(agent: AgentSlices | None = None) -> Runtime[HarnessContext]:
     return Runtime(
-        context=MeivaContext(
+        context=HarnessContext(
             meiva_home=resolve_meiva_home(),
             agent=agent or fixture_slices(default_reader=defaults()),
             identity=fixture_identity(7),

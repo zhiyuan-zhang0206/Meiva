@@ -1,12 +1,13 @@
-exports = ["context_notes.py", "history_dump_hint.py", "live.py", "system_prompt.py"]
+exports = ["context_notes.py", "history_dump_hint.py", "sdk_adapter.py", "system_prompt.py"]
 
 [uses]
-"_codeact.py" = ["live.py"]
-"context_notes.py" = ["live.py"]
-"system_prompt.py" = ["_base_prompt.py", "_codeact.py", "history_dump_hint.py", "live.py"]
+"tests" = ["_inputs.py", "system_prompt.py"]
+"_code_mode.py" = ["_inputs.py"]
+"sdk_adapter.py" = ["_inputs.py"]
+"system_prompt.py" = ["_base_prompt.py", "_code_mode.py", "_inputs.py", "history_dump_hint.py"]
 
 [dynamic-attrs]
-"live.py" = "walks the user-configured expand paths (meiva.<namespace>.<member>) and the namespaces plugins registered on the live SDK tree; both name sets come from configuration and plugin loading"
+"sdk_adapter.py" = "Reads configured expansion paths and namespaces registered on the live SDK."
 
 [purity]
 "__init__.py" = "strict"

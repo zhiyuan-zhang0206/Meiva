@@ -19,6 +19,7 @@ from langgraph.runtime import Runtime
 
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
+from base.api_contracts.runtime.agent.identity import AgentIdentity
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices
@@ -26,10 +27,8 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_identity import fixture_identity
 from base.tests.agent_ids import agent_uuid
-from meiva.support.context import AgentIdentity, MeivaContext
-from meiva.support.context.extensions import EMPTY
-from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
     CompactionFailedError,
@@ -40,6 +39,8 @@ from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiv
 from meiva_harness.agent.hooks import Hook
 from meiva_harness.agent.state import AgentState, CompactState, ContextReset
 from meiva_harness.agent.tests.scripted_model import ScriptedChatModel
+from meiva_harness.context.extensions import EMPTY
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.providers.registry import build_model_catalog
 from meiva_harness.lm.tests.packages.model_catalog import with_compact_tuning
@@ -116,8 +117,8 @@ def runtime_with_llm(
     llm: BaseChatModel,
     *,
     setup: CompactSetup,
-) -> Runtime[MeivaContext]:
-    ctx = MeivaContext(
+) -> Runtime[HarnessContext]:
+    ctx = HarnessContext(
         identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),
@@ -331,7 +332,7 @@ def reminder_state(
 
 # meiva:note
 # A Meiva Harness host's runtime whose inbox hands over `batch` on the first claim and is empty after.
-def owning_inbox(ctx: MeivaContext, batch: list[ClaimedInbound]) -> Runtime[MeivaContext]:
+def owning_inbox(ctx: HarnessContext, batch: list[ClaimedInbound]) -> Runtime[HarnessContext]:
     pending = deque([batch])
 
     async def claim(*, ending: bool) -> list[ClaimedInbound]:
@@ -348,10 +349,10 @@ def make_runtime(
     llm: BaseChatModel | None = None,
     *,
     timestamps_enabled: bool | None = None,
-) -> Runtime[MeivaContext]:
+) -> Runtime[HarnessContext]:
     if llm is None:
         llm = AsyncMock()
-    ctx = MeivaContext(
+    ctx = HarnessContext(
         identity=fixture_identity(1),
         meiva_home=resolve_meiva_home(),
         user_home=Path.home(),

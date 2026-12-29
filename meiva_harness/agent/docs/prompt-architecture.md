@@ -104,7 +104,7 @@ Capabilities rather than standing as its own section.
   on by default via model tuning (`DEFAULT_TUNING` in `base/api_contracts/harness/model/model_catalog.py`): one line steering the agent to `meiva.*` tools over
   plain-Python / raw-shell equivalents. Deliberately example-free — specific
   misuse patterns get addressed if logs show them.
-- **Core CodeAct batching** — `meiva_harness/input_composer/prompt/_codeact.py:codeact_section` (registered by `system_prompt.py`),
+- **Core Code Mode batching** — `meiva_harness/input_composer/prompt/_code_mode.py:code_mode_section` (registered by `system_prompt.py`),
   **on by default** via `prompt_codeact_enabled` on the agent slices: pack several operations into one `execute_code`
   call when no intermediate review is needed. The prompt states no separate
   split rule; that condition already implies it. The repository

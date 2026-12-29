@@ -18,9 +18,9 @@ from typing import TypedDict
 
 from langchain_core.messages import HumanMessage
 
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.messages import attach_message
 from meiva_harness.agent.state import AttachState, BaseAgentState
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.attach.files import pack_attachments
 from meiva_harness.lm.attach.packing import AttachEntry
 from meiva_harness.lm.catalog import ModelCatalog, require_model_catalog
@@ -57,7 +57,7 @@ class AttachDrainUpdate(TypedDict):
     attach: AttachState
 
 
-def build_attach_drain(state: BaseAgentState, ctx: MeivaContext) -> AttachDrainUpdate | None:
+def build_attach_drain(state: BaseAgentState, ctx: HarnessContext) -> AttachDrainUpdate | None:
     """Build a tail-message update for files pending at a completed turn boundary.
 
     Fallback path only: the exec node normally drains attachments in its own

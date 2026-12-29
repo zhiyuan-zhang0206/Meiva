@@ -11,14 +11,14 @@ from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.tests.agent_ids import agent_uuid
 from base.tests.langgraph_views import command_update
-from meiva.support.turn_resources import HostedTurnResources
-from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.llm.goto import LlmGoto
 from meiva_harness.agent.graph.llm.node import llm_node
 from meiva_harness.agent.graph.llm.tests.llm_support import ScriptedModel
 from meiva_harness.agent.graph.tests.test_llm_helpers import make_runtime
 from meiva_harness.agent.messages import exec_output_message
 from meiva_harness.agent.state import AgentState
+from meiva_harness.context.turn.resources import HostedTurnResources
+from meiva_harness.context.turn.tests.fixtures import hosted_resources as hosted_resources
 from meiva_harness.lm.usage_reading import reading_kwargs
 from meiva_harness.messages.kwargs import ExecStatus
 

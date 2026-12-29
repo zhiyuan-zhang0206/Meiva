@@ -21,7 +21,7 @@ from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     HostSDKResult,
 )
 from meiva import agents
-from meiva.support.context import MeivaContext
+from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.tests.fixtures.host_sdk import bound_host
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")

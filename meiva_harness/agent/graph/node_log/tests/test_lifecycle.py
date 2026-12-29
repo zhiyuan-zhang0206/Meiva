@@ -11,9 +11,9 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.log.tests.log_records import LogRecords
 from base.tests.agent_ids import agent_uuid
-from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph import node_log
 from meiva_harness.agent.graph.node_log import node_lifecycle
+from meiva_harness.context.turn.progress import TurnProgress
 
 # The exit aggregate is process-wide, so this file needs an agent no other test binds.
 _OWNER = 990_001

@@ -16,7 +16,7 @@ How the repository's bundled packages reach an agent. Meiva has two extension me
 
 ## Entry Points
 - `meiva_harness/features/registry.py:builtin_registry()` — the static `ExtensionRegistry` of the four features
-- `meiva/support/context/extensions/__init__.py:FeatureContributions` — hooks, state, sections and notes a feature declares ([Feature Contributions](../features/docs/contributions.md))
+- `meiva_harness/context/extensions/__init__.py:FeatureContributions` — hooks, state, sections and notes a feature declares ([Feature Contributions](../features/docs/contributions.md))
 - `meiva_harness/agent/state.py:plugin_state_schema()` — state field validation
 - `meiva/skills/__init__.py` — skill loading and help() rendering
 - `meiva/mcps/__init__.py` — MCP client interface

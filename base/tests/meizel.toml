@@ -1,1 +1,4 @@
-exports = ["agent_ids.py", "langgraph_views.py"]
+exports = ["agent_identity.py", "agent_ids.py", "langgraph_views.py"]
+
+[uses]
+"agent_identity.py" = ["agent_ids.py"]

@@ -25,9 +25,9 @@ documented in
 
 ## Identity and environment
 
-The agent host supplies identity through `Runtime[MeivaContext]`. `meiva/support/turn_resources.py` retains original Meiva Harness admission/resource scopes; it does not attribute ordinary logs or select SDK identity.
+The agent host supplies identity through `Runtime[HarnessContext]`. `meiva_harness/context/turn/resources.py` retains original Meiva Harness admission/resource scopes; it does not attribute ordinary logs or select SDK identity.
 It does not set process-wide agent identity. Disposable execute children carry
-an explicit per-agent request (its `MeivaContext` description); watcher/schedule
+an explicit identity in the exec request envelope; watcher/schedule
 children derive their context from `MEIVA_AGENT_ID`. A bare persistent shell has no agent identity.
 
 Persistent shells start from the `AGENT_SHELL` recipe. The PTY service supplies

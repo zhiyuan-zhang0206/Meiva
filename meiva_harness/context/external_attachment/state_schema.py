@@ -11,7 +11,7 @@ from pydantic.fields import FieldInfo
 
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
-from meiva.support.context.extensions import (
+from meiva_harness.context.extensions import (
     FEATURE_WRITABLE_BASE_FIELDS,
     SDK_WRITTEN_BASE_FIELDS,
     ExtensionRegistry,

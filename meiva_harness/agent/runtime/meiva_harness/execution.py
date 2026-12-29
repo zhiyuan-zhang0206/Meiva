@@ -30,8 +30,6 @@ from langgraph.graph.state import CompiledStateGraph
 
 from base.log import logger
 from base.native_process.runtime_incarnation import StopRequest
-from meiva.support.context import MeivaContext
-from meiva.support.turn_resources import HostedServiceResources, HostedTurnResources
 from meiva_harness.agent.checkpoint import AgentGraph
 from meiva_harness.agent.runtime.meiva_harness_contract import (
     MeivaHarnessStopAuthority,
@@ -41,6 +39,8 @@ from meiva_harness.agent.runtime.meiva_harness_faults import (
     HostRestartRequiredError,
     TurnStallTimeoutError,
 )
+from meiva_harness.context.turn.resources import HostedServiceResources, HostedTurnResources
+from meiva_harness.context.turn.run import HarnessContext
 
 from .graph_hooks import MeivaHarnessGraphHooks
 from .turn import (
@@ -94,7 +94,7 @@ def _unwrap_invocation_result(
 async def run_invocation_with_stall_guard(
     graph: AgentGraph,
     agent_id: UUID,
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     config: RunnableConfig,
     input_update: dict[str, object],
     *,
@@ -144,7 +144,7 @@ async def run_invocation_with_stall_guard(
 
 async def _monitor_invocation(
     agent_id: UUID,
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     service: HostedServiceResources,
     scope: HostedTurnResources,
     invoke_task: asyncio.Task[dict[str, object]],

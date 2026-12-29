@@ -65,7 +65,6 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices, child_settings
 from base.log import logger
 from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
-from meiva.support.context import MeivaContext
 from meiva_harness.agent import state as _state
 from meiva_harness.agent.execution.agent_traceback import format_full_traceback
 from meiva_harness.agent.execution.protocol import ResultPayload
@@ -80,6 +79,7 @@ from meiva_harness.agent.graph.tool_calls import code_from_args, normalize_tool_
 from meiva_harness.agent.messages import exec_output_message
 from meiva_harness.agent.nodes import CLAIM, EXEC, INIT_CONTEXT
 from meiva_harness.agent.state import AttachState, validate_plugin_state_keys
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.messages.kwargs import ExecStatus, read_meiva_kwargs
 
@@ -117,7 +117,7 @@ ExecGoto = Literal["exec", "claim", "init_context"]
 
 async def exec_node(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
     *,
     process: ExecProcess,
@@ -256,7 +256,7 @@ def _refuse_unusable_turn_end(state_update: dict[str, object], *, agent_id: UUID
 #     (result, plugin_state_update, exec_ms, attachments, sdk_calls).
 async def run_agent_code(
     state: _state.AgentState,
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     agent_id: UUID,
     code: str,
     *,
@@ -410,7 +410,7 @@ def _output_limits(agent: AgentSlices, *, workspace: Path) -> OutputLimits:
     )
 
 
-def _attach_model(ctx: MeivaContext) -> str:
+def _attach_model(ctx: HarnessContext) -> str:
     """The model name attachments are packed for (media capability gate).
 
     Same resolution as the claim fallback drain (`_attach_drain.py`): the live
@@ -422,7 +422,7 @@ def _attach_model(ctx: MeivaContext) -> str:
 
 async def _exec_single_call(
     state: _state.AgentState,
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     agent_id: UUID,
     call: ToolCall,
     execution_identity: ExecutionIdentity,
@@ -544,7 +544,7 @@ def _remaining_exec_calls(
 
 def _skipped_call_results(
     calls: Sequence[ToolCall],
-    ctx: MeivaContext,
+    ctx: HarnessContext,
 ) -> list[ToolMessage]:
     """Pair calls left unexecuted by a lifecycle halt or cancellation."""
     now = ctx.require_clock().now()
@@ -566,7 +566,7 @@ def _skipped_call_results(
 # have paired an interrupted remainder when `calls` is empty.
 async def exec_node_impl(
     state: _state.AgentState,
-    runtime: Runtime[MeivaContext],
+    runtime: Runtime[HarnessContext],
     config: RunnableConfig,
     *,
     process: ExecProcess,

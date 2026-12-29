@@ -4,7 +4,7 @@
 # meiva:link meiva_harness/agent/graph/docs/context-notes/context-notes.md
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from uuid import UUID
 
 from langchain_core.messages import HumanMessage
@@ -16,26 +16,19 @@ from base.agents.prompt.profile import INPUT_PROFILES
 from base.agents.prompt.sdk_scope import ExpandSkip, SkippedExpand
 from base.api_contracts.harness.values import NoteTag
 from base.log import logger
-from meiva.support.context import MeivaContext
+from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.input_composer.message import harness_note_message
 
-from .live import (
-    effective_sdk_disable,
-    skipped_expand_entries,
-)
 
+def _established_agent_id(ctx: HarnessContext, note: str) -> UUID | None:
 
-def _established_agent_id(ctx: MeivaContext, note: str) -> UUID | None:
-
-    from meiva.sdk_surface.context.process.agent_identity import agent_id
-
-    aid = agent_id(ctx)
+    aid = None if ctx.identity is None else ctx.identity.agent_id
     if aid is None:
         logger.debug("[context-notes] {} note skipped: no agent identity established", note)
     return aid
 
 
-def exec_timeout_note(ctx: MeivaContext) -> HumanMessage | None:
+def exec_timeout_note(ctx: HarnessContext) -> HumanMessage | None:
 
     if not INPUT_PROFILES[ctx.harness].codeact_timeout:
         return None
@@ -82,12 +75,7 @@ def sdk_expand_skipped_text(entries: Sequence[SkippedExpand]) -> str:
 # meiva:note
 # The note itself: it rides the head like every framework note, so a second turn does not repeat it,
 # and a compaction establishes a new window and states it again — that window's problem, not noise.
-def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
-    slices = ctx.require_agent()
-    skipped = skipped_expand_entries(
-        slices.read("agent", "sdk_expand_in_system_prompt"),
-        disabled=effective_sdk_disable(slices.prompt.sdk_disable),
-    )
+def sdk_expand_note(ctx: HarnessContext, skipped: Sequence[SkippedExpand]) -> HumanMessage | None:
     if not skipped:
         return None
     now = ctx.require_clock().now()
@@ -103,11 +91,7 @@ def sdk_expand_note(ctx: MeivaContext) -> HumanMessage | None:
 # meiva:note
 # In reading order. Whether a note shows a timestamp in the timeline is declared by its tag
 # (`_NO_TIMESTAMP_NOTE_TAGS` in `meiva_harness/history/timeline.py`).
-FRAMEWORK_NOTES: tuple[Callable[[MeivaContext], HumanMessage | None], ...] = (
-    exec_timeout_note,
-    sdk_expand_note,
-)
-
-
-def context_notes(ctx: MeivaContext) -> list[HumanMessage]:
-    return [note for build in FRAMEWORK_NOTES if (note := build(ctx)) is not None]
+def context_notes(ctx: HarnessContext, *, skipped: Sequence[SkippedExpand]) -> list[HumanMessage]:
+    return [
+        note for note in (exec_timeout_note(ctx), sdk_expand_note(ctx, skipped)) if note is not None
+    ]

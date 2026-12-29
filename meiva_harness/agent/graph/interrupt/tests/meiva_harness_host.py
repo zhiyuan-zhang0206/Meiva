@@ -10,18 +10,18 @@ from pathlib import Path
 
 from base.agents.messages.inbound import ClaimedInbound
 from base.api_contracts.harness.values import OpenQuestion
-from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
-from meiva.support.context.tests.agents import fixture_identity
+from base.tests.agent_identity import fixture_identity
+from meiva_harness.context.turn.run import HarnessContext, MeivaHarnessHostPrompt
 
 __all__ = ["as_meiva_harness_host"]
 
 
 def as_meiva_harness_host(
-    ctx: MeivaContext,
+    ctx: HarnessContext,
     workspace: Path,
     *,
     questions: Sequence[OpenQuestion] = (),
-) -> MeivaContext:
+) -> HarnessContext:
     async def claim(*, ending: bool) -> list[ClaimedInbound]:
         del ending
         raise AssertionError("this test drives no claim")

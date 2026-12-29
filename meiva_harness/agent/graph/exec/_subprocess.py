@@ -31,17 +31,18 @@ from base.clock import Timers
 from base.log import logger
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.toolchain import editable_install
-from meiva.support.context import MeivaContext
 from meiva_harness.agent.execution.domain import KILL_GRACE_S, ExecProcessDomain
 from meiva_harness.agent.execution.protocol import (
     ExecLaunch,
     ResultPayload,
+    describe_context,
     make_request_path,
     make_result_path,
     prune_stale,
     read_result,
     write_request,
 )
+from meiva_harness.context.turn.run import HarnessContext
 
 from ._child_boundary import (
     ChildLaunch,
@@ -196,7 +197,7 @@ def _close_output(reader: ExecOutputPipe) -> None:
 def _write_request_failure(
     path: Path,
     code: str,
-    context: MeivaContext,
+    context: HarnessContext,
     timeout: float,
     state: Mapping[str, object] | None,
     launch: ExecLaunch,
@@ -206,7 +207,7 @@ def _write_request_failure(
         write_request(
             path,
             code=code,
-            context=context.describe(),
+            context=describe_context(context.require_identity()),
             timeout_s=timeout,
             state=state,
             launch=launch,
@@ -284,7 +285,7 @@ async def _run_local_child(
 # authoritative.
 async def run_in_subprocess(
     code: str,
-    context: MeivaContext,
+    context: HarnessContext,
     cancel_event: asyncio.Event,
     timeout: float,
     *,
