@@ -11,8 +11,8 @@ from pydantic import TypeAdapter
 
 import mmhr.entrypoints.mcp_server as daemon_mod
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from meiva.mcps.policy import RetryPolicy
-from meiva.mcps.tests.line_streams import line_pair
+from base.host.net.mcp.desktop.tests.line_streams import line_pair
+from mmhr.entrypoints.mcp_daemon.planning.policy import RetryPolicy
 from mmhr.entrypoints.tests.mcp_server.daemon_support import (
     ask,
     fixture_entry,

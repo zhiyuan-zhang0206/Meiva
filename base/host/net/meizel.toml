@@ -1,4 +1,4 @@
-exports = ["auth.py", "predicates.py", "resilience.py"]
+exports = ["auth.py", "mcp", "predicates.py", "resilience.py"]
 
 [purity]
 "__init__.py" = "strict"
@@ -9,3 +9,4 @@ exports = ["auth.py", "predicates.py", "resilience.py"]
 
 [uses]
 "auth.py" = ["__init__.py"]
+"mcp" = ["resilience.py"]

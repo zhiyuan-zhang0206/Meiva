@@ -14,9 +14,9 @@ from pathlib import Path
 import psutil
 
 from base.clock import SYSTEM_TIMERS
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
 from meiva.mcps.clients import McpClients
-from meiva.mcps.guards import socket_is_live
-from meiva.mcps.tests.line_streams import short_dir as short_dir
+from mmhr.entrypoints.mcp_daemon.guards import socket_is_live
 from mmhr.entrypoints.tests.mcp_server.daemon_support import (
     fixture_entry,
     started_pids,

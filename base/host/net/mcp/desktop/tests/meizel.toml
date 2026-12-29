@@ -1,0 +1,5 @@
+exports = ["line_streams.py"]
+
+[uses]
+"test_browser.py" = ["line_streams.py"]
+"test_computer.py" = ["line_streams.py"]

@@ -1,27 +1,13 @@
-exports = ["browser.py", "clients.py", "computer.py", "config.py", "guards.py", "oauth.py", "plan.py", "policy.py", "startup.py", "tests", "wire.py"]
+exports = ["clients.py", "tests"]
 
 [uses]
-"__init__.py" = ["clients.py", "_tools.py", "browser.py", "computer.py", "config.py"]
-"clients.py" = ["_remote.py", "config.py"]
-"_remote.py" = ["config.py"]
-"_tools.py" = ["config.py"]
-"browser.py" = ["config.py"]
-"computer.py" = ["config.py"]
-"guards.py" = ["startup.py"]
-"tests" = ["__init__.py", "_remote.py", "_tools.py", "browser.py", "clients.py", "computer.py", "config.py", "oauth.py"]
+"__init__.py" = ["_tools.py", "clients.py"]
+"clients.py" = ["_remote.py"]
+"tests" = ["__init__.py", "_remote.py", "_tools.py", "clients.py"]
 
 [dynamic-attrs]
-"__init__.py" = "meiva.mcps.<server> returns a proxy for a configured MCP server; the server names come from the user's MCP configuration"
+"__init__.py" = "meiva.mcps.<server> resolves a server proxy from the configured server set or the local desktop sockets"
 "_tools.py" = "ServerProxy exposes <server>.<tool> for the tools the MCP server itself lists; the tool names are the server's"
-
-[purity]
-"plan.py" = "strict"
-"policy.py" = "strict"
-"startup.py" = "strict"
-"wire.py" = "strict"
 
 [roots]
 "__init__.py" = { kinds = ["clock", "environ"], why = "CodeAct turns without a bound PG process context resolve MEIVA_CHROME_MCP_SOCKET / MEIVA_COMPUTER_MCP_SOCKET / MEIVA_HOST_SDK_SOCKET directly from the process environment and stamp DiskCache TTL with wall-clock time" }
-
-[debt.third-party-patch]
-"oauth.py#assignment mcp.client.auth.oauth2.validate_metadata_issuer" = { count = 1, owner = "meiva/mcps", until = "waits for mcp's issuer comparison to tolerate a root issuer's trailing slash on the protected-resource path: the flow calls the module-level validate_metadata_issuer it binds at import, and the SDK's own issuers_match tolerance runs only when context.auth_server_url is None, which Google's advertised authorization_servers makes false - Google advertises https://accounts.google.com/ and its metadata declares https://accounts.google.com. Falsified the day the strict compare is reached with tolerance on that path, or the provider accepts a validator." }

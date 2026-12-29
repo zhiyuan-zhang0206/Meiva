@@ -1,4 +1,4 @@
-"""Unit tests for meiva.mcps.oauth — token storage, callback server, client assembly.
+"""Unit tests for mmhr.entrypoints.mcp_daemon.oauth — token storage, callback server, client assembly.
 
 The authorization flow itself (discovery → register → redirect → token
 exchange) lives in the SDK's OAuthClientProvider (an httpx2.Auth); these tests
@@ -17,15 +17,15 @@ from mcp.client.auth import OAuthFlowError
 from mcp.client.auth.oauth2 import OAuthContext
 from mcp.shared.auth import OAuthClientInformationFull, OAuthMetadata, OAuthToken
 
-import meiva.mcps.oauth as oauth_mod
+import mmhr.entrypoints.mcp_daemon.oauth as oauth_mod
 
 # ─── FileTokenStorage ─────────────────────────────────────────────────────
 
 
-def test_token_storage_roundtrip(unit_home: Path) -> None:
+def test_token_storage_roundtrip(tmp_path: Path) -> None:
     """Tokens and client info survive a write/read cycle at 0600."""
-    storage = oauth_mod.FileTokenStorage("exa", home=unit_home)
-    assert storage._path == unit_home / "mcp_oauth" / "exa.json"
+    storage = oauth_mod.FileTokenStorage("exa", home=tmp_path)
+    assert storage._path == tmp_path / "mcp_oauth" / "exa.json"
 
     token = OAuthToken(
         access_token="at-1",  # noqa: S106
@@ -49,9 +49,9 @@ def test_token_storage_roundtrip(unit_home: Path) -> None:
     assert got_info.client_id == "abc"
 
 
-def test_token_storage_file_permissions(unit_home: Path) -> None:
+def test_token_storage_file_permissions(tmp_path: Path) -> None:
     """Tokens are a secret: the file must be owner-only."""
-    storage = oauth_mod.FileTokenStorage("exa", home=unit_home)
+    storage = oauth_mod.FileTokenStorage("exa", home=tmp_path)
     token = OAuthToken(
         access_token="at",  # noqa: S106
         token_type="Bearer",  # noqa: S106
@@ -176,7 +176,7 @@ def _client_info(method: str, secret: str | None) -> OAuthClientInformationFull:
     )
 
 
-def test_a_basic_header_request_carries_no_body_client_id(unit_home: Path) -> None:
+def test_a_basic_header_request_carries_no_body_client_id(tmp_path: Path) -> None:
     """Notion: /register returns client_secret_basic + a real secret; the SDK
     still puts client_id in the token-request body, and the endpoint rejects
     the duplicate with the Basic header (HTTP 400). Our context drops it.
@@ -192,12 +192,12 @@ def test_a_basic_header_request_carries_no_body_client_id(unit_home: Path) -> No
     base_headers = {"Content-Type": "application/x-www-form-urlencoded"}
     info = _client_info("client_secret_basic", _CLIENT_SECRET)
 
-    sdk = _make_oauth_context(OAuthContext, unit_home)
+    sdk = _make_oauth_context(OAuthContext, tmp_path)
     sdk.client_info = info
     data, _ = sdk.prepare_token_auth(dict(base_data), dict(base_headers))
     assert "client_id" in data
 
-    ctx = _make_oauth_context(oauth_mod.BasicHeaderOAuthContext, unit_home)
+    ctx = _make_oauth_context(oauth_mod.BasicHeaderOAuthContext, tmp_path)
     ctx.client_info = info
     data, headers = ctx.prepare_token_auth(dict(base_data), dict(base_headers))
     # the client identity rides only in the Basic header (RFC 6749 §2.3.1)
@@ -209,9 +209,9 @@ def test_a_basic_header_request_carries_no_body_client_id(unit_home: Path) -> No
     assert data["code_verifier"] == "cv"
 
 
-def test_a_client_secret_post_body_keeps_the_client_identity(unit_home: Path) -> None:
+def test_a_client_secret_post_body_keeps_the_client_identity(tmp_path: Path) -> None:
     """client_secret_post is the RFC path where the body carries the client identity."""
-    ctx = _make_oauth_context(oauth_mod.BasicHeaderOAuthContext, unit_home)
+    ctx = _make_oauth_context(oauth_mod.BasicHeaderOAuthContext, tmp_path)
     ctx.client_info = _client_info("client_secret_post", _CLIENT_SECRET)
 
     data, headers = ctx.prepare_token_auth(
@@ -223,7 +223,7 @@ def test_a_client_secret_post_body_keeps_the_client_identity(unit_home: Path) ->
     assert "Authorization" not in headers
 
 
-async def test_oauth_http_client_wires_injected_open_browser(unit_home: Path) -> None:
+async def test_oauth_http_client_wires_injected_open_browser(tmp_path: Path) -> None:
     from mcp.client.auth import OAuthClientProvider
 
     opened: list[str] = []
@@ -239,7 +239,7 @@ async def test_oauth_http_client_wires_injected_open_browser(unit_home: Path) ->
         "https://mcp.example.test/mcp",
         "example",
         {},
-        unit_home,
+        tmp_path,
         open_browser=record,
     )
     try:
@@ -256,7 +256,7 @@ async def test_oauth_http_client_wires_injected_open_browser(unit_home: Path) ->
         "https://mcp.example.test/mcp",
         "example",
         {},
-        unit_home,
+        tmp_path,
         open_browser=fail,
     )
     try:

@@ -1,4 +1,4 @@
-exports = ["mcp_server.py", "node_entry.py", "web_entry.py"]
+exports = ["mcp_daemon", "mcp_server.py", "node_entry.py", "web_entry.py"]
 
 [roots]
 "node_entry.py" = { kinds = ["argv", "environ"], why = "launchd entry resolves the selected release and passes its environment and argv to the Host process" }
@@ -6,4 +6,5 @@ exports = ["mcp_server.py", "node_entry.py", "web_entry.py"]
 "mcp_server.py" = { kinds = ["environ", "home", "pid", "platform", "argv"], why = "daemon_config_from_process() is the MCP daemon process entry point composition root, reading the booted environment (boot_process_environment), the Meiva home and process PID once at startup; builds the host of this process with Host.system(), handing it the process environment; it also reads its command line (argv) once, as the process entry" }
 
 [uses]
-"tests" = ["mcp_server.py"]
+"mcp_server.py" = ["mcp_daemon"]
+"tests" = ["mcp_daemon", "mcp_server.py"]

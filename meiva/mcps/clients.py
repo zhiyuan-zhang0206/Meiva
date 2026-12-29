@@ -8,8 +8,8 @@ from pathlib import Path
 from uuid import UUID
 
 from base.clock import Timers
+from base.host.net.mcp.transport import ToolInfo
 from base.paths import mcp_daemon_shared_socket
-from meiva.mcps.config import ToolInfo
 
 from ._remote import RemoteMCPClient, connect_remote
 

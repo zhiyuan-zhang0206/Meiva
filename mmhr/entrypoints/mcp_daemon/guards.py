@@ -3,6 +3,7 @@
 # meiva:link meiva/mcps/docs/mcps.md
 from __future__ import annotations
 
+import errno
 import json
 import socket
 from contextlib import suppress
@@ -14,7 +15,11 @@ from loguru import logger
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind, stop_plan
-from meiva.mcps.startup import ProcessFacts, is_daemon_cmdline, stale_daemon_pids
+from mmhr.entrypoints.mcp_daemon.planning.startup import (
+    ProcessFacts,
+    is_daemon_cmdline,
+    stale_daemon_pids,
+)
 
 
 # meiva:note
@@ -79,3 +84,23 @@ def reap_stale_daemons(*, root: str, home: str, me: int) -> int:
     if reaped:
         logger.warning("reaped {} stale mcp-daemon process(es) before binding", reaped)
     return reaped
+
+
+# meiva:link meiva/mcps/docs/mcps.md
+def is_transport_error(exc: BaseException) -> bool:
+    from anyio import BrokenResourceError, ClosedResourceError
+    from mcp import MCPError as MCPProtocolError
+    from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
+
+    if isinstance(exc, (BrokenResourceError, ClosedResourceError, TimeoutError)):
+        return True
+    if isinstance(exc, OSError):
+        return isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionRefusedError)) or (
+            exc.errno in (errno.EPIPE, errno.ECONNRESET, errno.ECONNREFUSED)
+        )
+    if isinstance(exc, MCPProtocolError):
+        if exc.code in (CONNECTION_CLOSED, REQUEST_TIMEOUT):
+            return True
+        if exc.__cause__ is not None:
+            return is_transport_error(exc.__cause__)
+    return False

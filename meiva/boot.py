@@ -30,12 +30,12 @@ from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
+from base.host.net.mcp.transport import MCP_CONNECT_TIMEOUT_SECONDS
 from base.log import guard_default_logging
 from base.paths import harness_root
 from base.paths.home import home_from_env, user_home
 from base.paths.host_home import host_home
 from meiva.mcps import McpClients
-from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
 from meiva.sdk_surface import meiva_module
 from meiva.sdk_surface.context.installation.plans.load_plan import (
     IdentityFacts,

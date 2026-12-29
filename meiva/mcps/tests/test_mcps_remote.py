@@ -11,6 +11,7 @@ import pytest
 import meiva.mcps as mcps_mod
 import meiva.mcps._remote as remote_mod
 from base.clock import SYSTEM_TIMERS
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
 from meiva.mcps._tools import ServerProxy, call_raw, schema_to_signature
 from meiva.mcps.tests._mcps_helpers import (
     canned_daemon,
@@ -20,7 +21,6 @@ from meiva.mcps.tests._mcps_helpers import (
     tool_wire,
 )
 from meiva.mcps.tests._mcps_helpers import machine_config as machine_config
-from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.mcps.tests.stub_daemon import (
     CLOSE,
     Respond,

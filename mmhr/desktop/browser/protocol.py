@@ -2,7 +2,7 @@
 
 The per-machine daemon (`mcp_daemon`, server), the per-agent Rust bridge
 (`meiva-mcp-bridge`, client), and the shared MCP daemon's in-process line client
-(`meiva/mcps/browser.py`) speak this protocol. These TypedDicts are its single
+(`base/host/net/mcp/desktop/browser.py`) speak this protocol. These TypedDicts are its single
 definition so they stay in lockstep — a producer that builds a malformed envelope
 is caught at construction rather than on the wire.
 

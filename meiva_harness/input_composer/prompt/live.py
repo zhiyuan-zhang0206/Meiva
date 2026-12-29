@@ -144,7 +144,7 @@ def _description(server: str, spec: Mapping[str, object]) -> str | None:
 def read_mcp_servers(disabled: Sequence[str], *, home: Path) -> tuple[McpServer, ...]:
     if disabled_by_sdk_config("mcps", disabled):
         return ()
-    from meiva.support.packages.mcp_config import load_mcp_config
+    from base.host.net.mcp.config import load_mcp_config
 
     configured = load_mcp_config(home=home)
     return tuple(

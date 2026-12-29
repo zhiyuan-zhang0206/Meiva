@@ -1,0 +1,10 @@
+exports = ["guards.py", "oauth.py", "planning", "wire.py"]
+
+[uses]
+"guards.py" = ["planning"]
+
+[purity]
+"wire.py" = "strict"
+
+[debt.third-party-patch]
+"oauth.py#assignment mcp.client.auth.oauth2.validate_metadata_issuer" = { count = 1, owner = "mmhr/entrypoints/mcp_daemon", until = "waits for mcp's issuer comparison to tolerate a root issuer's trailing slash on the protected-resource path: the flow calls the module-level validate_metadata_issuer it binds at import, and the SDK's own issuers_match tolerance runs only when context.auth_server_url is None, which Google's advertised authorization_servers makes false - Google advertises https://accounts.google.com/ and its metadata declares https://accounts.google.com. Falsified the day the strict compare is reached with tolerance on that path, or the provider accepts a validator." }

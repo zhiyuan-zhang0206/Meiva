@@ -2,7 +2,9 @@
 with the tool's named arguments."""
 
 # meiva:note
-# Package door. This `__init__` IS the agent-facing `meiva.mcps` namespace, its docstring above is what `meiva.help()` shows, so the package notes live in this comment. It is the facade: it reads the bound context and hands plain values to the `_`-private submodules behind it (see meiva/mcps/docs/structure.meiva.okf.md). `_tools` holds the proxies and the call funnel; `_clients` and `_remote` are the client of the per-machine MCP daemon socket; `_oauth` is the OAuth 2.1 client and token storage for remote (`url`) servers; `_daemon` is the shared per-machine daemon process (`python -m mmhr.entrypoints.mcp_server`, the Host's `mcp-daemon` sidecar) with `_policy`, `_plan`, `_startup` and `_wire` as its strict decision modules and `_guards` as its socket and process effects; `_browser` and `_computer` are the daemon's in-process line clients for the browser-mcp and computer-mcp services. Every submodule is private on purpose: `meiva.mcps.<name>` resolves to an MCP server proxy, so a public submodule would shadow the server of the same name. For the same reason the server configuration (`meiva.mcps.config`, imported by mmhr/cli/) stays outside this package.
+# The agent-facing namespace routes configured servers through the Host daemon and uses
+# the local desktop socket for direct calls. A transport or configuration submodule here
+# would shadow any configured server with that name, so those modules live below the SDK.
 # meiva:link meiva/mcps/docs/structure.md
 
 from __future__ import annotations
@@ -24,23 +26,22 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     host_sdk_socket_from,
 )
-from meiva.mcps import _tools
-from meiva.mcps.clients import McpClients
-from meiva.mcps.config import (
+from base.host.net.mcp.config import load_mcp_config
+from base.host.net.mcp.transport import MCP_CONNECT_TIMEOUT_SECONDS
+from base.host.net.mcp.transport import (
     MCPCallError as MCPCallError,
 )
-from meiva.mcps.config import (
+from base.host.net.mcp.transport import (
     MCPConnectError as MCPConnectError,
 )
-from meiva.mcps.config import (
+from base.host.net.mcp.transport import (
     MCPError as MCPError,
 )
-from meiva.mcps.config import (
+from base.host.net.mcp.transport import (
     ToolInfo as ToolInfo,
 )
-from meiva.mcps.config import (
-    load_mcp_config,
-)
+from meiva.mcps import _tools
+from meiva.mcps.clients import McpClients
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.operations.attachments import attachment_transport
 
@@ -131,11 +132,11 @@ def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> UUID | None:
 def _direct_desktop_source(
     name: str, sock: Path, *, environ: Mapping[str, str] | None = None
 ) -> _tools.ToolSource:
-    from meiva.mcps.browser import DirectBrowserClient
-    from meiva.mcps.computer import DirectComputerClient
+    from base.host.net.mcp.desktop.browser import DirectBrowserClient
+    from base.host.net.mcp.desktop.computer import DirectComputerClient
 
     env = os.environ if environ is None else environ
-    timeout_s = 60.0
+    timeout_s = MCP_CONNECT_TIMEOUT_SECONDS
     if raw_timeout := env.get("MEIVA_MCP_CONNECT_TIMEOUT_SECONDS"):
         with suppress(ValueError):
             timeout_s = float(raw_timeout)

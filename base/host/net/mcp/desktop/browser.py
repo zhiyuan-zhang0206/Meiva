@@ -26,8 +26,8 @@ from mcp.types import CallToolResult, ListToolsResult, Tool
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.net.mcp.transport import MCPCallError, MCPConnectError, ToolInfo
 from base.host.net.resilience import Policy, aretry, retry_asleep
-from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
 
 # A single tool result (screenshot / DOM snapshot) can be multi-MB on one
 # line; lift the stream buffer cap well above StreamReader's 64KiB default

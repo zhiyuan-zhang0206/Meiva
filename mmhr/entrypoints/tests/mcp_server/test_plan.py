@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from meiva.mcps.config import load_mcp_config, server_url
-from meiva.mcps.plan import (
+from base.host.net.mcp.config import load_mcp_config, server_url
+from mmhr.entrypoints.mcp_daemon.planning.plan import (
     DirectConnect,
     HttpConnect,
     StdioConnect,

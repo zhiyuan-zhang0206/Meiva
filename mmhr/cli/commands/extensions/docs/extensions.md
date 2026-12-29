@@ -39,7 +39,7 @@ a `mcpServers` object pasted from any vendor's README works as-is.
 ## Two invariants worth knowing
 
 - **Launch form**: built-in servers declare a *relative* interpreter (`.venv/bin/python`) and are
-  spawned from the repo root (`meiva/mcps/config.py:server_cwd`). Never `uv run`: that leaves a
+  spawned from the repo root (`base/host/net/mcp/config.py:server_cwd`). Never `uv run`: that leaves a
   resident wrapper process per agent per server, pure overhead at the target agent density.
   Machine entries keep cwd `None`; their command line is the third party's own.
 - **Secrets**: a spawned server's environment is `get_default_environment()` (only `HOME` /

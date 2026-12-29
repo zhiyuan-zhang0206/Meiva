@@ -21,7 +21,7 @@ from uuid import UUID
 from base.clock import Timers
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
+from base.host.net.mcp.transport import MCPCallError, MCPConnectError, ToolInfo
 
 
 # meiva:note

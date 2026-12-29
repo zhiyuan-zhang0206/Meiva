@@ -48,7 +48,7 @@ def _is_json_object(value: JsonValue) -> TypeGuard[dict[str, JsonValue]]:
 
 
 def _machine_config_file(*, home: Path) -> Path:
-    from meiva.mcps.config import machine_config_path
+    from base.host.net.mcp.config import machine_config_path
 
     return machine_config_path(home=home)
 
@@ -108,8 +108,9 @@ def cmd_mcp_add(
 def cmd_mcp_list(*, home: Path) -> int:
     """`meiva mcp list` — print the merged server set, flagging each server's
     origin (machine / plugin-built-in) and which are disabled."""
-    from meiva.mcps.config import MCPError, load_mcp_config, validate_requirements
-    from meiva.support.packages.mcp_enabled import McpEnabledConfigError, read_enabled
+    from base.host.net.mcp.config import load_mcp_config, validate_requirements
+    from base.host.net.mcp.enabled import McpEnabledConfigError, read_enabled
+    from base.host.net.mcp.transport import MCPError
 
     try:
         merged = load_mcp_config(include_disabled=True, home=home)
@@ -146,8 +147,9 @@ def cmd_mcp_disable(name: str, *, home: Path) -> int:
 
 
 def _set_mcp_enabled(name: str, *, enabled: bool, home: Path) -> int:
-    from meiva.mcps.config import MCPError, load_mcp_config, validate_requirements
-    from meiva.support.packages.mcp_enabled import local_config_path, set_mcp_enabled
+    from base.host.net.mcp.config import load_mcp_config, validate_requirements
+    from base.host.net.mcp.enabled import local_config_path, set_mcp_enabled
+    from base.host.net.mcp.transport import MCPError
 
     merged = load_mcp_config(include_disabled=True, home=home)
     if enabled and name in merged:
