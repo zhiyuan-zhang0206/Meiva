@@ -14,10 +14,10 @@ from pathlib import Path
 import pytest
 
 from base.host.env.tests.configuration import SettingValues
-from meiva.sdk_surface import process_context
-from meiva.sdk_surface.attachment_transport import register
-from meiva.sdk_surface.installation import Installation
-from meiva.sdk_surface.tests.installation_holder import held_installation
+from meiva.sdk_surface.context.installation.state import Installation
+from meiva.sdk_surface.context.installation.tests.installation_holder import held_installation
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.operations.attachments.attachment_transport import register
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.lm.catalog import ModelCatalog
 

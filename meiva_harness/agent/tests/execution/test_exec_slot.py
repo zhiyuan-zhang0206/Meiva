@@ -5,7 +5,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 import meiva_harness.agent.execution.child as exec_child
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import (

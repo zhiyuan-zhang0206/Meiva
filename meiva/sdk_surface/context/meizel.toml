@@ -1,0 +1,9 @@
+exports = ["installation", "process", "settings.py", "validation.py"]
+
+[purity]
+"settings.py" = { mode = "off", why = "the single producer of the handles a `meiva.*` free function asks for: this process's `DatabaseHandle`, its clock and the running agent's settings. The clients a bound context carries are built once by `meiva/boot.py`; nothing else resolves settings for the SDK namespace" }
+"validation.py" = "strict"
+
+[uses]
+"process" = ["installation", "validation.py"]
+"settings.py" = ["installation", "process"]

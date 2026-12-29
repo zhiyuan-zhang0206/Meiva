@@ -189,7 +189,7 @@ async def test_exec_child_gets_host_credentials_lazily_from_its_launch_home(tmp_
 import json
 import os
 from pathlib import Path
-from meiva.sdk_surface.settings import provider_keys
+from meiva.sdk_surface.context.settings import provider_keys
 
 file = Path({str(credentials)!r})
 file.write_text("ANTHROPIC_API_KEY=file-key\n", encoding="utf-8")

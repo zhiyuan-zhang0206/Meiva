@@ -1,0 +1,8 @@
+exports = ["attachments", "batching", "harness_cli.py", "model_endpoint.py"]
+
+[purity]
+"harness_cli.py" = { mode = "off", why = "runs the bounded source CLI and validates its response" }
+"model_endpoint.py" = { mode = "off", why = "invokes the subprocess behind the SDK model port and reports its failure" }
+
+[uses]
+"model_endpoint.py" = ["harness_cli.py"]

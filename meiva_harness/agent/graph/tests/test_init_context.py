@@ -28,7 +28,9 @@ from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import skills_dir
-from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
+from meiva.sdk_surface.context.process.tests.context_home import (
+    context_over_unit_home as context_over_unit_home,
+)
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import (
     EMPTY,

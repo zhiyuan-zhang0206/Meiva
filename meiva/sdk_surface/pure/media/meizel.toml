@@ -1,4 +1,0 @@
-exports = ["attach"]
-
-[purity]
-"." = "strict"

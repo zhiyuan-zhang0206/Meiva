@@ -27,7 +27,7 @@ import pytest
 import meiva
 from meiva.mcps.tests.stub_daemon import CLOSE, Respond, StubDaemon, line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.workspace import workspace as workspace
 

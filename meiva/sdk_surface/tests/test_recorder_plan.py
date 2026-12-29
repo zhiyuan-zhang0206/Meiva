@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva/sdk_surface/pure/plans/call_counting/recorder_plan.py` unit tests: what makes a callable a
+# `meiva/sdk_surface/lifecycle/members/plans/recorder_plan.py` unit tests: what makes a callable a
 # call-counting recorder (by identity, not by a copied attribute), what stripping the recorders
 # leaves and what an uninstall puts back. Asserted by value; the installed recorders are covered by
 # `meiva/tests/test_call_counting.py`.
@@ -9,7 +9,7 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable
 
-from meiva.sdk_surface.pure.plans.call_counting.recorder_plan import (
+from meiva.sdk_surface.lifecycle.members.plans.recorder_plan import (
     RECORDER_MARK,
     is_recorder,
     restore_target,

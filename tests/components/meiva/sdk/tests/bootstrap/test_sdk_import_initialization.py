@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 from base.host.proc import run_bounded
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 
 _CHILD = Path(__file__).with_name("child_sdk_probes.py")
 

@@ -1,4 +1,4 @@
-"""`meiva/sdk_surface/batch.py` unit tests — the one concurrent batch executor.
+"""`meiva/sdk_surface/operations/batching/batch.py` unit tests — the one concurrent batch executor.
 
 The public SDK entry points (search / fetch / understand) each have their own
 integration tests for the batch behaviour (order, concurrency cap, error
@@ -14,7 +14,7 @@ import time
 
 import pytest
 
-from meiva.sdk_surface.batch import run_batch
+from meiva.sdk_surface.operations.batching.batch import run_batch
 
 # ─── run_batch ────────────────────────────────────────────────────────────
 

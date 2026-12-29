@@ -17,7 +17,7 @@ from base.clock.system_zone import system_clock
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from base.cluster.tests.machine_identity import TestMachineConfig
 from base.paths.home import resolve_meiva_home
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.tests.agents import fixture_identity

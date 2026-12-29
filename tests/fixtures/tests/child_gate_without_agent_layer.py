@@ -1,7 +1,7 @@
 import sys
 
-from meiva.sdk_surface import install
-from meiva.sdk_surface.installation import NO_SURFACE
+from meiva.sdk_surface.context.installation.state import NO_SURFACE
+from meiva.sdk_surface.lifecycle import install
 from tests.fixtures.plugin_registrations import plugin_registrations_present
 
 assert "meiva_harness.agent.state" not in sys.modules, (

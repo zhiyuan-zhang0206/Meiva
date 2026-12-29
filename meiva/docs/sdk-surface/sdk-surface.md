@@ -10,7 +10,7 @@ The SDK's pytest parent import boundary is documented in [SDK test package impor
 
 ## Module Index
 
-SDK operations read agent settings (`meiva.sdk_surface.settings.agent_setting`) from the
+SDK operations read agent settings (`meiva.sdk_surface.context.settings.agent_setting`) from the
 owner retained by their SDK surface installation: the values the exec launch delivered
 (`LaunchedFields`), or, in any other process, the owning defaults in
 `base/host/env/agent_slices.py` (`meiva.boot.default_fields`). No SDK process reads a `.env`;
@@ -24,7 +24,10 @@ Host capabilities (agents, schedules, questions and memory search) go through th
 process); `attachment_transport.py` resolves the client. A call with no socket
 fails before it does anything.
 
-The decisions of the surface are strict modules under `meiva/sdk_surface/pure/`: the surface-load plan and the batch `max_concurrent` contract (`plans/`), the installation slot and carry-over rules (`plans/installation/`), the recorder and surface rules of call counting (`plans/call_counting/`), the caller identity and self-action rules, the media-registration gate, refusals and file facts (`media/attach/`), and the stub text of a signature (`render/`). `agent_identity.py` reads the process, builds facts and executes the answer; `attachment_transport.py`, `batch.py`, `extensions.py`, `install.py`, and `call_counting.py` are `none` shells that run a plan against threads, files or the live `meiva` module.
+The installer writes the live SDK surface. Caller identity and settings read
+the installation slot directly so they can propagate a failed load before
+answering an SDK call. The help renderer and call counter share the same
+discovery rules for the agent-visible members.
 
 ### Files & Shell
 - [meiva.files — File System](../files.md) — File read/write: read / write / edit / delete / glob / append
@@ -51,7 +54,7 @@ composition before the first parent import returns, so framework and built-in fe
 from-imports obtain installed interfaces and re-importing retains them. Formal
 execution children initialize after request validation, attachments only register
 inside an agent turn, and hosts keep explicit caller contexts.
-- `meiva.context` — framework-internal access, not part of the agent-visible surface (not in `__all_for_meiva__` or `help()`; agents reach cluster data through the Meiva Guide topic `cluster-data`; see the [decision](../../../docs/decisions/agents/sdk/2026-11-12-meiva-context-not-agent-visible.md)). It is the `MeivaContext` this process runs as: `meiva.context.identity` (`agent_id` (the Agent's UUID), `workspace`, `owns_loop`, `actor`). The exec child rebuilds the host's context from the exec request envelope before surface loading and user code; a launched script derives it from `MEIVA_AGENT_ID`. It raises `AttributeError` in the agent host and bare scripts, as `meiva.state` does outside an exec turn. Free functions such as `meiva.agents.*` read identity and clients from this entry across all threads without a ContextVar. The shared host supplies dependencies explicitly and never binds a current agent to the SDK module. Context and exec-turn state live in `meiva/sdk_surface/process_context.py` (`meiva.context` / `meiva.state` / `meiva.state_update` delegate there across reloads). `meiva/boot.py` builds lazy clients (`process_clients`), launched-script context, and surface load (`ensure_sdk_surface_installed`, `initialize_context`). An external controller may bind one attachment and restores the prior context on detach.
+- `meiva.context` — framework-internal access, not part of the agent-visible surface (not in `__all_for_meiva__` or `help()`; agents reach cluster data through the Meiva Guide topic `cluster-data`; see the [decision](../../../docs/decisions/agents/sdk/2026-11-12-meiva-context-not-agent-visible.md)). It is the `MeivaContext` this process runs as: `meiva.context.identity` (`agent_id` (the Agent's UUID), `workspace`, `owns_loop`, `actor`). The exec child rebuilds the host's context from the exec request envelope before surface loading and user code; a launched script derives it from `MEIVA_AGENT_ID`. It raises `AttributeError` in the agent host and bare scripts, as `meiva.state` does outside an exec turn. Free functions such as `meiva.agents.*` read identity and clients from this entry across all threads without a ContextVar. The shared host supplies dependencies explicitly and never binds a current agent to the SDK module. Context and exec-turn state live in `meiva/sdk_surface/context/process/process_context.py` (`meiva.context` / `meiva.state` / `meiva.state_update` delegate there across reloads). `meiva/boot.py` builds lazy clients (`process_clients`), launched-script context, and surface load (`ensure_sdk_surface_installed`, `initialize_context`). An external controller may bind one attachment and restores the prior context on detach.
 
 ### Self & User
 - [self](../../self/README.md) — Agent self (**core** meiva.self): AGENT_ID / MACHINE_SPEC / attach / compact / restart / terminate

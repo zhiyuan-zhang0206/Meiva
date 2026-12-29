@@ -23,9 +23,9 @@ from base.host.boundary.untyped import object_mapping
 from base.log import guard_default_logging as _guard_default_logging
 from meiva.support.context import MeivaContext
 
-from .sdk_surface import process_context
-from .sdk_surface.help import ModelHelpProfile as _ModelHelpProfile
-from .sdk_surface.help import render as _render_help
+from .sdk_surface.context.process import process_context
+from .sdk_surface.introspection.help import ModelHelpProfile as _ModelHelpProfile
+from .sdk_surface.introspection.help import render as _render_help
 
 # ── SDK entry machinery — implementations in `meiva/sdk_surface/` ─────────────
 #
@@ -37,13 +37,13 @@ from .sdk_surface.help import render as _render_help
 # renderer). The
 # entry points are re-exported here; framework controls (the render
 # contextvars, the SDK-disable entries) are imported from their own module.
-from .sdk_surface.pure.render.const import const as const
-from .sdk_surface.pure.render.hidden import hidden_self_members as _hidden_self_members
+from .sdk_surface.introspection.render.const import const as const
+from .sdk_surface.introspection.render.hidden import hidden_self_members as _hidden_self_members
 
 # ── The SDK entry's slots ───────────────────────────────────────────────────
 #
 # `meiva.context`, `meiva.state` and `meiva.state_update` are attribute delegations to the slots in
-# `meiva.sdk_surface.process_context`, which owns their storage, lifecycle and errors. The values
+# `meiva.sdk_surface.context.process.process_context`, which owns their storage, lifecycle and errors. The values
 # are not kept in this module's dictionary, so `importlib.reload(meiva)` neither resets nor
 # duplicates them. An assignment such as `meiva.state = <snapshot>` or `meiva.context = ctx` goes
 # through the property setters below; `del meiva.context` releases the binding.
@@ -112,11 +112,11 @@ class _SdkModule(_ModuleType):
 _sys.modules[__name__].__class__ = _SdkModule
 
 
-# Plugin-load state lives in the SDK installation slot (`meiva.sdk_surface.install`):
+# Plugin-load state lives in the SDK installation slot (`meiva.sdk_surface.lifecycle.install`):
 # an `Installation` once loaded (`.faces` = the agent-runtime faces — state fields /
 # hooks / prompt sections), the slot holds a `Loading` value while a load
 # is in flight; after a failure it re-raises the original error. The agent process does NOT go through this path (it calls
-# `meiva.sdk_surface.extensions.load_extensions` directly from build_graph / host boot and
+# `meiva.sdk_surface.lifecycle.extensions.load_extensions` directly from build_graph / host boot and
 # re-registers built-in hooks after), so a genuinely-unknown `meiva.X` keeps failing fast
 # in `__getattr__` there; nothing to latch in this module.
 
@@ -138,7 +138,7 @@ _init_complete = False
 # agent code, and the import-time trigger at the bottom of this module calls it for a launched
 # script. A persistent-shell child completes the same composition before its first parent import
 # returns; `__getattr__` remains the backstop for a deferred load. The load runs at most once per
-# process; its state is the installation slot (`meiva.sdk_surface.install`): `installed()`
+# process; its state is the installation slot (`meiva.sdk_surface.lifecycle.install`): `installed()`
 # answers "loaded", a `Loading` slot means "in flight, or attempted and failed (no retry)"; the failed
 # state preserves the original exception and a later call re-raises it.
 #
@@ -205,7 +205,7 @@ from . import skills as skills
 from . import ui as ui
 from . import web as web
 from .files import cwd as cwd
-from .sdk_surface import attachment_transport as attachment_transport
+from .sdk_surface.operations.attachments import attachment_transport as attachment_transport
 from .understand import understand as understand
 
 # Agent-visible top-level surface — the namespaces + `help` the agent sees in
@@ -213,7 +213,7 @@ from .understand import understand as understand
 # nothing does `from meiva import *`, and the module's re-exports use redundant-
 # alias imports which the type checker already honors). `const` and the
 # exception classes are deliberately absent: they are plugin-author / framework API,
-# importable but out of the agent's view. The SDK install (`meiva.sdk_surface.install`)
+# importable but out of the agent's view. The SDK install (`meiva.sdk_surface.lifecycle.install`)
 # uses this list for call counting after applying MEIVA_SDK_DISABLE entries.
 __all_for_meiva__ = [
     "agents",
@@ -265,7 +265,7 @@ def _current_help_profile() -> _ModelHelpProfile:
         if attachment_transport.is_external_tool_process():
             return _ModelHelpProfile(hidden_members=_hidden_self_members(None))
         return _ModelHelpProfile()
-    from .sdk_surface import settings as sdk_settings
+    from .sdk_surface.context import settings as sdk_settings
 
     try:
         catalog = sdk_settings.model_catalog()
@@ -305,7 +305,7 @@ _init_complete = True
 # and does not export a process-wide MEIVA_AGENT_ID; gateway / cli do not carry
 # it either. Only an agent-launched child reaches this load — the one
 # import-time trigger the ambient-state lint keeps for the meiva package.
-# Call counting installs with the SDK surface (`meiva.sdk_surface.install.install`),
+# Call counting installs with the SDK surface (`meiva.sdk_surface.lifecycle.install.install`),
 # not here.
 #
 # The formal execution entry validates its request and supplies its own boot

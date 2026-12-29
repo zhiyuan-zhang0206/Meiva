@@ -1,0 +1,10 @@
+exports = ["extensions.py", "install.py", "members", "skill_sources.py"]
+
+[purity]
+"extensions.py" = { mode = "off", why = "the plugin load: it imports the enabled plugins' faces, uninstalls the replaced surface and runs the install, in that order; what a replacing load carries over is decided by the strict context/installation/plans/lifecycle_plan.py" }
+"install.py" = { mode = "off", why = "the one writer of the meiva module: applies SDK disables and call counting, rolls them back and swaps the installation slot" }
+"skill_sources.py" = "strict"
+
+[uses]
+"extensions.py" = ["install.py"]
+"install.py" = ["members"]

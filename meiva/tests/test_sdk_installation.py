@@ -12,8 +12,8 @@ import pytest
 import meiva
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.sdk_surface import install, skill_sources
-from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface, installed
+from meiva.sdk_surface.context.installation.state import NO_SURFACE, SdkSurface, installed
+from meiva.sdk_surface.lifecycle import install, skill_sources
 from meiva.tests.fixtures.probe_namespace import add_probe_namespace
 from meiva.tests.fixtures.sdk import sdk_environment as sdk_environment
 
@@ -117,7 +117,7 @@ def test_an_install_is_fully_removed_by_uninstall(
 def test_load_extensions_installs_call_counting() -> None:
     """`load_extensions` installs the call-counting recorder over the final `meiva.*` surface, so every
     agent's SDK calls get counted."""
-    from meiva.sdk_surface import extensions
+    from meiva.sdk_surface.lifecycle import extensions
 
     extensions.load_extensions()
 

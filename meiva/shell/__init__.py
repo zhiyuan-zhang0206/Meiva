@@ -15,8 +15,9 @@ from base.host.env.processes import PROCESS_RECIPES, ProcessHomes, process_envir
 from base.host.system.hostport import process_account
 from base.paths.scratch import SYSTEM_SCRATCH
 from meiva.files import workspace_base
-from meiva.sdk_surface import attachment_transport, process_context
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.support.host_sdk import ShellNotifyPolicy
 
 from . import background, command_plan

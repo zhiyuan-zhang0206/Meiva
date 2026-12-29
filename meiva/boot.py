@@ -36,10 +36,8 @@ from base.paths.home import home_from_env, user_home
 from base.paths.host_home import host_home
 from meiva.mcps import McpClients
 from meiva.mcps.config import MCP_CONNECT_TIMEOUT_SECONDS
-from meiva.sdk_surface import meiva_module, process_context
-from meiva.sdk_surface.installation import NO_SURFACE, SdkSurface
-from meiva.sdk_surface.model_endpoint import ModelEndpoint
-from meiva.sdk_surface.pure.plans.load_plan import (
+from meiva.sdk_surface import meiva_module
+from meiva.sdk_surface.context.installation.plans.load_plan import (
     IdentityFacts,
     LaunchFacts,
     LoadFacts,
@@ -50,7 +48,10 @@ from meiva.sdk_surface.pure.plans.load_plan import (
     plan_load,
     plan_missing_name,
 )
-from meiva.sdk_surface.settings import FieldReader
+from meiva.sdk_surface.context.installation.state import NO_SURFACE, SdkSurface
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.settings import FieldReader
+from meiva.sdk_surface.operations.model_endpoint import ModelEndpoint
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.identity import launched_identity
@@ -167,7 +168,7 @@ class _SlotFacts:
 
 
 def _slot_facts() -> _SlotFacts:
-    from meiva.sdk_surface.installation import Loading, installed, slot
+    from meiva.sdk_surface.context.installation.state import Loading, installed, slot
 
     current = installed()
     holder = slot()
@@ -217,7 +218,7 @@ def ensure_sdk_surface_installed(
     credentials: HostCredentials | None = None,
 ) -> None:
     from base import paths
-    from meiva.sdk_surface import install as _sdk_install
+    from meiva.sdk_surface.lifecycle import install as _sdk_install
 
     guard_default_logging()
     if context is not None:
@@ -275,11 +276,11 @@ def ensure_sdk_surface_installed(
 # slot and on the context the caller holds. `LOAD_SURFACE` is not one of them: it needs the owners
 # `LoadInputs` carries and goes through `load_surface`, so asking for it here is a caller bug.
 def settle_installed(step: LoadStep) -> None:
-    from meiva.sdk_surface import sdk_disable
+    from meiva.sdk_surface.context.installation.failure import raise_load_failure
 
     match step:
         case LoadStep.RAISE_FAILURE:
-            sdk_disable.raise_load_failure()
+            raise_load_failure()
         case LoadStep.BIND_CATALOG | LoadStep.NOTHING:
             return
         case LoadStep.LOAD_SURFACE:
@@ -293,7 +294,7 @@ def settle_installed(step: LoadStep) -> None:
 # (the agent host) asks here so the surface it installs honors the same `MEIVA_SDK_DISABLE`
 # a launched child does.
 def process_disable_entries() -> tuple[str, ...]:
-    from meiva.sdk_surface import sdk_disable
+    from meiva.sdk_surface.lifecycle.members import sdk_disable
 
     return tuple(sdk_disable.env_entries(os.environ))
 
@@ -398,14 +399,14 @@ def _context_host_identity(context: MeivaContext | None) -> MachineIdentityReade
 
 
 def _apply_disable(entries: tuple[str, ...]) -> None:
-    from meiva.sdk_surface import sdk_disable
+    from meiva.sdk_surface.lifecycle.members import sdk_disable
 
     sdk_disable.apply_entries(list(entries))
 
 
 def load_surface(inputs: LoadInputs) -> None:
-    from meiva.sdk_surface import install as _sdk_install
-    from meiva.sdk_surface.extensions import load_extensions
+    from meiva.sdk_surface.lifecycle import install as _sdk_install
+    from meiva.sdk_surface.lifecycle.extensions import load_extensions
 
     try:
         _ = load_extensions(
@@ -455,7 +456,8 @@ def is_launched_process() -> bool:
 
 
 def maybe_load_plugins_for_missing(name: str) -> bool:
-    from meiva.sdk_surface import agent_identity, sdk_disable
+    from meiva.sdk_surface.context.installation.failure import raise_load_failure
+    from meiva.sdk_surface.context.process import agent_identity
 
     def facts(*, launched_child: bool | None) -> MissingNameFacts:
         state = _slot_facts()
@@ -473,7 +475,7 @@ def maybe_load_plugins_for_missing(name: str) -> bool:
         step = plan_missing_name(facts(launched_child=agent_identity.is_launched_child()))
     match step:
         case MissingNameStep.RAISE_FAILURE:
-            sdk_disable.raise_load_failure()
+            raise_load_failure()
             return False
         case MissingNameStep.LOAD:
             ensure_sdk_surface_installed()

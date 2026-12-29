@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
 
 
 class TestCoerceStr:

@@ -1,0 +1,10 @@
+exports = ["failure.py", "plans", "state.py", "tests"]
+
+[purity]
+"state.py" = "strict"
+"failure.py" = "strict"
+
+[uses]
+"failure.py" = ["plans", "state.py"]
+"plans" = ["state.py"]
+"tests" = ["state.py"]

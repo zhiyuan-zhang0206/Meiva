@@ -9,7 +9,7 @@ from typing import assert_never
 
 from base.clock import Timers
 from base.host.net.resilience import Policy
-from meiva.sdk_surface.batch import run_batch
+from meiva.sdk_surface.operations.batching.batch import run_batch
 from meiva.web import brave, deepseek
 from meiva.web.deps import SearchDeps, SearchProvider
 from meiva.web.plans import SearchPlan

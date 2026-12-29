@@ -51,7 +51,7 @@ __all__ = [
 @pytest.fixture(autouse=True)
 def no_pinned_sdk_context_leaks() -> Iterator[None]:
     yield
-    surface = sys.modules.get("meiva.sdk_surface.process_context")
+    surface = sys.modules.get("meiva.sdk_surface.context.process.process_context")
     if surface is None:
         return
     unbind = getattr(surface, "unbind_context", None)
@@ -93,8 +93,8 @@ def _restore_call_counting(sdk_call_counting: None) -> None:
     """Per-test isolation for the process-global `meiva` singleton's call-counting state:
     whatever a test wrapped, the next test sees the bare callables again.
 
-    `meiva.sdk_surface.extensions.load_extensions()` installs the call-counting recorder as part of
-    the SDK installation (`meiva.sdk_surface.install`), which replaces every public
+    `meiva.sdk_surface.lifecycle.extensions.load_extensions()` installs the call-counting recorder as part of
+    the SDK installation (`meiva.sdk_surface.lifecycle.install`), which replaces every public
     `meiva.*` callable — plus the `meiva.mcps._call_raw` MCP funnel — with a recording
     proxy, and nothing ever put them back. `load_extensions()` is reached directly
     *and* lazily, via `meiva/__init__.py:ensure_sdk_surface_installed` on an `meiva.*` miss, so

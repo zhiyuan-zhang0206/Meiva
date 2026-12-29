@@ -26,10 +26,11 @@ from typing import TypeGuard
 from base.host.atomic_io import write_text_atomic
 from base.log import logger
 from base.paths.home import user_home
-from meiva.sdk_surface import agent_identity, attachment_transport, process_context
-from meiva.sdk_surface.installation import installed
-from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.context.installation.state import installed
+from meiva.sdk_surface.context.process import agent_identity, process_context
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.operations.attachments import attachment_transport
+from meiva.sdk_surface.operations.attachments.attach_plan import resolve_in
 from meiva.support.context import MeivaContext
 
 

@@ -14,7 +14,7 @@ import psutil
 import pytest
 
 import meiva
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent
 

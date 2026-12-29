@@ -13,7 +13,9 @@ def non_agent_import_unbound_context() -> None:
 
     os.environ.pop("MEIVA_AGENT_ID", None)
     import meiva
-    from meiva.sdk_surface import install, installation, process_context
+    from meiva.sdk_surface.context.installation import state as installation
+    from meiva.sdk_surface.context.process import process_context
+    from meiva.sdk_surface.lifecycle import install
 
     assert getattr(meiva, "context", None) is None
     assert installation.installed() is None
@@ -26,7 +28,7 @@ def non_agent_import_unbound_context() -> None:
     assert meiva.context is manual
     assert installation.installed() is None
     process_context.unbind_context()
-    from meiva.sdk_surface.tests.installation_holder import held_installation
+    from meiva.sdk_surface.context.installation.tests.installation_holder import held_installation
 
     with held_installation(installation.Installation.bare()):
         meiva.ensure_sdk_surface_installed()
@@ -49,7 +51,7 @@ def launched_identity() -> None:
     import json
 
     import meiva
-    from meiva.sdk_surface import agent_identity
+    from meiva.sdk_surface.context.process import agent_identity
     from meiva.support.context import MeivaContext
     from meiva.support.context.identity import AgentIdentity
     from meiva.support.context.tests.agents import agent_uuid
@@ -78,7 +80,7 @@ def unestablished_identity() -> None:
     import json
 
     import meiva
-    from meiva.sdk_surface import agent_identity
+    from meiva.sdk_surface.context.process import agent_identity
 
     outcome: dict[str, object] = {"agent_id": agent_identity.agent_id()}
     for name, call in (

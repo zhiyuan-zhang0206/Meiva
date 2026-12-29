@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva/sdk_surface/pure/plans/installation/slot_plan.py` and `attempt_plan.py` unit tests: what
+# `meiva/sdk_surface/context/installation/plans/slot_plan.py` and `attempt_plan.py` unit tests: what
 # the installation slot of the `meiva` module becomes after a skill root
 # mounted or unmounted and a load attempt, and what a failed load left
 # in it. Asserted by value on `Installation` values; nothing here touches the module. The slot
@@ -10,20 +10,20 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from meiva.sdk_surface.installation import (
+from meiva.sdk_surface.context.installation.plans.attempt_plan import (
+    attempt_marked,
+    load_failure,
+)
+from meiva.sdk_surface.context.installation.plans.slot_plan import (
+    SlotWrite,
+    mounted,
+    unmounted,
+)
+from meiva.sdk_surface.context.installation.state import (
     Installation,
     Loading,
     SDKDisabled,
     SkillProvider,
-)
-from meiva.sdk_surface.pure.plans.installation.attempt_plan import (
-    attempt_marked,
-    load_failure,
-)
-from meiva.sdk_surface.pure.plans.installation.slot_plan import (
-    SlotWrite,
-    mounted,
-    unmounted,
 )
 
 

@@ -8,8 +8,9 @@ from base.api_contracts.conversation.inbox_delivery import InboxDelivery, parse_
 from base.api_contracts.host.agent_roster import DEFAULT_DIRECTORY_LIMIT
 from base.api_contracts.host.agent_roster import AgentDirectoryRow as AgentRow
 from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
-from meiva.sdk_surface import attachment_transport, process_context
-from meiva.sdk_surface.validation import coerce_str, coerce_typed, peer_target
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed, peer_target
+from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.support.host_sdk import AgentMessageRow, AgentStatusRow, ReadAgentDirectory, SpawnAgent
 
 __all_for_meiva__ = [

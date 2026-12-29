@@ -266,7 +266,7 @@ def test_child_applies_overlay_framework(tmp_path: Path) -> None:
     proc, _request, result = spawn_real_child(
         tmp_path,
         (
-            "from meiva.sdk_surface.settings import agent_model, agent_setting\n"
+            "from meiva.sdk_surface.context.settings import agent_model, agent_setting\n"
             "print(agent_model())\n"
             "print(agent_setting('llm_stream_ttft_timeout_seconds'))\n"
         ),

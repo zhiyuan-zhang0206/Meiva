@@ -86,7 +86,7 @@ absent it, non-underscore public names). This is a distinct name from Python's
 them, and re-exports ride redundant-alias imports). Do not re-add `__all__` to an
 `meiva` namespace module — it would be an inert, drifting duplicate and would
 reopen the `reportUnsupportedDunderAll` suppressions the split removed. The one
-source of truth is `meiva.sdk_surface.discovery.agent_visible_names()`; rationale in
+source of truth is `meiva.sdk_surface.introspection.discovery.agent_visible_names()`; rationale in
 the `__all_for_meiva__` split (see git log for design rationale).
 
 `help()` rendered output = `# fqn` Markdown heading + Python stub body. Heading
@@ -122,9 +122,9 @@ both are declared data — never a second copy of a contract:
   `meiva.self.attach` on its own). A hidden member still exists and still calls — hide what the
   model should not read, not what it cannot use (`MEIVA_SDK_DISABLE` is the removal knob).
   The adapter kind enters through the same profile: `ModelHelpProfile` in
-  `meiva/sdk_surface/help.py` passes the harness to `hidden_self_members`, which hides
+  `meiva/sdk_surface/introspection/help.py` passes the harness to `hidden_self_members`, which hides
   `meiva.self.attach` and `meiva.self.compact` for an external CLI harness
-  (`meiva/sdk_surface/pure/render/hidden.py`); the hidden entries also refuse the call, naming
+  (`meiva/sdk_surface/introspection/render/hidden.py`); the hidden entries also refuse the call, naming
   what the CLI offers instead.
 - **Text.** `@doc_variants(terse="...")` on a function, class or module declares alternative
   contracts; `ModelSpec.sdk_doc_style` selects one per model. The docstring stays the default,
@@ -210,4 +210,4 @@ Rules for a variant:
    plain shell tuples, document the element order in the function docstring. See
    [SDK return shapes](python-conventions.md#sdk-return-shapes).
 
-Every other `meiva/` module — framework code such as `meiva/sdk_surface/install.py`, whatever its name — is out of scope (audience is the framework or feature authors, not the agent) and may keep the dev perspective.
+Every other `meiva/` module — framework code such as `meiva/sdk_surface/lifecycle/install.py`, whatever its name — is out of scope (audience is the framework or feature authors, not the agent) and may keep the dev perspective.

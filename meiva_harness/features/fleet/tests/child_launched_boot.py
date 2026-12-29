@@ -7,7 +7,7 @@ def launched_imports_share_boot() -> None:
     os.environ["TZ"] = "UTC"
     import meiva
     from meiva.agents import spawn
-    from meiva.sdk_surface.installation import Installation, installed
+    from meiva.sdk_surface.context.installation.state import Installation, installed
     from meiva.support.context import MeivaContext
     from meiva.support.context.clients import ClientSet
 

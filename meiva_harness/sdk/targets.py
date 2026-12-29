@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from loguru import logger
 
-from meiva.sdk_surface.batch import run_batch
+from meiva.sdk_surface.operations.batching.batch import run_batch
 
 __all__ = ["TargetFailure", "run_targets"]
 

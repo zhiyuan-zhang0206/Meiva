@@ -10,7 +10,9 @@ from pathlib import Path
 import pytest
 
 from base.paths import skills_dir
-from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
+from meiva.sdk_surface.context.process.tests.context_home import (
+    context_over_unit_home as context_over_unit_home,
+)
 from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.graph.tests.prompt.skill_support import write_skill
 from meiva_harness.input_composer.prompt.live import (

@@ -33,7 +33,7 @@ with explicit read conditions.
 
 ## Key Dependencies
 - [System Prompt — System Prompt](../../meiva_harness/agent/graph/docs/system-prompt/system-prompt.md) — the capabilities section that indexes them (whole catalog by default)
-- Discovery/merging in `meiva/skills/__init__.py` (`_scan_tree` / `_mount` / `_flatten`); `meiva/sdk_surface/skill_sources.py` is just a registry for feature skill-root providers (project-local roots from `meiva_code`) (register/clear/roots), **unrelated to agents-contract**
+- Discovery/merging in `meiva/skills/__init__.py` (`_scan_tree` / `_mount` / `_flatten`); `meiva/sdk_surface/lifecycle/skill_sources.py` is just a registry for feature skill-root providers (project-local roots from `meiva_code`) (register/clear/roots), **unrelated to agents-contract**
 
 ## Entry Points
 - `meiva/skills/__init__.py` — scans `~/.meiva/skills/` and provider roots, merges the skill tree; `help()` loads SKILL.md by path

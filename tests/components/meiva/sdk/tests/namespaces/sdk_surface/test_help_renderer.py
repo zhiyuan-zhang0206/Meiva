@@ -20,11 +20,11 @@ from typing import cast
 import pytest
 
 import meiva
-from meiva.sdk_surface.discovery import (
+from meiva.sdk_surface.introspection.discovery import (
     Constant,
     module_children,
 )
-from meiva.sdk_surface.help import (
+from meiva.sdk_surface.introspection.help import (
     ModelHelpProfile,
     NotHelpTargetError,
     render,

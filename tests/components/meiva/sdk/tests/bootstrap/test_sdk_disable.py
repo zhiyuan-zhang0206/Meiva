@@ -74,11 +74,12 @@ def test_help_still_renders_when_skills_is_disabled() -> None:
 def test_env_disable_refuses_a_framework_module() -> None:
     """Disabling framework code (identity, the surface machinery) would break the
     framework, not scope the agent's view — the SDK install fails fast instead."""
-    code, _out, err = _run("noop", env_disable="sdk_surface.agent_identity")
+    code, _out, err = _run("noop", env_disable="sdk_surface.context.process.agent_identity")
     assert code != 0
     assert "ValueError" in err, err
     assert (
-        "entry 'sdk_surface.agent_identity' names the framework module meiva.sdk_surface" in err
+        "entry 'sdk_surface.context.process.agent_identity' names the framework module meiva.sdk_surface"
+        in err
     ), err
 
 
@@ -87,5 +88,5 @@ def test_runtime_disable_refuses_a_framework_module_and_its_members() -> None:
     assert code == 0, err
     assert out.splitlines()[:2] == [
         "refused sdk_surface True",
-        "refused sdk_surface.agent_identity.agent_id True",
+        "refused sdk_surface.context.process.agent_identity.agent_id True",
     ], out

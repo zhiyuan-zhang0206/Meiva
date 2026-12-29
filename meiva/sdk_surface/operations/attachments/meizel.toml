@@ -1,0 +1,15 @@
+exports = ["attach_model.py", "attach_plan.py", "attach_request.py", "attachment_transport.py"]
+
+[roots]
+"attachment_transport.py" = { kinds = ["environ", "home"], why = "The Node SDK client reads the private host socket address established by its own provider launch, before any legacy bootstrap; the shell of an external harness binds no context, so its Meiva home is resolved here from the same environment and the account's home" }
+
+[purity]
+"attachment_transport.py" = { mode = "off", why = "the shell of meiva.self.attach: it reads the agent's model, the catalog, the turn and the state-update slot, resolves the path the pure expansion named and stats the file, and appends the entry to the turn's update; the gate and the type checks, the home expansion, the refusals over the file facts, what a stat means, the model that runs and whether the process registers inside a turn are decided by the strict attach_request.py, attach_model.py and attach_plan.py" }
+"attach_model.py" = "strict"
+"attach_plan.py" = "strict"
+"attach_request.py" = "strict"
+
+[uses]
+"attach_model.py" = ["attach_plan.py"]
+"attach_request.py" = ["attach_model.py", "attach_plan.py"]
+"attachment_transport.py" = ["attach_model.py", "attach_plan.py", "attach_request.py"]

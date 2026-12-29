@@ -21,7 +21,8 @@ import meiva
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import SettingValues
-from meiva.sdk_surface import install, process_context
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import install
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva.tests.fixtures.scripted_chat_model import Script
 from meiva_harness.features.code.tests.surface_support import (

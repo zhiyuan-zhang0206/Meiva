@@ -4,7 +4,7 @@ An SDK installation retains the Clock value its root supplied (`Installation.clo
 Timestamped operations obtain their clock from a bound context, or from the
 installed clock when unbound; a partial context missing a
 clock fails explicitly rather than borrowing the installation.
-`meiva.sdk_surface.process_context.loaded_code_image()` returns the immutable
+`meiva.sdk_surface.context.process.process_context.loaded_code_image()` returns the immutable
 first-load code fact and does not reread a moved checkout on reload or late
 attachment.
 

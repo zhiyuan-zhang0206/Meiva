@@ -79,7 +79,7 @@ def code_registry() -> ExtensionRegistry:
 # meiva:note
 # Install meiva_code's SDK surface over this test's catalog and configuration authority.
 def install_code_surface(catalog: ModelCatalog, authority: SettingValues) -> None:
-    from meiva.sdk_surface import install
+    from meiva.sdk_surface.lifecycle import install
     from meiva_harness.features.code import surface
 
     install.install(

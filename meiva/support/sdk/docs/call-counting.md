@@ -1,7 +1,7 @@
 # SDK-call counting
 
 Every public SDK entry is counted under the function's dotted name
-(`meiva/sdk_surface/call_counting.py`). Nested public calls each count. Feature wrap layers share
+(`meiva/sdk_surface/lifecycle/members/call_counting.py`). Nested public calls each count. Feature wrap layers share
 one final installed recorder for the same public function. A call that raises still counts: it
 really executed.
 

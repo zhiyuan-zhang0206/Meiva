@@ -1,0 +1,204 @@
+"""The installed SDK surface as a value, and the one slot on the `meiva` module that holds it.
+
+`Installation` is what `meiva.sdk_surface.lifecycle.install` put into the process: the project-context reader, skill
+providers, the call-counting ledger and the SDK-disable entries. It is frozen: a change builds a new value
+and swaps the holder. The holder is a single attribute on the `meiva` module (`__sdk_installation__`);
+`installed()` reads it.
+
+This module is the read side every SDK piece below the installer shares (`settings`,
+`sdk_disable`, `skill_sources`, the agent kernel, tests). `install.py` is the one writer.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TypedDict
+
+from base.api_contracts.harness.arp.jsonl import ModelEndpoint, ModelFacts
+from base.clock import Clock
+from base.host.env.credential_contract import CredentialSource
+from base.lm.provider_keys import ProviderKeys
+from meiva.sdk_surface import meiva_module
+
+SkillProvider = Callable[[], list[Path]]
+
+
+# meiva:note
+# What a process root adds to the SDK surface beyond the framework namespaces: the project-context reader and
+# the skill-root providers the process's own built-in features declare. A root names its surface
+# explicitly (the exec child names its own); a process that names none installs the framework
+# surface alone.
+@dataclass(frozen=True)
+class SdkSurface:
+    read_project_context: Callable[[Path], None] | None = None
+    skill_sources: tuple[SkillProvider, ...] = ()
+
+
+NO_SURFACE = SdkSurface()
+
+
+def require_surface(value: object) -> SdkSurface:
+    """The value a composition root hands over by module name, checked to be an `SdkSurface`."""
+    if not isinstance(value, SdkSurface):
+        raise TypeError(f"expected an SdkSurface, got {type(value).__name__}")
+    return value
+
+
+# meiva:note
+# What one applied piece of an SDK installation did to the process, as data: the installer's
+# ledger of reversals. Uninstalling reads the ledger newest-first and reverses each record
+# (`install._run`); the records name the objects they touched, so reversing one needs
+# nothing from the code that applied it.
+@dataclass(frozen=True)
+class SDKDisabled:
+    restore: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class CallCountingAdded:
+    targets: tuple[tuple[object, str], ...]
+
+
+type Reversal = SDKDisabled | CallCountingAdded
+
+
+# meiva:note
+# Optional root collaborator and disable-entry keyword arguments accepted by `install` and
+# forwarded by `load_extensions`. Each collaborator is named by the narrowest type this module
+# needs, and for one it only stores and hands back that is `object`: the shell able to say what
+# a configuration authority is -- and to refuse a value that is not one -- is
+# `settings.config_authority`, which reads through it.
+class InstallOptions(TypedDict, total=False):
+    catalog: ModelFacts | None
+    model_endpoint: ModelEndpoint | None
+    provider_keys: ProviderKeys | None
+    credentials: CredentialSource | None
+    authority: object | None
+    clock: Clock | None
+    disabled_entries: Sequence[str]
+
+
+# meiva:note
+# What the installed SDK surface put into the process, and how to take it back.
+#
+# Frozen: a change builds a new value and swaps the holder (`SLOT`) — see the module docstring.
+# The project-context reader and provider tuple are snapshots taken when the installation was built;
+# `undo` is the ledger of reversals in application order (run newest-first, once, on the way
+# out).
+@dataclass(frozen=True)
+class Installation:
+    skill_providers: tuple[SkillProvider, ...]
+    counted: tuple[tuple[object, str], ...]
+    disabled: frozenset[str]
+    undo: tuple[Reversal, ...]
+    read_project_context: Callable[[Path], None] | None = None
+    disable_batches: tuple[tuple[str, ...], ...] = ((),)
+    catalog: ModelFacts | None = None
+    model_endpoint: ModelEndpoint | None = None
+    provider_keys: ProviderKeys | None = None
+    credentials: CredentialSource | None = None
+    authority: object | None = None
+    clock: Clock | None = None
+
+    # meiva:note
+    # An installation that holds no wrap or skill root: only the root values it is given.
+    @classmethod
+    def bare(
+        cls,
+        *,
+        catalog: ModelFacts | None = None,
+        provider_keys: ProviderKeys | None = None,
+        credentials: CredentialSource | None = None,
+        authority: object | None = None,
+    ) -> Installation:
+        return cls(
+            skill_providers=(),
+            counted=(),
+            disabled=frozenset(),
+            undo=(),
+            catalog=catalog,
+            provider_keys=provider_keys,
+            credentials=credentials,
+            authority=authority,
+        )
+
+    # meiva:note
+    # The installation of a process that mounts a skill root before the SDK surface installs. It
+    # meters nothing; a later `install` replaces the whole value.
+    @classmethod
+    def bare_provider_mount(cls, provider: SkillProvider) -> Installation:
+        return replace(cls.bare(), skill_providers=(provider,))
+
+    def require_catalog(self) -> ModelFacts:
+        """Return this installation's explicit model facts or refuse a non-model installation."""
+        if self.catalog is not None:
+            return self.catalog
+        if self.model_endpoint is None:
+            raise RuntimeError("the SDK installation carries no ModelCatalog")
+        return self.model_endpoint.catalog
+
+    # meiva:note
+    # Return the provider keys this installation's root read or refuse a keyless one.
+    def require_provider_keys(self) -> ProviderKeys:
+        if self.provider_keys is not None:
+            return self.provider_keys
+        if self.credentials is not None:
+            return ProviderKeys(self.credentials.load().delivered())
+        raise RuntimeError("the SDK installation carries no ProviderKeys")
+
+
+# The installation is recorded on the `meiva` module object itself — the one process-wide thing it
+# describes — rather than in a module global of its own. A loading value
+# retains the original error of a failed load.
+SLOT = "__sdk_installation__"
+
+
+@dataclass(frozen=True)
+class Loading:
+    """An in-flight load, or its failure; neither is a successful installation."""
+
+    installation: Installation | None = None
+    failure: BaseException | None = None
+
+
+LOADING = Loading()
+
+
+def slot() -> Installation | Loading | None:
+    """The raw holder value: an `Installation`, a `Loading` marker, or None."""
+    value = getattr(meiva_module(), SLOT, None)
+    return value if isinstance(value, (Installation, Loading)) else None
+
+
+def installed() -> Installation | None:
+    """The current installation, or None before `install` / after `uninstall`."""
+    value = slot()
+    if isinstance(value, Loading):
+        return value.installation
+    return value if isinstance(value, Installation) else None
+
+
+def provider_keys() -> ProviderKeys:
+    installation = installed()
+    if installation is None:
+        raise RuntimeError("the SDK installation carries no ProviderKeys")
+    return installation.require_provider_keys()
+
+
+def model_catalog() -> ModelFacts:
+    installation = installed()
+    if installation is None:
+        raise RuntimeError("the SDK installation carries no ModelCatalog")
+    return installation.require_catalog()
+
+
+def require_model_endpoint() -> ModelEndpoint:
+    installation = installed()
+    if installation is None or installation.model_endpoint is None:
+        raise RuntimeError(
+            "this process has no model access: meiva.understand and meiva.web.fetch work in code "
+            "a Meiva Harness Agent or a schedule runs, not in an external harness's shell"
+        )
+    return installation.model_endpoint

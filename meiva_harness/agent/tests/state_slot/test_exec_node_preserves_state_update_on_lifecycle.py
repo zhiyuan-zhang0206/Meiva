@@ -12,7 +12,7 @@ from langchain_core.messages import HumanMessage, RemoveMessage
 
 from base.host.boundary.json_values import is_object_dict
 from base.tests.langgraph_views import command_update, update_messages
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva_harness.agent.execution.tests.launch import install_harness_entrypoint
 from meiva_harness.agent.graph.exec.node import exec_node_impl
 from meiva_harness.agent.graph.exec.process import SubprocessExecProcess

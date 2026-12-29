@@ -15,8 +15,8 @@ from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import PROCESS_RECIPES
 from base.host.runtime_interpreter import runtime_venv
 from base.paths import repo_root
-from meiva.sdk_surface import attachment_transport
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.shell import session_env, session_plan
 from meiva.shell.session_env import SessionHost
 from meiva.shell.session_plan import validate_ttl

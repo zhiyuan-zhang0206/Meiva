@@ -26,7 +26,7 @@ capability, count, size, and image dimension limits. The limits, the
 `ATTACH_MEDIA_MIME` suffix table and `media_type_for_mime` (a MIME type's
 `ModelSpec.media_types` vocabulary entry: image, pdf, audio, video) live in the
 import-free `base/lm/attach/constants.py` leaf, shared with the SDK surfaces
-(`meiva.sdk_surface.attachment_transport`, `meiva.understand`,
+(`meiva.sdk_surface.operations.attachments.attachment_transport`, `meiva.understand`,
 `meiva_harness.agent.graph._attach_merge`) so none of them pulls the provider stack.
 `meiva.understand` also builds its media blocks with the packer's `media_block`
 and judges a file's size with its `file_size_error`, so a model receives media
