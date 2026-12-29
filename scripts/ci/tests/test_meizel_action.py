@@ -53,11 +53,12 @@ def _install_fake_python3(bin_dir: Path, log_path: Path, *, create_bin: bool) ->
 
 
 def _run_action(
-    tmp_path: Path, *, pyproject_text: str, create_bin: bool = True
+    tmp_path: Path, *, pyproject_text: str, lock: str = "", create_bin: bool = True
 ) -> subprocess.CompletedProcess[str]:
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "pyproject.toml").write_text(pyproject_text, encoding="utf-8")
+    _ = (repo / "pyproject.toml").write_text(pyproject_text, encoding="utf-8")
+    _ = (repo / "uv.lock").write_text(lock, encoding="utf-8")
     runner_temp = tmp_path / "runner-temp"
     runner_temp.mkdir()
     github_env = tmp_path / "github_env"
@@ -96,7 +97,17 @@ def test_passes_all_platform_marker_pins_and_exports_bin(tmp_path: Path) -> None
     pyproject = (
         "[dependency-groups]\ndev = [\n" + "".join(f'    "{pin}",\n' for pin in pins) + "]\n"
     )
-    result = _run_action(tmp_path, pyproject_text=pyproject)
+    hashes = [f"sha256:{digit * 64}" for digit in "abc"]
+    wheels = [
+        {"url": pin.split(" @ ", 1)[1].split(" ; ", 1)[0], "hash": digest}
+        for pin, digest in zip(pins, hashes, strict=True)
+    ]
+    lock = "".join(
+        f'[[package]]\nname = "meizel"\nwheels = [{{ url = "{wheel["url"]}", '
+        f'hash = "{wheel["hash"]}" }}]\n'
+        for wheel in wheels
+    )
+    result = _run_action(tmp_path, pyproject_text=pyproject, lock=lock)
     assert result.returncode == 0, result.stderr
     recorded = object_of(json.loads, (tmp_path / "pip_log.json").read_text(encoding="utf-8"))
     assert is_object_dict(recorded)
@@ -105,7 +116,10 @@ def test_passes_all_platform_marker_pins_and_exports_bin(tmp_path: Path) -> None
     assert is_object_list(args)
     assert isinstance(reqs, str)
     assert "--no-deps" in args
-    assert reqs.splitlines() == pins
+    assert "--require-hashes" in args
+    assert reqs.splitlines() == [
+        f"{pin} --hash={digest}" for pin, digest in zip(pins, hashes, strict=True)
+    ]
     target = tmp_path / "runner-temp" / "meizel-site"
     assert (tmp_path / "github_env").read_text(encoding="utf-8") == f"PYTHONPATH={target}\n"
     assert (tmp_path / "github_path").read_text(encoding="utf-8") == f"{target / 'bin'}\n"

@@ -1,6 +1,7 @@
 exports = ["cli.py", "pull_requests", "rust_bridge_parity_check.py", "scale_benchmark.py", "scale_benchmark_report.py", "shard_counts.py", "test_cache_shadow.py", "tests"]
 
 [uses]
+"test_cache_shadow.py" = ["test_cache_evidence.py"]
 "cli.py" = ["pull_requests"]
 "pull_requests" = ["collection_tracebacks.py"]
 "scale_benchmark.py" = ["scale_benchmark_report.py"]

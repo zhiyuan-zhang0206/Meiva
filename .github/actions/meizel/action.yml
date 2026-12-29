@@ -1,7 +1,7 @@
 name: "Make the pinned meizel importable to the runner's python3"
 description: >
   The locality checker is a dependency pinned in pyproject.toml's dev group (one or more
-  platform-marker requirements). Jobs that run the repository's stdlib-only scripts with the
+  platform-marker requirements). The wheel hashes come from uv.lock. Jobs that run the repository's stdlib-only scripts with the
   runner's own python3, before or without the project environment, install the matching pinned
   requirement (no runtime dependencies) into a directory of their own, put it on PYTHONPATH, and
   put its bin/ directory (bundling meizel-rs) on PATH.
@@ -20,11 +20,19 @@ runs:
         pins = [item for item in group if isinstance(item, str) and item.startswith("meizel @ ")]
         if not pins:
             raise SystemExit("no 'meizel @ ' pin found in dependency-groups.dev")
+        with open("uv.lock", "rb") as handle:
+            wheels = {
+                wheel["url"]: wheel["hash"]
+                for package in tomllib.load(handle)["package"]
+                if package["name"] == "meizel"
+                for wheel in package["wheels"]
+            }
         for pin in pins:
-            print(pin)
+            url = pin.split(" @ ", 1)[1].split(" ; ", 1)[0]
+            print(f"{pin} --hash={wheels[url]}")
         PY
         target="$RUNNER_TEMP/meizel-site"
-        python3 -m pip install --quiet --disable-pip-version-check --no-deps --target "$target" -r "$reqs"
+        python3 -m pip install --quiet --disable-pip-version-check --no-deps --require-hashes --target "$target" -r "$reqs"
         echo "PYTHONPATH=$target${PYTHONPATH:+:$PYTHONPATH}" >> "$GITHUB_ENV"
         if [[ -d "$target/bin" ]]; then
           echo "$target/bin" >> "$GITHUB_PATH"

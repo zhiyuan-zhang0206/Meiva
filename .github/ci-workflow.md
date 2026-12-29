@@ -4,8 +4,10 @@
 The `classify` job runs the diff checks and a bounded Gitleaks scan, and
 [decides which side a change touches](../scripts/ci/pull_requests/classify_paths.py).
 A backend change runs the whole backend suite, a frontend change runs the whole
-frontend suite, and documentation-only changes run neither. No test is chosen
-from the diff. The macOS helper and host-mark smoke jobs run when their paths change.
+frontend suite, and documentation-only changes run neither. Changes to the CI
+workflow or to its frontend cache wiring also run the frontend suite. No test
+is chosen from the diff. The macOS helper and host-mark smoke jobs run when
+their paths change.
 
 The nightly run of `main` owns whole-tree Ruff and BasedPyright and every
 smoke job.

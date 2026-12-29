@@ -35,23 +35,25 @@ reports, missing or malformed evidence, optional empty buckets and retry reports
 and reproduces a crashed pytest and a zero-execution pytest. Forks, Dependabot
 and canonical runs use the same test verdict.
 
-## Static test cache shadow mode
+## Test cache shadow mode
 
-The optional shadow jobs measure which static test files could reuse a previous
-pass. The planner runs in parallel with the five static pytest shards. The
-shards execute in full, and JUnit remains the source of the required verdict.
-The **backend static test cache report (shadow)** job waits for both and
-summarizes the plan hit rate, false positives, unbounded inputs, and estimated
-testcase time saved. The time sums pytest testcase durations for
-passing cache hits across the shards. Parallel execution makes it different from
-wall-clock savings.
+The pytest and Vitest shadow plans run alongside the required test jobs. The
+required jobs continue to run their whole suites and validate their original
+JUnit reports. The shadow report jobs wait for their plans and runner
+artifacts, then summarize hit rate, proposed skips that failed, and estimated
+testcase time saved. Testcase time sums durations across workers.
 
-The report compares the whole-lane plan with the latest JUnit for each shard.
-A failure in any shard makes a planned hit a false positive and raises a warning.
-The pass snapshot advances only when the static matrix passes and has all five
-validated reports, since pytest-split can spread one file across multiple shards.
-A run restores its ref's cache first and can fall back to the cache from `main`.
-PR snapshots stay scoped to their merge ref.
+Each v2 plan uses the runner's collected inventory, dependency lock and runtime
+versions. Evidence from the test job binds its actual invocation, before and
+after source snapshots, exit code and unchanged JUnit bytes. The report checks
+the evidence in strict mode before recording or exporting passes. The Python
+report waits for five shards because pytest-split can spread one file over
+different shards. The Vitest report uses the main configuration's JUnit; the
+serial flaky suite retains its own gate.
+
+The Actions cache restores the current ref first and can fall back to main.
+The v2 namespace isolates these snapshots from v1. PR snapshots stay scoped to
+their merge ref.
 
 ## Executed-test counts
 

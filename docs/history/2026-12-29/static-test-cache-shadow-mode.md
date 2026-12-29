@@ -15,3 +15,5 @@ Test selection remains a separate decision. The shadow results provide the hit
 rate, failure evidence, and unbounded-input reasons for that decision.
 
 [CI test gate](../../../.github/test-gate.md)
+
+The v2 protocol adds [runner evidence](test-cache-runner-receipts.md).
