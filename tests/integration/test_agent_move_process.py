@@ -12,6 +12,7 @@ import httpx
 import psutil
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from mmhr.agent_host.invocation.host_schedules.store import (
     NewSchedule,
@@ -28,8 +29,6 @@ from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
     agent_list_when,
     get_when,
-    read_node_document,
-    save_node_config,
     start_host,
     user_key,
 )
@@ -113,14 +112,9 @@ async def _cluster(
     empty, holding = configure_user_relay(
         target, source, ports[0], ports[1], ports[2], ports[3], ports[3]
     )
-    # The target's own `workspace` directory exists, so the Agent needs a path of its own.
-    workspace = source / "workspaces" / "research"
-    workspace.mkdir(parents=True)
-    document = read_node_document(source, holding)
-    (agent,) = _ROWS.validate_python(document["agents"])
-    agent["workspace"] = str(workspace)
-    document["agents"] = [agent]
-    save_node_config(source, holding, document)
+    workspace = agent_workspace_path(source, AGENT)
+    # The relay fixture drops the Agent's target registry row after creating its directory.
+    agent_workspace_path(target, AGENT).rmdir()
     here, there = _Host(source, holding, ports[4]), _Host(target, empty, ports[5])
     try:
         await here.start()
@@ -236,9 +230,9 @@ def _leave_work_behind(home: Path, workspace: Path) -> None:
     _store_schedule(home, 17, _DUE, "wake")
 
 
-async def _assert_arrived(target: _Host, workspace: Path) -> None:
+async def _assert_arrived(target: _Host) -> None:
     """History, the schedule and the files are on the target, and the Agent answers there."""
-    moved = target.home / workspace.relative_to(workspace.parents[1])
+    moved = agent_workspace_path(target.home, AGENT)
     assert (moved / "data.bin").read_bytes() == _BYTES
     _ = await get_when(target.client, _TIMELINE, _answered("before the move"))
     row = await _row(target, lambda row: row["node"] == _TO and bool(row.get("active_schedules")))
@@ -293,13 +287,13 @@ async def test_a_killed_source_stays_held_until_the_move_is_cancelled(
 
         _ = await _row(source, lambda row: row["node"] == _FROM and "moving_to" not in row)
         _ = await _row(target, lambda row: row["node"] == _FROM)
-        assert not (target.home / workspace.relative_to(source.home)).exists()
+        assert not agent_workspace_path(target.home, AGENT).exists()
         _ = await get_when(source.client, _TIMELINE, _answered("came due while held"))
         await _exchange(source, "after the cancel")
 
         # What the killed target had already placed does not stand in the way of a later move.
         await _moved(source, "--to", _TO, "--message", "again")
-        await _assert_arrived(target, workspace)
+        await _assert_arrived(target)
 
 
 async def test_a_killed_target_takes_the_agent_when_the_move_is_run_again(
@@ -319,7 +313,7 @@ async def test_a_killed_target_takes_the_agent_when_the_move_is_run_again(
 
         await _moved(source, "--to", _TO)
         _ = await _row(source, lambda row: row["node"] == _TO)
-        await _assert_arrived(target, workspace)
+        await _assert_arrived(target)
 
 
 async def test_an_agent_moved_in_the_middle_of_a_turn_goes_on_working(

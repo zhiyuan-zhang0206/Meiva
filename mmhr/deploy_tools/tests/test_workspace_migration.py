@@ -10,10 +10,10 @@ from base.db.sqlite.schema import SchemaVersionError
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.paths import agent_workspace_path
-from mmhr.agent_host.invocation.host_runtime.registry.workspace_migration import (
+from mmhr.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
+from mmhr.deploy_tools.workspace_migration import (
     WorkspaceMigration,
 )
-from mmhr.agent_host.lifecycle.instance import AlreadyRunningError, HeldInstanceLock
 from mmhr.storage.schemas.host import HOST_DB, host_db_at
 
 AGENT = UUID("01a2c32f-2200-70aa-b6b0-d5837c3f1a3b")

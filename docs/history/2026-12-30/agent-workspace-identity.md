@@ -10,7 +10,7 @@ A separate offline migration owns the move. The stopped Host must hold a v13
 registry. Take a consistent backup of the database before preparing the new
 release. Shut down processes that can write to the affected workspaces and
 provider projects, including scheduled subprocesses. Then run the module
-`mmhr.agent_host.invocation.host_runtime.registry.workspace_migration` with the
+`mmhr.deploy_tools.workspace_migration` with the
 absolute Host, Meiva, and account homes. Use dry run to inspect directories,
 orphan names, and any schedule scripts that refer to an old path. Update enabled
 affected scripts before apply. The command uses only registry rows to assign

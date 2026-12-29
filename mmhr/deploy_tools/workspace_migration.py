@@ -27,12 +27,14 @@ from base.paths import (
     harness_sessions_dir,
     workspaces_path,
 )
+from mmhr.agent_host.invocation.host_runtime.config import (
+    require_directory,
+    require_external_directory,
+)
+from mmhr.agent_host.invocation.host_runtime.registry_store import registry_database
 from mmhr.agent_host.lifecycle.instance import HeldInstanceLock
 from mmhr.storage.schemas.agent import AGENT_DB
 from mmhr.storage.schemas.host import WORKSPACE_PATHS_VERSION
-
-from ..config import require_directory, require_external_directory
-from ..registry_store import registry_database
 
 _V13 = SqliteSchema(version=WORKSPACE_PATHS_VERSION, ddl="")
 _TIMEOUT = 5.0

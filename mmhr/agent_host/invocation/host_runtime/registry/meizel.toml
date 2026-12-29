@@ -1,12 +1,10 @@
-exports = ["host_registry.py", "seed.py", "workspace_migration.py", "tests"]
+exports = ["host_registry.py", "seed.py"]
 
 [uses]
 "seed.py" = ["host_registry.py"]
-"tests" = ["workspace_migration.py"]
 
 [purity]
 "__init__.py" = "strict"
 
 [roots]
 "seed.py" = { kinds = ["argv", "clock", "home", "platform"], why = "fresh-node registry seed command captures flags, the UTC clock and the platform for the host.db write mode" }
-"workspace_migration.py" = { kinds = ["argv", "platform"], why = "The offline workspace relocation command resolves explicit paths and selects the platform SQLite write mode." }
