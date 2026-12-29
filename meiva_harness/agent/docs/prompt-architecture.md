@@ -105,10 +105,9 @@ Capabilities rather than standing as its own section.
   plain-Python / raw-shell equivalents. Deliberately example-free — specific
   misuse patterns get addressed if logs show them.
 - **Core Code Mode batching** — `meiva_harness/input_composer/prompt/_code_mode.py:code_mode_section` (registered by `system_prompt.py`),
-  **on by default** via `prompt_codeact_enabled` on the agent slices: pack several operations into one `execute_code`
-  call when no intermediate review is needed. The prompt states no separate
-  split rule; that condition already implies it. The repository
-  default is on; cluster settings and per-agent overlays can disable it.
+  **on by default** in the Harness launch settings: pack several operations into one
+  `execute_code` call when no intermediate review is needed. The prompt states no separate
+  split rule because that condition already implies it.
 - **Core capabilities index** — `base/agents/prompt/capabilities.py:capabilities_section(view, servers)`,
   a function of the `SkillView` and the configured servers that `live.py` read once:
   always-on name + one-line description of the capabilities the agent already

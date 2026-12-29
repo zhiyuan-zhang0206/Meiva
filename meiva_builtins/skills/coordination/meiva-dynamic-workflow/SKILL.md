@@ -7,7 +7,7 @@ description: Builds executable scripts to dispatch persistent peers, collect res
 
 Dynamic Workflow is executable orchestration code. An ordinary persistent peer
 writes a Python script that chooses units of work, dispatches peers, collects
-results, and reduces them. Meiva's CodeAct tools are ordinary calls in that script;
+results, and reduces them. Meiva's Code Mode tools are ordinary calls in that script;
 there is no separate worker type or required management tree. The agent loading
 this skill can perform work, orchestrate, evaluate, or delegate those roles.
 

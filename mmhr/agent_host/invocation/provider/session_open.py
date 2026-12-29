@@ -123,7 +123,7 @@ def provider_instructions(
         )
         methods = "\n".join(f"- `{example}`" for enabled, example in examples if enabled)
         parts.append(
-            "Meiva Python SDK (CodeAct)\n"
+            "Meiva Python SDK (Code Mode)\n"
             "The Meiva Python SDK is not exposed as MCP tools. From your shell/command tool, run "
             + """`"$MEIVA_PYTHON" -c 'import meiva; meiva.help()'`. """
             + "Use the same pattern for the enabled calls below. Supply your own arguments "

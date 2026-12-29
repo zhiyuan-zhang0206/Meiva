@@ -146,7 +146,7 @@ def test_search_returns_named_matches(search_wire: _SearchWire) -> None:
     assert isinstance(first.tags, list)
 
 
-# ── a bare host-launched process (an external harness's CodeAct subprocess) ──
+# ── a bare host-launched process (an external harness's Code Mode subprocess) ──
 
 _CHILD_CALLS = Path(__file__).with_name("child_memory_calls.py")
 _OUTCOMES = TypeAdapter(dict[str, dict[str, str]])

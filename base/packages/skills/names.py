@@ -7,7 +7,7 @@ ecosystem spelling, so a skill directory authored for Meiva is a skill directory
 anywhere else and vice versa.
 
 **Underscore is the Python projection and nothing else.** `-` is not an
-identifier character, so the CodeAct namespace reaches the
+identifier character, so the Code Mode namespace reaches the
 `write-a-pr-description/` directory as `meiva.skills.write_a_pr_description`.
 `meiva.skills.target()` renders that projection outward; this module is the
 inbound half — the single place a name arriving from a human, a preset row, an

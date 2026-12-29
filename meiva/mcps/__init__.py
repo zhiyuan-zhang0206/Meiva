@@ -117,7 +117,7 @@ def _direct_desktop_socket(name: str, environ: Mapping[str, str] | None = None) 
     return None
 
 
-def _codeact_agent_id(environ: Mapping[str, str] | None = None) -> UUID | None:
+def _code_mode_agent_id(environ: Mapping[str, str] | None = None) -> UUID | None:
     env = os.environ if environ is None else environ
     raw = env.get(AGENT_ID_ENV)
     if raw:
@@ -142,11 +142,11 @@ def _direct_desktop_source(
             timeout_s = float(raw_timeout)
     remote: _tools.McpRemoteProtocol = (
         DirectBrowserClient(
-            sock, timeout_seconds=timeout_s, agent_id_resolver=lambda: _codeact_agent_id(env)
+            sock, timeout_seconds=timeout_s, agent_id_resolver=lambda: _code_mode_agent_id(env)
         )
         if name == "chrome"
         else DirectComputerClient(
-            sock, timeout_seconds=timeout_s, agent_id_resolver=lambda: _codeact_agent_id(env)
+            sock, timeout_seconds=timeout_s, agent_id_resolver=lambda: _code_mode_agent_id(env)
         )
     )
     home = _direct_node_home(env) or sock.parent
@@ -230,7 +230,7 @@ class _McpsModule(types.ModuleType):
 
     @property
     def __all_for_meiva__(self) -> list[str]:
-        """The configured server names, sorted. Includes direct CodeAct desktop sockets."""
+        """The configured server names, sorted. Includes direct Code Mode desktop sockets."""
         if process_context.ambient_context() is not None or _direct_server_names():
             return _server_names()
         return []

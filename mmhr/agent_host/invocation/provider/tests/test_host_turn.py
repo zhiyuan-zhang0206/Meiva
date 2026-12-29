@@ -237,7 +237,7 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
             "mode": "bypassPermissions" if approved else "default",
             "allowed": sorted(allowed),
             "host_mcp": False,
-            "codeact": True,
+            "code_mode": True,
             "send_advertised": sdk_access,
             "sdk_env": [
                 str(Path(__file__).resolve().parents[5] / "base/host/env/harness/meiva_python.sh"),

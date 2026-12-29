@@ -14,7 +14,7 @@ class UserToneVariant(StrEnum):
 class InputProfile:
     file_tool: str
     file_tool_expands_home: bool = True
-    codeact_timeout: bool = False
+    code_mode_timeout: bool = False
     skill_inspection: str | None = None
     user_tone: UserToneVariant | None = None
     # The API returns text before a tool call as a `thinking` block holding only a summary of it.
@@ -24,7 +24,7 @@ class InputProfile:
 INPUT_PROFILES = {
     Harness.MEIVA: InputProfile(
         "meiva.files.read",
-        codeact_timeout=True,
+        code_mode_timeout=True,
         skill_inspection="meiva.help(meiva.skills.<path>)",
         user_tone=UserToneVariant.STANDARD,
     ),

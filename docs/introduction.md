@@ -1,6 +1,6 @@
 # Meiva
 
-**A CodeAct, self-evolving multi-agent system.**
+**A self-evolving multi-agent system built around Code Mode.**
 
 ![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)
 ![License Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-green.svg)
@@ -37,7 +37,7 @@ host staged it.
 
 → [Updating a networked cluster](conventions/runbook.md#updating-a-networked-cluster)
 
-### 2. CodeAct — one tool, the whole Python namespace
+### 2. Code Mode — one tool, the whole Python namespace
 
 Agents on the built-in Meiva Harness act by writing Python. One `execute_code` tool plus the whole `meiva.*`
 namespace is every capability — files, network, search, memory, even spawning
@@ -165,7 +165,7 @@ Meiva's commitments connect those capabilities to how work gets done:
 
 | Commitment | What it enables | Boundary |
 |---|---|---|
-| One CodeAct entrance | Python composes tools, verification and orchestration through `execute_code` | Code execution is not a runtime sandbox |
+| Code Mode | Python composes tools, verification and orchestration through `execute_code` | Code execution is not a runtime sandbox |
 | One persistent peer lifecycle | Executor, reviewer and supervisor are roles of an ordinary agent with usable identity and context | Persistent identity does not make external effects exactly-once |
 | Outcome-driven continuation | [Goal](../meiva_builtins/skills/coordination/meiva-goal/SKILL.md) keeps an authorized outcome in view; completion requires artifact evidence | Goal is optional; pauses and handoffs must be respected |
 | Adjustable working methods | [Workflow](../meiva_builtins/skills/practice/meiva-workflow/SKILL.md) selects alignment, direct work, evaluation, peer collaboration or script orchestration | No fixed watcher/worker topology or guaranteed skill invocation |

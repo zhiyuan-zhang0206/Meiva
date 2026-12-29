@@ -93,7 +93,7 @@ def _line_socket_server(
         thread.join(timeout=5.0)
 
 
-def test_codeact_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
+def test_code_mode_meiva_mcps_chrome_and_computer_use_direct_calls() -> None:
     with tempfile.TemporaryDirectory(prefix="mh-ca-", dir="/tmp") as td:
         run_dir = Path(td) / "run"
         chrome_sock = run_dir / "chrome-mcp.9222.sock"
@@ -166,7 +166,7 @@ def _assert_optional_host_kwarg(fn: Callable[..., object], seen: list[dict[str, 
     assert any(req.get("method") == "call_tool" for req in seen)
 
 
-def test_codeact_desktop_mcps_expose_and_forward_optional_host_parameter() -> None:
+def test_code_mode_desktop_mcps_expose_and_forward_optional_host_parameter() -> None:
     with tempfile.TemporaryDirectory(prefix="mh-host-", dir="/tmp") as td:
         run_dir = Path(td) / "run"
         chrome_sock = run_dir / "chrome-mcp.9222.sock"

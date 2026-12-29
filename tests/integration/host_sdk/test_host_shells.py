@@ -168,7 +168,7 @@ async def _pty_service(home: Path) -> AsyncGenerator[PtySessionBackend]:
             _ = await asyncio.wait_for(proc.wait(), timeout=2.0)
 
 
-async def _run_codeact(
+async def _run_code_mode(
     sdk: HostSDKServer,
     workspace: Path,
     action: str,
@@ -192,7 +192,7 @@ async def _run_codeact(
     assert proc.pid is not None
     with sdk.register_harness_process(AGENT, workspace, proc.pid):
         out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
-    assert proc.returncode == 0, f"codeact failed ({proc.returncode}): {err.decode()}"
+    assert proc.returncode == 0, f"Code Mode failed ({proc.returncode}): {err.decode()}"
     return TypeAdapter(dict[str, object]).validate_json(out)
 
 
@@ -249,7 +249,7 @@ async def _assert_activity_shell_count(activity: UserActivity, expected: int) ->
 
 
 @pytest.mark.asyncio
-async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> None:
+async def test_code_mode_shells_lifecycle_and_active_counts(short_tmp: Path) -> None:
     home = short_tmp.resolve()
     workspace = (home / "workspace").resolve()
     workspace.mkdir()
@@ -293,7 +293,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         assert shells.active_counts((AGENT,)) == {}
         await _assert_activity_shell_count(activity, 0)
 
-        res = await _run_codeact(sdk, workspace, "lifecycle-create")
+        res = await _run_code_mode(sdk, workspace, "lifecycle-create")
         assert res["rc"] == 0
         assert Path(str(res["pwd"])).resolve() == workspace
         assert res["sid"] == 0
@@ -304,7 +304,7 @@ async def test_codeact_shells_lifecycle_and_active_counts(short_tmp: Path) -> No
         assert (shells.db_path.stat().st_mode & 0o777) == 0o600
         await _assert_activity_shell_count(activity, 1)
 
-        killed = await _run_codeact(sdk, workspace, "lifecycle-kill")
+        killed = await _run_code_mode(sdk, workspace, "lifecycle-kill")
         assert killed["listed"] == {}
         assert shells.active_counts((AGENT,)) == {}
         assert backend.list_sessions() == []
@@ -335,7 +335,7 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
         _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
-        res = await _run_codeact(sdk, workspace, "ttl-create")
+        res = await _run_code_mode(sdk, workspace, "ttl-create")
         assert res["sid"] == 0
         assert shells.active_counts((AGENT,)) == {AGENT: 1}
         assert len(backend.list_sessions()) == 1
@@ -369,7 +369,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
         waker.woken.clear()
-        res = await _run_codeact(sdk, workspace, "bg-start")
+        res = await _run_code_mode(sdk, workspace, "bg-start")
         assert res["sid"] == 0
         log_path = Path(str(res["log"]))
         assert log_path.parent == workspace / ".shell_logs"
@@ -458,7 +458,7 @@ async def test_run_moves_a_slow_command_to_the_background_and_reports_its_end(
     home = short_tmp.resolve()
     workspace = home / "workspace"
     async with _shell_host(home, workspace) as (sdk, writes, shells, _backend):
-        moved = _MOVED.validate_python(await _run_codeact(sdk, workspace, "run-moves"))
+        moved = _MOVED.validate_python(await _run_code_mode(sdk, workspace, "run-moves"))
         pid = moved.pid
         command_pid = moved.stdout.removeprefix("early ").strip()
         assert (moved.session_id, moved.stderr) == (0, "warned\n")
@@ -484,12 +484,12 @@ async def test_killing_a_moved_command_stops_its_whole_process_group(short_tmp: 
     home = short_tmp.resolve()
     workspace = home / "workspace"
     async with _shell_host(home, workspace) as (sdk, _writes, shells, backend):
-        moved = _MOVED.validate_python(await _run_codeact(sdk, workspace, "run-moves-tree"))
+        moved = _MOVED.validate_python(await _run_code_mode(sdk, workspace, "run-moves-tree"))
         pid = moved.pid
         child = int(moved.stdout)
         assert os.getpgid(child) == pid
 
-        assert await _run_codeact(sdk, workspace, "kill-first") == {"listed": {}}
+        assert await _run_code_mode(sdk, workspace, "kill-first") == {"listed": {}}
         assert await _until(lambda: not _group_alive(pid))
         assert not psutil.pid_exists(child)
         assert shells.active_rows(AGENT) == ()
