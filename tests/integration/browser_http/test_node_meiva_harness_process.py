@@ -16,7 +16,7 @@ import psutil
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.paths import harness_root
+from base.paths import agent_workspace_path, harness_root
 from meiva_harness.tests.fake_model import (
     BEFORE_COMPACTION,
     COMPACT_SUMMARY,
@@ -623,7 +623,7 @@ async def test_running_outputs_follow_all_calls_of_their_message_and_stay_there(
         assert [row["payload"] for row in running] == [one, two, "", ""]
         assert [row["status"] for row in running] == ["completed"] * 2 + ["streaming"] * 2
         assert running[2]["started_at"] == running[0]["ended_at"]
-        _ = (home / "workspace" / PARALLEL_GO).write_text("")
+        _ = (agent_workspace_path(home, AGENT) / PARALLEL_GO).write_text("")
         final = steps(await get_when(client, timeline, partial(_projected, replies=1)))
     assert [row["item_id"] for row in final] == [row["item_id"] for row in running]
     assert "one done" in str(final[2]["payload"]) and "two done" in str(final[3]["payload"])

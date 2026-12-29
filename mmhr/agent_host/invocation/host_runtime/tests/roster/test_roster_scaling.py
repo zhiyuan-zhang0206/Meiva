@@ -93,7 +93,6 @@ def _agent_cfg(
         agent=agent,
         harness=Harness.CLAUDE_CODE,
         runner=runner,
-        workspace=home / "ws",
         label=label,
         display_to_user=display_to_user,
         parent=parent,
@@ -124,7 +123,7 @@ def _setup_host(
     agents_dir = state / "agents"
     agents_dir.mkdir(parents=True)
     clock = _FakeClock(_BASE_TIME)
-    registry = HostRegistry(home, darwin=False, now=clock)
+    registry = HostRegistry(home, meiva_home=home, darwin=False, now=clock)
     registry.seed(source_sha256="a" * 64)
     registry.load()
 

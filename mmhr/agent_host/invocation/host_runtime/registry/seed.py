@@ -18,6 +18,7 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from base.paths.home import resolve_meiva_home
 from mmhr.agent_host.lifecycle.instance import HeldInstanceLock
 
 from ..config import (
@@ -40,6 +41,7 @@ def seed_registry(
     config_path: Path,
     *,
     darwin: bool,
+    meiva_home: Path,
     seed: Path | None = None,
 ) -> Path:
     """Create a fresh host.db Agent registry; return the canonical home."""
@@ -49,7 +51,9 @@ def seed_registry(
     try:
         locked = lock.claim_host_home()
         raw = read_host_json(config_path, home=locked)
-        registry = HostRegistry(locked, darwin=darwin, now=lambda: datetime.now(UTC))
+        registry = HostRegistry(
+            locked, meiva_home=meiva_home, darwin=darwin, now=lambda: datetime.now(UTC)
+        )
         if read_stored_registry(registry.database) is not None:
             raise RegistryConflictError("the Agent registry is already seeded")
         registry.seed(
@@ -95,7 +99,13 @@ def main() -> None:
     )
     args = _Arguments()
     _ = parser.parse_args(namespace=args)
-    locked = seed_registry(args.home, args.config, darwin=sys.platform == "darwin", seed=args.seed)
+    locked = seed_registry(
+        args.home,
+        args.config,
+        meiva_home=resolve_meiva_home().resolve(),
+        darwin=sys.platform == "darwin",
+        seed=args.seed,
+    )
     _ = sys.stdout.write(json.dumps({"home": str(locked), "seeded": True}) + "\n")
 
 

@@ -14,10 +14,12 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 import meiva
+from base.paths import agent_workspace_path
 from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry
-from meiva.support.context.tests.agents import fixture_identity
+from meiva.support.context.identity import AgentIdentity
+from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import BaseAgentState, build_agent_state
 from meiva_harness.features.code import agent_runtime
@@ -31,9 +33,12 @@ from meiva_harness.features.code.tests.test_meiva_code_plugin import (
 
 
 def _cwd_runtime(home: Path, agent_id: int = 11) -> Runtime[MeivaContext]:
+    uuid = agent_uuid(agent_id)
+    workspace = agent_workspace_path(home, uuid)
+    workspace.mkdir(parents=True, exist_ok=True)
     return Runtime(
         context=MeivaContext(
-            identity=fixture_identity(agent_id, home=home),
+            identity=AgentIdentity(uuid, owns_loop=True, workspace=workspace),
             meiva_home=home,
             user_home=Path.home(),
         )
@@ -109,11 +114,11 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
         )
     )
     assert [result["cwd"] for result in results] == [
-        str(unit_home / "workspaces" / str(aid)) for aid in (11, 22)
+        str(agent_workspace_path(unit_home, agent_uuid(aid))) for aid in (11, 22)
     ]
     for aid, config, ctx in zip((11, 22), configs, contexts, strict=True):
         snapshot = await graph.aget_state(config)
-        assert snapshot.values["cwd"] == str(unit_home / "workspaces" / str(aid))
+        assert snapshot.values["cwd"] == str(agent_workspace_path(unit_home, agent_uuid(aid)))
         await graph.ainvoke({"turn_active": False}, config, context=ctx)
     home = str(Path.home())
     await graph.ainvoke({"cwd": home}, configs[0], context=contexts[0])
@@ -124,7 +129,7 @@ async def test_after_init_initializes_each_host_workspace_without_sdk_slot(
 
 async def test_after_init_no_agent_initializes_home(unit_home: Path, no_sdk_context: None):
     """An eval context without an agent persists its documented HOME cwd."""
-    identity = fixture_identity(None, owns_loop=False)
+    identity = AgentIdentity(None, owns_loop=False)
     runtime = Runtime(
         context=MeivaContext(identity=identity, meiva_home=unit_home, user_home=Path.home())
     )
@@ -167,7 +172,7 @@ async def test_after_init_hook_falls_back_when_cwd_missing(tmp_path: Path, unit_
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
     nonexistent = str(tmp_path / "nonexistent-dir")
-    fallback_dir = str(unit_home / "workspaces" / "9999")
+    fallback_dir = str(agent_workspace_path(unit_home, agent_uuid(9999)))
 
     process_cwd = Path.cwd()
     hook = ValidateCwdAfterInitHook()
@@ -187,9 +192,9 @@ async def test_after_init_rehomes_when_inherited_cwd_is_another_agents_workspace
 ):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
-    source_workspace = unit_home / "workspaces" / "2101"
+    source_workspace = agent_workspace_path(unit_home, agent_uuid(2101))
     source_workspace.mkdir(parents=True)
-    own_workspace = unit_home / "workspaces" / "6720"
+    own_workspace = agent_workspace_path(unit_home, agent_uuid(6720))
 
     result = await ValidateCwdAfterInitHook()(
         make_state_with_cwd(str(source_workspace)), _cwd_runtime(unit_home, 6720), None
@@ -203,7 +208,7 @@ async def test_after_init_rehomes_through_a_symlink_into_another_agents_workspac
 ):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
-    source_workspace = unit_home / "workspaces" / "2101"
+    source_workspace = agent_workspace_path(unit_home, agent_uuid(2101))
     source_workspace.mkdir(parents=True)
     link = tmp_path / "shortcut"
     link.symlink_to(source_workspace, target_is_directory=True)
@@ -212,7 +217,7 @@ async def test_after_init_rehomes_through_a_symlink_into_another_agents_workspac
         make_state_with_cwd(str(link)), _cwd_runtime(unit_home, 6720), None
     )
 
-    assert result == {"cwd": str(unit_home / "workspaces" / "6720")}
+    assert result == {"cwd": str(agent_workspace_path(unit_home, agent_uuid(6720)))}
 
 
 async def test_after_init_keeps_an_inherited_project_cwd(tmp_path: Path, unit_home: Path):
@@ -231,7 +236,7 @@ async def test_after_init_keeps_an_inherited_project_cwd(tmp_path: Path, unit_ho
 async def test_after_init_keeps_own_workspace_and_its_subdirectories(unit_home: Path):
     from meiva_harness.features.code.agent_runtime import ValidateCwdAfterInitHook
 
-    own_subdirectory = unit_home / "workspaces" / "6720" / "notes"
+    own_subdirectory = agent_workspace_path(unit_home, agent_uuid(6720)) / "notes"
     own_subdirectory.mkdir(parents=True)
     hook = ValidateCwdAfterInitHook()
 
@@ -241,7 +246,7 @@ async def test_after_init_keeps_own_workspace_and_its_subdirectories(unit_home: 
     )
     assert (
         await hook(
-            make_state_with_cwd(str(unit_home / "workspaces" / "6720")),
+            make_state_with_cwd(str(agent_workspace_path(unit_home, agent_uuid(6720)))),
             _cwd_runtime(unit_home, 6720),
             None,
         )

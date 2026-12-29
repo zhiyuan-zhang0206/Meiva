@@ -193,13 +193,12 @@ def _host(
         _NoWake(),
     )
     (home / "state" / "agents").mkdir(parents=True)
-    registry = HostRegistry(home, darwin=False, now=system_clock().now)
+    registry = HostRegistry(home, meiva_home=home, darwin=False, now=system_clock().now)
     registry.seed(source_sha256="fixture")
     registry.load()
     for agent, parent in born.items():
         entry = AgentConfig(
             agent=agent,
-            workspace=home,
             activate=True,
             parent=parent,
             display_to_user=agent not in hidden,

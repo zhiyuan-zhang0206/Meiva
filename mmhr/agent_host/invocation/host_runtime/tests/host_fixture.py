@@ -56,7 +56,9 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 def seeded_registry(home: Path, *agents: AgentConfig) -> HostRegistry:
     """A new home's registry with these Agents, as a running Host holds it."""
-    registry = HostRegistry(home.resolve(), darwin=False, now=system_clock().now)
+    registry = HostRegistry(
+        home.resolve(), meiva_home=home.resolve(), darwin=False, now=system_clock().now
+    )
     registry.seed(source_sha256="0" * 64, agents=agents)
     registry.load()
     return registry
@@ -216,7 +218,6 @@ def external_driver(
 
     entry = AgentConfig(
         agent=AGENT,
-        workspace=profile.workspace,
         activate=True,
         harness=profile.harness,
     )

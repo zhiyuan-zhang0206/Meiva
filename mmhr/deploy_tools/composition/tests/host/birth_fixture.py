@@ -19,6 +19,7 @@ from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.commit_signal import on_commit
 from base.host.boundary.untyped import object_of
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import (
@@ -180,6 +181,9 @@ def capability_bridge(
         writes=writes,
         provider_roster=provider_roster,
         entries={} if entries is None else entries,
+        workspaces={}
+        if entries is None
+        else {agent: agent_workspace_path(state_dir.parent, agent) for agent in entries},
         fleet=fixture_fleet(state_dir, node=local_node) if fleet is None else fleet,
         delivery=turns,
         attached_run_status=AttachedRunStatusReader(writes, lambda _agent: None),
@@ -194,7 +198,10 @@ def capability_bridge(
 
 def fixture_registry(home: Path) -> HostRegistry:
     registry = HostRegistry(
-        home.resolve(), darwin=False, now=lambda: datetime(2026, 12, 17, tzinfo=UTC)
+        home.resolve(),
+        meiva_home=home.resolve(),
+        darwin=False,
+        now=lambda: datetime(2026, 12, 17, tzinfo=UTC),
     )
     registry.load()
     return registry
@@ -205,11 +212,11 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     home.mkdir()
     root = home / "workspaces"
     root.mkdir()
-    workspace = root / "prior"
+    workspace = root / str(AGENT)
     workspace.mkdir()
     (home / ".claude").mkdir(exist_ok=True)
     (home / ".codex").mkdir(exist_ok=True)
-    old_agent = AgentConfig(agent=AGENT, workspace=workspace, activate=True)
+    old_agent = AgentConfig(agent=AGENT, activate=True)
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
@@ -221,7 +228,7 @@ def birth_fixture(path: Path) -> tuple[BirthRequest, AgentConfig]:
     bootstrap = config.model_dump_json(include=set(NodeConfig.model_fields))
     _ = config_path.write_text(bootstrap)
     _ = seeded_registry(home, old_agent)
-    return BirthRequest(home, config_path, root, None), old_agent
+    return BirthRequest(home, config_path, None), old_agent
 
 
 def managed_birth_state(
@@ -232,18 +239,15 @@ def managed_birth_state(
 ) -> tuple[BirthRequest, ManagedBirthState, AgentConfig]:
     root.mkdir(parents=True, exist_ok=True)
     request, parent = birth_fixture(root)
-    workspace = root / "child-workspaces"
-    workspace.mkdir(mode=0o700)
     node = read_config(request.config, home=request.home).model_copy(
         update={
             "codex": Path("/usr/bin/false").resolve(),
             "meiva_harness_executable": meiva_harness_executable,
-            "workspace_root": workspace,
             "enable_sdk": True,
         }
     )
     registry = fixture_registry(request.home)
-    prepared = prepare_managed_birth(node, registry=registry, meiva_home=request.home)
+    prepared = prepare_managed_birth(node, registry=registry)
     assert prepared is not None
     profiles = prepared.profiles if with_profiles else ()
     return request, ManagedBirthState(prepared.config, profiles, registry), parent
@@ -315,13 +319,11 @@ def _make_peer_config(
     home.mkdir()
     (home / ".claude").mkdir(mode=0o700)
     (home / ".codex").mkdir(mode=0o700)
-    child_workspaces = home / "child-workspaces"
-    child_workspaces.mkdir(mode=0o700)
     agents: list[AgentConfig] = []
     if include_parent:
-        parent_ws = home / "parent-workspace"
-        parent_ws.mkdir(mode=0o700)
-        agents.append(AgentConfig(agent=AGENT, workspace=parent_ws, activate=True))
+        parent_ws = home / "workspaces" / str(AGENT)
+        parent_ws.mkdir(mode=0o700, parents=True)
+        agents.append(AgentConfig(agent=AGENT, activate=True))
     executable = Path("/usr/bin/false").resolve()
     config = HostConfig(
         node=name,
@@ -329,7 +331,6 @@ def _make_peer_config(
         agents=agents,
         claude=executable,
         codex=executable,
-        workspace_root=child_workspaces,
         port=45678 if name == "mini" else 45679,
         enable_sdk=True,
     )
@@ -376,7 +377,7 @@ async def _start_peer_node(
         include_parent=include_parent,
     )
     registry = seeded_registry(home, *config.agents)
-    state = prepare_managed_birth(config, registry=registry, meiva_home=home)
+    state = prepare_managed_birth(config, registry=registry)
     assert state is not None
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)

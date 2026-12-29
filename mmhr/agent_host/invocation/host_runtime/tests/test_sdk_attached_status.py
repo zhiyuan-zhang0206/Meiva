@@ -118,6 +118,7 @@ async def test_sdk_status_reads_current_bridge_projection(tmp_path: Path) -> Non
         writes=writes,
         provider_roster={AGENT: Harness.ANTIGRAVITY},
         entries={},
+        workspaces={},
         fleet=fleet,
         delivery=RecordedTurns(),
         projection=ProjectionReader(writes, now=lambda: now),

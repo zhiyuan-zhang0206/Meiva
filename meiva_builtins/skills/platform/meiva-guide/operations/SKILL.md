@@ -42,7 +42,7 @@ Host config lives in `~/.meiva/host/host.json`.
 
 Start with `meiva agents ls`: its ID, status, machine, and label columns map the
 sibling agent to its execution context. For an agent on this host, its
-workspace is `<cluster-home>/workspaces/<id>`. The cluster home is the
+workspace is `<cluster-home>/workspaces/<agent-uuid>`. The cluster home is the
 `MEIVA_HOME` your own environment carries (the host keeps no list of clusters);
 the default production home is `~/.meiva`. A remote agent's workspace lives on its own machine; never
 infer it by joining the ID to this host's home.

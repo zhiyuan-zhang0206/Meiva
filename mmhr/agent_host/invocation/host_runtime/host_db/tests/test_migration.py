@@ -14,6 +14,7 @@ from pydantic import JsonValue, TypeAdapter
 
 from base.db.sqlite.schema import SchemaVersionError
 from base.host.boundary.untyped import object_of, object_sequence
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_local import HOST_DB_BUSY_TIMEOUT_MS
 from mmhr.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
@@ -247,6 +248,11 @@ def _version_4_host(
         ),
         (_REMOTE, "route", {"host_node": "air"}),
     ]
+    for agent, kind, facts in entries:
+        if kind != "route":
+            workspace = agent_workspace_path(state_dir.parent, UUID(agent))
+            workspace.mkdir(parents=True)
+            facts["workspace"] = str(workspace)
     with closing(sqlite3.connect(host_db)) as conn, conn:
         _ = conn.execute(
             "UPDATE host_registry_documents SET body_json = ? WHERE name = 'legacy_aliases'",
@@ -296,7 +302,7 @@ def test_version_4_agents_keep_their_parent_label_and_visibility(tmp_path: Path)
         remote=[(_REMOTE, 9122), (_ROOT, 211)],
     )
 
-    assert ensure_host_db(state_dir) == host_db
+    assert ensure_host_db(state_dir, meiva_home=tmp_path) == host_db
 
     with host_db_connection(host_db, read_only=True) as conn:
         rows = _ENTRY_ROWS.validate_python(
@@ -370,12 +376,22 @@ def test_a_version_10_registry_keeps_the_agents_it_has_and_says_who_runs_each(
     state_dir = tmp_path / "state"
     host_db = ensure_host_db(state_dir)
     downgrade_host_to_version_10(host_db)
+    for agent, _, _, _ in _VERSION_10_ROWS:
+        agent_workspace_path(tmp_path, UUID(agent)).mkdir(parents=True)
     with closing(sqlite3.connect(host_db)) as conn, conn:
         _ = conn.executemany(
             "INSERT INTO host_agent_registry (agent_uuid, kind, status, entry_json, position) "
             "VALUES (?, ?, ?, ?, ?)",
             [
-                (agent, kind, status, json.dumps(entry), seat)
+                (
+                    agent,
+                    kind,
+                    status,
+                    json.dumps(
+                        {**entry, "workspace": str(agent_workspace_path(tmp_path, UUID(agent)))}
+                    ),
+                    seat,
+                )
                 for seat, (agent, kind, status, entry) in enumerate(_VERSION_10_ROWS)
             ],
         )
@@ -384,7 +400,7 @@ def test_a_version_10_registry_keeps_the_agents_it_has_and_says_who_runs_each(
             [("a" * 32, _BORN, "one", "active"), ("b" * 32, _ADOPTED, "two", "revoked")],
         )
 
-    assert ensure_host_db(state_dir) == host_db
+    assert ensure_host_db(state_dir, meiva_home=tmp_path) == host_db
 
     with host_db_connection(host_db, read_only=True) as conn:
         rows = object_sequence(

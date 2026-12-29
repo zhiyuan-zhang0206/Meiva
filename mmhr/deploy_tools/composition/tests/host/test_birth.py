@@ -17,8 +17,7 @@ from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import write_text_atomic
 from base.host.env.processes import ProcessHomes
-from base.paths import workspaces_root
-from meiva.support.context import MeivaContext
+from base.paths import agent_workspace_path, workspaces_root
 from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -119,7 +118,6 @@ def test_linked_file_policy_accepts_workspace_under_the_antigravity_account_home
             ],
         }
     )
-    assert config.workspace_root is None
     workspace = account / ".meiva" / "workspaces" / "305"
     report = workspace / "reports" / "summary.md"
     report.parent.mkdir(parents=True)
@@ -173,7 +171,7 @@ def test_external_provider_permissions_follow_the_node_setting(
         configured.agents[0],
         {"HOME": str(tmp_path)},
         user_home=tmp_path,
-        meiva_home=tmp_path,
+        meiva_home=request.home,
         input_settings=InputSettings(None, 0),
     )
     assert options.harness_skip_permissions is node_opt_in
@@ -207,48 +205,33 @@ def test_subscription_account_aliases_are_a_closed_provider_map(tmp_path: Path) 
         )
 
 
-def test_birth_refuses_a_workspace_root_that_overlaps_an_agent_workspace(tmp_path: Path) -> None:
-    request, agent = birth_fixture(tmp_path)
-    node = read_config(request.config, home=request.home)
-    workspace = agent.workspace
-    workspace.chmod(0o700)
-    executable = Path("/usr/bin/false").resolve()
-    configured = node.model_copy(
-        update={
-            "claude": executable,
-            "codex": executable,
-            "antigravity": executable,
-            "meiva_harness_executable": executable,
-            "workspace_root": workspace,
-            "enable_sdk": True,
-        }
-    )
-    state = prepare_managed_birth(
-        configured, registry=fixture_registry(request.home), meiva_home=tmp_path
-    )
-    assert state is not None
-    with pytest.raises(ValueError, match="overlaps an existing Agent workspace"):
-        state.check()
+def test_birth_refuses_a_symlink_workspace_root(tmp_path: Path) -> None:
+    request, _ = birth_fixture(tmp_path)
+    root = request.home / "workspaces"
+    moved = root.rename(request.home / "moved")
+    root.symlink_to(moved, target_is_directory=True)
+    registry = fixture_registry(request.home)
+    with pytest.raises(ValueError, match="canonical directory"):
+        _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, registry=registry)
 
 
-def test_managed_workspace_root_matches_the_context_meiva_home(tmp_path: Path) -> None:
+def test_managed_workspace_matches_the_meiva_home_not_the_host_home(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
     meiva_home = tmp_path / "meiva-data"
     config = read_config(request.config, home=request.home).model_copy(
-        update={"workspace_root": None, "codex": Path("/usr/bin/false"), "enable_sdk": True}
+        update={"codex": Path("/usr/bin/false"), "enable_sdk": True}
     )
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=meiva_home
-    )
-    assert state is not None
-    context = MeivaContext(
-        host_home=request.home,
+    registry = HostRegistry(
+        request.home,
         meiva_home=meiva_home,
-        user_home=tmp_path / "account",
+        darwin=False,
+        now=lambda: datetime(2026, 12, 21, tzinfo=UTC),
     )
-    assert context.host_home != context.meiva_home
-    assert state.profiles[0].workspace_root == workspaces_root(home=meiva_home)
-    assert state.profiles[0].workspace_root == meiva_home / "workspaces"
+    state = prepare_managed_birth(config, registry=registry)
+    assert state is not None
+    state.check()
+    assert workspaces_root(home=meiva_home).is_dir()
+    assert workspaces_root(home=meiva_home) != workspaces_root(home=request.home)
 
 
 def _fail_birth_once_on_a_taken_identity(
@@ -258,12 +241,14 @@ def _fail_birth_once_on_a_taken_identity(
     allocate: Callable[[], UUID],
 ) -> None:
     """Make the first birth fail on an identity that is already configured, then clear it."""
-    blocker = AgentConfig(agent=_BIRTH_AGENT, workspace=old_agent.workspace, activate=False)
+    blocker = AgentConfig(agent=_BIRTH_AGENT, activate=False)
     registry.register(blocker)
     with pytest.raises(RegistryConflictError, match="already configured differently"):
         _ = configure_birth(request, allocate_agent=allocate, registry=registry)
     assert read_config(request.config, home=request.home).agents == [old_agent, blocker]
-    assert set(request.workspace_root.iterdir()) == {old_agent.workspace}
+    assert set(workspaces_root(home=request.home).iterdir()) == {
+        agent_workspace_path(request.home, old_agent.agent)
+    }
     with registry.write() as conn:
         _ = conn.execute(
             "DELETE FROM host_agent_registry WHERE agent_uuid = ?", (str(_BIRTH_AGENT),)
@@ -286,14 +271,17 @@ def test_failed_birth_discards_its_workspace_and_retry_creates_a_new_agent(
     config_before = request.config.read_bytes()
     _fail_birth_once_on_a_taken_identity(request, old_agent, registry, allocate)
     result = configure_birth(request, allocate_agent=allocate, registry=registry)
-    assert result.workspace != old_agent.workspace
+    assert result.workspace != agent_workspace_path(request.home, old_agent.agent)
     assert result.agent == _RETRY_AGENT
     assert allocated == [_BIRTH_AGENT, _RETRY_AGENT]
 
     config = read_config(request.config, home=request.home)
     assert config.agents[0] == old_agent
     assert len(config.agents) == 2
-    assert set(request.workspace_root.iterdir()) == {result.workspace, old_agent.workspace}
+    assert set(workspaces_root(home=request.home).iterdir()) == {
+        result.workspace,
+        agent_workspace_path(request.home, old_agent.agent),
+    }
     assert request.config.read_bytes() == config_before
     assert not (request.home / "state" / "births").exists()
     with registry.write() as conn:
@@ -313,7 +301,10 @@ def test_a_birth_that_may_be_committed_keeps_its_workspace(tmp_path: Path) -> No
         _ = configure_birth(request, allocate_agent=lambda: _BIRTH_AGENT, registry=registry)
 
     entry = registry.agents[_BIRTH_AGENT]
-    assert entry == registry.entry(_BIRTH_AGENT) and entry.workspace.is_dir()
+    assert (
+        entry == registry.entry(_BIRTH_AGENT)
+        and agent_workspace_path(request.home, entry.agent).is_dir()
+    )
 
 
 async def test_a_managed_birth_that_may_be_committed_keeps_its_workspace(tmp_path: Path) -> None:
@@ -326,7 +317,10 @@ async def test_a_managed_birth_that_may_be_committed_keeps_its_workspace(tmp_pat
         )
 
     entry = state.registry.agents[_BIRTH_AGENT]
-    assert entry == state.registry.entry(_BIRTH_AGENT) and entry.workspace.is_dir()
+    assert (
+        entry == state.registry.entry(_BIRTH_AGENT)
+        and agent_workspace_path(request.home, entry.agent).is_dir()
+    )
 
 
 def test_birth_starts_and_reopens_under_normal_provisioning(tmp_path: Path) -> None:
@@ -520,7 +514,7 @@ async def test_birth_workers_register_workspace_for_live_document_and_file_reads
     def external_settings(entry: AgentConfig) -> HostHarnessConfig:
         return HostHarnessConfig(
             entry.harness,
-            entry.workspace,
+            agent_workspace_path(request.home, entry.agent),
             {"HOME": str(request.home)},
             Path("/usr/bin/false"),
             request.home / "provider",
@@ -684,7 +678,7 @@ async def test_user_created_meiva_agent_runs_live_and_reopens_after_restart(
         launch = launches.configs[_BIRTH_AGENT]
         assert (launch.thread_id, launch.workspace, launch.model) == (
             str(entry.agent),
-            entry.workspace,
+            agent_workspace_path(request.home, entry.agent),
             _MEIVA_MODEL,
         )
         assert launch.label == "Web Meiva"
@@ -704,7 +698,7 @@ async def test_a_spawn_without_a_harness_runs_on_its_parents_current_one(tmp_pat
         meiva_harness_executable=executable,
     )
     config = original.config.model_copy(update={"antigravity": executable})
-    state = prepare_managed_birth(config, registry=original.registry, meiva_home=request.home)
+    state = prepare_managed_birth(config, registry=original.registry)
     assert state is not None
     checked: list[tuple[Harness, str, str | None]] = []
 

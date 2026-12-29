@@ -28,10 +28,8 @@ The command refuses, and nothing changes, when:
 - the target is unreachable, runs another commit, lacks the Agent's CLI or model, or has too
   little free space;
 - the Agent is an attached or cloud client's, or has used Antigravity;
-- its workspace is outside the Meiva home, or shared with another Agent;
-- Claude Code would keep the session records of another Agent's workspace in the same directory:
-  it names that directory after the path with every character but letters and digits replaced;
-- its workspace, or another directory or file that would be sent, is a symlink.
+- its UUID workspace is missing or uses a symlink, or another directory or file that would
+  be sent is a symlink.
 
 Sockets, pipes and devices are left out of what is sent.
 

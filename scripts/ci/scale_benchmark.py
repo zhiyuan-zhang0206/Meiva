@@ -46,6 +46,7 @@ from base.lm.harness.cancel import CancelReport, unobserved_cancel
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundWork
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_local import (
     CommitGate,
     HarnessTurn,
@@ -435,7 +436,7 @@ def _setup_host_dbs(
     agents_dir = resolved / "state" / "agents"
     agents_dir.mkdir(parents=True)
     darwin = sys.platform == "darwin"
-    registry = HostRegistry(resolved, darwin=darwin, now=lambda: _BASE_TIME)
+    registry = HostRegistry(resolved, meiva_home=resolved, darwin=darwin, now=lambda: _BASE_TIME)
     registry.seed(source_sha256="c" * 64)
     registry.load()
     agents: dict[UUID, Harness] = {}
@@ -443,11 +444,11 @@ def _setup_host_dbs(
     with registry.write() as conn:
         for idx, uid in enumerate(agent_ids):
             is_visible = idx < visible_count
+            agent_workspace_path(resolved, uid).mkdir(parents=True)
             cfg = AgentConfig(
                 agent=uid,
                 harness=Harness.CODEX,
                 runner=Runner.HOST,
-                workspace=resolved / "ws",
                 label=f"bench-agent-{idx}",
                 display_to_user=is_visible,
                 parent=None if is_visible else roots[idx % len(roots)],

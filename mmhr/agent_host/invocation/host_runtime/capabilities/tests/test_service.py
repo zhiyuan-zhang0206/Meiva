@@ -277,7 +277,9 @@ async def test_an_agent_not_on_this_host_has_no_layers(host: CapabilityHost) -> 
 async def test_a_parent_on_another_host_is_named_as_next(
     host: CapabilityHost, tmp_path: Path
 ) -> None:
-    registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime.now(UTC))
+    registry = HostRegistry(
+        tmp_path, meiva_home=tmp_path, darwin=False, now=lambda: datetime.now(UTC)
+    )
     _ = registry.set_nested_under(CHILD, REMOTE_CHILD)
     reply = await host.service.ancestor_layers(_query(GRANDCHILD))
     assert [layer.uuid for layer in reply.layers] == [GRANDCHILD, CHILD]
@@ -295,7 +297,9 @@ async def test_a_body_is_clipped_one_character_over_the_cap(
 async def test_a_nesting_written_a_moment_ago_counts_without_a_restart(
     host: CapabilityHost, tmp_path: Path
 ) -> None:
-    registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime.now(UTC))
+    registry = HostRegistry(
+        tmp_path, meiva_home=tmp_path, darwin=False, now=lambda: datetime.now(UTC)
+    )
     _ = registry.set_nested_under(CHILD, ROOT)
     reply = await host.service.ancestor_layers(_query(CHILD))
     assert [layer.uuid for layer in reply.layers] == [CHILD, ROOT]

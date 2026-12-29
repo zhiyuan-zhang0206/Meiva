@@ -92,6 +92,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
     writes: HostLocalWrites
     provider_roster: Mapping[UUID, Harness]
     entries: Mapping[UUID, AgentConfig]
+    workspaces: Mapping[UUID, Path]
     fleet: FleetAliasStore
     delivery: TurnCancelPort
     schedule_engine: HostScheduleEngine
@@ -168,7 +169,7 @@ class HostExternalMcpBridge(HostOAuthMixin, HostScheduleSubscriptionMixin):
                 self.memory_semantic,
                 cluster_token=self.memory_cluster_token,
             ),
-            entries=self.entries,
+            workspaces=self.workspaces,
             provider_roster=self.provider_roster,
             roster_facts=self.labels.facts,
             peer=peer,
@@ -312,6 +313,7 @@ def build_external_mcp_router(
         writes=writes,
         provider_roster=provider_roster,
         entries=entries,
+        workspaces={} if workspaces is None else workspaces,
         fleet=fleet,
         claim_alias=claim_alias,
         fork_agent=fork_agent,

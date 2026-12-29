@@ -20,6 +20,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.tests.port_lease import lease_ports
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     read_config,
@@ -89,10 +90,10 @@ def configure_node(
     sdk_peer_port: int | None = None,
     numbered: bool = False,
 ) -> Path:
-    workspace = home / "workspace"
+    workspace = agent_workspace_path(home, AGENT)
     provider_home = home / ".claude"
     for directory in (workspace, provider_home):
-        directory.mkdir()
+        directory.mkdir(parents=True)
     token_file = meiva_token_file(home)
     _ = token_file.write_text(HOST_TOKEN, encoding="ascii")
     token_file.chmod(0o600)
@@ -101,7 +102,6 @@ def configure_node(
     agents_raw: list[dict[str, object]] = [
         {
             "agent": str(AGENT),
-            "workspace": str(workspace),
             "activate": activate,
         },
         *sdk_agents,
@@ -140,7 +140,10 @@ def save_node_config(
         raise ValueError(f"unknown host.json fixture keys: {sorted(unknown)}")
     _ = config_path.write_text(json.dumps(bootstrap), encoding="utf-8")
     registry = HostRegistry(
-        home.resolve(), darwin=False, now=lambda: datetime(2026, 1, 1, tzinfo=UTC)
+        home.resolve(),
+        meiva_home=home.resolve(),
+        darwin=False,
+        now=lambda: datetime(2026, 1, 1, tzinfo=UTC),
     )
     if seed:
         _seed_node_registry(registry, config_path.read_bytes(), document)
@@ -194,9 +197,9 @@ def write_cluster_token(home: Path) -> Path:
 def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[dict[str, object]]]:
     if port is None:
         return {}, []
-    workspace = home / "sdk-target"
-    workspace.mkdir()
-    _ = (home / "workspace" / "sdk-fixture.txt").write_text("registered workspace")
+    workspace = agent_workspace_path(home, OTHER_AGENT)
+    workspace.mkdir(parents=True)
+    _ = (agent_workspace_path(home, AGENT) / "sdk-fixture.txt").write_text("registered workspace")
     peer: dict[str, object] = {
         "host": "127.0.0.1",
         "port": port,
@@ -204,7 +207,6 @@ def _sdk_config(home: Path, port: int | None) -> tuple[dict[str, object], list[d
     }
     target: dict[str, object] = {
         "agent": str(OTHER_AGENT),
-        "workspace": str(workspace),
         "activate": True,
     }
     return {"enable_sdk": True, "peer": peer}, [target]

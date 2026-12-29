@@ -157,11 +157,8 @@ def _stage_host(home: Path, port: int, peer_port: int) -> Path:
     home.mkdir()
     config = configure_node(home, port, sdk_peer_port=peer_port)
     document = read_node_document(home, config)
-    workspaces = home.with_name("workspaces")
-    workspaces.mkdir(mode=0o700)
     document.update(
         antigravity="/usr/bin/false",
-        workspace_root=str(workspaces),
     )
     save_node_config(home, config, document)
     return config
@@ -276,7 +273,7 @@ async def test_a_session_joins_and_is_served_by_the_machine_bridge(tmp_path: Pat
             claimed = await _claim(host, token)
             assert claimed == await _claim(host, token)
             assert claimed.workspace == str(
-                (tmp_path / "workspaces" / str(claimed.agent_uuid)).resolve()
+                (host_home / "workspaces" / str(claimed.agent_uuid)).resolve()
             )
             # This host is alone and already named the shown seeded Agent 1.
             assert claimed.agent_alias is not None

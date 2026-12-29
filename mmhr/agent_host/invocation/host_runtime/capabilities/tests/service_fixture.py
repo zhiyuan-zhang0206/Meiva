@@ -23,6 +23,7 @@ from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from base.native_process.background_work import BackgroundItem
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
+from base.paths import agent_workspace_path
 from meiva.support.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,
@@ -311,7 +312,6 @@ class RecordedCalls:
 def _born(agent: UUID, parent: UUID | None, label: str | None, *, workspace: Path) -> AgentConfig:
     return AgentConfig(
         agent=agent,
-        workspace=workspace,
         activate=True,
         parent=parent,
         label=label,
@@ -510,7 +510,7 @@ def capability_host(
     for agent in (ROOT, CHILD):
         (agents_dir / str(agent)).mkdir(parents=True, exist_ok=True)
         writes.activate(agent)
-    registry = HostRegistry(tmp_path, darwin=False, now=lambda: NOW)
+    registry = HostRegistry(tmp_path, meiva_home=tmp_path, darwin=False, now=lambda: NOW)
     for entry in _registered(tmp_path).values():
         registry.register(entry)
     peer = RecordedPeer() if peer is None else peer
@@ -576,7 +576,9 @@ def capability_host(
         default_timezone="Asia/Shanghai",
         routing=CapabilityRouting(agents.resolve, ALIASES.get),
         memory=MemoryAccess(None) if memory is None else memory,
-        entries=_registered(tmp_path),
+        workspaces={
+            agent: agent_workspace_path(tmp_path, agent) for agent in _registered(tmp_path)
+        },
         provider_roster={ROOT: Harness.MEIVA, CHILD: Harness.CLAUDE_CODE},
         roster_facts=lambda agents: {agent: RosterFacts(None, True, None) for agent in agents},
         peer=access,

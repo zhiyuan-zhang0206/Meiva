@@ -30,6 +30,7 @@ from base.clock import SYSTEM_TIMERS, Deadline
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_runtime.config import read_config
 from mmhr.agent_host.invocation.host_runtime.interactions.activity import (
     prepare_host_balances,
@@ -96,7 +97,7 @@ async def _host(home: Path, config: Path, port: int) -> AsyncGenerator[httpx.Asy
             str(config),
             stdout=log,
             stderr=asyncio.subprocess.STDOUT,
-            env={"HOME": str(home), "PATH": os.defpath},
+            env={"HOME": str(home), "MEIVA_HOME": str(home), "PATH": os.defpath},
         )
         try:
             async with httpx.AsyncClient(
@@ -434,9 +435,13 @@ while not Path("release-provider").exists():
         )
         assert reply.status_code == 200, reply.text
         try:
-            args = await _wait_for_launch(entry.workspace / "provider-args")
+            args = await _wait_for_launch(
+                agent_workspace_path(request.home, entry.agent) / "provider-args"
+            )
             assert "claude-hot-override" in args
-            raw_input = await _wait_for_launch(entry.workspace / "provider-input")
+            raw_input = await _wait_for_launch(
+                agent_workspace_path(request.home, entry.agent) / "provider-input"
+            )
             assert json.dumps(letter)[1:-1] in raw_input
             assert "Harness handoff from MMHR" in raw_input
             database = request.home / "state" / "runtime-overrides.sqlite3"
@@ -453,16 +458,22 @@ while not Path("release-provider").exists():
                     harness=Harness.CLAUDE_CODE, model="claude-next", reasoning_effort=effort
                 )
             await _assert_roster(client, Harness.CLAUDE_CODE, "claude-hot-override", "high")
-            assert (entry.workspace / "provider-args").read_text() == args
+            assert (
+                agent_workspace_path(request.home, entry.agent) / "provider-args"
+            ).read_text() == args
             if not host_restarts:
-                (entry.workspace / "release-provider").touch()
-                await _assert_next_turn_runs_on_the_change(client, agent, entry.workspace)
+                (agent_workspace_path(request.home, entry.agent) / "release-provider").touch()
+                await _assert_next_turn_runs_on_the_change(
+                    client, agent, agent_workspace_path(request.home, entry.agent)
+                )
         finally:
-            (entry.workspace / "release-provider").touch()
+            (agent_workspace_path(request.home, entry.agent) / "release-provider").touch()
     if host_restarts:
         async with _host(request.home, request.config, config.port) as client:
             client.headers["Authorization"] = f"Bearer {_TOKEN}"
-            await _assert_next_turn_runs_on_the_change(client, agent, entry.workspace)
+            await _assert_next_turn_runs_on_the_change(
+                client, agent, agent_workspace_path(request.home, entry.agent)
+            )
 
 
 async def _assert_next_turn_runs_on_the_change(
@@ -547,13 +558,15 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
         client.headers["Authorization"] = f"Bearer {_TOKEN}"
         await _send_chat(client, agent, prompt)
         try:
-            queued = await _wait_for_launch(entry.workspace / "restart-queued")
+            queued = await _wait_for_launch(
+                agent_workspace_path(request.home, entry.agent) / "restart-queued"
+            )
             assert "Harness switch queued" in queued
             assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
             waiting = await _waiting(client)
             assert waiting is not None and waiting.harness is Harness.ANTIGRAVITY
         finally:
-            (entry.workspace / "release-restart").touch()
+            (agent_workspace_path(request.home, entry.agent) / "release-restart").touch()
 
         _ = await _await_entry(client, agent, prompt, "completed")
         _ = await _await_replies(client, agent, lambda replies: queued in replies)

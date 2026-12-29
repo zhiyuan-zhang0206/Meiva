@@ -51,7 +51,7 @@ class CheckReply(StrictJSON):
 class ActivateRequest(StrictJSON):
     transfer_id: TransferId
     entry: AgentConfig
-    """The registry entry as the target keeps it, with the workspace at its path there."""
+    """The Agent registry entry to place on the target."""
     runtime: tuple[str | None, bool] | None = None
     next_shell: int | None = None
     alias: AgentAlias | None = None

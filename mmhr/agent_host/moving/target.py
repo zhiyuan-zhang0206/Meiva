@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Self
 from uuid import UUID
 
+from base.paths import WORKSPACES_DIR_NAME, agent_workspace_path
 from mmhr.agent_host.invocation.host_runtime.config import NodeConfig
 from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
@@ -24,7 +25,7 @@ from mmhr.agent_host.invocation.host_runtime.registry.host_registry import (
 )
 from mmhr.agent_host.invocation.host_runtime.registry_store import TransferVerdict
 from mmhr.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
-from mmhr.agent_host.transfer.manifest import Root
+from mmhr.agent_host.transfer.manifest import Manifest, Root
 from mmhr.agent_host.transfer.place import (
     ForeignDestinationError,
     MissingItemError,
@@ -88,6 +89,16 @@ def _until(given_up: threading.Event, chunks: Iterator[bytes]) -> Iterator[bytes
     for chunk in chunks:
         _require_wanted(given_up)
         yield chunk
+
+
+def _has_agent_workspace(manifest: Manifest, agent: UUID, home: Path) -> bool:
+    workspace = agent_workspace_path(home, agent).relative_to(home).as_posix()
+    destinations = [
+        (item.path, entries[0].kind if entries and entries[0].path == "" else None)
+        for item, entries in zip(manifest.header.items, manifest.entries, strict=True)
+        if item.root is Root.MEIVA_HOME and item.path.split("/", 1)[0] == WORKSPACES_DIR_NAME
+    ]
+    return destinations == [(workspace, "directory")]
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +256,11 @@ class TargetHost:
             await asyncio.to_thread(discard, record, self.roots)
             return ActivateReply(
                 outcome=Activation.REFUSED, reason="it was not completely received"
+            )
+        if not _has_agent_workspace(manifest, request.entry.agent, self.roots[Root.MEIVA_HOME]):
+            await asyncio.to_thread(discard, record, self.roots)
+            return ActivateReply(
+                outcome=Activation.REFUSED, reason="Invalid Agent workspace destination"
             )
         try:
             await asyncio.to_thread(place, manifest, self.roots)

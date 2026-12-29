@@ -34,17 +34,11 @@ def _foreign_workspace(cwd: Path, workspace: Path, root: Path) -> str | None:
     return owner if _is_workspace_name(owner) else None
 
 
-# meiva:note
-# A managed workspace directory is named by the Agent UUID; directories created earlier are
-# named by a number.
 def _is_workspace_name(name: str) -> bool:
-    if name.isdigit():
-        return True
     try:
-        _ = UUID(name)
+        return str(UUID(name)) == name
     except ValueError:
         return False
-    return True
 
 
 def _cwd_fallback(context: MeivaContext, aid: UUID | None, home: Path) -> str:

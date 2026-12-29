@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
 from base.api_contracts.conversation.inbox.quote import HostChatQuote, HostMessageQuote
+from base.paths import agent_workspace_path
 from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from mmhr.domain.upload_delivery.host_attachments import CHUNK_BYTES
@@ -266,7 +267,7 @@ async def _exercise_image_and_resume(
 ) -> None:
     file_id = UUID("0190a000-0000-4000-9000-00000000f008")
     fake_id = UUID("0190a000-0000-4000-9000-00000000f009")
-    png = (target / "workspace" / "sent-image.png").read_bytes()
+    png = (agent_workspace_path(target, AGENT) / "sent-image.png").read_bytes()
     await _upload(client, file_id=file_id, name="shot.png", data=png)
     await _upload(client, file_id=fake_id, name="not-an-image.png", data=b"File reference only")
     href = f"{_AGENT}/inbox"
@@ -303,7 +304,9 @@ async def _exercise_image_and_resume(
         pair = _turn_pair(_Timeline.model_validate_json(settled.content).items, inbox_id)
         assert pair is not None
         assert pair[0].meta.quote == reference
-    assert (target / "workspace" / "uploads" / str(fake_id) / "not-an-image.png").is_file()
+    assert (
+        agent_workspace_path(target, AGENT) / "uploads" / str(fake_id) / "not-an-image.png"
+    ).is_file()
     launches = (target / ".claude" / "launches").read_text().splitlines()
     assert len(launches) == 1
     assert len({launch.split()[1] for launch in launches}) == 1
@@ -339,7 +342,7 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
             headers={"Authorization": f"Bearer {HOST_TOKEN}"},
         ) as client,
     ):
-        await _exercise_workspace(client, mini / "workspace")
+        await _exercise_workspace(client, agent_workspace_path(mini, AGENT))
         quote = None
         if with_quote:
             _seed_prior_item(
@@ -352,7 +355,7 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
                 role="assistant",
                 text="Earlier report.",
             )
-        await _exercise_message(client, mini / "workspace", quote=quote)
+        await _exercise_message(client, agent_workspace_path(mini, AGENT), quote=quote)
         await _exercise_image_and_resume(client, mini, quote=quote)
 
 
@@ -565,7 +568,7 @@ async def test_a_large_file_of_another_host_is_read_in_pieces(
         ) as client,
     ):
         async with serve_fixture(mini, "host.log", partial(start_host, mini, target)) as far:
-            _ = (mini / "workspace" / "clip.mp4").write_bytes(data)
+            _ = (agent_workspace_path(mini, AGENT) / "clip.mp4").write_bytes(data)
             _ = await get_when(client, f"{_AGENT}/files/list", lambda r: r.status_code == 200)
             async with _probing((air_port, mini_port)) as waits:
                 await _whole_file(client, data)
@@ -574,6 +577,6 @@ async def test_a_large_file_of_another_host_is_read_in_pieces(
                 await _slow_link(client, link, data, attachment)
                 await _closing_stops_the_read(client, link, (near.pid, far.pid))
             assert waits and max(waits) < _STALL_LIMIT_S, max(waits)
-            await _refusals(client, mini / "workspace")
+            await _refusals(client, agent_workspace_path(mini, AGENT))
         gone = await client.get(_MEDIA, params={"path": "clip.mp4"})
         assert (gone.status_code, gone.json()["code"]) == (503, "file_host_unreachable")

@@ -13,6 +13,7 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from mmhr.agent_host.invocation.host_schedules.store import (
     NewSchedule,
@@ -223,7 +224,7 @@ async def test_only_new_content_or_a_first_failure_wakes_an_agent(
     port, peer_port, browser_port = (unused_tcp_port_factory() for _ in range(3))
     config = configure_node(home, port, sdk_peer_port=peer_port, numbered=True)
     write_user_cli_home(home, browser_port)
-    feed = home / "workspace" / "feed.txt"
+    feed = agent_workspace_path(home, AGENT) / "feed.txt"
     start = partial(start_host, home, config, browser_port=browser_port)
     async with httpx.AsyncClient(
         base_url=f"http://127.0.0.1:{browser_port}",

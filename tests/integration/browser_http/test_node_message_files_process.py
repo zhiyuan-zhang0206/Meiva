@@ -8,6 +8,7 @@ import httpx
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceFileResponse
+from base.paths import agent_workspace_path
 from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from mmhr.storage.schemas.agent import AGENT_DB
@@ -271,11 +272,11 @@ async def test_host_documents_authorize_nested_links_and_images(
     tmp_path: Path, unused_tcp_port_factory: Callable[[], int]
 ) -> None:
     async with _relay(tmp_path.resolve(), unused_tcp_port_factory) as (client, host):
-        workspace = host / "workspace"
+        workspace = agent_workspace_path(host, AGENT)
         external = host / ".codex" / "visualizations" / "project"
         external.mkdir(parents=True)
         report = external / "README.md"
-        sibling = host / "workspaces" / "1118" / "reports" / "shared.md"
+        sibling = agent_workspace_path(host, OTHER_AGENT) / "reports" / "shared.md"
         sibling.parent.mkdir(parents=True)
         _ = sibling.write_text(_SHOWN)
         nested = external / "review \u5de5\u4f5c.md"

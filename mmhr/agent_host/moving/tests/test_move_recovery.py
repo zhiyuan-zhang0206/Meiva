@@ -151,8 +151,8 @@ async def test_a_workspace_that_is_a_symlink_is_refused_before_the_agent_is_stop
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
         elsewhere = tmp_path / "other-disk"
-        _ = entry.workspace.rename(elsewhere)
-        entry.workspace.symlink_to(elsewhere)
+        _ = alpha.workspace(entry.agent).rename(elsewhere)
+        alpha.workspace(entry.agent).symlink_to(elsewhere)
         lane = alpha.workers.lanes[AGENT]
 
         with pytest.raises(MoveRefusedError, match="symlink"):

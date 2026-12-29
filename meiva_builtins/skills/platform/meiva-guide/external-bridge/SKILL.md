@@ -135,8 +135,8 @@ for exact schemas and caller rules.
   Inbox, user-facing replies (`display_to_user`), open questions, pinned steps,
   schedules, and (for bridged sessions) projected transcript/status.
 - **Local Bridged Agent (`bridge`):** `claim_identity` creates a dedicated
-  private (`0o700`) Host-managed Meiva `workspace` (recorded in
-  `host_agent_registry` and returned as `workspace`) — used
+  private (`0o700`) Host-managed Meiva workspace at `$MEIVA_HOME/workspaces/<uuid>`.
+  The claim returns the directory as `workspace`. It is used
   for Shared Context (`to_user.md`), `uploads/` (committed chat attachments
   visible in the UI `Files` panel), and optional personal `memory/`, separate
   from whatever local project repository your IDE or CLI session is editing.

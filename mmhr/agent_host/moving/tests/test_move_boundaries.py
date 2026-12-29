@@ -97,7 +97,7 @@ async def test_corrupted_or_truncated_transfer_leaves_source_running_and_target_
         await _answered(alpha, "before")
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
-        _ = (entry.workspace / "data.txt").write_bytes(_MARKER * 16)
+        _ = (alpha.workspace(entry.agent) / "data.txt").write_bytes(_MARKER * 16)
 
         with pytest.raises(BundleError):
             await alpha.source.move(
@@ -120,7 +120,7 @@ class _TamperAfterReceive(Direct):
         await super().receive(transfer_id, bundle)
         record = self.beta.home / "state" / "transfer" / transfer_id
         if self.mode == "foreign_destination":
-            target_ws = self.beta.meiva_home / "spawned-workspaces" / str(AGENT)
+            target_ws = self.beta.workspace()
             target_ws.mkdir(parents=True, exist_ok=True)
             _ = (target_ws / "foreign.txt").write_text("keep me", encoding="utf-8")
         elif self.mode == "incomplete_receive":
@@ -149,7 +149,7 @@ async def test_target_refusal_after_pause_resumes_source_without_orphans(
 
         _assert_source_running_and_target_clean(alpha, beta)
         if mode == "foreign_destination":
-            foreign = beta.meiva_home / "spawned-workspaces" / str(AGENT) / "foreign.txt"
+            foreign = beta.workspace() / "foreign.txt"
             assert foreign.read_text(encoding="utf-8") == "keep me"
         await _answered(alpha, "still here")
 
@@ -202,7 +202,6 @@ async def test_fork_origin_and_roster_flags_survive_move(tmp_path: Path) -> None
             source_agent=_SOURCE_FORK,
             source_harness=Harness.CLAUDE_CODE,
             source_session_id="src-session-1",
-            source_workspace=alpha.meiva_home / "src-workspace",
         )
         assert await alpha.workers.release(AGENT)
         alpha.workers.forget(AGENT)

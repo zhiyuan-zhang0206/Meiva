@@ -16,6 +16,7 @@ import hashlib
 import os
 from contextlib import suppress
 from pathlib import Path
+from uuid import UUID
 
 from base.paths.home import resolve_meiva_home
 from base.paths.private_dir import ensure_private_dir
@@ -174,7 +175,7 @@ def skills_dir(home: Path) -> Path:
 
 # meiva:note
 # Directory holding every agent's workspace (`<home>/workspaces`). Pure: `workspaces_root` ensures
-# it under a home it creates. An Agent's own directory is the workspace path the Host registered.
+# it under a home it creates.
 # meiva:note
 # The one owner of the workspace segment name: a reader that only has a path (a receiver proof on
 # another home) checks this name, and every derivation above writes it.
@@ -183,6 +184,10 @@ WORKSPACES_DIR_NAME = "workspaces"
 
 def workspaces_path(home: Path) -> Path:
     return home / WORKSPACES_DIR_NAME
+
+
+def agent_workspace_path(home: Path, agent: UUID) -> Path:
+    return workspaces_path(home) / str(agent)
 
 
 def workspaces_root(*, home: Path) -> Path:

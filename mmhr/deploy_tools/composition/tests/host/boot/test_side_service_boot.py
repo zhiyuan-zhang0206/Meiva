@@ -123,10 +123,11 @@ async def test_a_host_serves_while_no_agent_can_be_born_and_no_session_can_join(
     tmp_path: Path, unused_tcp_port: int
 ) -> None:
     home, config = _home(tmp_path, unused_tcp_port)
-    root = tmp_path / "new-agents"
+    root = home / "workspaces"
+    original = root.rename(home / "workspace-fixture")
     _ = root.write_text("a file where the workspaces belong")
     bootstrap = TypeAdapter(dict[str, object]).validate_json(config.read_text())
-    births = {"enable_sdk": True, "claude": "/usr/bin/false", "workspace_root": str(root)}
+    births = {"enable_sdk": True, "claude": "/usr/bin/false"}
     _ = config.write_text(json.dumps({**bootstrap, **births}), encoding="utf-8")
     token = local_mcp_token_file(home)
     _ = token.write_text("invalid")
@@ -139,6 +140,7 @@ async def test_a_host_serves_while_no_agent_can_be_born_and_no_session_can_join(
         assert no_sessions.reason is not None and token.name in no_sessions.reason
 
         root.unlink()
+        _ = original.rename(root)
         token.unlink()
         _ = await _service(client, "new Agents", "up")
         _ = await _service(client, "local sessions", "up")

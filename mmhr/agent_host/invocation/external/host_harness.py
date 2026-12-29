@@ -161,7 +161,7 @@ class HostHarnessAdapter:
             else None
         )
         if fork_from is not None and config.harness is Harness.CLAUDE_CODE:
-            await asyncio.to_thread(_stage_claude_fork_transcript, config, fork_from)
+            await asyncio.to_thread(_require_claude_fork_stage, config, fork_from)
         return fork_from
 
     async def open_session(self, agent: UUID, first: HarnessTurn | None) -> HarnessSession:
@@ -477,28 +477,18 @@ def stage_claude_fork_transcript(
         raise
 
 
-def remove_claude_fork_stage(
-    provider_home: Path, source_workspace: Path, child_workspace: Path, fork_from: str
-) -> None:
-    src = project_record_path(provider_home, source_workspace, fork_from)
-    staged = project_record_path(provider_home, child_workspace, fork_from)
-    if staged != src:
-        staged.unlink(missing_ok=True)
+def remove_claude_fork_stage(provider_home: Path, child_workspace: Path, fork_from: str) -> None:
+    project_record_path(provider_home, child_workspace, fork_from).unlink(missing_ok=True)
 
 
-def _stage_claude_fork_transcript(config: HostHarnessConfig, fork_from: str) -> None:
-    source_workspace = config.fork_source_workspace
-    if source_workspace is None:
-        raise HarnessConfigurationError("Claude Code fork is missing source_workspace")
-    stage_claude_fork_transcript(
-        config.provider_home, source_workspace, config.workspace, fork_from
-    )
+def _require_claude_fork_stage(config: HostHarnessConfig, fork_from: str) -> None:
+    staged = project_record_path(config.provider_home, config.workspace, fork_from)
+    if staged.is_symlink() or not staged.is_file():
+        raise HarnessConfigurationError(f"Claude Code fork snapshot not found: {staged}")
 
 
 def _cleanup_claude_fork_stage(config: HostHarnessConfig) -> None:
     if config.harness is not Harness.CLAUDE_CODE:
         return
-    fork_from, source_workspace = config.fork_from_session_id, config.fork_source_workspace
-    if fork_from is None or source_workspace is None:
-        return
-    remove_claude_fork_stage(config.provider_home, source_workspace, config.workspace, fork_from)
+    if (fork_from := config.fork_from_session_id) is not None:
+        remove_claude_fork_stage(config.provider_home, config.workspace, fork_from)

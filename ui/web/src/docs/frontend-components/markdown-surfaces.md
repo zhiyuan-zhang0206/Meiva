@@ -9,20 +9,12 @@ Text written as Markdown by a model or an author renders through the one `ChatMa
 - Open-question content and memory-note bodies.
 - Quotes in the composer, in the pending strip and in sent messages: one component (`components/content/quote-block.tsx`), three lines at most; a sent quote also opens in full and leads to its source — jumping back to the timeline row for message quotes (`Quoted · Agent` / `Quoted · User`), or opening the referenced file (`Quoted · to_user.md`, `Quoted · path`, `Quoted · path#L10-L12`) in the right-hand shared-context panel for file quotes. Selection popovers across both panes share `components/quote/`.
 
-Ordinary Markdown images and the workspace file viewer (`WorkspaceFileView`)
-share the same explicit workspace-agent resolution over the authenticated
-workspace file endpoints. Absolute `.meiva/workspaces/<id>/<subpath>` references
-name `<id>` as the file's agent, which can differ from the agent whose
-conversation displays the image or file preview; relative and cwd references use
-the selected conversation's agent. Inside a Markdown file opened in
-`WorkspaceFileView`, relative links and images resolve against that viewed
-file's directory and workspace agent without folding `..` across the workspace
-boundary, while `activeFile.agentId` stays bound to the active conversation so
-panel visibility and returning to `to_user.md` remain scoped to that thread.
-The host retains user authentication and host placement checks while allowing
-the file preview endpoints to read any local path readable by the host process
-(including absolute paths, `~/...`, dotfiles, and symlinks pointing outside the
-workspace). Remote and upload images keep their URLs. The To user panel's
+Markdown images and `WorkspaceFileView` use the authenticated workspace file
+endpoints of the Agent whose resource is open. An Agent's working directory is
+`$MEIVA_HOME/workspaces/<uuid>` on its Host. In a viewed Markdown file, relative
+references start from the file's containing directory. The Host resolves
+absolute paths and paths beginning with `~/` under the authenticated linked-file
+policy. Remote and upload images keep their URLs. The To user panel's
 explicit document resolver remains authoritative for its registered resources.
 Only explicit Markdown links (`[label](target)`, including `file://` and workspace-relative targets) and standard protocol URLs (`http://`, `https://`) are clickable; plain text and inline code spans remain inert and are never heuristically turned into file links.
 

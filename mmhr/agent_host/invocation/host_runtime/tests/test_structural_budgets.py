@@ -88,7 +88,7 @@ def _setup_synthetic_roster_host(
     state = home / "state"
     agents_dir = state / "agents"
     agents_dir.mkdir(parents=True)
-    registry = HostRegistry(home, darwin=False, now=lambda: _BASE_TIME)
+    registry = HostRegistry(home, meiva_home=home, darwin=False, now=lambda: _BASE_TIME)
     registry.seed(source_sha256="b" * 64)
     registry.load()
 
@@ -103,7 +103,6 @@ def _setup_synthetic_roster_host(
                 agent=uid,
                 harness=Harness.CLAUDE_CODE,
                 runner=Runner.HOST,
-                workspace=home / "ws",
                 label=f"agent-{idx}",
                 display_to_user=is_visible,
                 parent=parent,

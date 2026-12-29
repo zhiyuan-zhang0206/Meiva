@@ -5,7 +5,6 @@ import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
 from typing import Final
 from uuid import UUID
 
@@ -106,20 +105,18 @@ def read_alias(conn: sqlite3.Connection, agent: str) -> int | None:
 
 @dataclass(frozen=True, slots=True)
 class RegisteredAgent:
-    """One registry row: who created the Agent, the one the user put it under, and its workspace."""
+    """The Agent's birth parent and the Agent the user put it under."""
 
     parent: UUID | None
     nested_under: UUID | None
-    workspace: Path | None
 
 
 def read_registered(conn: sqlite3.Connection) -> dict[UUID, RegisteredAgent]:
-    """Every Agent this Host has a registry row for, with its links and workspace."""
+    """Every Agent this Host has a registry row for, with its links."""
     rows = _rows(
         conn.execute(
             "SELECT json_group_array(json_array(agent_uuid, json_extract(entry_json, '$.parent'), "
-            "json_extract(entry_json, '$.nested_under'), "
-            "json_extract(entry_json, '$.workspace'))) FROM host_agent_registry"
+            "json_extract(entry_json, '$.nested_under'))) FROM host_agent_registry"
         )
     )
     found: dict[UUID, RegisteredAgent] = {}
@@ -129,12 +126,10 @@ def read_registered(conn: sqlite3.Connection) -> dict[UUID, RegisteredAgent]:
                 str() as agent,
                 str() | None as parent,
                 str() | None as nested_under,
-                str() | None as workspace,
             ]:
                 found[UUID(agent)] = RegisteredAgent(
                     None if parent is None else UUID(parent),
                     None if nested_under is None else UUID(nested_under),
-                    None if workspace is None else Path(workspace),
                 )
             case _:
                 raise ValueError("host agent registry holds a malformed row")

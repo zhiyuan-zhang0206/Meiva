@@ -51,7 +51,10 @@ from mmhr.deploy_tools.composition.tests.host.boot_fixture import (
     booted_host,
     write_bootstrap,
 )
-from mmhr.deploy_tools.composition.tests.host.registry_fixture import seeded_home
+from mmhr.deploy_tools.composition.tests.host.registry_fixture import (
+    seeded_home,
+    store_legacy_workspace_fields,
+)
 from mmhr.host.host_bootstrap import local_mcp_token_file, meiva_token_file
 from mmhr.storage.schemas.agent import AGENT_DB
 
@@ -106,6 +109,7 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_parent_and_dro
     write_bootstrap(request.config, config)
     home = request.home.resolve()
     host_db = home / "state" / "host.db"
+    store_legacy_workspace_fields(host_db, home)
     downgrade_to_version_4(host_db)
     facts = {"spawner": "agent:42", "display_to_user": False, "label": "Old label"}
     with closing(sqlite3.connect(host_db)) as conn, conn:
@@ -156,7 +160,6 @@ async def test_bad_external_agent_stays_offline_while_host_serves(
             "agents": [healthy, broken],
             "codex": executable,
             "port": unused_tcp_port,
-            "workspace_root": request.workspace_root,
         }
     )
     _ = meiva_token_file(request.home).write_text(TOKEN)

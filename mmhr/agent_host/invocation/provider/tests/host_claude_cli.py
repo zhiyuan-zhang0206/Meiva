@@ -251,7 +251,7 @@ def _reply_with_file_link(prompt: str) -> str | None:
     if prompt not in {"publish a file link", "keep a file link private"}:
         return None
     marker = "MEIVA_DISPLAY_TO_USER" if prompt == "publish a file link" else "MEIVA_HIDE_FROM_USER"
-    report = Path.cwd().parent / "artifacts" / "live report.md"
+    report = Path(os.environ["MEIVA_HOME"]) / "artifacts" / "live report.md"
     return f"{marker}\n[Live report]({report.as_uri()}#heading)"
 
 

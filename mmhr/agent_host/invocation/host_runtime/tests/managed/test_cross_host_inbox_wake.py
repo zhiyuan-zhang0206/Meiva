@@ -180,6 +180,7 @@ def make_bridge(
         writes=writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE} if node == "mini" else {},
         entries={},
+        workspaces={},
         fleet=fleet,
         delivery=DeliveryService(
             writes,

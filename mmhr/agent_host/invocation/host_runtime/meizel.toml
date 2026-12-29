@@ -23,4 +23,4 @@ exports = ["birth.py", "capabilities", "config.py", "history", "host_db", "host_
 "__init__.py" = "strict"
 
 [roots]
-"birth.py" = { kinds = ["argv", "clock", "platform", "random"], why = "offline Agent birth command captures flags, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }
+"birth.py" = { kinds = ["argv", "clock", "home", "platform", "random"], why = "offline Agent birth command captures flags, the platform for fsync semantics, and mints the UUID with its UTC clock and cryptographic randomness" }

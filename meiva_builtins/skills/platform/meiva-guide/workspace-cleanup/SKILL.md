@@ -62,7 +62,7 @@ Apply these quantified criteria without on-the-spot judgment:
 ## Tombstone & ledger
 
 - Write the tombstone at the parent level:
-  `~/.meiva/workspaces/<id>.TOMBSTONE.md`. Include the time, reason, destination,
+  `~/.meiva/workspaces/<agent-uuid>.TOMBSTONE.md`. Include the time, reason, destination,
   and recovery procedure. Never put it inside the directory being moved; it
   would disappear with that directory.
 - Keep the ledger at a fixed location: one shared-memory index entry and one

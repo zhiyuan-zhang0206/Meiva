@@ -16,10 +16,8 @@ from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,
     HostConfig,
     MeivaHarnessProfile,
-    NodeConfig,
 )
 from mmhr.agent_host.invocation.host_runtime.provision import (
-    ensure_bridge_workspace,
     ensure_existing_agent_dbs,
     provision,
     stop_old_harnesses,
@@ -90,7 +88,6 @@ def test_an_agent_whose_database_has_no_step_to_this_release_is_left_out_alone(
         agents=[
             AgentConfig(
                 agent=AGENT,
-                workspace=home,
                 activate=True,
                 harness=Harness.MEIVA,
                 model="claude-haiku-4-5-20251001",
@@ -98,7 +95,6 @@ def test_an_agent_whose_database_has_no_step_to_this_release_is_left_out_alone(
             ),
             AgentConfig(
                 agent=OTHER_AGENT,
-                workspace=home / "workspaces" / str(OTHER_AGENT),
                 activate=True,
                 harness=Harness.ANTIGRAVITY,
             ),
@@ -143,7 +139,6 @@ def test_an_agent_whose_database_was_never_finished_starts_with_a_new_one(tmp_pa
         agents=[
             AgentConfig(
                 agent=OTHER_AGENT,
-                workspace=home / "workspaces" / str(OTHER_AGENT),
                 activate=True,
                 harness=Harness.ANTIGRAVITY,
             )
@@ -177,14 +172,12 @@ def test_a_bridge_agent_gets_a_private_workspace_and_a_cloud_agent_none(
         agents=[
             AgentConfig(
                 agent=AGENT,
-                workspace=bridge_ws,
                 activate=True,
                 runner=Runner.BRIDGE,
                 harness=Harness.ANTIGRAVITY,
             ),
             AgentConfig(
                 agent=OTHER_AGENT,
-                workspace=cloud_ws,
                 activate=True,
                 harness=Harness.ANTIGRAVITY,
                 runner=Runner.CLOUD,
@@ -193,6 +186,7 @@ def test_a_bridge_agent_gets_a_private_workspace_and_a_cloud_agent_none(
         port=1,
     )
     registry = seeded_registry(home, *config.agents)
+    bridge_ws.mkdir(parents=True, mode=0o700)
     first = provision(writes, config, registry, home=home, user_home=home)
     assert first.local_agents == frozenset({AGENT, OTHER_AGENT})
     assert first.bridge_agents == frozenset({AGENT})
@@ -204,70 +198,29 @@ def test_a_bridge_agent_gets_a_private_workspace_and_a_cloud_agent_none(
     assert provision(writes, config, registry, home=home, user_home=home) == first
 
 
-def test_a_bridge_agent_keeps_the_directory_that_was_verified(tmp_path: Path) -> None:
-    home = tmp_path.resolve()
-    writes = fixture_host(home)
-    set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
-    real, alias = home / "real", home / "alias"
-    (real / "work").mkdir(parents=True, mode=0o700)
-    alias.symlink_to(real)
-    entry = AgentConfig(
-        agent=AGENT,
-        workspace=alias / "work",
-        activate=True,
-        runner=Runner.BRIDGE,
-        harness=Harness.ANTIGRAVITY,
-    )
-    config = NodeConfig(node="mini", cluster=CLUSTER, antigravity=Path("/usr/bin/false"), port=1)
-    registry = seeded_registry(home, entry)
-
-    first = provision(writes, config, registry, home=home, user_home=home)
-    assert first.bridge_agents == {AGENT}
-    _ = alias.rename(home / "alias-renamed")
-
-    assert registry.workspaces[AGENT] == real / "work"
-    assert registry.entries() == (entry.model_copy(update={"workspace": real / "work"}),)
-    # The next start does not need the link either.
-    assert provision(writes, config, registry, home=home, user_home=home) == first
-
-
-@pytest.mark.parametrize("kind", ("symlink", "protected", "overlap"))
+@pytest.mark.parametrize("kind", ("symlink", "missing", "file"))
 def test_a_bridge_agent_rejects_an_unsafe_workspace_and_stays_inactive(
     tmp_path: Path, kind: str
 ) -> None:
     home = tmp_path.resolve()
     writes = fixture_host(home)
     set_runner(writes.node.host_db, AGENT, Runner.BRIDGE)
-    target = home / "real-target"
-    other_ws = home / "workspaces" / str(OTHER_AGENT)
+    workspace = home / "workspaces" / str(AGENT)
+    workspace.parent.mkdir()
     if kind == "symlink":
-        target.mkdir(mode=0o700)
-        ws = home / "workspaces" / str(AGENT)
-        ws.parent.mkdir(mode=0o700)
-        ws.symlink_to(target)
-    elif kind == "protected":
-        ws = home / "state" / "bridge-ws"
-    else:
-        other_ws.mkdir(parents=True, mode=0o700)
-        ws = other_ws / "nested"
+        target = home / "real-target"
+        target.mkdir()
+        workspace.symlink_to(target)
+    elif kind == "file":
+        workspace.touch()
     config = HostConfig(
         node="mini",
         cluster=CLUSTER,
         antigravity=Path("/usr/bin/false"),
         agents=[
             AgentConfig(
-                agent=AGENT,
-                workspace=ws,
-                activate=True,
-                runner=Runner.BRIDGE,
-                harness=Harness.ANTIGRAVITY,
-            ),
-            AgentConfig(
-                agent=OTHER_AGENT,
-                workspace=other_ws,
-                activate=False,
-                harness=Harness.ANTIGRAVITY,
-            ),
+                agent=AGENT, activate=True, runner=Runner.BRIDGE, harness=Harness.ANTIGRAVITY
+            )
         ],
         port=1,
     )
@@ -275,10 +228,7 @@ def test_a_bridge_agent_rejects_an_unsafe_workspace_and_stays_inactive(
     result = provision(writes, config, registry, home=home, user_home=home)
     assert AGENT not in result.local_agents
     assert AGENT not in result.bridge_agents
-    if kind in ("protected", "overlap"):
-        assert not ws.exists()
-    with pytest.raises(ValueError):
-        _ = ensure_bridge_workspace(ws, home=home, other_workspaces=(other_ws,))
+    assert registry.workspaces[AGENT] == workspace
 
 
 def test_old_harnesses_are_stopped_at_the_same_time() -> None:

@@ -17,6 +17,7 @@ from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing.archive import load_price_book
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
@@ -95,6 +96,9 @@ class Machine:
     def claude_home(self) -> Path:
         return self.user_home / ".claude"
 
+    def workspace(self, agent: UUID = AGENT) -> Path:
+        return agent_workspace_path(self.meiva_home, agent)
+
     def agent_db(self, agent: UUID = AGENT) -> Path:
         return self.home / "state" / "agents" / str(agent) / "agent.db"
 
@@ -136,7 +140,7 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
     )
     writes = HostLocalWrites(node, lambda _principal, _target: True, inbox)
     clock = system_clock()
-    registry = HostRegistry(home, darwin=False, now=clock.now)
+    registry = HostRegistry(home, meiva_home=meiva_home, darwin=False, now=clock.now)
     registry.seed(source_sha256="fixture")
     registry.load()
     config = HostConfig(node=name, cluster=CLUSTER, port=1, claude=stub)
@@ -144,7 +148,7 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
     def settings(entry: AgentConfig) -> HostHarnessConfig:
         return HostHarnessConfig(
             Harness.CLAUDE_CODE,
-            entry.workspace,
+            agent_workspace_path(meiva_home, entry.agent),
             {"HOME": str(user_home)},
             stub,
             user_home / ".claude",
@@ -242,9 +246,9 @@ async def two_hosts(tmp_path: Path) -> AsyncGenerator[tuple[Machine, Machine]]:
     async with asyncio.TaskGroup() as tasks:
         alpha = _machine(root, "alpha", tasks, stop)
         beta = _machine(root, "beta", tasks, stop)
-        workspace = alpha.meiva_home / "spawned-workspaces" / str(AGENT)
+        workspace = alpha.workspace()
         workspace.mkdir(parents=True)
-        entry = AgentConfig(agent=AGENT, workspace=workspace, activate=True)
+        entry = AgentConfig(agent=AGENT, activate=True)
         alpha.registry.register(entry)
         await alpha.workers.register(entry)
         try:

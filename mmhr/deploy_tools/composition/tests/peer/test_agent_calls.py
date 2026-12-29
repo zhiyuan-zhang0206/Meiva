@@ -146,6 +146,7 @@ def _sdk_bridge(node: PeerNodeFixture) -> HostExternalMcpBridge:
         writes=node.writes,
         provider_roster={AGENT: Harness.CLAUDE_CODE},
         entries={},
+        workspaces={},
         fleet=node.fleet,
         delivery=node.turns,
         projection=ProjectionReader(node.writes, now=lambda: node.now_box[0]),

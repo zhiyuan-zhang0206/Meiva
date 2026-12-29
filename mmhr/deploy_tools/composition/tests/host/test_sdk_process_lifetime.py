@@ -344,7 +344,9 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
         # The harness process is registered; the SDK caller is the Python it started.
         harness = await lifetime.enter_async_context(_caller(path, nested=True))
         outsider = await lifetime.enter_async_context(_caller(path, nested=False))
-        with sdk.register_harness_process(parent.agent, parent.workspace, harness.pid):
+        with sdk.register_harness_process(
+            parent.agent, state.registry.workspaces[parent.agent], harness.pid
+        ):
             for effect in effects:
                 assert _refusal(await _request(outsider, _wire(effect))) == "unauthorized"
             assert state.registry.entry(OTHER_AGENT) is None

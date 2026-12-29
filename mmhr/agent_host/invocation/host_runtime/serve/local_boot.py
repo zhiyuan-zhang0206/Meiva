@@ -159,7 +159,11 @@ async def prepare_host(
     writes = replace(writer, notify_delivery=signals.committed, unstarted=unstarted)
     _log.info("agent.db write pool: at most %d connections", writes.node.write_pool_max_connections)
     registry = HostRegistry(
-        home, darwin=process.darwin, now=process.clock.now, changed=writes.changes.mark
+        home,
+        meiva_home=process.homes.meiva_home,
+        darwin=process.darwin,
+        now=process.clock.now,
+        changed=writes.changes.mark,
     )
     await asyncio.to_thread(registry.load)
     config.check_agents(tuple(registry.agents.values()))
@@ -170,7 +174,6 @@ async def prepare_host(
         prepare_managed_birth,
         config,
         registry=registry,
-        meiva_home=process.homes.meiva_home,
     )
     runtime = await asyncio.to_thread(RuntimeStore, writes, config, registry.agents)
     await asyncio.to_thread(runtime.load)
