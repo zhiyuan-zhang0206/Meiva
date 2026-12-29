@@ -9,7 +9,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 
 _PROBE = Path(__file__).with_name("child_sessions_probe.py")
 

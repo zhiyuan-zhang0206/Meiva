@@ -6,5 +6,5 @@ exports = ["inherited_blocks.py", "input_context.py", "memory_notes.py", "recall
 "memory_recall.py" = ["recall_breaker.py", "recall_record.py"]
 "recall.py" = ["judge.py", "memory_recall.py", "recall_breaker.py", "recall_record.py", "skill_recall.py"]
 "skill_recall.py" = ["judge.py", "recall_record.py", "skills.py"]
-"standing.py" = ["guidelines.py", "memory_notes.py", "skills.py"]
+"standing.py" = ["external_notes.py", "guidelines.py", "memory_notes.py", "skills.py"]
 "tests" = ["guidelines.py", "inherited_blocks.py", "input_context.py", "judge.py", "memory_notes.py", "memory_recall.py", "recall.py", "recall_breaker.py", "recall_record.py", "skills.py"]

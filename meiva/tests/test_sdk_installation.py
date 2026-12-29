@@ -79,9 +79,7 @@ def _surface_snapshot() -> _SurfaceSnapshot:
 def _assert_surface_unchanged(before: _SurfaceSnapshot) -> None:
     """The surface is what it was before the install.
 
-    A core module that was imported for the first time since `before` (the first skill-root scan
-    imports `meiva.skills.skill_index`, whichever test reaches it first on a worker) is a lazy import,
-    not an install leftover.
+    A core module first loaded after the snapshot is a lazy import outside the installed surface.
     """
     after = _surface_snapshot()
     modules = {

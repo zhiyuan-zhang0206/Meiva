@@ -22,7 +22,7 @@ from pathlib import Path
 
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.paths.tests.homes import short_unit_home as short_unit_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.pty_sessions.tests.client.pty_shells import output_until, type_line
 from mmhr.pty_sessions.tests.client.secret_argv import (
     SECRET_ENV,
@@ -47,11 +47,11 @@ def test_agent_shell_session(pty_service: PtyServiceProcess, unit_home: Path) ->
     """An agent's own persistent shell. The create is a `new` request to the
     pty-sessions service carrying only declared launch facts. The recipe keeps
     the secrets out of the service's and shell's argv and the shell environment."""
+    from base.daemon.pty.backend import PtySessionBackend, get_shell_backend
+    from base.daemon.pty.client import PtyClientConfig
     from base.paths import workspaces_root
     from meiva.shell.session_env import session_environment
     from meiva.shell.sessions import session_host
-    from meiva.support.sessions.backend import PtySessionBackend, get_shell_backend
-    from meiva.support.sessions.pty.client import PtyClientConfig
 
     name = "meiva-agent-1-shell-3-probe"
     cwd = workspaces_root(home=unit_home) / "1"

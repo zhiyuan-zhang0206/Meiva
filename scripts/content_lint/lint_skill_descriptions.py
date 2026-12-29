@@ -9,10 +9,10 @@ from mmhr.host.env.boot_actions import enter_scratch_home
 if __name__ == "__main__":
     enter_scratch_home()
 
+from base.packages.skills.indexing import SkillFile
+from base.packages.skills.indexing.index import SkillIndex
 from base.packages.skills.names import match_key
 from base.packages.text_budget import count_words
-from meiva.support.packages.skills import SkillFile
-from meiva.support.packages.skills.index import SkillIndex
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 

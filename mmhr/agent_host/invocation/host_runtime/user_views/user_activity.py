@@ -13,10 +13,12 @@ from base.api_contracts.conversation.chat.live_chat import (
     WorkerObservation,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.results import (
+    ShellSessionRow,
+)
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem
-from meiva.support.host_sdk import ShellSessionRow
 from mmhr.agent_host.invocation.host_local import (
     HostLocalWrites,
     RosterCache,

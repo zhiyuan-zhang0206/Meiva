@@ -1,10 +1,12 @@
-exports = ["daemon.py", "log_writer.py", "tests"]
+exports = ["daemon.py", "log_writer.py", "state", "tests"]
 
 [uses]
 "daemon.py" = ["service.py"]
-"service.py" = ["session.py"]
-"session.py" = ["log_writer.py"]
-"tests" = ["daemon.py", "service.py", "session.py"]
+"closure.py" = ["process_groups.py"]
+"log_writer.py" = ["log_prefix.py"]
+"service.py" = ["closure.py", "session.py", "state"]
+"session.py" = ["log_writer.py", "process_groups.py", "state"]
+"tests" = ["closure.py", "daemon.py", "log_writer.py", "process_groups.py", "service.py", "session.py", "state"]
 
 [purity]
 "__init__.py" = "strict"

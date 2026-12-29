@@ -1,0 +1,7 @@
+exports = ["requests.py", "results.py"]
+
+[purity]
+"." = "strict"
+
+[uses]
+"results.py" = ["requests.py"]

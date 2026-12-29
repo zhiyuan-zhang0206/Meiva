@@ -14,13 +14,13 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Harness
 from base.api_contracts.runtime.agent.identity import build_agent_uuid, parse_agent_uuid
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import fsync_parent
 from base.paths import agent_workspace_path, workspaces_path
 from base.paths.home import resolve_meiva_home
-from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,

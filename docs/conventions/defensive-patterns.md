@@ -215,7 +215,7 @@ real directory, a real socket, never a symlink), owner and mode, and refuse with
 the manual fix instead of repairing a path they did not just create or routing
 around it. Evidence: the pty-sessions service checked its fallback
 socket directory, but clients dialed whatever socket they found there
-(`meiva/support/sessions/pty/socket_dir.py` now holds the one check both use).
+(`base/daemon/pty/paths/socket_dir.py` now holds the one check both use).
 
 ## Tests and guards
 

@@ -1,0 +1,9 @@
+exports = ["backend.py", "client.py", "paths", "wire"]
+
+[uses]
+"backend.py" = ["backend_contract.py", "client.py", "paths", "wire"]
+"client.py" = ["paths", "wire"]
+"tests" = ["client.py", "paths", "wire"]
+
+[purity]
+"backend_contract.py" = "strict"

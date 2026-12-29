@@ -1,7 +1,7 @@
-exports = ["agent", "host_capability_wire.py", "memory_search.py", "schedule_capability.py"]
+exports = ["agent", "host_capability_wire", "memory_search.py", "schedule_capability.py"]
 
 [uses]
-"host_capability_wire.py" = ["memory_search.py", "schedule_capability.py"]
+"host_capability_wire" = ["agent", "memory_search.py", "schedule_capability.py"]
 "schedule_capability.py" = ["agent"]
 
 [purity]

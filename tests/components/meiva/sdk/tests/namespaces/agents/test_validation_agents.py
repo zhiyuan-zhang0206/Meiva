@@ -9,17 +9,19 @@ from uuid import UUID
 import pytest
 
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
-from meiva import agents
-from meiva.support.context import MeivaContext
-from meiva.support.host_sdk import (
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
     SendDelivered,
     SendToAgent,
     SpawnAccepted,
     SpawnAgent,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+)
+from meiva import agents
+from meiva.support.context import MeivaContext
 from meiva.tests.fixtures.host_sdk import bound_host
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")

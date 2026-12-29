@@ -22,7 +22,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.paths import chrome_mcp_socket
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.tests.test_browser_mcp_daemon_tab_groups import WedgedChrome
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.host.permissions_helper.client import PermissionsHelperError
 
 from ..slices import AuditLog

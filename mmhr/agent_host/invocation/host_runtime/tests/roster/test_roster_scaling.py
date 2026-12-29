@@ -14,9 +14,11 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.chat.live_chat import LiveOperations, SetChatVisibility
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    AllocateShellSession,
+)
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.session import BackgroundItem, BackgroundKind
-from meiva.support.host_sdk import AllocateShellSession
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.config import AgentConfig
 from mmhr.agent_host.invocation.host_runtime.host_local_api import (

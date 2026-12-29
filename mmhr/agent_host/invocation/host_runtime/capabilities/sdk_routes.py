@@ -13,11 +13,13 @@ from functools import partial
 
 from pydantic import BaseModel
 
-from meiva.support.host_sdk import (
-    CompleteBackgroundShell,
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    CompleteBackgroundShell,
 )
 
 from .bindings import OPERATIONS

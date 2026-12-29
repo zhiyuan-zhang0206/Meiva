@@ -25,11 +25,12 @@ from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
 from base.packages.composer_commands import CommandCatalog
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_ids import agent_uuid
 from base.tests.langgraph_views import command_update, update_messages
 from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity
-from meiva.support.packages.skills.tests.homes import start_without_builtins
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph._init_context import init_context_node

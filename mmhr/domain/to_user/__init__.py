@@ -12,7 +12,7 @@ from base.agents.to_user.models import (
     WorkspaceFileResponse,
 )
 from base.agents.to_user.resources import resolve_file
-from meiva.support.to_user.document import read_document
+from mmhr.domain.to_user.document import read_document
 
 __all__ = [
     "DOCUMENT_FILENAME",

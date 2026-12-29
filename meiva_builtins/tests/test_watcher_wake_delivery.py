@@ -19,17 +19,19 @@ from uuid import UUID
 import pytest
 
 import meiva
-from meiva.support.context.tests.agents import fixture_workspace
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
+    SendDelivered,
+    SendToAgent,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     CallerIdentity,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
     IdentifyCaller,
-    SendDelivered,
-    SendToAgent,
 )
-from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub
+from base.daemon.tests.host_sdk_stub import HostSDKStub
+from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 

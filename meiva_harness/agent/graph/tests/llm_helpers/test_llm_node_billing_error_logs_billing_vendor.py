@@ -12,7 +12,7 @@ from pydantic import SkipValidation
 
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.llm.node import Attempt, llm_attempt, llm_node

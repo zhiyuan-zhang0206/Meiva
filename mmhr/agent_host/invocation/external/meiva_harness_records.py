@@ -5,7 +5,7 @@ from pathlib import Path
 
 from base.api_contracts.harness import ForkThreadRequest, ForkThreadResult
 from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest
-from meiva.sdk_surface.operations.harness_cli import request_harness
+from base.lm.harness.request import request_harness
 
 
 def read_records(

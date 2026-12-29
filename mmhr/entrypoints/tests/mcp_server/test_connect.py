@@ -22,7 +22,7 @@ from base.host.env.tests import port_lease
 from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
 from base.host.net.mcp.transport import MCPError
 from base.paths import chrome_mcp_socket, computer_mcp_socket
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.entrypoints.mcp_daemon.oauth import FileTokenStorage
 from mmhr.entrypoints.mcp_daemon.planning.policy import DaemonConfig
 from mmhr.entrypoints.tests.mcp_server.daemon_support import (

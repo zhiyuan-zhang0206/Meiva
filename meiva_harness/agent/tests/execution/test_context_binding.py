@@ -13,8 +13,9 @@ import meiva
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva.tests.fixtures.pin_agent import snapshot_clients
 from meiva_harness.agent.execution.protocol import (
     ResultPayload,

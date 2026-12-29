@@ -27,11 +27,11 @@ from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 from meiva.sdk_surface.context.process.tests.context_home import (
     context_over_unit_home as context_over_unit_home,
 )
 from meiva.support.context import MeivaContext
-from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.graph.hooks.capabilities import newly_installed_skills
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_host import as_meiva_harness_host
 from meiva_harness.agent.state import AgentState, CapabilitiesState

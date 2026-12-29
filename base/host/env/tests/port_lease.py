@@ -122,7 +122,7 @@ def live_holders() -> dict[int, list[int]]:
 # compute the same path, and TMPDIR is per process (an agent shell, a daemon started by root and a test runner
 # each carry their own): a registry that followed it would let two processes keep two
 # registries and each believe it owns the band, which is the failure this module exists to
-# end. `meiva/support/sessions/pty/paths.py` picks the fixed `/tmp` for its socket fallback for the
+# end. `base/daemon/pty/paths/__init__.py` picks the fixed `/tmp` for its socket fallback for the
 # same reason, and `base/host/env/agent_env.py` records the same three keys as per-child
 # values rather than this process's answer.
 HOST_TEMP_ROOT = Path("/tmp")  # noqa: S108

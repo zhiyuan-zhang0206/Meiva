@@ -72,7 +72,7 @@ feature carries are dash-named like any other.
 
 ## Loading Sources
 
-Every skill loads from `~/.meiva/skills/`, never from the install directory. The Host copies the built-in skills of its release there when it starts (`meiva/support/packages/skills/builtin_copies.py`), one folder per skill with its nested skills inside (`meiva.skills.meiva_memory.consolidation`, `meiva.skills.reduce_context_switch_for_human`); the user's own skills lie beside them. Every top-level directory loads except a dot-prefixed one. Ownership, replacement and name collisions: [Skill sources](../../docs/skills/skill-sources.md). Provider roots mount later and override. Duplicate SKILL.md files across paths are deduplicated by full-file SHA256 (including frontmatter).
+Every skill loads from `~/.meiva/skills/`, never from the install directory. The Host copies the built-in skills of its release there when it starts (`base/packages/skills/indexing/builtin_copies.py`), one folder per skill with its nested skills inside (`meiva.skills.meiva_memory.consolidation`, `meiva.skills.reduce_context_switch_for_human`); the user's own skills lie beside them. Every top-level directory loads except a dot-prefixed one. Ownership, replacement and name collisions: [Skill sources](../../docs/skills/skill-sources.md). Provider roots mount later and override. Duplicate SKILL.md files across paths are deduplicated by full-file SHA256 (including frontmatter).
 
 A mount root's `INDEX.md` is ignored; its `SKILL.md` is retained. Auto-promotion
 of a same-named child preserves the old child access path but omits its duplicate

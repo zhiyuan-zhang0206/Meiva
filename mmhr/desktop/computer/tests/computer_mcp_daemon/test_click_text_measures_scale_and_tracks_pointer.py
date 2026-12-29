@@ -11,7 +11,7 @@ import pytest
 from base.clock.tests.fakes import system_clock
 from base.log.tests.log_records import loguru_records as loguru_records
 from base.paths import meiva_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 
 from ... import mcp_daemon as daemon_mod
 from ..slices import AuditLog, FakeOcr, computer_use_config, short_sock_dir

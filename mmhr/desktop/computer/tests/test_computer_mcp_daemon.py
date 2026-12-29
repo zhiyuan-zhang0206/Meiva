@@ -24,7 +24,7 @@ from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.paths import computer_mcp_socket, desktop_peer_socket, meiva_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.mcp_socket_bridge import SocketLink, dial_unix_socket
 from mmhr.host.permissions_helper.client import UserAbortError
 from mmhr.host.permissions_helper.wire import (

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from meiva.support.sessions.pty import client, protocol
+from base.daemon.pty import client
+from base.daemon.pty.wire import protocol
 from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 
 

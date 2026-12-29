@@ -25,7 +25,7 @@ can do whatever the OS user it runs as can do.
 Third-party **skills** are the one ingestion path with a gate of its own, for the
 same reason: a skill is text an agent is instructed to follow, so a malicious one
 needs no exploit. Every package installed from outside this repo is read by
-`meiva/support/packages/skills/scan.py` first, and a critical supply-chain pattern (a
+`base/packages/skills/indexing/scan.py` first, and a critical supply-chain pattern (a
 download-and-execute pipeline, an obfuscated payload, a credential store read
 paired with an outbound sink, instructions to work behind the user's back)
 **refuses the install**. It is pattern matching, so the same sentence applies:

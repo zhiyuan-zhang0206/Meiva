@@ -5,7 +5,7 @@ from pathlib import Path
 from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.agent_host.invocation.composer.memory_notes import (
     inherited_text,
     personal_index_text,

@@ -14,9 +14,9 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
-from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.agent_message_delivery import PeerMessageExchange
 from mmhr.agent_host.invocation.agent_message_wire import AgentMessagePacket
 from mmhr.agent_host.invocation.host_runtime.birth import (

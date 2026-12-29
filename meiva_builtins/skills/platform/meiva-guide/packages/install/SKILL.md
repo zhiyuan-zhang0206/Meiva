@@ -44,7 +44,7 @@ That column is the whole confirm rule:
 ### The scan gate
 
 Every SKILL.md in the skills dir is scanned when the skill tree is built
-(`meiva/support/packages/skills/scan.py`). A **critical** finding — a
+(`base/packages/skills/indexing/scan.py`). A **critical** finding — a
 download-piped-straight-into-a-shell bootstrap, an obfuscated payload, a
 credential store read paired with an outbound POST, instructions written to make
 you work behind your user's back — **keeps the skill out of the tree** and logs

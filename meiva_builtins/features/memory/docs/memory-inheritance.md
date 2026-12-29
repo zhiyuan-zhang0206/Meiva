@@ -121,4 +121,4 @@ window received, asks again in the background at a turn start and gives the nest
 walker that reads the chain across Hosts.
 
 See also [meiva_memory](meiva_memory.md) and
-[Text length budgets](../../../../meiva/support/packages/docs/text-budget.md).
+[Text length budgets](../../../../base/packages/docs/text-budget.md).

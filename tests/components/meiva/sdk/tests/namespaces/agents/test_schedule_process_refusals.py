@@ -7,15 +7,15 @@ from uuid import UUID
 
 import pytest
 
-from meiva import agents, schedules
-from meiva.support.context import MeivaContext
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire import SendFromSchedule
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SendDelivered
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
-    SendDelivered,
-    SendFromSchedule,
 )
+from meiva import agents, schedules
+from meiva.support.context import MeivaContext
 from meiva.tests.fixtures.host_sdk import bound_host
 
 pytestmark = pytest.mark.usefixtures("sdk_model_owner")

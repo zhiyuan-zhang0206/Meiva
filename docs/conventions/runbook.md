@@ -108,7 +108,7 @@ release entrypoints, and reloads the units.
 Their labels and logs are described under
 [Is this process supervised, and by which home?](#is-this-process-supervised-and-by-which-home).
 Persistent interactive shells are held by the
-[PTY sessions service](../../meiva/support/sessions/pty/docs/pty_sessions/pty_sessions.md).
+[PTY sessions service](../../mmhr/pty_sessions/docs/pty_sessions/pty_sessions.md).
 See [the service domain](../../mmhr/docs/services/services.md) for the component
 roster.
 

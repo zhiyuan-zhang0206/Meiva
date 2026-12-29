@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
+from base.daemon.pty.wire import protocol
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.processes import ProcessHomes
-from meiva.support.sessions.pty import protocol
 from mmhr.pty_sessions.service import RequestError, child_env
 
 _HOMES = ProcessHomes(Path("/account"), Path("/host"), Path("/meiva"))

@@ -7,9 +7,9 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
+from base.packages.skills.indexing import builtin_skills
 from base.paths import repo_root, run_dir
 from base.paths.home import is_prod_install
-from meiva.support.packages.skills import builtin_skills
 from mmhr.agent_host.invocation.external.harness_skills import (
     SkillCopies,
 )

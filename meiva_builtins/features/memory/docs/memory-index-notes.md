@@ -19,4 +19,4 @@ How to write notes is one of the working rules (`composer/guidelines.py`), not p
 switched by `prompt_memory_behavior_enabled` and left out when both indexes are off.
 
 See also [Memory inheritance](memory-inheritance.md) and
-[Text length budgets](../../../../meiva/support/packages/docs/text-budget.md).
+[Text length budgets](../../../../base/packages/docs/text-budget.md).

@@ -7,7 +7,8 @@ import signal
 import socket
 from pathlib import Path
 
-from meiva.support.sessions.pty import client, protocol
+from base.daemon.pty import client
+from base.daemon.pty.wire import protocol
 from mmhr.pty_sessions.tests.client.pty_shells import new, wait_for
 from mmhr.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
 from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service

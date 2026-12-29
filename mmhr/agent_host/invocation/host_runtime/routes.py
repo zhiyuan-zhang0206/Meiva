@@ -26,10 +26,10 @@ from base.api_contracts.host.agents.agent_roster import (
     RosterPendingRuntime,
     read_roster_rows,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import ReadSelfTimeline
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.daemon.health import RouteHandler
-from meiva.support.host_sdk import ReadSelfTimeline
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from mmhr.agent_host.invocation.external.host_commands import (
     HostCommands,

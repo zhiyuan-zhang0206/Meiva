@@ -1,3 +1,2 @@
 
 [uses]
-"test_closure.py" = ["closure_group_child.py"]

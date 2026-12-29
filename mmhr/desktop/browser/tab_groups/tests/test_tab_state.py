@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from base.clock import SYSTEM_TIMERS
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
 from mmhr.desktop.browser.tab_groups.tests.test_grouping import (
     SHIPPED_WORKER,

@@ -17,7 +17,7 @@ import pytest
 
 from base.clock import SYSTEM_TIMERS
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.tab_groups.grouping import (
     UNGROUP_TIMEOUT_S,
     AgentTabGroups,

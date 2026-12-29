@@ -1,7 +1,7 @@
 import asyncio
 
 from base.agents.messages.inbound import InterruptReason
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources
 from meiva_harness.agent.graph.interrupt import InterruptEvent, subscribe_interrupt
 from meiva_harness.agent.graph.interrupt.tests.meiva_harness_stops import (

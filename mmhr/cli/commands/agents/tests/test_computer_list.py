@@ -9,7 +9,7 @@ import pytest
 
 from base.host.boundary.untyped import object_of
 from base.paths import computer_mcp_socket
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.cli.commands.agents.computer import cmd_computer_list
 from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 

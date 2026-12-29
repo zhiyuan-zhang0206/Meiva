@@ -1,7 +1,7 @@
 import pytest
 
 from base.log.tests.log_records import loguru_records as loguru_records
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.agent.graph import node_log
 
 

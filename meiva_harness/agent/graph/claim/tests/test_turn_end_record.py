@@ -9,8 +9,8 @@ from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
 from base.log.tests.log_records import LogRecords
+from base.tests.agent_ids import agent_uuid
 from base.tests.langgraph_views import command_update
-from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim.turn_end import settle_turn_end
 from meiva_harness.agent.nodes import BEFORE_TURN, END
 from meiva_harness.agent.state import AgentState

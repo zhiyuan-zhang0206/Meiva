@@ -19,7 +19,7 @@ from base.api_contracts.host.transport.external_bridge import (
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
-from meiva.support.packages.skills import MANIFEST_NAME
+from base.packages.skills.indexing import MANIFEST_NAME
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,

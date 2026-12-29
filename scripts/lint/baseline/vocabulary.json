@@ -122,7 +122,7 @@
   "node_key": {},
   "node_token": {},
   "node_config": {
-    "meiva/support/credentials.py": 1,
+    "base/host/env/credentials.py": 1,
     "mmhr/agent_host/invocation/host_runtime/birth.py": 3,
     "mmhr/agent_host/invocation/host_runtime/config.py": 5,
     "mmhr/agent_host/invocation/host_runtime/history/resume.py": 5,
@@ -177,9 +177,9 @@
     "mmhr/cli/commands/management/schedules.py": 1
   },
   "node_host": {
+    "base/daemon/host_sdk.py": 28,
     "meiva/sdk_surface/operations/attachments/attachment_transport.py": 1,
     "meiva/shell/sessions.py": 1,
-    "meiva/support/host_sdk.py": 28,
     "mmhr/agent_host/invocation/agent_message_delivery.py": 1
   },
   "node_status": {
@@ -228,9 +228,10 @@
   "machine": {
     "base/agents/prompt/note_text.py": 5,
     "base/agents/to_user/models.py": 5,
+    "base/api_contracts/host/capabilities/host_capability_wire/__init__.py": 1,
+    "base/api_contracts/host/capabilities/host_capability_wire/agents/writes.py": 1,
     "base/api_contracts/runtime/agent/agent_contract.py": 2,
     "base/api_contracts/host/agents/create_agent.py": 7,
-    "base/api_contracts/host/capabilities/host_capability_wire.py": 1,
     "base/api_contracts/host/capabilities/agent/peer_capability.py": 3,
     "base/api_contracts/host/capabilities/schedule_capability.py": 3,
     "base/api_contracts/host/transport/status.py": 1,
@@ -250,6 +251,7 @@
     "base/lm/harness/session/vocabulary.py": 1,
     "base/log/sinks.py": 1,
     "base/native_process/os_platform.py": 7,
+    "base/packages/skills/indexing/scan.py": 3,
     "base/paths/__init__.py": 6,
     "base/paths/scratch.py": 1,
     "base/telemetry/process_logging.py": 2,
@@ -268,8 +270,6 @@
     "meiva/shell/command_plan.py": 1,
     "meiva/shell/session_env.py": 1,
     "meiva/support/context/__init__.py": 12,
-    "meiva/support/host_sdk.py": 1,
-    "meiva/support/packages/skills/scan.py": 3,
     "meiva_builtins/features/memory/pool_ops.py": 1,
     "meiva_builtins/features/memory/skills/consolidation/scripts/dream_gather.py": 10,
     "meiva_builtins/features/memory/skills/consolidation/scripts/workspace_memory.py": 16,

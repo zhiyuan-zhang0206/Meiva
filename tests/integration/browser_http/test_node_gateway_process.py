@@ -14,8 +14,8 @@ from pydantic import JsonValue, TypeAdapter
 from base.agents.messages.reply_intent import REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.host.transport.status import LiveHostUsage
+from base.daemon.host_sdk import HostSDKClient, HostSDKError
 from base.host.boundary.untyped import object_sequence
-from meiva.support.host_sdk import HostSDKClient, HostSDKError
 from mmhr.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,

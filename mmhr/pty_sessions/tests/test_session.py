@@ -27,6 +27,8 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.clock import SYSTEM_TIMERS
+from base.daemon.pty import client
+from base.daemon.pty.wire import protocol
 from base.host.boundary.untyped import object_of
 from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.host.env.processes import ProcessHomes, PtyStop, pty_stop_plan
@@ -36,11 +38,10 @@ from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import meiva_home
-from meiva.support.sessions.pty import client, protocol
-from meiva.support.sessions.record import SessionRecord
 from mmhr.pty_sessions import session as session_module
 from mmhr.pty_sessions.service import PtyService
 from mmhr.pty_sessions.session import PtySession
+from mmhr.pty_sessions.state.record import SessionRecord
 from mmhr.pty_sessions.tests.pty_service import service_socket
 
 MakeSession = Callable[[str, int], PtySession]

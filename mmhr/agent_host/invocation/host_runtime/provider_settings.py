@@ -17,9 +17,9 @@ from base.api_contracts.host.agents.create_agent import (
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness, ProbedHarnessModel
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
+from base.host.env.credentials import read_host_credentials
 from base.host.env.processes import ProcessHomes, probe_environment
-from meiva.sdk_surface.operations.harness_cli import request_harness
-from meiva.support.credentials import read_host_credentials
+from base.lm.harness.request import request_harness
 from mmhr.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,
 )

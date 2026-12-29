@@ -24,6 +24,15 @@ from base.api_contracts.host.capabilities.host_capability_wire import (
     ManageSchedule,
     SendFromSchedule,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import (
+    InterruptAgent,
+    ReadAgentLastMessage,
+    ReadAgentStatus,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
+    SendToAgent,
+    SpawnAgent,
+)
 from base.api_contracts.host.capabilities.memory_search import MemoryReadQuery, MemorySearchQuery
 from base.api_contracts.host.capabilities.schedule_capability import (
     CreateLocalScheduleQuery,
@@ -33,13 +42,6 @@ from base.api_contracts.host.capabilities.schedule_capability import (
     ManageScheduleQuery,
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.host_sdk import (
-    InterruptAgent,
-    ReadAgentLastMessage,
-    ReadAgentStatus,
-    SendToAgent,
-    SpawnAgent,
-)
 from mmhr.agent_host.invocation.host_runtime.capabilities.bindings import (
     OPERATIONS,
     AgentSdkBinding,

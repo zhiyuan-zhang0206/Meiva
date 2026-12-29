@@ -21,7 +21,7 @@ def host_recorder(environ: Mapping[str, str]) -> Callable[[CallUsage], None] | N
     socket_path = Path(address)
 
     def record(call: CallUsage) -> None:
-        from meiva.support.host_sdk import HostSDKClient, HostSDKError
+        from base.daemon.host_sdk import HostSDKClient, HostSDKError
 
         try:
             HostSDKClient(socket_path).record_model_call(call)

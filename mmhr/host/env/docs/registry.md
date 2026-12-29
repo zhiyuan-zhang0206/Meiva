@@ -7,7 +7,7 @@ detached deploy, Meiva Harness, exec child, SDK process, external CLI/probe, sch
 job, agent shell, web, sidecar, permissions helper/child, MCP wrapper/child, external
 bridge, browser companion, Chrome, generic tool, shell command and desktop) has one recipe row. HOME
 is always the validated user account home, host home and Meiva home are separate explicit fields,
-and no credential name can be emitted: the [host credentials reader](../../../../meiva/support/credentials.py) validates
+and no credential name can be emitted: the [host credentials reader](../../../../base/host/env/credentials.py) validates
 the file named by `host.json` against `CREDENTIAL_NAMES`. The deployed host unit projects the typed proxy
 configuration through the host recipe before the turn launchers derive their
 child recipes, while `closed_cli_environment` removes each external CLI's own ambient-auth and

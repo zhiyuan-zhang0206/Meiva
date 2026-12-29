@@ -1,0 +1,7 @@
+exports = ["socket_dir.py"]
+
+[uses]
+"__init__.py" = ["socket_dir.py"]
+
+[roots]
+"__init__.py" = { kinds = ["pid"], why = "The fallback socket directory is keyed to the OS user ID shared by the daemon and its clients" }

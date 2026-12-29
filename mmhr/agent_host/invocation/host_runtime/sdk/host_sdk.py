@@ -16,20 +16,24 @@ from uuid import UUID
 
 import psutil
 
-from base.host.boundary.untyped import object_of
-from base.native_process.ownership import OwnedProcess
-from base.native_process.unix_peer import UnixPeerError, UnixPeerSocket, peer_pid
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
+    SendFromSchedule,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
     HOST_SDK_REQUEST,
-    CompleteBackgroundShell,
     HostSDKRefusal,
     HostSDKRequest,
     HostSDKResult,
-    SendFromSchedule,
-    SpawnAgent,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    CompleteBackgroundShell,
+)
+from base.host.boundary.untyped import object_of
+from base.native_process.ownership import OwnedProcess
+from base.native_process.unix_peer import UnixPeerError, UnixPeerSocket, peer_pid
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_schedules import ScheduleRun, operation_key

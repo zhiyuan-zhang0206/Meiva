@@ -11,10 +11,10 @@ from base.agents.messages.inbound import ClaimedInbound
 from base.api_contracts.harness.values import OpenQuestion, QuestionType, TextQuestion
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext, MeivaHarnessHostPrompt
 from meiva.support.context.tests.agents import fixture_identity
-from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
 from meiva_harness.agent.state import AgentState, ContextReset

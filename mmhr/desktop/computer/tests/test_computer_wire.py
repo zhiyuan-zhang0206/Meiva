@@ -8,7 +8,7 @@ from base.api_contracts.host.transport.status import (
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 
 _CASES = object_of(
     json.loads,

@@ -65,7 +65,7 @@ at those repository roots. The SDK and vector index scan only the `memory/`
 subtree, leaving sibling `sources/`, `papers/`, and `repos/` outside recall.
 
 The `meiva_memory` feature and `meiva.memory` SDK keep their names. Optional
-memory configuration (`<home>/configs/meiva_memory/config.json`, `meiva/support/packages/memory_config.py`) `lfs_enabled` defaults to `false`; `lfs_url` defaults to
+memory configuration (`<home>/configs/meiva_memory/config.json`, `mmhr/cli/commands/extensions/memory_config.py`) `lfs_enabled` defaults to `false`; `lfs_url` defaults to
 an empty string. When enabled with a nonblank URL, initialization writes a
 root `.lfsconfig` with the configured LFS URL and default `.gitattributes`
 tracking PDF, PNG, JPG, MP4, ZIP, and Parquet files. LFS is optional for Vaults

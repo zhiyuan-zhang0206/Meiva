@@ -12,6 +12,7 @@ import meiva.mcps as mcps_mod
 import meiva.mcps._remote as remote_mod
 from base.clock import SYSTEM_TIMERS
 from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
+from base.tests.agent_ids import agent_uuid
 from meiva.mcps._tools import ServerProxy, call_raw, schema_to_signature
 from meiva.mcps.tests._mcps_helpers import (
     canned_daemon,
@@ -30,7 +31,6 @@ from meiva.mcps.tests.stub_daemon import (
     ok_line,
 )
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
-from meiva.support.context.tests.agents import agent_uuid
 
 Start = Callable[[Respond], StubDaemon]
 

@@ -6,7 +6,7 @@ from typing import Protocol
 
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 
 
 @dataclass(frozen=True, slots=True)

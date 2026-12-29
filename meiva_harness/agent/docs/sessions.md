@@ -21,7 +21,7 @@ counter) and `agent_shells` (TTL, label and background-completion rows). The
 agent host sweeps those rows every two seconds and releases or reaps expired
 and orphaned sessions; it is not a recovery journal. The pty-sessions service is
 documented in
-[PTY sessions](../../../meiva/support/sessions/pty/docs/pty_sessions/pty_sessions.md).
+[PTY sessions](../../../mmhr/pty_sessions/docs/pty_sessions/pty_sessions.md).
 
 ## Identity and environment
 
@@ -40,4 +40,4 @@ credential values.
 
 - [Agent Lifecycle](lifecycle.md) — agent control
 - [Environment Variables](env-vars.md) — environment surface
-- [PTY sessions — every agent interactive shell lives in the pty-sessions service](../../../meiva/support/sessions/pty/docs/pty_sessions/pty_sessions.md) — PTY resource owner
+- [PTY sessions — every agent interactive shell lives in the pty-sessions service](../../../mmhr/pty_sessions/docs/pty_sessions/pty_sessions.md) — PTY resource owner

@@ -28,7 +28,7 @@ from base.cluster.tests.machine_identity import machine_identity as machine_iden
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.usage.reading import UsageReading
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
     MAX_ENVELOPE_BYTES,

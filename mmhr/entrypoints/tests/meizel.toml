@@ -1,2 +1,4 @@
+exports = ["mcp_server"]
+
 [uses]
-"test_mcp_sdk_import_boundary.py" = ["mcp_sdk_import_child.py"]
+"test_host_sdk_import_boundary.py" = ["host_sdk_import_child.py"]

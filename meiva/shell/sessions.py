@@ -10,6 +10,9 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from base.daemon.host_sdk import HostSDKClient
+from base.daemon.pty.backend import PtySessionBackend
+from base.daemon.pty.client import PtyClientConfig
 from base.host.boundary.arguments import coerce_str, coerce_typed
 from base.host.env.harness_binaries import meiva_python_env
 from base.host.env.process_lifecycle import ProcessKind
@@ -18,12 +21,9 @@ from base.host.runtime_interpreter import runtime_venv
 from base.paths import repo_root
 from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.shell import session_env, session_plan
+from meiva.shell.env_forwarding import cwd_is_inside_checkout
 from meiva.shell.session_env import SessionHost
 from meiva.shell.session_plan import validate_ttl
-from meiva.support.host_sdk import HostSDKClient
-from meiva.support.sessions.backend import PtySessionBackend
-from meiva.support.sessions.env_forwarding import cwd_is_inside_checkout
-from meiva.support.sessions.pty.client import PtyClientConfig
 
 _HOST_CAPTURE_DEFAULT_LINES = 200
 

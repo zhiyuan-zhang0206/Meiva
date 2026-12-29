@@ -26,9 +26,10 @@ from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context import AgentIdentity, MeivaContext
 from meiva.support.context.extensions import EMPTY
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph.hooks.compact import (
     COMPACT_MAX_ATTEMPTS,
     CompactionFailedError,

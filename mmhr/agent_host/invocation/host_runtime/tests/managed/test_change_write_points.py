@@ -19,12 +19,12 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import RestartSelf
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.db.sqlite.schema import SqliteSchema
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
-from meiva.support.host_sdk import RestartSelf
 from mmhr.agent_host.invocation.host_local import HarnessTurn
 from mmhr.agent_host.invocation.host_runtime.tests.managed.runtime_fixture import (
     RuntimeAgent,

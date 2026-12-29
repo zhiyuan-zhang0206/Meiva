@@ -1,8 +1,9 @@
-exports = ["memory.py", "memory_setup.py", "parsers", "skill.py", "tests"]
+exports = ["memory.py", "memory_config.py", "memory_setup.py", "parsers", "skill.py", "tests"]
 
 [uses]
 "mcp.py" = ["plans"]
 "memory.py" = ["memory_setup.py"]
+"memory_setup.py" = ["memory_config.py"]
 "parsers" = ["mcp.py", "memory.py", "memory_setup.py", "skill.py"]
 "tests" = ["mcp.py", "skill.py"]
 

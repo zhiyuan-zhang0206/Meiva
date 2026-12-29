@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
+from base.tests.agent_ids import agent_uuid
 from meiva.sdk_surface.context.process import agent_identity
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
-from meiva.support.context.tests.agents import agent_uuid
 from meiva.tests.fixtures.pin_agent import pin_agent, pin_no_identity
 
 

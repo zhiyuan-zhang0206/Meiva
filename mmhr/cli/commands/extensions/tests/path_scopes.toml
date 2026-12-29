@@ -5,7 +5,3 @@
 ]
 "base.paths.tests.homes" = ["."]
 "base.cluster.tests.machine_identity" = ["."]
-"meiva.tests.fixtures.sdk" = [
-    "test_mcp.py",
-    "test_mcp_enable.py",
-]

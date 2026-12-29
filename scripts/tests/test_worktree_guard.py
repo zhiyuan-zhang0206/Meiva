@@ -14,7 +14,7 @@ from pathlib import Path
 
 import psutil
 
-from meiva.support.sessions.pty import client
+from base.daemon.pty import client
 from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 from mmhr.pty_sessions.tests.pty_service import (
     FakePtyService,

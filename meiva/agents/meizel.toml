@@ -1,5 +1,11 @@
+exports = ["overlay_columns.py"]
+
 [uses]
-"tests" = ["__init__.py"]
+"__init__.py" = ["overlay_columns.py"]
+"tests" = ["__init__.py", "overlay_columns.py"]
+
+[purity]
+"overlay_columns.py" = "strict"
 
 [roots]
 "__init__.py" = { kinds = ["random"], why = "For a detached host SDK caller the public send_message doorway gives a new call its operation identity before using its private Host socket." }

@@ -34,10 +34,10 @@ from typing import TypeGuard
 
 import psutil
 
+from base.daemon.pty import client
+from base.daemon.pty.paths import service_socket_path
 from base.host.boundary.fields import int_field, optional_str_field
 from base.host.boundary.untyped import object_mapping
-from meiva.support.sessions.pty import client
-from meiva.support.sessions.pty.paths import service_socket_path
 
 
 def _is_obj_list(value: object) -> TypeGuard[list[object]]:

@@ -46,6 +46,7 @@ _FORBIDDEN_PREFIXES = (
     "langgraph",
     "langsmith",
     "meiva_harness.lm.provider_api",
+    "base.packages.skills.indexing",
 )
 
 
@@ -65,7 +66,7 @@ def _probe() -> None:
     print(json.dumps(bad))
 
 
-def test_import_meiva_clean_does_not_load_the_lm_stack() -> None:
+def test_import_meiva_clean_does_not_load_the_lm_stack_or_skill_scanner() -> None:
     env = {key: value for key, value in os.environ.items() if key not in _CLEAN_ENV_STRIP}
     proc = subprocess.run(  # noqa: S603 — fixed argv, sys.executable is trusted
         [
@@ -87,7 +88,7 @@ def test_import_meiva_clean_does_not_load_the_lm_stack() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     loaded = cast("object", json.loads(proc.stdout.strip().splitlines()[-1]))
-    assert loaded == [], f"`import meiva` must not load the LM stack, found: {loaded}"
+    assert loaded == [], f"`import meiva` loaded deferred modules: {loaded}"
 
 
 if __name__ == "__main__":

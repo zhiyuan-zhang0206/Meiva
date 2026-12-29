@@ -6,8 +6,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.runtime.agent.identity import parse_agent_uuid
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
@@ -15,8 +14,9 @@ from meiva.support.host_sdk import (
     HostAgentResult,
     InterruptAgent,
     ReadAgentStatus,
-    SpawnAgent,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from mmhr.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,

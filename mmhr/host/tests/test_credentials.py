@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from meiva.support.credentials import (
+from base.host.env.credentials import (
     NO_CREDENTIALS,
     read_credentials_file,
     read_host_credentials,
@@ -164,7 +164,7 @@ def test_a_directory_symlink_parent_leaving_the_home_is_refused(tmp_path: Path) 
 
 
 def test_the_node_credential_source_reads_host_json_lazily(tmp_path: Path) -> None:
-    from meiva.support.credentials import CredentialSource
+    from base.host.env.credentials import CredentialSource
 
     user_home = tmp_path / "user"
     host_home = tmp_path / "host"
@@ -181,7 +181,7 @@ def test_the_node_credential_source_reads_host_json_lazily(tmp_path: Path) -> No
 
 
 def test_a_missing_host_json_fails_at_the_first_credential_consumer(tmp_path: Path) -> None:
-    from meiva.support.credentials import CredentialSource
+    from base.host.env.credentials import CredentialSource
 
     source = CredentialSource.from_environment(
         environ={"MEIVA_NODE_HOME": str(tmp_path / "empty-host")},
@@ -193,7 +193,7 @@ def test_a_missing_host_json_fails_at_the_first_credential_consumer(tmp_path: Pa
 
 
 def test_host_json_without_credentials_file_means_no_credentials(tmp_path: Path) -> None:
-    from meiva.support.credentials import CredentialSource
+    from base.host.env.credentials import CredentialSource
 
     host_home = tmp_path / "host"
     host_home.mkdir()
@@ -205,7 +205,7 @@ def test_host_json_without_credentials_file_means_no_credentials(tmp_path: Path)
 
 
 def test_an_invalid_host_json_or_named_file_fails_at_load(tmp_path: Path) -> None:
-    from meiva.support.credentials import CredentialSource
+    from base.host.env.credentials import CredentialSource
 
     host_home = tmp_path / "host"
     host_home.mkdir()

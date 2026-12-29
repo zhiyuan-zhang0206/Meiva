@@ -1,4 +1,4 @@
-"""Tests for ``meiva.support.sessions.backend.PtySessionBackend`` -- the backend of agent
+"""Tests for ``base.daemon.pty.backend.PtySessionBackend`` -- the backend of agent
 shells and watchers, a thin mapping over the pty-sessions service client.
 
 Observable behavior runs against a real service (the `pty_service` fixture: a
@@ -22,11 +22,11 @@ from pathlib import Path
 import psutil
 import pytest
 
+from base.daemon.pty import client
+from base.daemon.pty.backend import PtySessionBackend
+from base.daemon.pty.client import PtyClientConfig
+from base.daemon.tests.job_wait import wait_for_job
 from base.paths.tests.homes import short_unit_home as short_unit_home
-from meiva.support.sessions.backend import PtySessionBackend
-from meiva.support.sessions.pty import client
-from meiva.support.sessions.pty.client import PtyClientConfig
-from meiva.support.sessions.pty.tests.job_wait import wait_for_job
 from mmhr.pty_sessions.tests.client.pty_shells import (
     gone,
     output_until,

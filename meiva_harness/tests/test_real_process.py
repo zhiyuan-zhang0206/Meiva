@@ -48,12 +48,12 @@ from base.api_contracts.host.capabilities.host_capability_wire import (
     SearchMemory,
 )
 from base.clock import SYSTEM_TIMERS, Deadline
+from base.daemon.tests.host_sdk_stub import host_sdk_stub
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_METADATA,
     CheckpointSeal,
 )
 from base.paths import chrome_mcp_socket, computer_mcp_socket, run_dir
-from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )

@@ -21,7 +21,7 @@ from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import desktop_peer_socket
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser import page_lifecycle
 from mmhr.desktop.browser.mcp_daemon import (
     ChromeMcpDaemon,

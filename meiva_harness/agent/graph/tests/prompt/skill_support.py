@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from base.agents.prompt.skill_selection import SkillView
-from meiva.support.packages.skills import skills_in
+from base.packages.skills.indexing import skills_in
 
 
 def write_skill(root: Path, dirname: str, name: str, description: str, body: str = "") -> None:

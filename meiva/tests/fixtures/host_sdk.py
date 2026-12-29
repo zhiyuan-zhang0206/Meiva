@@ -10,8 +10,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import replace
 
+from base.daemon.tests.host_sdk_stub import HostSDKAnswer, HostSDKStub, host_sdk_stub
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKAnswer, HostSDKStub, host_sdk_stub
 
 
 @contextmanager

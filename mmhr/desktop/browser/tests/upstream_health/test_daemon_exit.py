@@ -20,7 +20,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_mapping
 from base.host.env.tests import port_lease
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.mcp_upstream import UpstreamCallTimeoutError
 from mmhr.desktop.browser.tests.fake_browser import serve_with_upstream
 from mmhr.desktop.browser.tests.test_browser_mcp_daemon import (

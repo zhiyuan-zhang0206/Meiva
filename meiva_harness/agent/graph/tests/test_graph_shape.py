@@ -23,9 +23,10 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_mapping
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import EMPTY, ExtensionRegistry, FeatureContributions
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity
+from meiva.support.context.tests.agents import fixture_identity
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.build import build_graph
 from meiva_harness.agent.graph.claim.node import claim_node, settle_claimed_batch

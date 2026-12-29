@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from meiva.support.sessions.pty import client
+from base.daemon.pty import client
 from mmhr.pty_sessions.tests.client import pty_shells as support
 from mmhr.pty_sessions.tests.client.pty_shells import new, type_line, wait_for
 from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service

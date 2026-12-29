@@ -1,4 +1,4 @@
-exports = ["daemon.py", "mcp_daemon.py", "orphan.py", "probe.py", "profile.py"]
+exports = ["daemon.py", "mcp_daemon.py", "orphan.py", "probe.py", "profile.py", "tests"]
 
 [uses]
 "daemon.py" = ["macos_readiness.py", "mcp_companion.py", "orphan.py", "probe.py", "profile.py"]

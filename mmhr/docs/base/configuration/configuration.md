@@ -15,7 +15,7 @@
   machine identity comes from the host's `host.json`; health ports from
   `base/host/env/port_table.py`.
 - **Credentials**. The host reads the file named by `host.json` `credentials_file` through
-  [`meiva/support/credentials.py`](../../../../meiva/support/credentials.py). SDK consumers resolve credentials
+  [`base/host/env/credentials.py`](../../../../base/host/env/credentials.py). SDK consumers resolve credentials
   lazily under `MEIVA_NODE_HOME`.
 - **Environment**. The [process table](../../../../base/host/env/processes.py) builds the closed environment
   for each kind from explicit homes, OS keys, proxy settings and launch facts.

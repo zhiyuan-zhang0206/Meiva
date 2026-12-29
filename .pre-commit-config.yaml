@@ -531,7 +531,7 @@ repos:
         entry: ./scripts/codegen/check-capability-reference-fresh.sh
         language: system
         stages: [pre-push, manual]
-        files: ^(scripts/codegen/(dump_capability_reference\.py|check-capability-reference-fresh\.sh)$|mmhr/agent_host/invocation/host_runtime/capabilities/(?!(?:.*/)?tests/).*\.py$|meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference\.md$|mmhr/agent_host/invocation/host_runtime/peer/(chat_view|user_attachments)\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|meiva/support/host_sdk\.py$|mmhr/domain/(to_user/host_workspace|upload_delivery/host_attachments)\.py$)
+        files: ^(scripts/codegen/(dump_capability_reference\.py|check-capability-reference-fresh\.sh)$|mmhr/agent_host/invocation/host_runtime/capabilities/(?!(?:.*/)?tests/).*\.py$|meiva_builtins/skills/platform/meiva-guide/external-agents/references/capability-reference\.md$|mmhr/agent_host/invocation/host_runtime/peer/(chat_view|user_attachments)\.py$|base/api_contracts/(?!(?:.*/)?tests/).*\.py$|base/daemon/host_sdk\.py$|mmhr/domain/(to_user/host_workspace|upload_delivery/host_attachments)\.py$)
         pass_filenames: false
 
       # `git rebase` / `cherry-pick` / `merge` never invoke the pre-commit

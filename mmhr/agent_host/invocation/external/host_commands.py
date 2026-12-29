@@ -17,8 +17,8 @@ from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import agent_default_reader
 from base.packages.composer_commands import CommandCatalog
+from base.packages.skills.indexing import names_under
 from base.packages.skills.tree import Skill
-from meiva import skills as meiva_skills
 from mmhr.browser_http.contracts.commands import CommandItem, CommandsResponse
 
 _log = logging.getLogger(__name__)
@@ -40,7 +40,7 @@ def _json(status: int, payload: dict[str, object]) -> JSONAnswer:
 
 
 def _default_load_skills(home: Path, show: Callable[[Path], str]) -> Sequence[Skill]:
-    return meiva_skills.names_under(home, show=show)
+    return names_under(home, show=show, provider_roots=())
 
 
 def list_host_commands(
@@ -143,7 +143,7 @@ async def expand_external_slash_input(
         return content
     show = partial(display_path, home=config.user_home, harness=config.harness)
     skills = (
-        partial(meiva_skills.names_under, meiva_home, show=show, workspace=config.workspace)
+        partial(names_under, meiva_home, show=show, workspace=config.workspace, provider_roots=())
         if load_skills is None
         else partial(load_skills, meiva_home, show)
     )

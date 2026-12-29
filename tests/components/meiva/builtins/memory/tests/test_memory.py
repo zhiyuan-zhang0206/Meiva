@@ -22,12 +22,17 @@ from base.api_contracts.host.capabilities.host_capability_wire import (
     MemorySearchRead,
     SearchMemory,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    CallerIdentity,
+    HostSDKRefusal,
+    HostSDKRequest,
+    IdentifyCaller,
+)
+from base.daemon.tests.host_sdk_stub import host_sdk_stub
 from base.paths import meiva_home
 from meiva.sdk_surface.context.installation.state import NO_SURFACE
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.lifecycle import install
-from meiva.support.host_sdk import CallerIdentity, HostSDKRefusal, HostSDKRequest, IdentifyCaller
-from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 
 # ── Install the SDK surface (meiva.memory is a framework namespace) ───────────────
 

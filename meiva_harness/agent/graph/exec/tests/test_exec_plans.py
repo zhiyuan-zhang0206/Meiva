@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from base.agents.messages.inbound import InterruptReason
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.agent.graph.exec._child_boundary import ParentFacts, plan_child_launch
 from meiva_harness.agent.graph.exec._dispatch import (
     SYSTEM_HALT_NOTE,

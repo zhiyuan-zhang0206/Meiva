@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from meiva.support.sessions.pty import client
-from meiva.support.sessions.pty.tests.job_wait import wait_for_foreground, wait_for_job
+from base.daemon.pty import client
+from base.daemon.tests.job_wait import wait_for_foreground, wait_for_job
 from mmhr.pty_sessions.tests.client import pty_shells as support
 from mmhr.pty_sessions.tests.client.pty_shells import (
     new,

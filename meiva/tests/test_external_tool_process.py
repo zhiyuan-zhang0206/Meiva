@@ -18,7 +18,7 @@ import threading
 from pathlib import Path
 
 import meiva
-from meiva.support.packages.skills import builtin_skills, converge_skills
+from base.packages.skills.indexing import builtin_skills, converge_skills
 
 _REPO_ROOT = Path(meiva.__file__).resolve().parents[1]
 _PROBE = Path(__file__).with_name("external_shell_probe.py")

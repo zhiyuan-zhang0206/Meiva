@@ -27,6 +27,7 @@ from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.log.tests.log_records import loguru_records as loguru_records
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 from base.paths import skills_dir
 from meiva.sdk_surface.context.process.tests.context_home import (
     context_over_unit_home as context_over_unit_home,
@@ -39,7 +40,6 @@ from meiva.support.context.extensions import (
     PromptSection,
 )
 from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
-from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva.tests.fixtures.pin_agent import snapshot_clients

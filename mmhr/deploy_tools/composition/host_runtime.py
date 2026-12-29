@@ -20,6 +20,7 @@ from base.daemon.shutdown import cancel_and_drain
 from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.write import verify_sqlite_version
 from base.host.env.agent_env import HOST_NAME_ENV
+from base.host.env.credentials import read_host_credentials
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
     ProcessHomes,
@@ -35,7 +36,6 @@ from base.native_process.os_platform import DAEMON_FD_LIMIT, Platform, raise_fd_
 from base.paths import logs_dir
 from base.paths.home import home_from_env
 from base.paths.home import user_home as resolve_user_home
-from meiva.support.credentials import read_host_credentials
 from mmhr.agent_host.invocation.external.meiva_harness import clean_stale_run_files
 from mmhr.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     ScheduleLaunch,

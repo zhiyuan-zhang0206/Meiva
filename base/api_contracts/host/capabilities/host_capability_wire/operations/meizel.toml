@@ -1,0 +1,4 @@
+exports = ["model_usage.py", "questions.py", "schedules.py", "steps.py"]
+
+[purity]
+"." = "strict"

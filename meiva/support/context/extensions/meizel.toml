@@ -2,3 +2,6 @@ exports = ["activation.py"]
 
 [purity]
 "__init__.py" = "strict"
+
+[uses]
+"tests" = ["activation.py"]

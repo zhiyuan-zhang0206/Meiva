@@ -7,8 +7,8 @@ from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim._dispatch import BatchState, dispatch_batch
 from meiva_harness.agent.state import AgentState
 from meiva_harness.lm.providers.registry import build_model_catalog

@@ -14,6 +14,12 @@ from pathlib import Path
 
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.jsonl import ModelFacts
+from base.daemon.host_sdk import (
+    HostSDKClient,
+    HostSDKError,
+    HostSDKTransportError,
+    host_sdk_client,
+)
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import host_schedule_sdk_socket_from
 from base.paths.expand import expand_home, resolve_in
@@ -32,12 +38,6 @@ from meiva.sdk_surface.operations.attachments.attach_request import (
     file_facts,
     prepare_media,
     registers_in_turn,
-)
-from meiva.support.host_sdk import (
-    HostSDKClient,
-    HostSDKError,
-    HostSDKTransportError,
-    host_sdk_client,
 )
 
 

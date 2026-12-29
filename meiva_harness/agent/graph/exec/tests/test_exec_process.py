@@ -12,13 +12,13 @@ from uuid import UUID
 import psutil
 
 from base.clock.tests.seeded_rng import seeded_rng
+from base.daemon.tests.process_groups import has_live_group_members
 from base.host.env.process_lifecycle import WORKLOAD_NICE
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.native_process.tests.fake_process_control import FakeProcessControl
 from base.paths import exec_run_dir
-from meiva.support.context.tests.agents import agent_uuid
-from meiva.support.sessions.pty.tests.process_groups import has_live_group_members
+from base.tests.agent_ids import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.domain import ExecProcessDomain
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS

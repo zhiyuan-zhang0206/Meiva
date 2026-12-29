@@ -108,7 +108,7 @@ def test_a_fresh_checkout_without_a_remote_or_keep_local_fails_instead_of_starti
 
 
 def test_lfs_convergence_preserves_custom_rules_and_updates_endpoint(tmp_path: Path) -> None:
-    from meiva.support.packages.memory_config import MemoryConfig
+    from mmhr.cli.commands.extensions.memory_config import MemoryConfig
     from mmhr.cli.commands.extensions.memory_setup import configure_lfs
 
     (tmp_path / ".gitattributes").write_text("*.txt text\n")

@@ -6,8 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from base.api_contracts.conversation.timeline.timeline_v4 import RunStateFrame
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import RestartSelf
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.host_sdk import RestartSelf
 from mmhr.agent_host.invocation.host_runtime.tests.managed.runtime_fixture import (
     RuntimeAgent,
     on_claude,

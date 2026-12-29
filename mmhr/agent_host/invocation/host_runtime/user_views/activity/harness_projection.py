@@ -8,10 +8,12 @@ from datetime import UTC, datetime
 from hashlib import sha256
 
 from base.api_contracts.conversation.chat.live_chat import ActiveSchedule, LiveDescendant, LiveShell
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.results import (
+    ShellSessionRow,
+)
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.agent.agent_liveness import derive_state
 from base.lm.harness.session import BackgroundItem, BackgroundKind
-from meiva.support.host_sdk import ShellSessionRow
 
 _STATUS_ORDER = {"running": 0, "error": 1, "paused": 2, "scheduled": 3}
 _SCHEDULE_KINDS = (BackgroundKind.SCHEDULE, BackgroundKind.CRON, BackgroundKind.WAKEUP)

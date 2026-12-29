@@ -1,3 +1,5 @@
+exports = ["test_browser_mcp_daemon.py"]
+
 [uses]
 "browser_mcp_daemon" = ["fake_browser.py", "test_browser_mcp_daemon.py"]
 "test_browser_daemon.py" = ["companion_child.py"]

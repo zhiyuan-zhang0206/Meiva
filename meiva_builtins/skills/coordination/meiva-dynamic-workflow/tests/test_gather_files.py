@@ -8,14 +8,16 @@ from typing import Protocol, cast
 
 import pytest
 
-from meiva.support.host_sdk import (
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
     SendDelivered,
     SendToAgent,
 )
-from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+)
+from base.daemon.tests.host_sdk_stub import HostSDKStub
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_builtins.skills.tests.skill_script import load_skill_script

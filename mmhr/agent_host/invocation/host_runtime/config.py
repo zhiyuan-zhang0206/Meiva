@@ -29,8 +29,8 @@ from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.api_contracts.runtime.events import MAX_SEQ
 from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
+from base.host.env.credentials import relative_credentials_path
 from base.paths import agent_workspace_path
-from meiva.support.credentials import relative_credentials_path
 from mmhr.agent_host.invocation.hosted.rows import ENTRY_HARNESS, Runner
 from mmhr.host_deploy import LocalDeployConfig
 from mmhr.host_deploy.config import rule

@@ -6,7 +6,7 @@ not to one `MEIVA_HOME`, so only the account's installed Host writes them
 (`base.paths.home.is_prod_install`). Any other Host leaves all three untouched.
 
 How a directory is shared with its user and how a copy is replaced is
-`meiva/support/packages/skills/builtin_copies.py`. The Host serves without a copy that failed, and
+`base/packages/skills/indexing/builtin_copies.py`. The Host serves without a copy that failed, and
 tries again (`base/daemon/side_services.py`).
 """
 
@@ -21,14 +21,14 @@ from threading import Lock
 
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.native_process.os_platform import LockTimeoutError
-from base.paths import skills_dir
-from meiva.support.packages.skills import (
+from base.packages.skills.indexing import (
     BuiltinSkill,
     BuiltinSkillsNotInstalledError,
     SkillsSyncReport,
     converge_skills,
     installed_builtins,
 )
+from base.paths import skills_dir
 
 _log = logging.getLogger(__name__)
 

@@ -20,7 +20,7 @@ import meiva.agents
 from base.host.env.agent_env import host_schedule_sdk_socket_from
 from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home
-from meiva.support.host_sdk import HostSDKClient
+from base.daemon.host_sdk import HostSDKClient
 from mmhr.agent_host.invocation.host_runtime.host_json import host_json_document
 from mmhr.host.host_bootstrap import (
     LocalHostConnection,

@@ -5,8 +5,3 @@
     "test_main_dispatch.py",
 ]
 "base.paths.tests.homes" = ["."]
-"meiva.tests.fixtures.sdk" = [
-    "extensions/test_memory_init.py",
-    "test_logs_rotate.py",
-    "test_main_dispatch.py",
-]

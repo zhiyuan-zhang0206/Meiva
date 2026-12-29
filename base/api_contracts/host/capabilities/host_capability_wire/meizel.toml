@@ -1,0 +1,10 @@
+exports = ["agents", "messages.py", "operations", "sessions"]
+
+[uses]
+"agents" = ["__init__.py"]
+"messages.py" = ["__init__.py", "agents", "operations", "sessions"]
+"operations" = ["__init__.py"]
+"sessions" = ["__init__.py"]
+
+[purity]
+"." = "strict"

@@ -8,6 +8,9 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    ShellNotifyPolicy,
+)
 from base.clock import SYSTEM_TIMERS
 from base.host.boundary.arguments import coerce_str, coerce_typed
 from base.host.env.lifecycle import run_bounded
@@ -18,7 +21,6 @@ from base.paths.scratch import SYSTEM_SCRATCH
 from meiva.files import workspace_base
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.operations.attachments import attachment_transport
-from meiva.support.host_sdk import ShellNotifyPolicy
 
 from . import background, command_plan
 from . import sessions as sessions

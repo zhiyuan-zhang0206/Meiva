@@ -1,0 +1,4 @@
+exports = ["directory.py", "peers.py", "self.py", "writes.py"]
+
+[purity]
+"." = "strict"

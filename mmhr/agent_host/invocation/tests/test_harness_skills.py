@@ -9,7 +9,7 @@ import pytest
 from pydantic import BaseModel
 
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.packages.skills import MANIFEST_NAME, builtin_skills, converge_skills
+from base.packages.skills.indexing import MANIFEST_NAME, builtin_skills, converge_skills
 from mmhr.agent_host.invocation.external.harness_skills import (
     SkillCopies,
     SkillsNotCopiedError,

@@ -124,7 +124,7 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
         "from langchain_core.messages import HumanMessage\n"
         "meiva.state_update['messages'] = [HumanMessage(content='x')]\n"
         f"meiva.self.attach({str(image)!r})\n"
-        "from meiva.support.lifecycle import SystemHalt\n"
+        "from base.api_contracts.runtime.execution.lifecycle_signals import SystemHalt\n"
         "raise SystemHalt('what matters')\n"
     )
     state = state_cls(

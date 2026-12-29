@@ -7,9 +7,9 @@ from pathlib import Path
 from uuid import UUID
 
 from base.clock import Clock
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.processes import ProcessHomes
 from base.native_process.loaded_commit import LoadedCommit
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from mmhr.browser_http.server import BrowserListenerConfig
 from mmhr.domain.to_user.host_links import LinkedFilePolicy
 from mmhr.host.system.process_supervisor import ProcessSupervisor

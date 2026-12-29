@@ -21,7 +21,7 @@ Every piece of Agent Host data belongs to one of two places:
 other key fails, and the error names the key and where that data lives now. `port` appears
 only when a host differs from `DEFAULT_HOST_PORT` (`mmhr/host/host_bootstrap.py`).
 All Class-1 operator, browser, CLI, peer, and shared-service bearer auth uses `<host_home>/meiva.token`. `credentials_file` names the 0600 host credentials file, relative to the
-host home; the host reads it once at boot (`meiva/support/credentials.py`).
+host home; the host reads it once at boot (`base/host/env/credentials.py`).
 
 A new field goes into SQLite unless it meets one of the three bootstrap reasons above. The
 Agent registry is never a `host.json` field; a fresh node seeds `state/host.db` with the

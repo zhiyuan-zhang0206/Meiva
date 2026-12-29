@@ -1,0 +1,9 @@
+exports = ["keys.py", "outcome.py", "protocol.py", "survivor_role.py"]
+
+[uses]
+"outcome.py" = ["survivor_role.py"]
+
+[purity]
+"keys.py" = "strict"
+"outcome.py" = { mode = "off", why = "Decodes the daemon close response into existing native process identity values, without inspecting live processes" }
+"survivor_role.py" = "strict"

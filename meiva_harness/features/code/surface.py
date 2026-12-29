@@ -14,9 +14,9 @@ __description__ = "Meiva Code conventions — maintains cwd and auto-injects pro
 from pathlib import Path
 
 from base.log import logger
+from base.packages.skills.indexing import project_skill_roots
 from meiva.sdk_surface.context.installation.state import SdkSurface
 from meiva.sdk_surface.context.process import process_context
-from meiva.support.packages.skills import project_skill_roots
 
 from ._state_access import read_state, update_state
 from ._walk import find_context_files_along_path

@@ -16,13 +16,17 @@ from typing import Protocol
 from uuid import UUID
 
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import (
+    ReadSelfTimeline,
+    RestartSelf,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
     AllocateShellSession,
     CompleteBackgroundShell,
-    ReadSelfTimeline,
     ReleaseShellSession,
     RenewShellSession,
-    RestartSelf,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.results import (
     ShellSessionAllocated,
     ShellSessionRenewed,
     ShellSessionsListed,

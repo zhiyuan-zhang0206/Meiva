@@ -2,7 +2,7 @@
 
 Model provider and capability keys live in the host credentials file named by `host.json`
 (`credentials_file`; mode `0600`, owned by the host user; raw `NAME=value` lines from the
-allowlist in `meiva/support/credentials.py`). Fill the model provider key(s) your selected agent
+allowlist in `base/host/env/credentials.py`). Fill the model provider key(s) your selected agent
 model needs, plus the capability keys for the features you want. A missing capability key makes
 that capability unavailable. The host validates the file at
 boot. SDK consumers load credentials when they first need a key. The
