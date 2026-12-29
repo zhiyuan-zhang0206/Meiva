@@ -6,7 +6,7 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.agent.graph.llm._backoff import Attempt
 from meiva_harness.agent.graph.llm.node import llm_attempt
 from meiva_harness.agent.graph.llm.tests.llm_support import (

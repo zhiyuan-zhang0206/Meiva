@@ -1,7 +1,7 @@
 """The data model of the skill tree: one skill's metadata and the namespace nodes that hold it.
 
 Pure values and functions of them - no scan, no files, no ambient state. The scan lives in
-`meiva/skills/skill_index.py` and the `meiva.skills` facade serves the tree to the agent; the
+`base/packages/skills/indexing/` and the `meiva.skills` facade serves the tree to the agent; the
 composer commands (`base.packages.composer_commands`) and the agent's prompt read skills as
 `Skill` values and render them with `identifier` / `target`.
 """

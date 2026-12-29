@@ -8,11 +8,11 @@ import pytest
 from base.agents.to_user.limits import ToUserLimits
 from base.agents.to_user.models import WorkspaceFileResponse
 from base.agents.to_user.resources import read_regular_file
-from meiva.support.to_user.document import read_workspace_document
 from mmhr.domain.to_user import (
     read_document,
     resolve_file,
 )
+from mmhr.domain.to_user.document import read_workspace_document
 from mmhr.domain.to_user.file_hold import FileHold
 from mmhr.domain.to_user.host_links import LinkedFilePolicy
 from mmhr.domain.to_user.host_workspace import (

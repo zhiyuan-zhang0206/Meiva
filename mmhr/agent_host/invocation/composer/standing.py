@@ -25,8 +25,8 @@ from base.agents.to_user.models import DOCUMENT_FILENAME
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.system_note import context_window_note
-from meiva.support.notes.external_notes import project_skills_text
-from meiva.support.to_user.document import read_document
+from mmhr.agent_host.invocation.composer.external_notes import project_skills_text
+from mmhr.domain.to_user.document import read_document
 
 from ..host_local import HarnessTurn
 from ..hosted_memory import AncestorChain

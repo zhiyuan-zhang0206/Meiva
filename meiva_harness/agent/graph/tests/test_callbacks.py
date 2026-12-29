@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 from langchain_core.messages import AIMessageChunk
 
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.support.turn_progress import TurnProgress
 from meiva_harness.agent.graph._callbacks import StreamObserver
 

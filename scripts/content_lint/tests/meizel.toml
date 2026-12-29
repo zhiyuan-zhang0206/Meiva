@@ -1,0 +1,2 @@
+[uses]
+"test_skill_import_boundary.py" = ["skill_import_child.py"]

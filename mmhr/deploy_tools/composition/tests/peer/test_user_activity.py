@@ -9,9 +9,12 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from base.api_contracts.conversation.chat.live_chat import SetChatVisibility
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    AllocateShellSession,
+)
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.session import BackgroundItem, BackgroundKind
-from meiva.support.host_sdk import AllocateShellSession, SpawnAgent
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.birth import (
     BirthRequest,

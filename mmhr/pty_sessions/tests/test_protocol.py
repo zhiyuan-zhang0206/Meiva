@@ -10,10 +10,11 @@ from typing import TypeGuard
 
 import pytest
 
+from base.daemon.pty import client
+from base.daemon.pty.client import PtyClientConfig
+from base.daemon.pty.wire import protocol
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva.support.sessions.pty import client, protocol
-from meiva.support.sessions.pty.client import PtyClientConfig
 from mmhr.pty_sessions.tests.client import pty_shells as support
 from mmhr.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
 from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service

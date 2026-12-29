@@ -12,7 +12,7 @@ def model_catalog() -> ModelCatalog:
 
     The factory's ``MEIVA_LLM_OVERRIDE`` seam returns before model/binding
     resolution, so these tests price their rows from the archive and `base.lm`
-    keeps no edge into `meiva.support.packages`.
+    loads its opt-in fixtures separately from the skill index.
     """
     prices = load_price_book()
     return CatalogBuilder(prices, DecisionCatalog.of((), prices)).build()

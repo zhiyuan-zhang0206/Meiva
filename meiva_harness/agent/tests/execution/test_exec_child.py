@@ -12,7 +12,7 @@ from langchain_core.messages import HumanMessage
 
 from base.host.boundary.untyped import object_of
 from base.native_process.tests.host_pipe import live_host_control
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import (
     make_request_path,
@@ -246,7 +246,8 @@ print("process cwd stable:", Path.cwd() == process_cwd)
 
 def test_child_lifecycle_envelope(tmp_path: Path) -> None:
     proc, _request, result = spawn_real_child(
-        tmp_path, "from meiva.support.lifecycle import AgentRestart\nraise AgentRestart()"
+        tmp_path,
+        "from base.api_contracts.runtime.execution.lifecycle_signals import AgentRestart\nraise AgentRestart()",
     )
     assert proc.returncode == 0
     payload = read_result(result)

@@ -195,7 +195,7 @@ def _module_arguments_for_test(raw: bytes) -> list[str]:
 
 
 def _render_context(tmp_path: Path):
-    from meiva.support.credentials import HostCredentials
+    from base.host.env.credentials import HostCredentials
     from mmhr.host_deploy.plist import make_unit_context
 
     home = tmp_path / "host"

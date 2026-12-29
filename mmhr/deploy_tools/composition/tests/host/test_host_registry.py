@@ -8,10 +8,10 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.paths import agent_workspace_path
-from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
     ManagedBirthService,

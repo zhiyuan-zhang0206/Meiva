@@ -25,10 +25,11 @@ from typing import TypeGuard
 
 import pytest
 
+from base.daemon.pty import client
+from base.daemon.pty.paths import fallback_dir, service_socket_path
+from base.daemon.pty.wire import protocol
 from base.host.boundary.untyped import object_of
 from base.paths import run_dir
-from meiva.support.sessions.pty import client, protocol
-from meiva.support.sessions.pty.paths import fallback_dir, service_socket_path
 
 REPO = Path(__file__).resolve().parents[3]
 

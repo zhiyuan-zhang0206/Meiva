@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser import page_lifecycle
 from mmhr.desktop.browser.mcp_daemon import text_of
 from mmhr.desktop.browser.page_lifecycle import (

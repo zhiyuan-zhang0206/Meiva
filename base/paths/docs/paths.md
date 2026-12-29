@@ -56,7 +56,7 @@ reads). It is `strict` and reads no home of its own.
   opener.
 
 The [process table](../../host/env/processes.py) passes the two Meiva homes as
-separate launch facts. The [credentials reader](../../../meiva/support/credentials.py) resolves
+separate launch facts. The [credentials reader](../../../base/host/env/credentials.py) resolves
 the file named by `host.json` relative to the host home.
 
 ## Layout

@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.tab_groups.grouping import agent_id_of_title, group_title
 from mmhr.desktop.browser.tab_groups.page_ledger import (
     PageRecord,

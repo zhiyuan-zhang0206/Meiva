@@ -31,10 +31,7 @@ from base.api_contracts.host.capabilities.agent.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.runtime.agent.agent_contract import Harness
-from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
-from base.api_contracts.runtime.agent.identity import try_parse_agent_alias
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
@@ -43,8 +40,11 @@ from meiva.support.host_sdk import (
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
-    SpawnAgent,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
+from base.api_contracts.runtime.agent.identity import try_parse_agent_alias
 from mmhr.agent_host.invocation.agent_message_delivery import AgentHome
 from mmhr.agent_host.invocation.external.host_projection_reads import (
     LatestReplyReader,

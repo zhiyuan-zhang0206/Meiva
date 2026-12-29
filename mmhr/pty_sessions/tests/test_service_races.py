@@ -25,8 +25,8 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.host.env.processes import PtyStop, pty_stop_plan
 from base.native_process.ownership import OwnedProcess
 from base.native_process.tests.fake_process_control import FakeProcessControl
-from meiva.support.sessions.record import SessionRecord
 from mmhr.pty_sessions.session import PtySession, finish
+from mmhr.pty_sessions.state.record import SessionRecord
 from mmhr.pty_sessions.tests.in_process import make_service, run_scenario, serving
 
 _AT_ONCE = replace(pty_stop_plan(PtyStop.SERVICE), grace_s=0, kill_wait_s=0)

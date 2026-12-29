@@ -23,11 +23,11 @@ from base.api_contracts.conversation.timeline.timeline_v4 import (
     DEFAULT_TIMELINE_PAGE_LIMIT,
     MAX_TIMELINE_PAGE_LIMIT,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import RestartLetter
 from base.api_contracts.host.transport.web.statistics import StatsWindowHours
 from base.api_contracts.host.transport.web.submissions import LabelText
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.events import ConfirmedSeq, Seq
-from meiva.support.host_sdk import RestartLetter
 from mmhr.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachmentSend,
 )

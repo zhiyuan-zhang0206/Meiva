@@ -27,7 +27,7 @@ The source is the host's own code tree: every `meiva_builtins/skills/<group>/<na
 skill under `meiva_builtins/features/<feature>/skills/`, named by its `SKILL.md` frontmatter
 `name`. It is the same set the Host copies into its own `$MEIVA_HOME/skills/`
 ([Skill sources](skill-sources.md)), with the same code
-(`meiva/support/packages/skills/builtin_copies.py`). The ownership rules below are for the external
+(`base/packages/skills/indexing/builtin_copies.py`). The ownership rules below are for the external
 directories; the Meiva home also backs up an edited copy and takes over no folder it did not write.
 
 ## Ownership

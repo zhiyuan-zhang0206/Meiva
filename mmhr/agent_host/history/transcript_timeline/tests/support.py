@@ -14,7 +14,7 @@ from base.api_contracts.harness.values import NoteTag, TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session.transcript.record_file import RecordFile, UnreadRows
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.agent_host.history.transcript_timeline.items import (
     ReplyPolicy,
     format_tool_use,

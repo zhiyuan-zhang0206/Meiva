@@ -2,14 +2,10 @@
 # because the host registers a workspace that exists. Without a `home` it is the suite's own.
 
 from pathlib import Path
-from uuid import UUID
 
 from base.paths.home import resolve_meiva_home
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context.identity import AgentIdentity
-
-
-def agent_uuid(number: int) -> UUID:
-    return UUID(f"01900000-0000-7000-8000-{number:012d}")
 
 
 def fixture_workspace(number: int, home: Path | None = None) -> Path:

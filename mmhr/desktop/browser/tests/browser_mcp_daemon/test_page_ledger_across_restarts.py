@@ -19,7 +19,7 @@ from mcp import types
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.boundary.untyped import object_mapping
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser import page_lifecycle
 from mmhr.desktop.browser.mcp_daemon import ChromeMcpDaemon, text_of
 from mmhr.desktop.browser.page_lifecycle import FileRecordStore

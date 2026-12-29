@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
+from base.daemon.pty.backend import PtySessionBackend
+from base.daemon.pty.client import PtyClientConfig
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.paths.tests.homes import short_unit_home as short_unit_home
-from meiva.support.sessions.backend import PtySessionBackend
-from meiva.support.sessions.env_forwarding import cwd_is_inside_checkout
-from meiva.support.sessions.pty.client import PtyClientConfig
+from meiva.shell.env_forwarding import cwd_is_inside_checkout
 from mmhr.pty_sessions.tests.pty_service import PtyServiceProcess, service_socket
 from mmhr.pty_sessions.tests.pty_service import pty_service as pty_service
 

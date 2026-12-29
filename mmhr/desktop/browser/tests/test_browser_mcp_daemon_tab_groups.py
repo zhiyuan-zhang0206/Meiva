@@ -15,7 +15,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.mcp_daemon import ChromeMcpDaemon
 from mmhr.desktop.browser.tab_groups.grouping import AgentTabGroups, ExtensionWorker
 from mmhr.desktop.browser.tests.fake_browser import FakeBrowser, serve_with_upstream

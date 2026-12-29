@@ -16,11 +16,11 @@ from base.api_contracts.harness.model.embedding_space import GEMINI_DESCRIPTOR
 from base.daemon.pidfile import acquire_pidfile, pidfile_holds_daemon, remove_pidfile
 from base.daemon.shutdown import cancel_and_drain, install_graceful_shutdown
 from base.host.boundary.untyped import object_of
+from base.host.env.credentials import read_credentials_file
 from base.host.exit_codes import hard_exit as _hard_exit
 from base.host.net.auth import read_token_file
 from base.log.process import start_process_logging
 from base.paths import meiva_home
-from meiva.support.credentials import read_credentials_file
 from mmhr.derived.memory_search.app import DecisionReranker, QueryEmbedder, build_app
 from mmhr.derived.memory_search.cli import parse_explicit_config
 from mmhr.derived.memory_search.config import MemorySearchConfig

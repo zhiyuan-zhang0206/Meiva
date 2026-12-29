@@ -7,10 +7,10 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+from base.daemon.pty.backend import PtySessionBackend
+from base.daemon.pty.client import PtyClientConfig
+from base.daemon.pty.paths import lock_path, service_socket_path
 from base.paths import repo_root, run_dir
-from meiva.support.sessions.backend import PtySessionBackend
-from meiva.support.sessions.pty.client import PtyClientConfig
-from meiva.support.sessions.pty.paths import lock_path, service_socket_path
 from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 
 

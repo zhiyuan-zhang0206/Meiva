@@ -7,6 +7,10 @@ from typing import Annotated, NamedTuple, NoReturn
 from uuid import UUID
 
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import (
+    ReadSelfTimeline,
+    RestartSelf,
+)
 from base.api_contracts.runtime.execution.lifecycle_signals import SystemHalt
 from base.host.boundary.arguments import coerce_str
 from meiva.files import workspace_base_for
@@ -14,7 +18,6 @@ from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.sdk_surface.operations.attachments.attachment_transport import host_client
 from meiva.self import lifecycle_plans
-from meiva.support.host_sdk import ReadSelfTimeline, RestartSelf
 
 __all_for_meiva__ = [
     "AGENT_ID",

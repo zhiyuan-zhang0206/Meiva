@@ -13,9 +13,9 @@ from base.api_contracts.harness.values import NoteTag
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
-from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.input_composer.prompt.context_notes import exec_timeout_note
 from meiva_harness.lm.providers.registry import build_model_catalog
 

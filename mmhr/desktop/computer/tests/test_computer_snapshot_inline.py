@@ -23,7 +23,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.host.permissions_helper.wire import (
     AppInfo,
     AppsResult,

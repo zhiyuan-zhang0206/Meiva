@@ -18,7 +18,7 @@ import pytest
 from langchain_core.messages import BaseMessage, ToolMessage
 
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.agent.graph.exec.node import dispatch_exec_result
 from meiva_harness.agent.graph.exec.output import OutputLimits, wrap_code_output
 

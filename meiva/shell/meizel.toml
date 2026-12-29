@@ -1,11 +1,11 @@
-exports = ["background.py", "session_env.py", "sessions.py"]
+exports = ["background.py", "env_forwarding.py", "session_env.py", "sessions.py"]
 
 [uses]
 "__init__.py" = ["background.py", "command_plan.py", "foreground.py", "session_plan.py", "sessions.py"]
-"background.py" = ["background_plan.py", "log_ring.py", "session_env.py", "session_plan.py"]
+"background.py" = ["background_plan.py", "env_forwarding.py", "log_ring.py", "session_env.py", "session_plan.py"]
 "command_plan.py" = ["session_plan.py"]
 "foreground.py" = ["background.py", "command_plan.py", "sessions.py"]
-"sessions.py" = ["session_env.py", "session_plan.py"]
+"sessions.py" = ["env_forwarding.py", "session_env.py", "session_plan.py"]
 "tests" = ["background.py", "background_plan.py", "command_plan.py", "follow.py", "foreground.py", "log_ring.py", "session_env.py", "session_plan.py", "sessions.py"]
 
 [purity]

@@ -6,12 +6,15 @@ import shlex
 from collections.abc import Collection
 from pathlib import Path
 
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    ShellNotifyPolicy,
+)
+from base.daemon.host_sdk import HostSDKClient
+from base.daemon.pty.backend import PtySessionBackend
+from base.daemon.pty.client import PtyClientConfig
 from meiva.shell import background_plan, log_ring, session_env, session_plan
+from meiva.shell.env_forwarding import cwd_is_inside_checkout
 from meiva.shell.session_env import SessionHost
-from meiva.support.host_sdk import HostSDKClient, ShellNotifyPolicy
-from meiva.support.sessions.backend import PtySessionBackend
-from meiva.support.sessions.env_forwarding import cwd_is_inside_checkout
-from meiva.support.sessions.pty.client import PtyClientConfig
 
 
 # meiva:note
@@ -66,7 +69,7 @@ def host_background_line(
     if completion_token:
         notify_code = (
             "import sys; from pathlib import Path; from uuid import UUID; "
-            "from meiva.support.host_sdk import HostSDKClient; "
+            "from base.daemon.host_sdk import HostSDKClient; "
             "HostSDKClient(Path(sys.argv[1])).complete_background_shell("
             "int(sys.argv[2]), int(sys.argv[3]), agent=UUID(sys.argv[4]), "
             "completion_token=sys.argv[5])"

@@ -10,7 +10,6 @@ from typing import Literal
 from uuid import UUID
 
 from base.agents.to_user.models import WorkspaceDocumentResponse
-from meiva.support.to_user.document import read_workspace_document, workspace_document_path
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachedReceipt,
@@ -21,6 +20,7 @@ from mmhr.agent_host.invocation.host_runtime.user_views.user_attachments import 
 from mmhr.browser_http.contracts.receipts import AttachedSendReceipt
 from mmhr.browser_http.contracts.session import BrowserError
 from mmhr.domain.inbox.host_write import OriginPrincipal
+from mmhr.domain.to_user.document import read_workspace_document, workspace_document_path
 from mmhr.domain.to_user.file_hold import FileHold
 from mmhr.domain.to_user.file_stream import FileStream, file_stream, fixed_stream
 from mmhr.domain.to_user.file_watch import WatchedDocument, WatchTarget, watch_files

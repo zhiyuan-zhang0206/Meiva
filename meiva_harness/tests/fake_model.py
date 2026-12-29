@@ -214,8 +214,8 @@ class SdkProbeModel(ScriptedHarnessModel):
 
 def _probe_host_sdk() -> None:
     from base.api_contracts.host.capabilities.host_capability_wire import SearchMemory
+    from base.daemon.host_sdk import host_sdk_client
     from meiva import mcps
-    from meiva.support.host_sdk import host_sdk_client
 
     client = host_sdk_client(os.environ)
     if client is None:

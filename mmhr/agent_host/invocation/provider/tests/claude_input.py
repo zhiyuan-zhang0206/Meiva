@@ -70,7 +70,7 @@ for key in (
 ):
     assert not os.environ.get(key), key
 import meiva
-from meiva.support.host_sdk import HostSDKError
+from base.daemon.host_sdk import HostSDKError
 assert not os.environ.get("MEIVA_DB_URL")
 assert meiva.files.read("sdk-fixture.txt") == "registered workspace"
 alias, _, target = sys.argv[1].partition(":")
@@ -109,7 +109,7 @@ def sdk_ask() -> str:
 import os
 import meiva
 from pathlib import Path
-from meiva.support.host_sdk import HostSDKClient
+from base.daemon.host_sdk import HostSDKClient
 from base.api_contracts.conversation.questions.ask import parse_ask_items
 
 questions = [

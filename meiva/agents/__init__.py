@@ -7,12 +7,19 @@ from uuid import UUID, uuid4
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery, parse_inbox_delivery
 from base.api_contracts.host.agents.agent_roster import DEFAULT_DIRECTORY_LIMIT
 from base.api_contracts.host.agents.agent_roster import AgentDirectoryRow as AgentRow
+from base.api_contracts.host.capabilities.agent.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.directory import (
+    ReadAgentDirectory,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from base.api_contracts.host.transport.web.submissions import REQUIRED_LABEL_ADAPTER
 from base.host.boundary.arguments import coerce_str, coerce_typed
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.context.validation import peer_target
 from meiva.sdk_surface.operations.attachments import attachment_transport
-from meiva.support.host_sdk import AgentMessageRow, AgentStatusRow, ReadAgentDirectory, SpawnAgent
 
 __all_for_meiva__ = [
     "AgentDirectoryPage",
@@ -143,7 +150,7 @@ def spawn_impl(
     else:
         validated_label = None
     display_to_user = coerce_typed(display_to_user, "display_to_user", bool)
-    from meiva.support.model.overlay_columns import require_spawn_model, split_overlay_columns
+    from meiva.agents.overlay_columns import require_spawn_model, split_overlay_columns
 
     harness, fields = split_overlay_columns(config)
     client = attachment_transport.require_host_client("meiva.agents.spawn")

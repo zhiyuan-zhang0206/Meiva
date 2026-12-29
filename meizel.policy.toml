@@ -234,13 +234,13 @@ skill-script-patterns = [
 # Repo functions that return a constant derived from literals only. A listed function that no
 # longer exists fails as stale.
 [ambient-state.pure-repo-callees]
-"meiva.support.packages.skills.scan._rx" = "compiles a regex from a literal pattern"
+"base.packages.skills.indexing.scan._rx" = "compiles a regex from a literal pattern"
 
 # Exact sites let through, `path::rule:name`: a memoized pure function or a namespace built once.
 # A site that stops being reported fails as stale.
 [ambient-state.sites]
 "meiva/__init__.py::import-time-call:meiva.ensure_sdk_surface_installed" = "importing the package installs the SDK surface agent code calls, so there is no later caller to do it"
-"meiva/support/packages/skills/index.py::ambient-container:_CACHE" = "the discovered skill index, rebuilt when a source's signature changes"
+"base/packages/skills/indexing/index.py::ambient-container:_CACHE" = "the discovered skill index, rebuilt when a source's signature changes"
 "meiva/files.py::ambient-instance:cwd" = "a namespace of functions built once and never rebound or filled afterwards"
 "meiva/memory.py::hidden-cache:_documented_pool" = "wraps one home's pool path in a documented constant"
 "base/toolchain/editable_install.py::hidden-cache:_read_editable_install" = "caches the parsed allowlist violation state of an editable install to avoid repeating disk file-stats on every execute_code"

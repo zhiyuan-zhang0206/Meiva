@@ -3,9 +3,9 @@
 "meiva" = ["base"]
 "meiva_builtins" = ["base", "meiva"]
 "meiva_harness" = ["base", "meiva", "meiva_builtins"]
-"mmhr" = ["base", "meiva"]
+"mmhr" = ["base"]
 "schedules" = ["base", "meiva", "meiva_harness", "mmhr"]
-"scripts" = ["base", "meiva", "mmhr"]
+"scripts" = ["base", "mmhr"]
 "tests" = ["base", "meiva", "meiva_builtins", "meiva_harness", "mmhr", "scripts", "ui"]
 
 [roles]

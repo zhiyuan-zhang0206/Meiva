@@ -8,20 +8,22 @@ from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
+    SendDelivered,
+    SendToAgent,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRequest,
+    HostSDKResult,
+)
 from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
+from base.daemon.host_sdk import HostSDKError
+from base.daemon.tests.host_sdk_stub import HostSDKStub, host_sdk_stub
+from base.tests.agent_ids import agent_uuid
 from meiva import agents
 from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
-from meiva.support.context.tests.agents import agent_uuid
-from meiva.support.host_sdk import (
-    HostSDKError,
-    HostSDKRequest,
-    HostSDKResult,
-    SendDelivered,
-    SendToAgent,
-)
-from meiva.support.tests.host_sdk.host_sdk_stub import HostSDKStub, host_sdk_stub
 
 
 @pytest.fixture

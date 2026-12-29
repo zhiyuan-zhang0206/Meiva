@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from base.tests.agent_ids import agent_uuid
 from meiva.sdk_surface.context.installation.plans.load_plan import (
     IdentityFacts,
     LaunchFacts,
@@ -22,7 +23,6 @@ from meiva.sdk_surface.context.process.identity_plan import (
     CallerFacts,
     self_action_refusal,
 )
-from meiva.support.context.tests.agents import agent_uuid
 
 
 def _caller(

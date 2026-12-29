@@ -42,7 +42,7 @@ Two rules:
 | A host's local `/api` for the user's CLI, SDK and web UI | the exact same `meiva.token` file (mode `0600`, 32–256 URL-safe chars) | the host's API auth, constant-time comparison; a blank token never verifies |
 | Local updater `POST /host-local/quiesce` over loopback | `<host_home>/meiva.token` | the local host listener compares the token digest in constant time |
 | Local agent and service calls on one host | the agent host derives the caller from the local connection and its process ancestry; no database password or cluster secret is handed to the caller | the agent host (a cooperative boundary under one OS account) |
-| Provider credentials (provider API keys and their extras, web-search keys) | the single host credentials file named by `host.json` `credentials_file`, relative to the host home: mode `0600`, owned by the host user, `NAME=value` lines from the closed allowlist owned next to its reader (`meiva/support/credentials.py`) | the provider or consumer that declares that name; the host refuses unknown names, bad modes or a foreign owner at boot and never logs a value |
+| Provider credentials (provider API keys and their extras, web-search keys) | the single host credentials file named by `host.json` `credentials_file`, relative to the host home: mode `0600`, owned by the host user, `NAME=value` lines from the closed allowlist owned next to its reader (`base/host/env/credentials.py`) | the provider or consumer that declares that name; the host refuses unknown names, bad modes or a foreign owner at boot and never logs a value |
 
 Reach is a separate fact from credentials. Remove a host from every peer's
 `host.json` endpoints when it leaves the cluster, and rotate `meiva.token`
@@ -133,13 +133,13 @@ Secrets never ride argv or logs. A host holds the single unified `meiva.token`
 and the credentials file named by `host.json`.
 The host reads the credentials file once at boot. **Delivery rule:** credential
 values never ride a child process environment. `base/host/env/processes.py` owns
-one closed recipe per process kind; `meiva/support/credentials.py` owns the single
+one closed recipe per process kind; `base/host/env/credentials.py` owns the single
 strict reader and allowlist:
 
 - Meiva-owned processes (the host, Meiva Harness child, exec/SDK children and
   schedules) receive `MEIVA_NODE_HOME` (host home) and resolve the file named by
   `<host home>/host.json` `credentials_file` lazily at the first consumer that
-  needs a provider or web key (`CredentialSource` in `meiva/support/credentials.py`);
+  needs a provider or web key (`CredentialSource` in `base/host/env/credentials.py`);
   the same `HostCredentials` object feeds `ProviderKeys`, `meiva.web` and
   `meiva.understand`;
 - External subscription CLIs (Claude Code, Codex, Antigravity) receive **zero**
@@ -188,7 +188,7 @@ or malformed file is refused loudly and the value is never logged.
 
 The [process table](../../../base/host/env/processes.py) builds child
 environments from OS keys and validated launch facts. Provider and capability
-keys are read through the [host credentials reader](../../../meiva/support/credentials.py).
+keys are read through the [host credentials reader](../../../base/host/env/credentials.py).
 
 ## Verification
 

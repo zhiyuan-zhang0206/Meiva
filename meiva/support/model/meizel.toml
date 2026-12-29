@@ -1,4 +1,0 @@
-exports = ["overlay_columns.py"]
-
-[purity]
-"overlay_columns.py" = "strict"

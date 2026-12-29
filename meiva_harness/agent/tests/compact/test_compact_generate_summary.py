@@ -18,7 +18,7 @@ from base.lm.pricing import Unpriced
 from base.lm.usage.reading import UsageReading
 from base.log.tests.log_records import LogRecords
 from base.paths import meiva_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.agent.graph.hooks.compact import COMPACTION_INSTRUCTION, generate_summary
 from meiva_harness.agent.llm import execute_code
 from meiva_harness.agent.llm.errors import LLMStreamCorruptedError, LLMStreamTruncatedError

@@ -12,7 +12,7 @@ import pytest
 
 from base.api_contracts.host.desktop.desktop_mcp import DesktopPeerReply
 from base.host.boundary.json_values import is_object_dict
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.host.permissions_helper.client import PermissionsHelperError, UserAbortError
 
 from ..batch import TIME_UP

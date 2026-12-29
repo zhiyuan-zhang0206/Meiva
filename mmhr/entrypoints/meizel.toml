@@ -1,4 +1,4 @@
-exports = ["mcp_daemon", "mcp_server.py", "node_entry.py", "web_entry.py"]
+exports = ["mcp_daemon", "mcp_server.py", "node_entry.py", "tests", "web_entry.py"]
 
 [roots]
 "node_entry.py" = { kinds = ["argv", "environ"], why = "launchd entry resolves the selected release and passes its environment and argv to the Host process" }

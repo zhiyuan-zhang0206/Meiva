@@ -7,9 +7,9 @@ from typing import Literal, TypeGuard
 
 from base.api_contracts.conversation.chat.user_delivery import UserDeliveryMode
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.events import SdkCall
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import ToolStatus
-from meiva.support.sdk.tally import SdkCall
 
 # meiva:note
 # What one timeline draft of a harness record becomes as a `TimelineItem`: raw `assistant_message`

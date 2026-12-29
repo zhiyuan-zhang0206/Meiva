@@ -17,23 +17,25 @@ from uuid import NAMESPACE_URL, uuid5
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.operations.questions import (
+    AskUser,
+    CloseUserQuestion,
+    QuestionClosed,
+    QuestionsAsked,
+)
 from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
+from base.daemon.tests.host_sdk_stub import host_sdk_stub
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.tests.agent_ids import agent_uuid
 from meiva import ui
 from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
-from meiva.support.context.tests.agents import agent_uuid
-from meiva.support.host_sdk import (
-    AskUser,
-    CloseUserQuestion,
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
-    QuestionClosed,
-    QuestionsAsked,
-)
-from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 
 
 @pytest.fixture

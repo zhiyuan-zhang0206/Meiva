@@ -30,6 +30,7 @@ from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
+from base.host.env.credentials import CredentialSource, HostCredentials
 from base.host.net.mcp.transport import MCP_CONNECT_TIMEOUT_SECONDS
 from base.log import guard_default_logging
 from base.paths import harness_root
@@ -55,7 +56,6 @@ from meiva.sdk_surface.operations.model_endpoint import ModelEndpoint
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.identity import launched_identity
-from meiva.support.credentials import CredentialSource, HostCredentials
 
 
 # meiva:note

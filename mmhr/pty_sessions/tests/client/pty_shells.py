@@ -6,9 +6,9 @@ from pathlib import Path
 
 import psutil
 
-from meiva.support.sessions.pty import client
-from meiva.support.sessions.pty.client import PtyClientConfig
-from meiva.support.sessions.pty.keys import keys_to_bytes
+from base.daemon.pty import client
+from base.daemon.pty.client import PtyClientConfig
+from base.daemon.pty.wire.keys import keys_to_bytes
 from mmhr.pty_sessions.tests.pty_service import service_socket
 
 WAIT_S = 30.0

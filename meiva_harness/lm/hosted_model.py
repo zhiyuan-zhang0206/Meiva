@@ -6,8 +6,8 @@ from langchain_core.language_models import BaseChatModel
 
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_slices import AgentSlices
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 from base.lm.provider_keys import ProviderKeys
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 from meiva_harness.lm.catalog import ModelCatalog, model_key_alias
 from meiva_harness.lm.factory import build_chat_model_bound
 

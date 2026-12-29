@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.host.env.tests.configuration import model_overrides
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.factory import build_chat_model, resolve_override
 from meiva_harness.lm.tests.packages.lm.llm_factory.factory_support import (

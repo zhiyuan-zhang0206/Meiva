@@ -20,7 +20,7 @@ from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.system_note import SYSTEM_NOTE_OPEN
-from meiva.support.packages.skills.tests.homes import start_without_builtins
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 from mmhr.agent_host.invocation.composer.input_context import (
     SessionContext,
 )

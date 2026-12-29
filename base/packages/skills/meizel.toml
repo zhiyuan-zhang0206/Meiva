@@ -1,9 +1,9 @@
-exports = ["names.py", "tree.py"]
+exports = ["indexing", "names.py", "tree.py"]
 
 [purity]
-"." = "strict"
 "names.py" = "strict"
 "tree.py" = "strict"
 
 [uses]
+"indexing" = ["names.py", "tree.py"]
 "tree.py" = ["names.py"]

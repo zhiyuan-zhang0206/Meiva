@@ -15,10 +15,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from base.daemon.endpoints import ServiceEndpoint
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI, FIXED_PORTS
 from base.host.net.auth import read_token_file
 from base.paths import memory_dir
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 
 DEFAULT_EMBED_TIMEOUT_S = 60.0
 _GEMINI_KEY_ENV = "GEMINI_API_KEY"

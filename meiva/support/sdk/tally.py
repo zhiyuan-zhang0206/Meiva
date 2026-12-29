@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from threading import Lock
 
-from base.api_contracts.runtime.events import SdkCall as SdkCall
-
 
 @dataclass(frozen=True)
 class SdkCallTally:

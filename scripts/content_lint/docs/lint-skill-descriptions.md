@@ -13,7 +13,7 @@ gates only.
 
 ## Scan universe
 
-Files come from `meiva.support.packages.skills.index.SkillIndex.build` — the same
+Files come from `base.packages.skills.indexing.index.SkillIndex.build` — the same
 builder the runtime loader mounts from, so the lint and the loader cannot
 drift (doorplate ⑤). Roots: `meiva_builtins/skills/`, `meiva_builtins/features/`
 and the repo's own `.agents/skills/` (`.meiva/skills` and `.claude/skills` are

@@ -16,21 +16,20 @@ import pytest
 
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.runtime.agent.agent_contract import Harness
-from base.clock.tests.fakes import system_clock
-from base.daemon.http_transport import DaemonServer, start_daemon_http
-from base.host.boundary.untyped import object_of
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import (
     AgentInterruptResult,
     AgentLastMessageRead,
     AgentStatusRead,
-    HostSDKClient,
-    HostSDKError,
     InterruptAgent,
     ReadAgentLastMessage,
     ReadAgentStatus,
-    SpawnAgent,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.clock.tests.fakes import system_clock
+from base.daemon.host_sdk import HostSDKClient, HostSDKError
+from base.daemon.http_transport import DaemonServer, start_daemon_http
+from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,

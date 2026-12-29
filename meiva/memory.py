@@ -13,12 +13,12 @@ from typing import NamedTuple
 
 import base.paths
 from base.api_contracts.host.capabilities.host_capability_wire import SearchMemory
+from base.daemon.host_sdk import host_sdk_client
 from base.host.boundary.arguments import coerce_str, coerce_typed
 from base.host.env.agent_env import MEIVA_HOME_ENV
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.introspection.render.const import const
 from meiva.sdk_surface.operations.attachments import attachment_transport
-from meiva.support.host_sdk import host_sdk_client
 
 __all_for_meiva__ = ["SHARED_PATH", "PERSONAL_PATH", "MemoryMatch", "search"]
 

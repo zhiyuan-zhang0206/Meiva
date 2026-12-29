@@ -10,7 +10,6 @@ from pathlib import Path
 
 from base.agents.prompt.profile import display_path
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
-from base.paths import skills_dir
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.lifecycle import skill_sources
 from meiva.sdk_surface.operations.attachments import attachment_transport
@@ -32,7 +31,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # is a leaf node, and the folders above it (under its mount point) are its
 # namespace path. Mount points, in order:
 #   - `$MEIVA_HOME/skills/` → tree root: the built-in skills the Host copied there when it started
-#     (`meiva/support/packages/skills/builtin_copies.py`, named in `.meiva-skills.json`) and the
+#     (`base/packages/skills/indexing/builtin_copies.py`, named in `.meiva-skills.json`) and the
 #     user's own. Every top-level directory loads; dropping one in installs it and deleting it
 #     uninstalls it. The code tree the built-ins come from is never scanned, so a home no Host has
 #     started on raises `BuiltinSkillsNotInstalledError`.
@@ -73,7 +72,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # why only the first of two directories that fold together loads.
 #
 # A dot-prefixed (hidden) top-level directory of `~/.meiva/skills/` never loads.
-# The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see meiva/support/packages/skills/index.py.
+# The scan is the shared, mtime-cached SkillIndex (doorplate ⑤) — see base/packages/skills/indexing/index.py.
 # Frontmatter requires name + description; other files in a skill dir are read
 # by the agent via meiva.files.read.
 
@@ -83,35 +82,12 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 # this disable-able `meiva.skills` module.
 
 
-def _provider_roots() -> list[Path]:
-    """Flatten all registered providers' roots into one list (scan order)."""
-    return skill_sources.roots()
-
-
-# meiva:note
-# The full namespace tree of `home`: its `skills/`, the optional agent `workspace/skills/` (which
-# overrides same-named entries under `home`), and the provider roots. `show` writes a skill's
-# folder as the text an agent is shown. The agent host, which holds no process context, scans with
-# the homes its turn context carries.
-def scan_under(home: Path, *, show: Callable[[Path], str], workspace: Path | None = None) -> Tree:
-    from meiva.skills.skill_index import scan_tree
-
-    home_skills = skills_dir(home)
-    roots = _provider_roots()
-    if workspace is not None:
-        agent_skills = skills_dir(workspace)
-        if agent_skills != home_skills:
-            roots = [agent_skills, *roots]
-    return scan_tree(home_skills, roots, show=show)
-
-
-# meiva:note
-# Every skill under `home` and optional agent `workspace`, flattened (what `names()` returns for
-# the bound context's home and workspace).
 def names_under(
     home: Path, *, show: Callable[[Path], str], workspace: Path | None = None
 ) -> list[Skill]:
-    return flatten(scan_under(home, show=show, workspace=workspace))
+    from base.packages.skills.indexing import names_under as indexed_names
+
+    return indexed_names(home, workspace=workspace, provider_roots=skill_sources.roots(), show=show)
 
 
 # meiva:note
@@ -120,18 +96,22 @@ def names_under(
 # the host SDK identity). That process does not know which harness started it, and Antigravity's
 # file tool refuses `~`, so it shows full paths.
 def _scan_tree() -> Tree:
+    from base.packages.skills.indexing import scan_under
+
     external_home = attachment_transport.external_tool_home()
     if external_home is not None:
         return scan_under(
             external_home,
             show=str,
             workspace=attachment_transport.external_tool_workspace(),
+            provider_roots=skill_sources.roots(),
         )
     context = process_context.current_context()
     return scan_under(
         context.require_meiva_home(),
         show=partial(display_path, home=context.require_user_home(), harness=context.harness),
         workspace=None if context.identity is None else context.identity.workspace,
+        provider_roots=skill_sources.roots(),
     )
 
 

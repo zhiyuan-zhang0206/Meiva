@@ -9,7 +9,7 @@ import pytest
 
 from base.agents.messages.inbound import InterruptReason
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.agent.runtime.stop import LocalStopAuthority
 
 

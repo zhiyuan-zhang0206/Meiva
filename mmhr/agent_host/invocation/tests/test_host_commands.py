@@ -342,7 +342,7 @@ async def test_a_slash_message_is_delivered_as_typed_when_its_expansion_fails(
 async def test_external_slash_input_expands_workspace_skill_and_overrides_global(
     tmp_path: Path,
 ) -> None:
-    from meiva.support.packages.skills.tests.homes import start_without_builtins
+    from base.packages.skills.indexing.tests.homes import start_without_builtins
 
     home = tmp_path / "meiva-home"
     workspace = tmp_path / "ws"

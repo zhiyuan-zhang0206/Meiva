@@ -24,7 +24,7 @@ from base.host.boundary.json_values import is_object_dict
 from base.host.env.tests.configuration import setting_bool
 from base.packages.composer_commands import CommandCatalog
 from base.paths import meiva_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva_harness.input_composer.chat_inbound import build_chat_inbound
 from meiva_harness.messages.kwargs import read_meiva_kwargs
 

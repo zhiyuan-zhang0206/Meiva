@@ -15,6 +15,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from base.clock import SYSTEM_TIMERS
+from base.daemon.pty.paths import (
+    lock_path,
+    prepare_service_socket,
+    service_socket_path,
+)
+from base.daemon.pty.paths.socket_dir import UnsafeSocketPathError
 from base.host.env.lifecycle import apply_fd_limit
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -28,12 +34,6 @@ from base.native_process.os_platform import (
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from base.paths import run_dir
 from base.paths.private_dir import ensure_private_dir
-from meiva.support.sessions.pty.paths import (
-    lock_path,
-    prepare_service_socket,
-    service_socket_path,
-)
-from meiva.support.sessions.pty.socket_dir import UnsafeSocketPathError
 from mmhr.pty_sessions.service import PtyService
 
 

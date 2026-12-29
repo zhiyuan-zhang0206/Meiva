@@ -12,10 +12,14 @@ from pathlib import Path
 import pytest
 
 import meiva
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context.identity import AgentIdentity
-from meiva.support.host_sdk import HostSDKRefusal, HostSDKRequest, HostSDKResult
-from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+)
+from base.daemon.tests.host_sdk_stub import host_sdk_stub
 from base.host.env.tests.configuration import data_plane_environment
 from base.native_process.loaded_commit import LoadedCommit
 from schedules.jobs.entry import fresh_schedule_entry

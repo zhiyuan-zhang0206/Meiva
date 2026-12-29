@@ -5,14 +5,16 @@ import pytest
 
 import meiva
 import meiva.agents
-from meiva.support.context.tests.agents import agent_uuid
-from meiva.support.host_sdk import (
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
     SpawnAccepted,
     SpawnAgent,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+)
+from base.tests.agent_ids import agent_uuid
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva_harness.features.fleet.tests.registry_support import (
     installed_fleet_surface,

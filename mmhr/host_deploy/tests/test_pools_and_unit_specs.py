@@ -10,11 +10,11 @@ from pathlib import Path
 import pytest
 from pydantic import TypeAdapter
 
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.process_lifecycle import DeployOperation
 from base.host.system import local_signing
 from base.native_process.loaded_commit import ReleaseRecord
 from base.paths import permissions_helper_app_path
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from mmhr.host_deploy.config import (
     HostUnitConfig,
     LocalDeployConfig,

@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 
 from base.agents.messages.inbound import InterruptReason
 from base.native_process.runtime_incarnation import StopKind, StopRequest
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.support.turn_resources import HostedTurnResources, MeivaHarnessTurn
 
 __all__ = ["ParkedStops", "ScriptedStops"]

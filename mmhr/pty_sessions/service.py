@@ -2,7 +2,7 @@
 # The pty-sessions service: every agent shell on this machine, one ordinary process.
 #
 # It holds each session's pty master and the in-memory session table, serves a
-# unix-socket JSON-line protocol (`meiva.support.sessions.pty.protocol`) to the clients in
+# unix-socket JSON-line protocol (`base.daemon.pty.wire.protocol`) to the clients in
 # agent and schedule processes, and is stopped and started with the
 # rest of the roster. A session therefore outlives an agent, an agent host or a
 # gateway restarting; it ends with its shell, a `kill`, a `close_all`, or this
@@ -35,6 +35,14 @@ from typing import TypeGuard
 import psutil
 
 from base.clock import Timers
+from base.daemon.pty.paths import (
+    CAPTURE_MAX_LINES,
+    DEFAULT_COLS,
+    DEFAULT_ROWS,
+    RESIZE_MAX,
+    transcript_path,
+)
+from base.daemon.pty.wire import protocol
 from base.host.env.lifecycle import signal_target
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import (
@@ -54,16 +62,8 @@ from base.native_process.os_platform import is_macos
 from base.native_process.ownership import stable_create_time
 from base.native_process.process_control import ProcessControl
 from base.paths import logs_dir
-from meiva.support.sessions.pty import closure, protocol
-from meiva.support.sessions.pty.paths import (
-    CAPTURE_MAX_LINES,
-    DEFAULT_COLS,
-    DEFAULT_ROWS,
-    RESIZE_MAX,
-    transcript_path,
-)
-from meiva.support.sessions.record import SessionRecord
-from mmhr.pty_sessions import session
+from mmhr.pty_sessions import closure, session
+from mmhr.pty_sessions.state.record import SessionRecord
 
 # Session names ride the transcript filename; keep the conservative slug shape
 # meiva/shell/sessions.py enforces for its names.

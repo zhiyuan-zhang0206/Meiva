@@ -12,7 +12,7 @@ from base.api_contracts.harness.arp.jsonl import (
     SDKModelRequest,
     SDKModelResult,
 )
-from meiva.sdk_surface.operations.harness_cli import request_harness
+from base.lm.harness.request import request_harness
 
 # The first start on a busy CI runner has taken over 15 s.
 _CATALOG_TIMEOUT_S = 60

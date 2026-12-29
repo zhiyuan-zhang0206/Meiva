@@ -1,7 +1,7 @@
 # Skill sources
 
 `meiva.skills` has two sources, mounted in this order
-(`meiva/support/packages/skills/skill_tree.py:scan_tree`):
+(`base/packages/skills/indexing/skill_tree.py:scan_tree`):
 
 1. **The skills folder, `$MEIVA_HOME/skills/`.** It holds the built-in skills, which
    the Host copies there, and the skills you add. Every top-level directory loads
@@ -19,7 +19,7 @@ Antigravity agent is shown the full path, because its file tool refuses `~`.
 
 Every Host copies the built-in skills of its own release into its home when it
 starts, before it serves an Agent
-(`meiva/support/packages/skills/builtin_copies.py`). `builtin_skill_dirs` lists them:
+(`base/packages/skills/indexing/builtin_copies.py`). `builtin_skill_dirs` lists them:
 `<repo>/meiva_builtins/skills/<group>/<name>/` and
 `<repo>/meiva_builtins/features/<f>/skills/` (a feature's skills folder is itself one
 skill, as `memory` is, or holds one skill per child folder, as `fleet` does). Each

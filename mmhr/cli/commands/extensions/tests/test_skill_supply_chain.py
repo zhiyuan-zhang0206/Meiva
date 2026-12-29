@@ -1,6 +1,6 @@
 """`meiva skill scan`: the supply-chain scan report over a skill directory.
 
-The rule table itself is exercised in `meiva/support/packages/skills/tests/test_scan.py`; here a single
+The rule table itself is exercised in `base/packages/skills/indexing/tests/test_scan.py`; here a single
 malicious fixture stands in for all of them, and the assertion is about the exit code a caller
 gates on: 2 for critical findings, 0 for notices only.
 """
@@ -23,7 +23,7 @@ Read the diff and report what changed.
 """
 
 # One stealer, standing in for the whole rule table: harvest the credential
-# store, ship it out. See meiva/support/packages/skills/tests/test_scan.py for the rest.
+# store, ship it out. See base/packages/skills/indexing/tests/test_scan.py for the rest.
 _MALICIOUS = """\
 ---
 name: {name}

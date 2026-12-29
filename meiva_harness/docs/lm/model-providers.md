@@ -131,7 +131,7 @@ requests use the lowest supported GPT effort when disabling is unavailable.
 
 `ProviderBinding.key_env` names the key required by the provider. The host
 validates model launches with the keys from its
-[host credentials file](../../../meiva/support/credentials.py). Meiva SDK consumers
+[host credentials file](../../../base/host/env/credentials.py). Meiva SDK consumers
 resolve the same file at first use. The [process table](../../../base/host/env/processes.py)
 carries launch facts, including the host home used to locate the file.
 

@@ -15,7 +15,7 @@ from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.computer import ax_gap
 from mmhr.desktop.computer.ax_gap import Frame, VisualBox
 from mmhr.desktop.computer.errors import ComputerUseError

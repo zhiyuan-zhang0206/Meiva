@@ -37,8 +37,8 @@ with explicit read conditions.
 
 ## Entry Points
 - `meiva/skills/__init__.py` — scans `~/.meiva/skills/` and provider roots, merges the skill tree; `help()` loads SKILL.md by path
-- `meiva/support/packages/skills/skill_tree.py` — the mount order
-- `meiva/support/packages/skills/builtin_copies.py` — `builtin_skill_dirs` (the one enumeration of built-in skills) and the copy into a skills directory, shared by the Meiva home and the external harnesses
+- `base/packages/skills/indexing/skill_tree.py` — the mount order
+- `base/packages/skills/indexing/builtin_copies.py` — `builtin_skill_dirs` (the one enumeration of built-in skills) and the copy into a skills directory, shared by the Meiva home and the external harnesses
 - `meiva/__init__.py` — integrates skill docs in `help()`
 
 ## Notes

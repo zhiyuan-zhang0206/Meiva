@@ -64,7 +64,7 @@ catalog; effort remains a separate setting.
   process's `ProviderKeys` lacks the key.
 - A process holds its keys as one frozen `ProviderKeys` value
   (`base/lm/provider_keys.py`). The host supplies this value from the
-  [credentials file](../../../meiva/support/credentials.py). SDK consumers resolve the file
+  [credentials file](../../../base/host/env/credentials.py). SDK consumers resolve the file
   under the host home when they first need keys. The
   [process table](../../../base/host/env/processes.py) supplies the home as a launch fact. `build_chat_model`,
   model-list and context

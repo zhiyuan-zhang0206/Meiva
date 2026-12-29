@@ -6,7 +6,7 @@
 > gave a false sense of protection ([decision](../../../docs/decisions/data/security/2026-11-12-no-content-scan.md)).
 > Content that enters an agent's context (web pages, files, MCP results, peer and
 > inbound messages, context files, memory) reaches it unchanged. The only injection-aware
-> gate left is the install-time skill scan (`meiva/support/packages/skills/scan.py`). Everything
+> gate left is the install-time skill scan (`base/packages/skills/indexing/scan.py`). Everything
 > structural (sandboxed reader, egress allowlist, privilege separation) is still deferred.
 
 ## Why this is not the authentication question

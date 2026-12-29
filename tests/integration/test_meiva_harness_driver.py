@@ -41,12 +41,12 @@ from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.process_lifecycle import WORKLOAD_NICE, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.protocol import HarnessSession
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 from base.paths import agent_workspace_path
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
-from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )

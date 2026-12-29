@@ -9,14 +9,16 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import inbox_text
 from base.agents.prompt.handoff import HandoffFacts, HumanExchange, handoff_notes
 from base.agents.to_user.steps.model import EMPTY_STEPS
-from base.api_contracts.runtime.agent.agent_contract import Harness
-from base.lm.system_note import unwrap_system_note
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     MAX_RESTART_LETTER_BYTES,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import (
     RestartSelf,
     SelfRestartOverlay,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.lm.system_note import unwrap_system_note
 from meiva_harness.history.timeline import build_timeline_items
 from meiva_harness.input_composer.chat_inbound import build_chat_inbound
 

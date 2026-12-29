@@ -6,7 +6,7 @@ from pathlib import Path
 
 from base.api_contracts.harness.arp.events import RateLimitObserved
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.credentials import CREDENTIAL_NAMES
+from base.host.env.credential_contract import CREDENTIAL_NAMES
 from mmhr.agent_host.invocation.provider.prompt_settings import PromptSettings
 
 from .sdk_tools import HostToolLaunch

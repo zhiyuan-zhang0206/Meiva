@@ -369,7 +369,7 @@ def run_code(
         payload.code_reached = True
         _execute(code, fresh_globals, stdout)
     except BaseException as exc:
-        from meiva.support.lifecycle import LifecycleExit, SystemHalt
+        from base.api_contracts.runtime.execution.lifecycle_signals import LifecycleExit, SystemHalt
 
         if isinstance(exc, LifecycleExit):
             payload.kind = "lifecycle"

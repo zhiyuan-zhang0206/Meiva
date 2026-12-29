@@ -17,7 +17,7 @@ report with `uv pip licenses` / `pnpm licenses list` when shipping a release.
 
 | Package | License | Role |
 |---|---|---|
-| `pyte` | LGPL-3.0 | terminal screen model for PTY sessions (`meiva/support/sessions/pty/screen.py`) |
+| `pyte` | LGPL-3.0 | terminal screen model for PTY sessions (`mmhr/pty_sessions/state/screen.py`) |
 | `certifi` | MPL-2.0 | CA certificate bundle |
 
 LGPL/MPL obligations are satisfied by using these as unmodified, separately

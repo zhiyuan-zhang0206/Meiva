@@ -5,7 +5,7 @@ capabilities that the host transports offer:
 
 - the host SDK socket (`host_runtime/sdk/host_sdk.py`, `HostSDKServer`), which the
   agents this host launched dial through `HostSDKClient`
-  (`meiva/support/host_sdk.py`);
+  (`base/api_contracts/host/capabilities/host_capability_wire/`);
 - the Cloud Personal Agent tools at `/mcp` and Local Bridged tools at
   `/mcp/local`, composed by `HostExternalMcpBridge`
   (`host_runtime/interactions/external_mcp_bridge.py`);
@@ -166,7 +166,7 @@ state to the rows.
   (`unavailable` versus `cluster_unavailable`).
   The SDK request union (`HostSDKRequest`) is the one request vocabulary for
   both the client and the dispatch annotation; each request model in
-  `meiva/support/host_sdk.py` and `host_capability_wire.py` declares
+  `base/api_contracts/host/capabilities/host_capability_wire/` and `host_capability_wire.py` declares
   its own socket timeout and response read limit, and the bindings test checks
   every operation table row's SDK request is in that union with its limits.
 - `schedule_engine.py` composes the `HostScheduleEngine` inside the host
@@ -299,9 +299,9 @@ drive the peer-read, peer-effect, self/UI and schedule-process rows through the
 real socket with a running schedule slot and a bridge-mounted service; the
 lifecycle/shell principal, missing-hook and self-timeline cases run against a real
 `HostSDKServer` with a
-bridge-mounted `LifecycleAccess` in `mmhr/deploy_tools/composition/tests/host/test_sdk_process_lifetime.py`;
+bridge-mounted `LifecycleAccess` in `tests/integration/host_sdk/test_sdk_process_lifetime.py`;
 the real `HostShells` error, completion-token and PTY-backed shell cases run in
-`mmhr/deploy_tools/composition/tests/host/test_host_shells.py`. The peer
+`tests/integration/host_sdk/test_host_shells.py`. The peer
 socket, bridge and direct service tests cover the strict contracts, remote status/spawn/interrupt calls and exact result keys.
 The external-MCP bridge and interactions tests cover the self/UI family through
 authenticated `/mcp`: cloud and paired-client success, strict output

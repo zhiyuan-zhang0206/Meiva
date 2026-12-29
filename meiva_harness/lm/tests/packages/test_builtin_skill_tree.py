@@ -1,4 +1,4 @@
-"""`meiva/support/packages/skills/skill_tree.py`: the skill tree of a home a Host has started on.
+"""`base/packages/skills/indexing/skill_tree.py`: the skill tree of a home a Host has started on.
 
 The Host copies the built-in skills into the home's skills folder, where the user's own lie too. A
 user skill whose name folds to a built-in's is refused; a provider root still overrides.
@@ -14,14 +14,14 @@ import pytest
 
 from base.agents.prompt.profile import display_path
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from base.packages.skills.tree import flatten, identifier
-from meiva.support.packages.skills import (
+from base.packages.skills.indexing import (
     MANIFEST_NAME,
     BuiltinSkillsNotInstalledError,
     builtin_skills,
     converge_skills,
     scan_tree,
 )
+from base.packages.skills.tree import flatten, identifier
 
 
 def _skill(folder: Path, name: str, body: str = "BODY") -> None:

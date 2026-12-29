@@ -15,9 +15,9 @@ from base.agents.prompt.skill_selection import (
 )
 from base.host.env.agent_slices import Prompt
 from base.log import logger
+from base.packages.skills.indexing import names_under
 from base.packages.skills.names import skill_md_path
 from base.packages.skills.tree import target
-from meiva.skills import names_under
 
 _PRELOADED_FRAMING = (
     "Each section below contains a skill's complete SKILL.md. "
@@ -37,7 +37,7 @@ def _view(
         disabled,
         ()
         if disabled_by_sdk_config("skills", disabled)
-        else tuple(names_under(meiva_home, show=show, workspace=workspace)),
+        else tuple(names_under(meiva_home, show=show, workspace=workspace, provider_roots=())),
     )
 
 

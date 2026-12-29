@@ -12,11 +12,11 @@ from typing import Final
 from urllib.parse import urlsplit
 
 from base.host.env.agent_env import GATEWAY_URL_ENV, HOST_NAME_ENV
+from base.host.env.credentials import NO_CREDENTIALS, HostCredentials
 from base.host.env.port_table import DEFAULT_MEMORY_SEARCH_URI
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind, unit_lifecycle
 from base.host.env.processes import ProcessHomes, process_environment
 from base.host.system.launchd import permissions_launch_arguments, render_unit_plist
-from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from mmhr.host.host_bootstrap import meiva_token_file
 from mmhr.host.net.browser_origins import local_browser_origins
 

@@ -51,13 +51,21 @@ BY_DESIGN: dict[str, str] = {
 }
 
 ALLOWED: dict[str, tuple[Category, str]] = {
+    "tests/integration/host_sdk/test_birth.py": (
+        "integration",
+        "compares the SDK workspace context with the Host birth and provisioning paths",
+    ),
+    "tests/integration/host_sdk/test_host_shells.py": (
+        "integration",
+        "exercises the Agent SDK shell API through the real Host and PTY service",
+    ),
+    "tests/integration/host_sdk/test_mcp_daemon_process.py": (
+        "integration",
+        "connects real Agent SDK clients to a separate Host MCP daemon process",
+    ),
     "tests/integration/test_agent_move_process.py": (
         "integration",
         "kills two real Host processes mid-move and reads the MMHR schedule and registry state",
-    ),
-    "tests/components/meiva/sdk/tests/namespaces/agents/test_schedule_process_refusals.py": (
-        "integration",
-        "exercises schedule-process SDK calls with the MH model owner and the Host socket fixture",
     ),
     "tests/components/meiva/builtins/memory/tests/scaffolding/test_repositories.py": (
         "integration",
@@ -74,10 +82,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
     "tests/components/meiva/sdk/support/sessions/tests/test_backend.py": (
         "integration",
         "runs SDK shell commands through the MMHR persistent PTY service",
-    ),
-    "tests/components/meiva/sdk/support/sessions/tests/test_log_prefix.py": (
-        "integration",
-        "compares the SDK session header with the MMHR persistent PTY log writer",
     ),
     "tests/components/meiva/sdk/support/sessions/tests/test_pty_backend.py": (
         "integration",

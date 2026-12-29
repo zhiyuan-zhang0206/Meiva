@@ -8,7 +8,7 @@ constants and LaunchAgent unit-lifecycle values on the same process table, and
 signal/target stop helper, per-kind fd-limit application and host-death watch). Host death follows
 launchd's process-group cleanup; only a child that truly owns its session records a plain
 per-agent process row owned by the lifecycle, never a WriterFence row.
-`meiva/support/credentials.py` owns the host credentials file reader and `base/host/env/credential_contract.py`
+`base/host/env/credentials.py` owns the host credentials file reader and `base/host/env/credential_contract.py`
 the strict allowlist/lazy-source contract.
 Its component nodes describe the current contracts and implementation.
 

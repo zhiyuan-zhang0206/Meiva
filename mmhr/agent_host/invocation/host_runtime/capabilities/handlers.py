@@ -58,6 +58,66 @@ from base.api_contracts.host.capabilities.host_capability_wire import (
     SearchMemory,
     SendFromSchedule,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.directory import (
+    AgentDirectoryRead,
+    ReadAgentDirectory,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import (
+    AgentInterruptResult,
+    AgentLastMessageRead,
+    AgentStatusRead,
+    InterruptAgent,
+    ReadAgentLastMessage,
+    ReadAgentStatus,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import (
+    ReadSelfTimeline,
+    RestartQueued,
+    RestartSelf,
+    SelfTimelineRead,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
+    SendDelivered,
+    SendToAgent,
+    SpawnAccepted,
+    SpawnAgent,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    CallerIdentity,
+    HostSDKRefusal,
+    HostSDKResult,
+    IdentifyCaller,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.operations.model_usage import (
+    ModelCallRecorded,
+    RecordModelCall,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.operations.questions import (
+    AskUser,
+    CloseUserQuestion,
+    QuestionClosed,
+    QuestionsAsked,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.operations.schedules import (
+    ReadScheduleDetails,
+    ReadScheduleDirectory,
+    ScheduleDirectoryRead,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.operations.steps import (
+    SetSteps,
+    StepsUpdatedResult,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    AllocateShellSession,
+    CompleteBackgroundShell,
+    ListShellSessions,
+    ReleaseShellSession,
+    RenewShellSession,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.results import (
+    BackgroundShellCompleted,
+    ShellSessionReleased,
+)
 from base.api_contracts.host.capabilities.memory_search import (
     MemoryReadQuery,
     MemoryReadResult,
@@ -73,46 +133,6 @@ from base.api_contracts.host.capabilities.schedule_capability import (
     ListSchedulesQuery,
     ManageScheduleQuery,
     ScheduleListResult,
-)
-from meiva.support.host_sdk import (
-    AgentDirectoryRead,
-    AgentInterruptResult,
-    AgentLastMessageRead,
-    AgentStatusRead,
-    AllocateShellSession,
-    AskUser,
-    BackgroundShellCompleted,
-    CallerIdentity,
-    CloseUserQuestion,
-    CompleteBackgroundShell,
-    HostSDKRefusal,
-    HostSDKResult,
-    IdentifyCaller,
-    InterruptAgent,
-    ListShellSessions,
-    ModelCallRecorded,
-    QuestionClosed,
-    QuestionsAsked,
-    ReadAgentDirectory,
-    ReadAgentLastMessage,
-    ReadAgentStatus,
-    ReadScheduleDetails,
-    ReadScheduleDirectory,
-    ReadSelfTimeline,
-    RecordModelCall,
-    ReleaseShellSession,
-    RenewShellSession,
-    RestartQueued,
-    RestartSelf,
-    ScheduleDirectoryRead,
-    SelfTimelineRead,
-    SendDelivered,
-    SendToAgent,
-    SetSteps,
-    ShellSessionReleased,
-    SpawnAccepted,
-    SpawnAgent,
-    StepsUpdatedResult,
 )
 from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasError,

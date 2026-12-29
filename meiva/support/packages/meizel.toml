@@ -1,4 +1,0 @@
-exports = ["memory_config.py", "skills"]
-
-[purity]
-"__init__.py" = "strict"

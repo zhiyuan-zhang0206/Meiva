@@ -16,21 +16,23 @@ from uuid import UUID
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
-from base.db.sqlite.schema import SchemaVersionError
-from base.db.sqlite.write import WriteConnectionRejectedError
-from base.host.boundary.untyped import object_of, object_sequence
-from base.paths import run_dir
-from meiva.support.host_sdk import (
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
     AllocateShellSession,
     RenewShellSession,
     ShellNotifyPolicy,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.results import (
     ShellSessionAllocated,
     ShellSessionRenewed,
     ShellSessionRow,
     ShellSessionsListed,
 )
-from meiva.support.sessions.backend import PtySessionBackend, get_shell_backend
-from meiva.support.sessions.pty.paths import service_socket_path
+from base.daemon.pty.backend import PtySessionBackend, get_shell_backend
+from base.daemon.pty.paths import service_socket_path
+from base.db.sqlite.schema import SchemaVersionError
+from base.db.sqlite.write import WriteConnectionRejectedError
+from base.host.boundary.untyped import object_of, object_sequence
+from base.paths import run_dir
 from mmhr.agent_host.invocation.host_local import HostLocalWrites, VersionedValue
 from mmhr.domain.inbox import sqlite_store
 from mmhr.domain.inbox.host_write import (

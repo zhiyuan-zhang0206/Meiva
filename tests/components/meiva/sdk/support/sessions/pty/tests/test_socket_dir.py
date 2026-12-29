@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from meiva.support.sessions.pty.socket_dir import (
+from base.daemon.pty.paths.socket_dir import (
     UnsafeSocketPathError,
     check_fallback_socket,
     ensure_private_socket_dir,

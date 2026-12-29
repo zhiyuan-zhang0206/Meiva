@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser import page_lifecycle
 from mmhr.desktop.browser.tab_groups.page_store import (
     FileSelectionStore,

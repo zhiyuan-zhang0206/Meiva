@@ -13,10 +13,13 @@ import httpx
 import pytest
 
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import (
+    AgentStatusRead,
+    ReadAgentStatus,
+)
 from base.api_contracts.host.transport.external_bridge import BridgeBinding, BridgeStatus
 from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
-from meiva.support.host_sdk import AgentStatusRead, ReadAgentStatus
 from mmhr.agent_host.invocation.agent_message_delivery import (
     AgentHome,
     AgentMessageDelivery,

@@ -4,4 +4,5 @@ exports = ["composer_commands.py", "docs", "skills", "text_budget.py"]
 "text_budget.py" = "strict"
 
 [uses]
+"skills" = ["docs"]
 "composer_commands.py" = ["docs", "skills"]

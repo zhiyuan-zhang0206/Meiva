@@ -46,8 +46,9 @@ from base.host.boundary.untyped import object_of
 from base.host.env.agent_slices import HistoryDump
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.lm.usage.reading import UsageReading
+from base.tests.agent_ids import agent_uuid
 from meiva.support.context import MeivaContext
-from meiva.support.context.tests.agents import agent_uuid, fixture_identity, fixture_workspace
+from meiva.support.context.tests.agents import fixture_identity, fixture_workspace
 from meiva_harness.agent.graph.hooks.compact import (
     auto_compact_for_llm,
     compose_summary_message,

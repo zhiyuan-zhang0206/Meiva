@@ -32,10 +32,9 @@ from base.log import logger
 from base.native_process.os_platform import is_macos
 from base.native_process.ownership import OwnedProcess, stable_create_time
 from base.native_process.process_control import ProcessControl
-from meiva.support.sessions.pty import process_groups
-from meiva.support.sessions.pty.screen import PtyScreen
-from meiva.support.sessions.record import SessionRecord
-from mmhr.pty_sessions import log_writer
+from mmhr.pty_sessions import log_writer, process_groups
+from mmhr.pty_sessions.state.record import SessionRecord
+from mmhr.pty_sessions.state.screen import PtyScreen
 
 # A pid is "the same process we launched" only if its start-time matches to
 # within this tolerance when no start tick is recorded.

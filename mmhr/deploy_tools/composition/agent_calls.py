@@ -4,7 +4,7 @@ from dataclasses import replace
 from functools import partial
 from uuid import UUID
 
-from meiva.support.host_sdk import SpawnAgent
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

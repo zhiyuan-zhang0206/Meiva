@@ -15,7 +15,7 @@ import pytest
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva.support.packages.skills import builtin_skills, converge_skills
+from base.packages.skills.indexing import builtin_skills, converge_skills
 from meiva_builtins.skills.tests.skill_script import load_skill_script
 
 

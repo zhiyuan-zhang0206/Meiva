@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from base.tests.agent_ids import agent_uuid
 from meiva.shell.session_env import SessionHost, session_environment
 from meiva.shell.session_plan import (
     MAX_SYSTEM_TTL_SECONDS,
@@ -13,7 +14,6 @@ from meiva.shell.session_plan import (
     validate_name,
     validate_ttl,
 )
-from meiva.support.context.tests.agents import agent_uuid
 
 PREFIX = "meiva-agent-7-shell-"
 

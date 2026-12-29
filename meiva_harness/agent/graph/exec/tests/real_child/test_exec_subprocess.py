@@ -18,7 +18,7 @@ from langchain_core.messages import HumanMessage
 from base.clock import Clock, ClockConfig, Timers
 from base.host.proc import kill_process_tree
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from meiva.tests.fixtures.pin_agent import exec_context
 from meiva_harness.agent.execution.protocol import STALE_FILE_AGE_S
 from meiva_harness.agent.execution.tests.launch import EXEC_TEST_SETTINGS
@@ -469,7 +469,7 @@ async def test_subprocess_unknown_lifecycle_class_crashes(tmp_path: Path) -> Non
     result = await run_exec_child(
         tmp_path,
         (
-            "from meiva.support.lifecycle import LifecycleExit\n"
+            "from base.api_contracts.runtime.execution.lifecycle_signals import LifecycleExit\n"
             "class _MysteryLifecycle(LifecycleExit):\n"
             "    def __init__(self):\n"
             "        super().__init__(0)\n"

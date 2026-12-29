@@ -45,7 +45,7 @@ the host runs.
     [Memory Search](gateway_side/memory_search/memory-search.md).
   - `pty-sessions` — `mmhr.pty_sessions.daemon`: persistent
     agent shells;
-    [PTY sessions](../../../meiva/support/sessions/pty/docs/pty_sessions/pty_sessions.md).
+    [PTY sessions](../../pty_sessions/docs/pty_sessions/pty_sessions.md).
 - **Bridge** (`meiva.bridge.local`) — [External Bridge](../../external_bridge/README.md).
   One process per machine serves every claimed Claude Code, Codex and
   Antigravity session. `meiva bridge install` installs and starts its

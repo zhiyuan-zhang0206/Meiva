@@ -17,7 +17,7 @@ from pathlib import Path
 #     Exit code 2 on critical findings, so a caller can gate on it; 0 when only notices remain.
 def cmd_skill_scan(target: str, *, home: Path) -> int:
     from base import paths
-    from meiva.support.packages.skills import scan, scan_package
+    from base.packages.skills.indexing import scan, scan_package
 
     root = Path(target)
     if not root.is_dir():

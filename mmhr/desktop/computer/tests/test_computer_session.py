@@ -6,7 +6,7 @@ import pytest
 
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 
 from ..ax_ids import AgentAxSession
 from ..errors import ComputerUseError

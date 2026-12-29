@@ -57,12 +57,12 @@ from base.api_contracts.host.capabilities.agent.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from base.api_contracts.host.capabilities.memory_search import (
     MemoryContextBlock,
     MemorySearchPurpose,
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_schedules import HostScheduleEngine
 from mmhr.agent_host.invocation.hosted.rows import read_registered
 from mmhr.domain.inbox.host_write import NotCurrentHostError, OperationKey

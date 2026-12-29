@@ -39,7 +39,7 @@
 
 ## Configuration
 
-- Project-local skills: discovered when `meiva.cwd.set` at git root's `.claude/skills` (Claude Code compatible), `.agents/skills` (open Agent Skills standard) and `.meiva/skills` (Meiva repo local — last, so it takes priority) (`meiva/support/packages/skills/project_roots.py:project_skill_roots`)
+- Project-local skills: discovered when `meiva.cwd.set` at git root's `.claude/skills` (Claude Code compatible), `.agents/skills` (open Agent Skills standard) and `.meiva/skills` (Meiva repo local — last, so it takes priority) (`base/packages/skills/indexing/project_roots.py:project_skill_roots`)
 
 ## Notes
 

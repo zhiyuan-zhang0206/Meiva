@@ -16,9 +16,9 @@ adapters, projections and user surfaces. Meiva Harness owns the built-in
 agent loop, provider bindings and checkpoint storage. The Host launches Meiva
 Harness as a subprocess and exchanges typed JSONL on its pipes.
 
-Both applications import `meiva` SDK client/support code, `meiva_builtins`
-assets and shared `base` leaves. The SDK and built-in assets can depend on
-shared leaves. Shared contracts such as the launch specification, JSONL
+MMHR and repository tooling depend on shared `base` services. The Meiva Harness
+uses `meiva` for Agent Code Mode and live SDK documentation, along with built-in
+assets and shared `base` leaves. Shared contracts such as the launch specification, JSONL
 frames and model metadata live in `base/api_contracts/harness/`. Host and
 harness SQLite schemas live beside their owners. The root manifests enforce
 the two application import directions.

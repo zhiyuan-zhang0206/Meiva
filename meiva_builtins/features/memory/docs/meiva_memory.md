@@ -39,7 +39,7 @@ There is no writer: an agent writes notes with `meiva.files.write` (see [Memory 
 
 ## Configuration
 
-- Host `indexer_enabled` in `meiva/support/packages/memory_config.py:MemoryConfig` defaults to true independently
+- Host `indexer_enabled` in `mmhr/cli/commands/extensions/memory_config.py:MemoryConfig` defaults to true independently
   of `MEIVA_MEMORY_INDEX_INJECT`: disabling prompt injection leaves search available.
   Set it false in
   `$MEIVA_HOME/configs/meiva_memory/config.json`, then use normal stop/start to disable

@@ -13,11 +13,11 @@ from base.agents.messages.timestamp_policy import TimestampSource
 from base.api_contracts.conversation.chat.live_chat import LiveHostModel
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.host.agents.agent_roster import RosterPendingRuntime
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import RestartSelf
 from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from base.clock import Clock
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
-from meiva.support.host_sdk import RestartSelf
 from mmhr.agent_host.invocation.completion import to_its_end
 from mmhr.agent_host.invocation.composer.input_context import InputContext
 from mmhr.agent_host.invocation.composer.recall import InputRecall

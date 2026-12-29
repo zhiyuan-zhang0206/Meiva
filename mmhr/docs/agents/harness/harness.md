@@ -53,7 +53,7 @@ the workspace best effort, and birth keeps no reservation or operation key.
 ## One key in the overlay, one column in the row
 
 A caller names the harness as `config_overlay["harness"]`, at spawn and at restart alike.
-It is declared in `COLUMN_OVERLAY_KEYS` (`meiva/support/model/overlay_columns.py`) and is
+It is declared in `COLUMN_OVERLAY_KEYS` (`meiva/agents/overlay_columns.py`) and is
 deliberately not a framework `Settings` field: it has no cluster default, no `.env` alias, no
 lifecycle class, and no copy in the agent's config overlay or `birth_config`.
 The registry column is the only place it is stored. Every reader takes the key out with

@@ -16,7 +16,7 @@ and validated launch facts for each process kind.
 An Agent's identity is its UUID. Its alias (`meiva.self.ALIAS`) is an optional short number
 for display that comes from the Host; it is never a key, a path part or an environment value.
 
-Meiva-owned processes use the [host credentials reader](../../../meiva/support/credentials.py)
+Meiva-owned processes use the [host credentials reader](../../../base/host/env/credentials.py)
 for the file named by `host.json` `credentials_file`. SDK consumers load it under
 `MEIVA_NODE_HOME` when they first need a key. Desktop auto-login uses the unified
 `<host_home>/meiva.token` file.

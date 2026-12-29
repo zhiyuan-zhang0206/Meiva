@@ -31,7 +31,7 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.native_process.loaded_commit import LoadedCommit
 from base.paths import chrome_mcp_socket, computer_mcp_socket, desktop_peer_socket
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.agent_host.invocation.host_runtime.config import digest_local_token
 from mmhr.desktop.browser.mcp_daemon import serve_daemon_loop
 from mmhr.desktop.computer.config import COMPUTER_USE_CONFIG

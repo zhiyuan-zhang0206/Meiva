@@ -18,8 +18,8 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
+from base.host.env.credentials import read_host_credentials
 from base.host.system.launchd import launcher_prefix_length
-from meiva.support.credentials import read_host_credentials
 from mmhr.agent_host.invocation.host_runtime.config import read_bootstrap_config
 from mmhr.agent_host.invocation.host_runtime.serve.launch_args import build_arg_parser
 from mmhr.desktop.permissions_helper.lifecycle import permissions_launcher_for_deploy

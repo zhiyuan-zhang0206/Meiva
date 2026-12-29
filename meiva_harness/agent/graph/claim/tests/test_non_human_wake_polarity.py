@@ -8,8 +8,8 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langgraph.runtime import Runtime
 
 from base.agents.messages.inbound import ClaimedInbound
+from base.tests.agent_ids import agent_uuid
 from base.tests.langgraph_views import command_update
-from meiva.support.context.tests.agents import agent_uuid
 from meiva_harness.agent.graph.claim._dispatch import BatchState, resolve_non_human_wake
 from meiva_harness.agent.graph.claim.node import claim_node_impl, settle_claimed_batch
 from meiva_harness.agent.graph.claim.tests.claim_support import make_runtime, thread_config

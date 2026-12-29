@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from meiva.support.to_user.document import workspace_document_path
+from mmhr.domain.to_user.document import workspace_document_path
 from mmhr.domain.to_user.host_workspace import HostFileTarget, watched_path
 
 

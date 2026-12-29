@@ -1,7 +1,7 @@
 """How ancestors' `INHERIT.md` bodies become one note within the two size caps."""
 
 from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.agent_host.invocation.composer.inherited_blocks import (
     EntryBlocks,
     SizeCaps,

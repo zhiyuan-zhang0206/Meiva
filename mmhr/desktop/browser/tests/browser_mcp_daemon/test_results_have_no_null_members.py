@@ -13,7 +13,7 @@ from mcp import types
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser.mcp_daemon import handle_client
 from mmhr.desktop.browser.tests.test_browser_mcp_daemon import (
     FakeUpstream,

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from base.log.tests.log_records import LogRecords
-from meiva.support.context.tests.agents import agent_uuid
+from base.tests.agent_ids import agent_uuid
 from mmhr.desktop.browser import page_lifecycle
 from mmhr.desktop.browser.tests.browser_mcp_daemon.test_page_ledger_across_restarts import (
     TTL,

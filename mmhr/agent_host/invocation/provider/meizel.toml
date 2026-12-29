@@ -3,7 +3,7 @@ exports = ["context_window.py", "desktop_mcps.py", "prompt_settings.py", "record
 [uses]
 "session_config.py" = ["prompt_settings.py", "sdk_tools.py"]
 "session_open.py" = ["desktop_mcps.py", "sdk_tools.py", "session_config.py"]
-"tests" = ["context_window.py", "desktop_mcps.py", "prompt_settings.py", "records", "reply_stream.py", "sdk_tools.py", "session_config.py", "session_open.py"]
+"tests" = ["context_window.py", "prompt_settings.py", "records", "reply_stream.py", "sdk_tools.py", "session_config.py", "session_open.py"]
 
 [purity]
 "__init__.py" = "strict"

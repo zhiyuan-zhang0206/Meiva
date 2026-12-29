@@ -15,8 +15,8 @@ from base.host.env.agent_env import (
     COMPUTER_MCP_SOCKET_ENV,
     HOST_SDK_SOCKET_ENV,
 )
+from base.tests.agent_ids import agent_uuid
 from meiva import mcps
-from meiva.support.context.tests.agents import agent_uuid
 
 
 def _build_reply(req: dict[str, object], tools: list[dict[str, object]]) -> dict[str, object]:

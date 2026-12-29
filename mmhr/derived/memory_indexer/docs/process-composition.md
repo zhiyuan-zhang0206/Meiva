@@ -3,7 +3,7 @@
 The service entry is the explicit launch: every input comes from its flags
 (`cli.py`; defaults derive from `MEIVA_HOME`) and `GEMINI_API_KEY` from
 the host credentials file named by `--credentials-file`, read with the shared strict reader
-(`meiva/support/credentials.py`).
+(`base/host/env/credentials.py`).
 `--require-api-key` fails the start when `GEMINI_API_KEY` is missing. The
 sidecar spec carries `--credentials-file` and renders `--require-api-key` only when
 `GEMINI_API_KEY` is present, from `host.json` `credentials_file` and `deploy.sidecars.memory-indexer`. The unit's plist carries those flags; there is no

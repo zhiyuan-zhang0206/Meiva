@@ -9,18 +9,20 @@ from uuid import UUID
 
 import pytest
 
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import (
+    SpawnAccepted,
+    SpawnAgent,
+)
+from base.api_contracts.host.capabilities.host_capability_wire.messages import (
+    HostSDKRefusal,
+    HostSDKRequest,
+    HostSDKResult,
+)
+from base.daemon.host_sdk import HostSDKError
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.tests.configuration import setting_values as setting_values
 from base.paths.tests.homes import unit_home as unit_home
-from meiva.support.host_sdk import (
-    HostSDKError,
-    HostSDKRefusal,
-    HostSDKRequest,
-    HostSDKResult,
-    SpawnAccepted,
-    SpawnAgent,
-)
 from meiva.tests.fixtures.host_sdk import bound_host
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_harness.lm.tests.packages.model_catalog import model_catalog as model_catalog

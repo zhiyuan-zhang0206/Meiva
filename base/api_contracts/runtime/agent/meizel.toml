@@ -2,3 +2,6 @@ exports = ["agent_contract.py", "agent_liveness.py", "identity.py", "runtime_loc
 
 [purity]
 "." = "strict"
+
+[uses]
+"tests" = ["identity.py"]

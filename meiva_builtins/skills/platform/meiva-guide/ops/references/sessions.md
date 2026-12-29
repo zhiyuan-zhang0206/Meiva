@@ -31,4 +31,4 @@ ends when its shell exits, when it is killed explicitly, or when its service
 or machine stops. After a service crash, the next service start sweeps
 leftover shell processes using the ledger.
 
-See `meiva/support/sessions/docs/session-backend.md` for the backend contract.
+See `base/daemon/pty/docs/session-backend.md` for the backend contract.

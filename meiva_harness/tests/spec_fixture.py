@@ -13,7 +13,7 @@ from pydantic import JsonValue
 
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_slices import SETTING_DOMAINS, agent_default_reader
-from meiva.support.packages.skills.tests.homes import start_without_builtins
+from base.packages.skills.indexing.tests.homes import start_without_builtins
 
 MODEL = "claude-haiku-4-5-20251001"
 AGENT = UUID("01900000-0000-7000-8000-000000000001")

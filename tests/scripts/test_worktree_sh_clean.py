@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from meiva.support.sessions.pty.paths import service_socket_path
+from base.daemon.pty.paths import service_socket_path
 from mmhr.host.tests.short_tmp import short_tmp as short_tmp
 from mmhr.pty_sessions.tests.pty_service import FakePtyService
 

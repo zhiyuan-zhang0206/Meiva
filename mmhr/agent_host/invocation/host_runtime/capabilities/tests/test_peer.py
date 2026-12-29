@@ -19,8 +19,9 @@ from base.api_contracts.host.capabilities.agent.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.peers import InterruptAgent
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SpawnAgent
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.host_sdk import InterruptAgent, SpawnAgent
 from mmhr.agent_host.invocation.agent_message_delivery import AgentHome
 from mmhr.agent_host.invocation.host_runtime.capabilities.peer import (
     read_peer_liveness,

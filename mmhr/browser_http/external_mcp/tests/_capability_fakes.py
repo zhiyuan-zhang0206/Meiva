@@ -45,6 +45,7 @@ from base.api_contracts.host.capabilities.agent.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
+from base.api_contracts.host.capabilities.host_capability_wire.agents.writes import SendDelivered
 from base.api_contracts.host.capabilities.memory_search import (
     MemoryReadQuery,
     MemoryReadResult,
@@ -61,7 +62,6 @@ from base.api_contracts.host.capabilities.schedule_capability import (
     ScheduleListResult,
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from meiva.support.host_sdk import SendDelivered
 from mmhr.browser_http.external_mcp.protocol import McpTool, McpToolContext
 
 

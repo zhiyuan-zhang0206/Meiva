@@ -17,12 +17,14 @@ import psutil
 import pytest
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.capabilities.host_capability_wire.sessions.requests import (
+    AllocateShellSession,
+)
 from base.clock import SYSTEM_TIMERS
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
 from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
-from meiva.support.host_sdk import AllocateShellSession
 from mmhr.agent_host.invocation.host_runtime.capabilities.schedule_engine import (
     HostScheduleDatabases,
 )

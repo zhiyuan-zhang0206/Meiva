@@ -51,10 +51,10 @@ def launched_identity() -> None:
     import json
 
     import meiva
+    from base.tests.agent_ids import agent_uuid
     from meiva.sdk_surface.context.process import agent_identity
     from meiva.support.context import MeivaContext
     from meiva.support.context.identity import AgentIdentity
-    from meiva.support.context.tests.agents import agent_uuid
 
     ambient_id = agent_identity.agent_id()
     context: object = getattr(meiva, "context", None)

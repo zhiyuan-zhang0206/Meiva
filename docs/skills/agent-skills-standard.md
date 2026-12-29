@@ -30,4 +30,4 @@ A third-party skill installs by copying its directory (bare skill: `SKILL.md` at
 
 ## Notes
 - The standard is a *format* contract, not a runtime one: it says nothing about how an agent is given the skill. Meiva's progressive disclosure (description in the system prompt, body pulled on demand via `meiva.help`) is its own choice, and is what makes a large installed set affordable.
-- Format tolerance is tested in `meiva/support/packages/docs/tests/test_frontmatter.py`.
+- Format tolerance is tested in `base/packages/docs/tests/test_frontmatter.py`.
