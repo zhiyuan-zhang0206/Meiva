@@ -27,7 +27,7 @@ the send.
 ## Message kind
 
 The producer of a message names its kind once
-([`InboxKind`](../../../base/api_contracts/conversation/inbox_kind.py)); it is stored with the row.
+([`InboxKind`](../../../base/api_contracts/conversation/inbox/inbox_kind.py)); it is stored with the row.
 Delivery reads it to decide what an Agent takes as input, the envelope reads it to name the source,
 and the [timeline](../timeline/mapping.py) reads it to choose the row. Nothing infers a kind from
 the principal or the operation key. `retired` marks stored rows of removed message types: they are

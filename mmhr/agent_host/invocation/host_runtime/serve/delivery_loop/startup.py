@@ -12,7 +12,7 @@ from sqlite3 import Connection
 from uuid import UUID
 
 from base.agents.messages.reply_intent import REPLY_INVISIBLE_RESEND, REPLY_VISIBILITY_RESEND
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.clock import Clock
 from base.log import logger
 from mmhr.agent_host.invocation.host_local import (

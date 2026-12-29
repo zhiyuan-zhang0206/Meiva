@@ -10,9 +10,9 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
-from base.api_contracts.host.host_capability_wire import SDK_SLOW_TIMEOUT_SECONDS
+from base.api_contracts.host.capabilities.host_capability_wire import SDK_SLOW_TIMEOUT_SECONDS
+from base.api_contracts.host.transport.external_bridge import BridgeBinding, BridgeStatus
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (

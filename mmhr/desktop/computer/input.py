@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.host.desktop_mcp import HOST_PARAM_NAME, HOST_PARAM_SCHEMA
+from base.api_contracts.host.desktop.desktop_mcp import HOST_PARAM_NAME, HOST_PARAM_SCHEMA
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 

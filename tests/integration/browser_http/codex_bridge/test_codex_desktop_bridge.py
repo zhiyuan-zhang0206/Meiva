@@ -7,12 +7,16 @@ from pathlib import Path
 import httpx
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
-from base.api_contracts.external_bridge.wire import BridgeArp, BridgeBinding, BridgeProjection
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
 from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnStarted,
+)
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeArp,
+    BridgeBinding,
+    BridgeProjection,
 )
 from base.lm.harness.codex.desktop import DesktopAttachError
 from base.lm.harness.codex.frames import TransportClosedError

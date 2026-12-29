@@ -1,0 +1,7 @@
+exports = ["timeline_note_registry.py", "timeline_v4.py"]
+
+[uses]
+"timeline_v4.py" = ["timeline_note_registry.py"]
+
+[purity]
+"." = "strict"

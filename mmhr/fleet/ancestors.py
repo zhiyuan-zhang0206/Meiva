@@ -16,7 +16,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from base.api_contracts.host.ancestor_wire import (
+from base.api_contracts.host.agents.ancestor_wire import (
     ANCESTOR_BODY_CHARS_MAX,
     ANCESTOR_CHAIN_DEADLINE_S,
     ANCESTOR_LEVELS_MAX,

@@ -1,0 +1,4 @@
+exports = ["inbox_delivery.py", "inbox_kind.py", "quote.py"]
+
+[purity]
+"." = "strict"

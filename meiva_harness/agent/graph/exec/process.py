@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.operation_ids import ExecutionIdentity
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.paths import exec_run_dir
 from meiva.support.context import MeivaContext
 from meiva_harness.agent.execution.protocol import ResultPayload

@@ -10,9 +10,9 @@ separation lets a context like a benchmark runner disable `meiva.self` wholesale
 
 from __future__ import annotations
 
-from base.api_contracts.lifecycle_signals import AgentRestart as AgentRestart
-from base.api_contracts.lifecycle_signals import LifecycleExit as LifecycleExit
-from base.api_contracts.lifecycle_signals import SystemHalt as SystemHalt
+from base.api_contracts.runtime.execution.lifecycle_signals import AgentRestart as AgentRestart
+from base.api_contracts.runtime.execution.lifecycle_signals import LifecycleExit as LifecycleExit
+from base.api_contracts.runtime.execution.lifecycle_signals import SystemHalt as SystemHalt
 
 __all__ = [
     "AgentRestart",

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import UUID7
 
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.runtime.events import AgentAlias
 from mmhr.domain.to_user.file_stream import (
     SITE_ENTRY_HEADER,
     SITE_ROOT_HEADER,

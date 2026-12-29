@@ -10,7 +10,7 @@ import pytest
 from playwright.sync_api import FloatRect, Locator, Page, expect
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.ask import QuestionResult
+from base.api_contracts.conversation.questions.ask import QuestionResult
 from base.api_contracts.harness.values import (
     ChoiceQuestion,
     QuestionAnswer,

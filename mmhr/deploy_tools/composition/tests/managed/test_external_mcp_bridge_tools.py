@@ -9,12 +9,12 @@ import httpx
 import jsonschema
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.host.agents.agent_roster import (
     RosterAgent,
     directory_position,
     encode_directory_cursor,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedDirectory,
     RecordedSink,

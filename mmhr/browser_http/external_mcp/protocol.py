@@ -11,8 +11,8 @@ from typing import Final, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from base.api_contracts.host.caller_identity import CALLER_IDENTITY_RECOVERY
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.host.capabilities.agent.self_capability import (
     INBOX_MESSAGE_RECEIVED_EVENT_NAME,
     canonical_agent_uuid,
 )

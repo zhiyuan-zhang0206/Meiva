@@ -7,12 +7,12 @@ import threading
 from collections import OrderedDict
 from pathlib import Path
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemV4,
     TimelinePageV4,
 )
-from base.api_contracts.runtime_event import ImageDimensions
+from base.api_contracts.runtime.events import ImageDimensions
 from base.host.boundary.image_probe import image_dimensions
 
 from .host_links import LinkedFilePolicy

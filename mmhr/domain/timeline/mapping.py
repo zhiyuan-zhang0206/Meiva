@@ -8,23 +8,23 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from base.agents.messages.envelope import REPLY_SOURCE
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import parse_host_chat_quote
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import parse_host_chat_quote
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,
 )
 from base.api_contracts.harness.values import AttachmentInfo, TimelineItem
-from base.api_contracts.idempotency import (
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import ImageDimensions, SdkCall, TimelineUploadFile
+from base.api_contracts.runtime.execution.idempotency import (
     BROWSER_SEND_PREFIX,
     USER_SEND_OPERATION_PREFIX,
     browser_send_id,
 )
-from base.api_contracts.runtime_event import ImageDimensions, SdkCall, TimelineUploadFile
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from mmhr.domain.timeline.v4_store import TimelineItemWrite

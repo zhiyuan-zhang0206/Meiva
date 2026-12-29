@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from base.api_contracts.runtime_event import require_integer_version
+from base.api_contracts.runtime.events import require_integer_version
 
 MAX_HARNESS_FRAME_BYTES = 16 * 1024 * 1024
 

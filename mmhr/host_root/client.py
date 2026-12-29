@@ -11,7 +11,7 @@ from typing import Final
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from base.api_contracts.host.root import (
+from base.api_contracts.host.transport.supervisor.root import (
     ROOT_ACTIVATE_PATH,
     ROOT_RELEASE_ID_HEADER,
     ROOT_RELEASE_SHA_HEADER,

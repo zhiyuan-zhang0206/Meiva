@@ -5,8 +5,8 @@ import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.host_capability_wire import SDK_SLOW_TIMEOUT_SECONDS
+from base.api_contracts.host.capabilities.host_capability_wire import SDK_SLOW_TIMEOUT_SECONDS
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva.support.host_sdk import HostSDKClient, HostSDKError, SpawnAgent
 

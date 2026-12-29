@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import partial
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.daemon.health import RouteHandler
 from base.lm.harness.session import BackgroundItem
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery

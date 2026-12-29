@@ -7,7 +7,7 @@ from pydantic import AwareDatetime, Field, model_validator
 
 from base.api_contracts.harness.timeline_item import TimelineItem
 from base.api_contracts.harness.version import HarnessWire
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime.events import MAX_SEQ
 
 _INPUT_UUID_NAMESPACE = UUID("0f4e8e2c-6a3b-4c8d-9a56-2f9c1b7d4e31")
 

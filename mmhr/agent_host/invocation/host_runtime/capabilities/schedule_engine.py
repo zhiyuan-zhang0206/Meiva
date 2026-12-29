@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.daemon.side_services import SideService
 from base.host.env.processes import ProcessHomes
 from mmhr.agent_host.daemon.schedules.builtin_schedules import (

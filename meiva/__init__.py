@@ -18,7 +18,9 @@ if "_LOADED_IMAGE" not in globals():
 
 # The agent's own identity (AGENT_ID) lives under meiva.self alongside meiva.self.MACHINE_SPEC,
 # not here.
-from base.api_contracts.machine_identity import MachineIdentityReader as _MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import (
+    MachineIdentityReader as _MachineIdentityReader,
+)
 from base.host.boundary.untyped import object_mapping
 from base.log import guard_default_logging as _guard_default_logging
 from meiva.support.context import MeivaContext

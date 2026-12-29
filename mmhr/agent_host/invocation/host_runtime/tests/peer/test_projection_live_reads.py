@@ -4,14 +4,14 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemStatus,
     TimelineItemV4,
     TimelinePageV4,
 )
-from base.api_contracts.runtime_event import ImageDimensions
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import ImageDimensions
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.projected_turn import (

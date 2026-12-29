@@ -7,7 +7,7 @@ from collections.abc import Callable, Coroutine, Mapping
 from pathlib import Path
 from typing import TypeGuard
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.host.env.lifecycle import run_bounded
 from base.host.env.process_lifecycle import ProcessKind

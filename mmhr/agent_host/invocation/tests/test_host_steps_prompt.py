@@ -13,11 +13,11 @@ import pytest
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND, REPLY_VISIBILITY_RULE
 from base.agents.prompt.note_text import workspace_files_text
 from base.agents.to_user.steps.render import STEPS_COMPACT_REMINDER, USER_MESSAGE_STEPS_REMINDER
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.user_delivery import StepItemIn
-from base.api_contracts.host.ancestor_wire import AncestorLayer
+from base.api_contracts.conversation.chat.user_delivery import StepItemIn
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.system_note import SYSTEM_NOTE_OPEN
 from meiva.support.packages.skills.tests.homes import start_without_builtins

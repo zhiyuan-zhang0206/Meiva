@@ -11,24 +11,24 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import parse_ask_items
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import parse_ask_items
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.host.agents.agent_roster import (
     AgentDirectoryQuery,
     RosterAgent,
     directory_position,
     encode_directory_cursor,
 )
-from base.api_contracts.host.host_capability_wire import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
     SDK_SLOW_TIMEOUT_SECONDS,
     ClaimAlias,
     CreateSchedule,
     ManageSchedule,
     SearchMemory,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.daemon.http_transport import RouteHandler
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of

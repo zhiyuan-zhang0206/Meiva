@@ -1,4 +1,4 @@
-//! Wire contracts matching `base/api_contracts/host/root.py`, `health.py`, and `peer_exchange.py`.
+//! Wire contracts matching `base/api_contracts/host/transport/supervisor/root.py`, `health.py`, and `peer_exchange.py`.
 
 use serde::{Deserialize, Serialize};
 

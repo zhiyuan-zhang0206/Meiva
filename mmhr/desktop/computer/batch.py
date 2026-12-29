@@ -10,7 +10,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from base.api_contracts.host.desktop_mcp import HOST_PARAM_NAME
+from base.api_contracts.host.desktop.desktop_mcp import HOST_PARAM_NAME
 from base.clock import Deadline
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of

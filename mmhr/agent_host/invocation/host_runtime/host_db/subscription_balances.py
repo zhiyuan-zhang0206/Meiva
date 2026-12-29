@@ -17,8 +17,7 @@ from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from typing import Literal
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     SUBSCRIPTION_LOCAL_RETRY_DELAY,
     SUBSCRIPTION_MANUAL_REFRESH_COOLDOWN,
     SUBSCRIPTION_PROBE_REFRESH_AGE,
@@ -29,6 +28,7 @@ from base.api_contracts.host.status import (
     SubscriptionWindow,
     subscription_account_key,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of

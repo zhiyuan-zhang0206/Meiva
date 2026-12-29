@@ -1,5 +1,5 @@
 # meiva:note
-# `base.api_contracts.machine_identity` contracts — explicitly owned resolution and validation.
+# `base.api_contracts.runtime.machine_identity` contracts — explicitly owned resolution and validation.
 #
 # Identity comes from the machine facts source the root supplies (normally the host's host.json bootstrap); identity files in the home are
 # not read.
@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.machine_identity import (
+from base.api_contracts.runtime.machine_identity import (
     MachineFacts,
     MachineNameMissing,
 )

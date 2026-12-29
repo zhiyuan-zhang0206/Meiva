@@ -22,7 +22,7 @@ from base.agents.prompt.note_text import (
 from base.agents.prompt.profile import INPUT_PROFILES, display_path
 from base.agents.to_user.limits import to_user_limits_from_agent
 from base.agents.to_user.models import DOCUMENT_FILENAME
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from base.lm.system_note import context_window_note
 from meiva.support.notes.external_notes import project_skills_text

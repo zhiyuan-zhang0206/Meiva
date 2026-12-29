@@ -14,15 +14,15 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     FileChangedFrame,
     ItemUpsertFrame,
     RunStateFrame,
     TimelineStreamFrame,
 )
 from base.api_contracts.harness.arp.events import SessionFailed, TurnCompleted, TurnFaulted
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import Usage
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

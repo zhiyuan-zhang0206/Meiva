@@ -3,8 +3,8 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.host.host_capability_wire import MemoryHit
-from base.api_contracts.memory_search import MemoryContextBlock
+from base.api_contracts.host.capabilities.host_capability_wire import MemoryHit
+from base.api_contracts.host.capabilities.memory_search import MemoryContextBlock
 from mmhr.agent_host.invocation.hosted_memory import AncestorChain, HostedMemory
 
 from ..capabilities.reads import memory_hits

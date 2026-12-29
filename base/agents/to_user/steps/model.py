@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from base.api_contracts.conversation.user_delivery import (
+from base.api_contracts.conversation.chat.user_delivery import (
     AgentStepsSnapshot,
     StepItem,
     StepItemIn,

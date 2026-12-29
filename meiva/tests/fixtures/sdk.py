@@ -9,7 +9,7 @@ from types import ModuleType
 import pytest
 
 import meiva
-from base.api_contracts.machine_identity import MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from base.clock.system_zone import system_clock
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.paths.home import resolve_meiva_home

@@ -7,8 +7,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.net.auth import verify_bearer_digest
 from mmhr.browser_http.bridge.protocol import BridgeRequestError, bridge_hint_key
 from mmhr.browser_http.bridge.router import create_bridge_router

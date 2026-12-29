@@ -7,7 +7,7 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from typing import Literal
 
-from base.api_contracts.conversation.live_chat import ActiveSchedule, ChatViewState
+from base.api_contracts.conversation.chat.live_chat import ActiveSchedule, ChatViewState
 from base.api_contracts.harness.values import AttachedRunStatus
 from mmhr.agent_host.invocation.directory_activity import read_last_activity
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_label import (

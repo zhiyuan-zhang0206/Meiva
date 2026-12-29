@@ -20,7 +20,7 @@ Every component separates **pure decisions**, **effect execution**, and **proces
 
 When two packages need the same type, constant, or `Protocol`:
 
-- **Cross-layer contracts (`base`, `meiva`, `meiva_builtins`, `meiva_harness`, `mmhr`)** belong in `base/api_contracts/` (a `"ratchet"` directory in which most files, but not every one, are individually `"strict"`; check `[purity]` before relying on a file) or the lowest `base/<domain>/` package that both consumers may import under [import layering](../import-layering.md).
+- **Cross-layer contracts (`base`, `meiva`, `meiva_builtins`, `meiva_harness`, `mmhr`)** belong in the `"strict"` `base/api_contracts/` tree or the lowest `base/<domain>/` package that both consumers may import under [import layering](../import-layering.md).
 - **Never import upward** or duplicate an enum/schema across layers.
 - **Keep type-owning modules `"strict"`.** If a shared `Protocol`, `StrEnum`, or dataclass currently sits in a file that also performs I/O (or whose package `__init__.py` eagerly imports storage/network modules), move the pure types into a `"strict"` module (`contracts.py`, `models.py`, `protocols.py`, or `base/api_contracts/`) and re-export them at the old path if existing callers still import from there.
 - **Avoid `Any` on collaborator boundaries.** Type `Protocol` parameters, return values, and class fields with concrete `"strict"` types or `object` when the consumer only forwards the value ([`any-collaborator`](https://github.com/zhiyuan-zhang0206/meizel/blob/main/meizel/docs/checker/any-collaborator.md)). Note that `if TYPE_CHECKING:` is banned except for the reviewed entries in `[type-checking.files]` of `meizel.policy.toml`: import the real type from its lightweight `"strict"` owner.

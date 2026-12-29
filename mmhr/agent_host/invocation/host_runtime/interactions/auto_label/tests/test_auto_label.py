@@ -13,7 +13,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.db.sqlite.schema import ensure_database
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.auto_label.label_rules import (

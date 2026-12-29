@@ -1,0 +1,4 @@
+exports = ["desktop_mcp.py", "shared_chrome.py", "shared_computer.py"]
+
+[purity]
+"." = "strict"

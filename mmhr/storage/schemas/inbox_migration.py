@@ -8,7 +8,7 @@ import logging
 from sqlite3 import Connection
 from typing import Final
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
 

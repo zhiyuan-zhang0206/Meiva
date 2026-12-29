@@ -10,7 +10,8 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     AdmissionReceipt,
     BridgeBackgroundItem,
     BridgeInboxItem,
@@ -18,7 +19,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityMedia
 
 from .antigravity_record import AntigravityRecord, KnownInputs

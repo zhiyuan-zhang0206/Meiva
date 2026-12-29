@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from base.api_contracts.agent_liveness import AgentLivenessState, derive_state
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState, derive_state
 
 AttachedRunStatus = Literal["running", "idle", "unavailable"]
 AgentRunStatus = Literal["running", "idling", "unavailable"]

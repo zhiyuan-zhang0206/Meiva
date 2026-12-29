@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
     ClearChatUnread,

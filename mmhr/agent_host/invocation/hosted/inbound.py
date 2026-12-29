@@ -14,10 +14,10 @@ from uuid import UUID
 from base.agents.messages.envelope import REPLY_SOURCE, validate_source
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.reply_intent import parse_reply_visibility, resolve_agent_reply
-from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
-from base.api_contracts.conversation.quote import host_chat_quote
+from base.api_contracts.conversation.inbox.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
+from base.api_contracts.conversation.inbox.quote import host_chat_quote
 from base.api_contracts.harness.arp.jsonl import OpeningNote
-from base.api_contracts.runtime_locators import RecordHarness
+from base.api_contracts.runtime.agent.runtime_locators import RecordHarness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note

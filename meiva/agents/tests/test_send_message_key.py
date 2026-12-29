@@ -8,7 +8,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
-from base.api_contracts.operation_ids import ExecutionIdentity, OperationIds
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
 from meiva import agents
 from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from langchain_core.messages import HumanMessage, ToolMessage
 
-from base.api_contracts.runtime_event import SdkCall
+from base.api_contracts.runtime.events import SdkCall
 from meiva_harness.history.sdk_calls import sdk_calls_by_tool_call_id
 
 

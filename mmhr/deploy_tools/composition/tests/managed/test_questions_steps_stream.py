@@ -13,17 +13,17 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import parse_ask_items
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.chat.user_delivery import StepItemIn
+from base.api_contracts.conversation.questions.ask import parse_ask_items
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     ItemUpsertFrame,
     QuestionsStepsFrame,
     RunStateFrame,
     TimelineItemStatus,
     TimelineStreamFrame,
 )
-from base.api_contracts.conversation.user_delivery import StepItemIn
-from base.api_contracts.runtime_event import ImageDimensions
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import ImageDimensions
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     RecordedTurns,

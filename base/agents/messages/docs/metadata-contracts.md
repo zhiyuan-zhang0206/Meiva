@@ -61,7 +61,7 @@ The frontend generates the marker constants from
 
 ## Delivery modes and durable attention
 
-`UserDeliveryMode` in `base/api_contracts/conversation/user_delivery.py` owns `naive` and
+`UserDeliveryMode` in `base/api_contracts/conversation/chat/user_delivery.py` owns `naive` and
 `prefix`. Every new turn uses `prefix`, which requires an explicit display/Details
 prefix; there is no setting that selects another mode. `naive` remains only to
 read history recorded before prefix mode, where ordinary text was displayed. Any

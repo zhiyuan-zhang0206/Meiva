@@ -8,11 +8,15 @@ from uuid import UUID
 
 from base.agents.messages.envelope import wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import HostChatQuote, host_chat_quote, quoted_context
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
-from base.api_contracts.host.self_capability import InboxMessageEvent
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import (
+    HostChatQuote,
+    host_chat_quote,
+    quoted_context,
+)
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
+from base.api_contracts.host.capabilities.agent.self_capability import InboxMessageEvent
+from base.api_contracts.runtime.events import MAX_SEQ
 from base.host.boundary.untyped import object_sequence
 from mmhr.agent_host.invocation.host_local import (
     HostLocalWrites,

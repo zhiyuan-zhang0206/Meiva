@@ -1,0 +1,8 @@
+exports = ["caller_identity.py", "peer_capability.py", "self_capability.py"]
+
+[uses]
+"peer_capability.py" = ["caller_identity.py"]
+"self_capability.py" = ["caller_identity.py"]
+
+[purity]
+"." = "strict"

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator, expect
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.create_agent import CreateAgentSubmission
+from base.api_contracts.host.agents.create_agent import CreateAgentSubmission
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 from .mock_state import BUSY_TEXT, CREATED_AGENT_ID, IDLE_TEXT, NODE_ID
 from .new_agent_options import OFFLINE_NODE

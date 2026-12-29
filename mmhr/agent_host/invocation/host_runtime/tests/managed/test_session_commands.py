@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.browser_http.contracts.receipts import (
     CancelTurnReceipt,
     CompactQueuedReceipt,

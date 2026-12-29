@@ -5,7 +5,7 @@ from collections.abc import Container, Mapping, Sequence
 from typing import NamedTuple, TypeGuard
 
 from base.agents.model.model_id import normalize_model_id
-from base.api_contracts.agent_contract import (
+from base.api_contracts.runtime.agent.agent_contract import (
     ProbedHarnessModel,
 )
 from base.lm.harness.antigravity.config import (

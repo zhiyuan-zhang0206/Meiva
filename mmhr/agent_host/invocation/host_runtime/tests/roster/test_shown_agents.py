@@ -10,12 +10,12 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveOperations,
     LiveUserAgent,
     SetChatVisibility,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (
     background,

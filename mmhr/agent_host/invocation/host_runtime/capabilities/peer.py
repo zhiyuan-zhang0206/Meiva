@@ -18,22 +18,22 @@ from hashlib import sha256
 from typing import Protocol, TypedDict
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import AgentLivenessState
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
     agent_liveness_from_attached,
 )
-from base.api_contracts.host.agent_roster import AgentDirectoryRow, RosterAgent
-from base.api_contracts.host.peer_capability import (
+from base.api_contracts.host.agents.agent_roster import AgentDirectoryRow, RosterAgent
+from base.api_contracts.host.capabilities.agent.peer_capability import (
     InterruptAgentResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.identity import try_parse_agent_alias
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
+from base.api_contracts.runtime.agent.identity import try_parse_agent_alias
 from meiva.support.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,

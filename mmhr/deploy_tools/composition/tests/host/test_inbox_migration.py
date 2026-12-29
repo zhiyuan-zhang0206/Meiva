@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from mmhr.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (
     downgrade_to_version_5,
 )

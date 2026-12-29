@@ -20,12 +20,12 @@ from uuid import UUID
 
 from mcp import ClientSession, types
 
-from base.api_contracts.host.desktop_mcp import (
+from base.api_contracts.host.desktop.desktop_mcp import (
     DesktopFilePayload,
     DesktopForwardRequest,
     with_host_property,
 )
-from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
+from base.api_contracts.runtime.machine_identity import MachineFacts, MachineNameMissing
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.daemon.shutdown import shutdown_event

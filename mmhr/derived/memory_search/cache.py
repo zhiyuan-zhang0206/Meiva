@@ -11,7 +11,7 @@ from typing import TypeGuard
 import numpy as np
 from numpy.lib.npyio import NpzFile
 
-from base.api_contracts.memory_search import clean_memory_path
+from base.api_contracts.host.capabilities.memory_search import clean_memory_path
 from base.host.boundary.untyped import object_of
 from mmhr.derived.memory_search.snapshot import (
     Row,

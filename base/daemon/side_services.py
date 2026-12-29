@@ -12,7 +12,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Final
 
-from base.api_contracts.host.health import SideServiceHealth, SideServiceState
+from base.api_contracts.host.transport.supervisor.health import SideServiceHealth, SideServiceState
 from base.db.sqlite.schema import SchemaVersionError
 
 _log = logging.getLogger(__name__)

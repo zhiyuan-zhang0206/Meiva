@@ -7,13 +7,13 @@ from uuid import UUID
 
 from playwright.sync_api import Locator, expect
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     ActiveSchedule,
     LiveDescendant,
     LiveShell,
     SetChatVisibility,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 from .mock_state import BUSY_AGENT_ID, BUSY_TEXT, IDLE_AGENT_ID, IDLE_TEXT, NODE_ID
 from .pages import Journey, expect_on_top

@@ -12,7 +12,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host.host_capability_wire import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
     CreateSchedule,
     ManageSchedule,
     ScheduleWritten,

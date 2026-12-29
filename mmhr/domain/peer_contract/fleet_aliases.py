@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, TypeAdapter
 
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.runtime.events import AgentAlias
 
 type HostName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 type ClaimToken = Annotated[str, Field(min_length=1, max_length=200)]

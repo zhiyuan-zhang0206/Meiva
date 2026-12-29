@@ -9,7 +9,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.root import (
+from base.api_contracts.host.transport.supervisor.root import (
     ROOT_ACTIVATE_PATH,
     ROOT_RELEASE_ID_HEADER,
     ROOT_RELEASE_SHA_HEADER,

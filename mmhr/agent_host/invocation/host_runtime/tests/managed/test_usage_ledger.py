@@ -9,7 +9,7 @@ from threading import Lock
 from uuid import UUID, uuid4
 
 from base.agents.messages.reply_intent import REPLY_VISIBILITY_RESEND
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.clock.tests.fakes import clock_at
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,

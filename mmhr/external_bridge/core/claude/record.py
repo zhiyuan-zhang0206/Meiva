@@ -10,17 +10,17 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Literal
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.arp.events import HarnessCause
+from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
+from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
     BridgeItemRef,
     BridgePayload,
     BridgeProjection,
 )
-from base.api_contracts.harness.arp.events import HarnessCause
-from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
-from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.peer import peer_message

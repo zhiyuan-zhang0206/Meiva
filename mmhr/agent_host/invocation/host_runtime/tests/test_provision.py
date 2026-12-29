@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.db.sqlite.schema import SqliteSchema
 from base.lm.harness.session.failure import HarnessStillRunningError
 from mmhr.agent_host.invocation.host_runtime.config import (

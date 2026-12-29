@@ -13,7 +13,7 @@ import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.agent_roster import AgentDirectoryQuery, encode_directory_cursor
+from base.api_contracts.host.agents.agent_roster import AgentDirectoryQuery, encode_directory_cursor
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from mmhr.browser_http.external_mcp import sign_webhook_payload, validate_webhook_url

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import AdmissionReceipt, BridgeInboxItem
+from base.api_contracts.host.transport.external_bridge import AdmissionReceipt, BridgeInboxItem
 from base.lm.harness.codex.desktop import (
     DesktopAttachError,
     DesktopSession,

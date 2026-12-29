@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     MAX_STREAM_BUFFER_BYTES,
     RunStateFrame,
     TimelineBodyState,

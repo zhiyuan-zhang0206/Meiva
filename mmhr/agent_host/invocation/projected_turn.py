@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from base.api_contracts.harness.arp.jsonl import CallUsage, CommittedTurn
-from base.api_contracts.runtime_locators import RecordHarness
+from base.api_contracts.runtime.agent.runtime_locators import RecordHarness
 from base.lm.harness.session.transcript.projection import LedgerStatus
 
 

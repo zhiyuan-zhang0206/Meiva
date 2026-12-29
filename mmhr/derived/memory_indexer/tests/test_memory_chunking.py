@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from base.agents.prompt import memory_chunking as chunking
-from base.api_contracts.memory_search import KIND_BODY, KIND_DESC
+from base.api_contracts.host.capabilities.memory_search import KIND_BODY, KIND_DESC
 
 
 def test_split_note_prefers_frontmatter_description() -> None:

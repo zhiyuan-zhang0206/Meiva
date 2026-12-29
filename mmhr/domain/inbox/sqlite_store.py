@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
+from base.api_contracts.runtime.events import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from mmhr.domain.inbox.host_write import (
     DeliveryReceipt,

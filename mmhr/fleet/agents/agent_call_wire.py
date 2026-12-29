@@ -2,9 +2,9 @@ from typing import Annotated
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import AgentAlias
-from base.api_contracts.web.submissions import RequiredLabel
+from base.api_contracts.host.transport.web.submissions import RequiredLabel
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import AgentAlias
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (
     Interrupt,
     InterruptResult,

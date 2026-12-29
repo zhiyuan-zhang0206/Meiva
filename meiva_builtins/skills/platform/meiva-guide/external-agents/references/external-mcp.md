@@ -70,7 +70,7 @@ unknown fields and wrong types fail at the boundary and peer rows carry only `uu
   A keepalive comment is sent every 15 seconds.
 - **MCP Events (`events/list`, `events/subscribe`, `events/unsubscribe`, protocol `2026-07-28`)**:
   - `server/discover` and `initialize` advertise `events: {}`.
-  - `events/list` exposes the same event as `inbox.message_received` over `"webhook"`. Its `inputSchema` and `payloadSchema` come from the shared strict contracts in `base/api_contracts/host/self_capability.py`; the webhook `data` body carries `inbox_id`, `agent_uuid`, `agent_alias`, `from_principal`, `from_alias`, `content`, `created_at` and `delivery`.
+  - `events/list` exposes the same event as `inbox.message_received` over `"webhook"`. Its `inputSchema` and `payloadSchema` come from the shared strict contracts in `base/api_contracts/host/capabilities/agent/self_capability.py`; the webhook `data` body carries `inbox_id`, `agent_uuid`, `agent_alias`, `from_principal`, `from_alias`, `content`, `created_at` and `delivery`.
   - `events/subscribe` requires a wakeable OAuth client (`wakeability="wakeable"`) bound to a provisioned Agent and registers an HTTPS webhook endpoint using a `whsec_`-prefixed base64 secret (`24..64` bytes), verified via a Standard Webhooks challenge (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<b64>`, `X-MCP-Subscription-Id`). A subscription uses the name `inbox.message_received`.
   - Pass the conversation's provisioned agent UUID as `arguments.agent_uuid` on subscribe and unsubscribe. SSE, webhooks, and unsubscribe use the same canonical UUID regardless of input letter case.
   - `events/unsubscribe` idempotently removes a subscription and returns `{}`.

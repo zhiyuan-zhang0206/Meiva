@@ -359,7 +359,7 @@ async def test_a_turn_end_declaration_reaches_the_state(tmp_path: Path) -> None:
 
 # meiva:note
 # A refused declaration costs the turn nothing — that is the approved exception to fail-fast
-# for this field (`base/api_contracts/ended_with.py`): the record says `invalid` (made
+# for this field (`base/api_contracts/runtime/execution/ended_with.py`): the record says `invalid` (made
 # and refused, not absent) and the text the agent wrote rides the rejection event.
 async def test_a_turn_end_declaration_outside_the_set_is_recorded_invalid(
     tmp_path: Path,

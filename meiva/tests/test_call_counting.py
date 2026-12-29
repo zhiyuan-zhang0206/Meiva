@@ -21,7 +21,7 @@ from typing import TypeGuard
 import pytest
 
 import meiva
-from base.api_contracts.machine_identity import MachineFacts
+from base.api_contracts.runtime.machine_identity import MachineFacts
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
 from meiva.sdk_surface import meiva_module
@@ -125,7 +125,7 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
     (CI / isolated $MEIVA_HOME / schedule runner). The walk resolves members statically, so
     it never force-evaluates them — otherwise install() crashes load_extensions in the
     child (rc=1)."""
-    import base.api_contracts.machine_identity
+    import base.api_contracts.runtime.machine_identity
 
     host_identity = MachineFacts.of(name="", host="", description=None)
     prior = process_context.unbind_context()
@@ -134,7 +134,7 @@ def test_instrument_targets_does_not_evaluate_raising_dynamic_member() -> None:
     )
     try:
         # sanity: normal attribute access really does raise under this condition
-        with pytest.raises(base.api_contracts.machine_identity.MachineNameMissing):
+        with pytest.raises(base.api_contracts.runtime.machine_identity.MachineNameMissing):
             _ = meiva.self.MACHINE_SPEC
 
         fqs = {fq for _parent, _attr, fq in call_counting.read_surface(meiva_module()).routines}

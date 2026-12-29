@@ -10,8 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from base.api_contracts.external_bridge.wire import BridgeItemRef
 from base.api_contracts.harness.values import work_item_id
+from base.api_contracts.host.transport.external_bridge import BridgeItemRef
 from base.lm.harness.session.transcript.call_order import (
     PlacedOutput,
     call_place,

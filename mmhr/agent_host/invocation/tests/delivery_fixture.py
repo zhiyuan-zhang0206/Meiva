@@ -11,9 +11,8 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand, TextBlock
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -23,6 +22,7 @@ from base.api_contracts.harness.arp.events import (
     TurnOrigin,
     TurnStarted,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Deadline
 from base.lm.harness.cancel import CancelReport
 from base.lm.harness.delivery import HarnessInput

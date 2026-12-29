@@ -31,7 +31,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, FiniteFloat, TypeAdapter, ValidationError
 
 from base import telemetry
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     EMBEDDING_SPACE_HEADER,
     EXCLUDED_MEMORY_BASENAMES,
     INDEX_API_PREFIX,

@@ -1,5 +1,5 @@
 //! Socket path resolution and strict RFC 9562 UUIDv7 validation.
-//! Mirrors `base/paths/__init__.py`, `base/api_contracts/identity.py`,
+//! Mirrors `base/paths/__init__.py`, `base/api_contracts/runtime/agent/identity.py`,
 //! `mmhr/desktop/browser/mcp_wrapper.py`, and
 //! `mmhr/desktop/computer/mcp_wrapper.py`.
 

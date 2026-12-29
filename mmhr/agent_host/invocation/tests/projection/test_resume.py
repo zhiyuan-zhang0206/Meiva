@@ -10,7 +10,7 @@ from uuid import UUID, uuid5
 import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from mmhr.agent_host.invocation.external.host_projection import (

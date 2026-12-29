@@ -12,12 +12,12 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus, TimelineItemV4
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus, TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TimelineItemAdded, TurnFaulted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import (
     AssistantText,

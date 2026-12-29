@@ -3,7 +3,10 @@ from pydantic import ValidationError
 
 from base.agents.messages.envelope import validate_source, wrap_inbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.host.caller_identity import CallerIdentity, caller_payload
+from base.api_contracts.host.capabilities.agent.caller_identity import (
+    CallerIdentity,
+    caller_payload,
+)
 from base.clock.tests.fakes import system_clock
 
 _ENVELOPE_INPUTS = TimestampPolicy.from_clock(system_clock(), timestamps_enabled=False)

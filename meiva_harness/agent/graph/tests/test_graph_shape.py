@@ -18,7 +18,7 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
 import meiva_harness.agent.state as agent_state
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_mapping
 from base.host.env.tests.configuration import defaults, fixture_slices

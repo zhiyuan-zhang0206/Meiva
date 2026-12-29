@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
-from base.api_contracts.external_bridge.wire import BridgeStatus
+from base.api_contracts.host.transport.external_bridge import BridgeStatus
 from base.lm.harness.codex.daemon_transport import DaemonAppServer
 from base.lm.harness.codex.desktop import DesktopSession
 from base.lm.harness.codex.frames import JsonObject

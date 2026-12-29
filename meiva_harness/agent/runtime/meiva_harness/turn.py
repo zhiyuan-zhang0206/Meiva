@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 from langchain_core.runnables import RunnableConfig
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.log import logger
 from base.native_process.runtime_incarnation import (
     MEIVA_HARNESS_CHECKPOINT_CHANNEL,

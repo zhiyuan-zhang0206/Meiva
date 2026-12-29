@@ -4,7 +4,7 @@ renders.
 The shared status contracts live here so both ends of the wire name one type:
 the browser Status panel and CLI thin clients validate against these models.
 Browser-specific usage and statistics rows live in
-`base.api_contracts.web.statistics`.
+`base.api_contracts.host.transport.web.statistics`.
 """
 
 from datetime import datetime, timedelta
@@ -20,8 +20,8 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.runtime_event import UnavailableHosts
-from base.api_contracts.web.statistics import StatsTokens
+from base.api_contracts.host.transport.web.statistics import StatsTokens
+from base.api_contracts.runtime.events import UnavailableHosts
 
 type HostUsageWindow = Literal[0, 1, 6, 24, 72, 168, 720]
 HOST_USAGE_WINDOWS: tuple[int, ...] = (0, 1, 6, 24, 72, 168, 720)

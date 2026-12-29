@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
 

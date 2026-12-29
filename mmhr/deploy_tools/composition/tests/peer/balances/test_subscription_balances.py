@@ -10,14 +10,14 @@ from uuid import UUID
 
 import httpx
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     LiveSubscriptionBalances,
     SubscriptionBalance,
     SubscriptionProvider,
     SubscriptionWindow,
     subscription_account_key,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import RateLimitObserved
 from mmhr.agent_host.invocation.host_runtime.config import (
     read_config,

@@ -19,8 +19,8 @@ from base.agents.messages.reply_intent import (
     REPLY_INVISIBLE_RESEND,
     REPLY_VISIBILITY_RESEND,
 )
-from base.api_contracts.conversation.ask import AnswerQuestions, parse_ask_items
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, parse_ask_items
 from base.api_contracts.harness.arp.jsonl import CommittedInput, CommittedTurn, TurnRef, input_uuid
 from base.api_contracts.harness.values import TimelineItem
 from base.clock.tests.fakes import system_clock

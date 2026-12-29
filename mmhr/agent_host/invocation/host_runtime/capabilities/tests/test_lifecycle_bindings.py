@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.host_sdk import (
     AllocateShellSession,
     BackgroundShellCompleted,

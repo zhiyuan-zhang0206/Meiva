@@ -10,15 +10,15 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, TurnStarted, Usage
+from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     BridgeArp,
     BridgeBinding,
     BridgePayload,
     BridgeProjection,
 )
-from base.api_contracts.harness.arp.events import TurnCompleted, TurnOrigin, TurnStarted, Usage
-from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_sequence
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (

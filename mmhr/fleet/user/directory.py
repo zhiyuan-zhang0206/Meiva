@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass
 from uuid import UUID
 
-from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.agents.agent_roster import RosterAgent
 from mmhr.agent_host.invocation.agent_message_delivery import AgentHome
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_directory import (
     HostDirectorySnapshot,

@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from base.api_contracts.host.status import SubscriptionWindow
+from base.api_contracts.host.transport.status import SubscriptionWindow
 from mmhr.agent_host.invocation.host_runtime.host_db.claude_subscription_windows import (
     parse_claude_usage_json,
 )

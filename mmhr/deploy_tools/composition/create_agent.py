@@ -5,8 +5,8 @@ from __future__ import annotations
 from functools import partial
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.create_agent import CreateAgentResult, CreateAgentSubmission
+from base.api_contracts.host.agents.create_agent import CreateAgentResult, CreateAgentSubmission
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_runtime.birth import ManagedBirthService
 from mmhr.agent_host.invocation.host_runtime.capabilities.lifecycle_capability import (
     LifecycleAccess,

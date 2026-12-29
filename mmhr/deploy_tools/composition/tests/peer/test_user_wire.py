@@ -25,11 +25,11 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import AskBatch, AskQuestion
-from base.api_contracts.conversation.live_chat import LiveUserAgent
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.chat.live_chat import LiveUserAgent
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.questions.ask import AskBatch, AskQuestion
 from base.api_contracts.harness.values import QuestionType, TextQuestion
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.daemon.health import RouteHandler
 from base.lm.harness import ContextUsage
 from base.lm.pricing.archive import load_price_book

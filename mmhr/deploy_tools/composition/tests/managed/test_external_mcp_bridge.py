@@ -18,13 +18,13 @@ from fastapi.routing import iter_route_contexts
 from pydantic import TypeAdapter
 
 from base.agents.prompt.note_text import workspace_files_text
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_BINDINGS,
     BRIDGE_PULL,
     BridgeBindings,
     BridgePage,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader

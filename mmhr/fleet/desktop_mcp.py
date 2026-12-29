@@ -17,7 +17,7 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.host.desktop_mcp import (
+from base.api_contracts.host.desktop.desktop_mcp import (
     DESKTOP_MCP_CALLER_LOOKUP_LINE_LIMIT,
     DESKTOP_MCP_CALLER_LOOKUP_TIMEOUT_S,
     DESKTOP_MCP_MAX_TRANSFER_BYTES,

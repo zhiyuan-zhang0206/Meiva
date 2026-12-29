@@ -11,18 +11,18 @@ from hashlib import sha256
 from os import stat_result
 from pathlib import Path
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
+from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
+from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
     BridgeItemRef,
     BridgePayload,
     BridgeProjection,
 )
-from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
-from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
-from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.runtime_event import ImageDimensions
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import ImageDimensions
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort

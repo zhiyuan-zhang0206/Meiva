@@ -10,7 +10,10 @@ import jsonschema
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.self_capability import InboxMessageEvent, InboxMessageEventTarget
+from base.api_contracts.host.capabilities.agent.self_capability import (
+    InboxMessageEvent,
+    InboxMessageEventTarget,
+)
 from base.host.boundary.json_values import is_object_dict
 from mmhr.browser_http.external_mcp import (
     Wakeability,

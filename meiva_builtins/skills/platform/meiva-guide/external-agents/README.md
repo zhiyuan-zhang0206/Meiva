@@ -21,7 +21,7 @@ The installed Agent Host (`MEIVA_HOME` is `~/.meiva`) converges every built-in s
 
 - `meiva_builtins/skills/README.md` — full skills catalog
 - `meiva_builtins/skills/platform/meiva-guide/agents/SKILL.md` — agent lifecycle verbs, config overlays, and harness switching / handoff contract
-- `base/api_contracts/agent_contract.py` — the `Harness` values `agent-host` can run
+- `base/api_contracts/runtime/agent/agent_contract.py` — the `Harness` values `agent-host` can run
 - `mmhr/browser_http/external_mcp/` — the `/mcp` protocol, tool schemas, OAuth, and event hub
 - `mmhr/agent_host/invocation/host_runtime/` — the host-local agent host and its SQLite `host_db`
 - `mmhr/domain/birth/harness.py` — harness availability probe and status model

@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.native_process.os_platform import LockTimeoutError
 from base.paths import skills_dir
 from meiva.support.packages.skills import (

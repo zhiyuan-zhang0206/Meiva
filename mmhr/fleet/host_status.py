@@ -9,12 +9,12 @@ from sqlite3 import Error as SQLiteError
 
 from pydantic import BaseModel, ConfigDict
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     BalanceRateLimitedError,
     SubscriptionBalance,
     SubscriptionProvider,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_runtime.user_views.host_status import (
     BalanceOffer,
     LocalBalanceRefresher,

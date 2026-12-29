@@ -20,10 +20,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import assert_never
 
-from base.api_contracts.agent_contract import (
+from base.api_contracts.runtime.agent.agent_contract import (
     DEFAULT_HARNESS,
 )
-from base.api_contracts.machine_identity import MachineFacts, MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import MachineFacts, MachineIdentityReader
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock
 from base.host.boundary.untyped import object_mapping

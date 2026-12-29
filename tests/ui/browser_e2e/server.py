@@ -34,10 +34,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
-from base.api_contracts.conversation.live_chat import ChatViewWrite
-from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
-from base.api_contracts.host.create_agent import CreateAgentSubmission
-from base.api_contracts.web.submissions import LabelSubmission, QuestionSubmission
+from base.api_contracts.conversation.chat.live_chat import ChatViewWrite
+from base.api_contracts.conversation.questions.open_question import (
+    OpenQuestionsFeed,
+    QuestionsChanged,
+)
+from base.api_contracts.host.agents.create_agent import CreateAgentSubmission
+from base.api_contracts.host.transport.web.submissions import LabelSubmission, QuestionSubmission
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.net.auth import new_session_id

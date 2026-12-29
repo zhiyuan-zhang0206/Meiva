@@ -7,8 +7,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import MAX_SEQ, AgentAlias
+from base.api_contracts.host.capabilities.agent.caller_identity import CallerAgent
+from base.api_contracts.runtime.events import MAX_SEQ, AgentAlias
 
 type ScheduleTriggerKind = Literal["at", "cron", "every"]
 type ScheduleOperation = Literal["cancel", "enable", "disable", "run_now"]

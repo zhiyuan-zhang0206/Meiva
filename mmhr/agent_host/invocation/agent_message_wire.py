@@ -7,10 +7,13 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, ValidationError
 
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.conversation.inbox.inbox_delivery import (
+    StrictInboxDelivery,
+    delivery_argument,
+)
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
+from base.api_contracts.runtime.events import MAX_SEQ
 from mmhr.domain.inbox.host_write import (
     InboundRequest,
     MessageTooLargeError,

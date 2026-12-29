@@ -12,7 +12,7 @@ from dataclasses import replace
 from sqlite3 import Connection
 from typing import Final
 
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime.events import MAX_SEQ
 from base.host.boundary.untyped import object_of, object_sequence
 from mmhr.agent_host.invocation.projected_turn import (
     ProjectedHarness,

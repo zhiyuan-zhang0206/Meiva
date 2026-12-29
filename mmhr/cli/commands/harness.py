@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from base.api_contracts.agent_contract import HarnessAdapterKind, harness_adapter_facts
+from base.api_contracts.runtime.agent.agent_contract import (
+    HarnessAdapterKind,
+    harness_adapter_facts,
+)
 from mmhr.domain.birth.harness import HarnessProbe
 
 

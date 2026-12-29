@@ -11,8 +11,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     ActiveSchedule,
     LiveAgentParent,
     LiveDescendant,
@@ -20,12 +19,13 @@ from base.api_contracts.conversation.live_chat import (
     LiveUserAgent,
     WorkerObservation,
 )
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
+from base.api_contracts.host.transport.external_bridge import (
     BridgeBackgroundItem,
     BridgeBinding,
     BridgeStatus,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
@@ -484,7 +484,7 @@ async def test_roster_gives_the_last_contact_of_a_cloud_agent_only(tmp_path: Pat
 
 
 def test_inspector_subagents_only_includes_active_descendants() -> None:
-    from base.api_contracts.conversation.live_chat import WorkerObservation
+    from base.api_contracts.conversation.chat.live_chat import WorkerObservation
 
     caps = LiveOperations(stop=True)
     entries = {
@@ -560,7 +560,7 @@ def test_inspector_subagents_only_includes_active_descendants() -> None:
 
 
 def test_visible_roster_lists_all_active_descendants_without_cap() -> None:
-    from base.api_contracts.conversation.live_chat import WorkerObservation
+    from base.api_contracts.conversation.chat.live_chat import WorkerObservation
 
     count = 70
     observations = tuple(

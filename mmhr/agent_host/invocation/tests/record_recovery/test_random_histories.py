@@ -14,9 +14,9 @@ from sqlite3 import Connection
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
     LaneRecords,

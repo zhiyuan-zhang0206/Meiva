@@ -16,8 +16,8 @@ import httpx
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.pricing.archive import load_price_book

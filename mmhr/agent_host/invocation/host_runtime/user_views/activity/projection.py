@@ -6,9 +6,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import derive_state
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveAgentParent,
     LiveContextUsage,
     LiveDescendant,
@@ -18,6 +16,8 @@ from base.api_contracts.conversation.live_chat import (
     LiveUserAgent,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import derive_state
 from base.lm.harness import ContextUsage
 from meiva.support.host_sdk import ShellSessionRow
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_record import (

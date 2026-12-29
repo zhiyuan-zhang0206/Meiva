@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.api_contracts.agent_contract import (
+from base.api_contracts.runtime.agent.agent_contract import (
     ProbedHarnessModel,
 )
 from base.lm.harness.antigravity import resolve_antigravity_cli_model

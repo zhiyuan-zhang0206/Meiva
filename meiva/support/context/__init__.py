@@ -46,10 +46,10 @@ from typing import TYPE_CHECKING, Protocol, Self
 
 from base.agents.messages.inbound import ClaimedInbound
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.operations import ModelFacts
-from base.api_contracts.machine_identity import MachineIdentityReader
-from base.api_contracts.operation_ids import OperationIds
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.execution.operation_ids import OperationIds
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping

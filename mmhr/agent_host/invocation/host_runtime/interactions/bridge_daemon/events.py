@@ -17,12 +17,13 @@ from sqlite3 import Connection, IntegrityError
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemStatus,
     TimelineItemV4,
 )
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     BridgeArp,
     BridgeBackgroundItem,
     BridgeBinding,
@@ -31,7 +32,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.session import BackgroundItem, BackgroundKind

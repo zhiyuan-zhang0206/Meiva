@@ -1,0 +1,7 @@
+exports = ["external_bridge.py", "status.py", "supervisor", "web"]
+
+[uses]
+"status.py" = ["web"]
+
+[purity]
+"." = "strict"

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BridgeProjection,
 )
 from base.lm.harness.codex.desktop import DesktopTurn

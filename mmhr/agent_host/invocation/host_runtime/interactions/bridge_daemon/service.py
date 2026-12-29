@@ -8,7 +8,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BridgeAck,
     BridgeAckResult,
     BridgeAttachmentRead,

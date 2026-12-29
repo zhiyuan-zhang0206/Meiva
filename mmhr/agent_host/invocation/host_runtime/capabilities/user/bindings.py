@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Literal
 
-from base.api_contracts.host.create_agent import CreateAgentSubmission
-from base.api_contracts.host.status import HostUsageRequest
+from base.api_contracts.host.agents.create_agent import CreateAgentSubmission
+from base.api_contracts.host.transport.status import HostUsageRequest
 from mmhr.agent_host.invocation.host_runtime.user_views.chat_view import (
     ChatViewSubmission,
 )

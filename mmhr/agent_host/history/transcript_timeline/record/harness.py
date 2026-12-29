@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.antigravity.transcript import window as antigravity
 from base.lm.harness.claude.transcript import window as claude
 from base.lm.harness.codex.transcript import window as codex

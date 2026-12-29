@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from mmhr.domain.upload_delivery.browser_submission import InboxSubmission
 
 

@@ -15,9 +15,10 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.harness.values import AttachmentInfo, TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
     BRIDGE_EVENTS,
@@ -27,7 +28,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgePage,
     BridgeProjection,
 )
-from base.api_contracts.harness.values import AttachmentInfo, TimelineItem
 from base.lm.pricing.archive import load_price_book
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.service import (

@@ -5,7 +5,7 @@ from sqlite3 import Connection
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.open_question import PendingQuestion
+from base.api_contracts.conversation.questions.open_question import PendingQuestion
 from base.host.boundary.untyped import object_of, object_sequence
 
 _ID_ROWS = TypeAdapter(list[tuple[int]])

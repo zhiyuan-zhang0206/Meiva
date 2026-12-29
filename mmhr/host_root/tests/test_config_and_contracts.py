@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.host.root import (
+from base.api_contracts.host.transport.supervisor.root import (
     DEFAULT_ROOT_PORT,
     RootActivateRequest,
     RootLifecycleRequest,

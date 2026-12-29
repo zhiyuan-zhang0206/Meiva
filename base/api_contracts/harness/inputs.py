@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, Field
 
 from base.api_contracts.harness.question import OpenQuestion
 from base.api_contracts.harness.version import HarnessWire
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime.events import MAX_SEQ
 
 
 class InboundPeerFrame(HarnessWire):

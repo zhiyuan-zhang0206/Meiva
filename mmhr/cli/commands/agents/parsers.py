@@ -96,7 +96,7 @@ def select_node_mode(
 # Argparse type for client operation keys: reject a key the wire contract cannot carry
 # before anything is sent.
 def _validated_operation_key(value: str) -> str:
-    from base.api_contracts.idempotency import validate_idempotency_key
+    from base.api_contracts.runtime.execution.idempotency import validate_idempotency_key
 
     try:
         return validate_idempotency_key(value)

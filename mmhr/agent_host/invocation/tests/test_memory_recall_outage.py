@@ -10,11 +10,11 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.host.host_capability_wire import MemoryHit
-from base.api_contracts.memory_search import MemoryContextBlock
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.host.capabilities.host_capability_wire import MemoryHit
+from base.api_contracts.host.capabilities.memory_search import MemoryContextBlock
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from mmhr.agent_host.invocation.composer.input_context import SessionContext
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context

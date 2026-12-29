@@ -1,6 +1,6 @@
 import pytest
 
-from base.api_contracts.idempotency import validate_idempotency_key
+from base.api_contracts.runtime.execution.idempotency import validate_idempotency_key
 
 
 def test_non_string_key_is_rejected() -> None:

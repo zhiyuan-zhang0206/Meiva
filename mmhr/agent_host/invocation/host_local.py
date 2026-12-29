@@ -9,8 +9,8 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS, SqliteWritePool, ensure_database
 from mmhr.agent_host.invocation.hosted.inbound import (

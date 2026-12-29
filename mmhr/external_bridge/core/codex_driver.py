@@ -4,12 +4,12 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     MAX_BRIDGE_BACKGROUND_ITEMS,
     BridgeBackgroundItem,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.codex.desktop import (
     DesktopSession,
     DesktopTurn,

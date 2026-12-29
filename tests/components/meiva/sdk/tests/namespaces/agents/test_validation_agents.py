@@ -8,7 +8,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from meiva import agents
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import (

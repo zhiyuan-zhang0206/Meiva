@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.domain.birth.harness import HarnessProbe, probe_local_harnesses
 from mmhr.domain.model.harness_models import CatalogProbeResult
 

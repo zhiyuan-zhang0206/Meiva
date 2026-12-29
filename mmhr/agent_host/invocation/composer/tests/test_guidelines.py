@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.composer.guidelines import startup_guidelines
 from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 

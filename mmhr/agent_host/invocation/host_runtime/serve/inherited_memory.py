@@ -17,8 +17,8 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.prompt.profile import display_path
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.host.ancestor_wire import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.host.agents.ancestor_wire import (
     ANCESTOR_BODY_CHARS_MAX,
     ANCESTOR_CHAIN_DEADLINE_S,
     ANCESTOR_LEVELS_MAX,

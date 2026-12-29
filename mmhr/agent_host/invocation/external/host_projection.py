@@ -17,7 +17,7 @@ from uuid import UUID
 
 import zstandard
 
-from base.api_contracts.runtime_locators import RecordHarness
+from base.api_contracts.runtime.agent.runtime_locators import RecordHarness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.transcript.input_store import (

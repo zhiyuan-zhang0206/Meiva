@@ -9,14 +9,8 @@ from typing import cast
 import pytest
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.host.host_capability_wire import (
-    CreateSchedule,
-    ManageSchedule,
-    SendFromSchedule,
-)
-from base.api_contracts.host.peer_capability import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.host.capabilities.agent.peer_capability import (
     AgentStatusRow,
     GetLastMessageQuery,
     GetStatusQuery,
@@ -25,14 +19,20 @@ from base.api_contracts.host.peer_capability import (
     SendMessageQuery,
     SpawnAgentQuery,
 )
-from base.api_contracts.host.schedule_capability import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
+    CreateSchedule,
+    ManageSchedule,
+    SendFromSchedule,
+)
+from base.api_contracts.host.capabilities.memory_search import MemoryReadQuery, MemorySearchQuery
+from base.api_contracts.host.capabilities.schedule_capability import (
     CreateLocalScheduleQuery,
     CreateScheduleQuery,
     GetScheduleQuery,
     ListSchedulesQuery,
     ManageScheduleQuery,
 )
-from base.api_contracts.memory_search import MemoryReadQuery, MemorySearchQuery
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.host_sdk import (
     InterruptAgent,
     ReadAgentLastMessage,

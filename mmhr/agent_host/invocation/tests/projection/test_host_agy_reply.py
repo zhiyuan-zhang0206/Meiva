@@ -9,9 +9,9 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import HarnessSession
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context

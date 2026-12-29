@@ -17,7 +17,7 @@ from sqlite3 import Error as SQLiteError
 from typing import Final
 from uuid import UUID
 
-from base.api_contracts.host.schedule_capability import ScheduleRunResult
+from base.api_contracts.host.capabilities.schedule_capability import ScheduleRunResult
 from base.clock import Timers
 from base.native_process.process_control import ProcessControl
 from mmhr.domain.inbox.host_write import OperationKeyConflictError

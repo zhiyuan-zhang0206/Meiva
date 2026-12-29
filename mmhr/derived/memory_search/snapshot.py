@@ -11,7 +11,7 @@ from typing import NamedTuple
 import numpy as np
 from numpy.typing import NDArray
 
-from base.api_contracts.memory_search import EXCLUDED_MEMORY_BASENAMES, ChunkHit
+from base.api_contracts.host.capabilities.memory_search import EXCLUDED_MEMORY_BASENAMES, ChunkHit
 from base.host.boundary.json_values import is_object_list
 from base.host.boundary.untyped import object_of
 

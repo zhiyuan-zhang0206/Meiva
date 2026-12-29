@@ -9,7 +9,7 @@ from sqlite3 import Error as SQLiteError
 from typing import TypedDict
 from uuid import UUID
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     HostAttentionSummary,
     HostTurnActivity,
     HostUsageRequest,
@@ -17,7 +17,7 @@ from base.api_contracts.host.status import (
     SubscriptionBalance,
     SubscriptionProvider,
 )
-from base.api_contracts.web.statistics import AgentInspectStatistics, StatsTokens
+from base.api_contracts.host.transport.web.statistics import AgentInspectStatistics, StatsTokens
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.untyped import object_sequence
 from base.lm.pricing import PriceBook

@@ -3,7 +3,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.runtime_event import SdkCall
+from base.api_contracts.runtime.events import SdkCall
 from meiva_harness.history.timeline import build_timeline_items
 from meiva_harness.messages.kwargs import MeivaMsgType
 

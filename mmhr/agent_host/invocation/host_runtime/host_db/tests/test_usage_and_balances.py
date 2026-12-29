@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host.status import SubscriptionBalance, SubscriptionWindow
+from base.api_contracts.host.transport.status import SubscriptionBalance, SubscriptionWindow
 from mmhr.agent_host.invocation.host_runtime.host_db import (
     ensure_host_db,
     host_db_connection,

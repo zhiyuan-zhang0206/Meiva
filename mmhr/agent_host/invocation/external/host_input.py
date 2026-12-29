@@ -8,10 +8,10 @@ from typing import Protocol
 
 from base.agents.messages.timestamp_policy import TimestampPolicy, TimestampSource
 from base.agents.prompt.compose import inbox_text
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import host_chat_quote, quoted_context
 from base.api_contracts.harness.values import AttachmentInfo
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import Clock
 from base.host.boundary.image_probe import verified_image_dimensions
 from base.lm.harness.antigravity.transcript.input_store import MAX_SCAN_BYTES

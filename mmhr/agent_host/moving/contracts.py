@@ -7,8 +7,8 @@ from uuid import UUID
 
 from pydantic import Field
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import AgentAlias
 from mmhr.agent_host.invocation.host_runtime.config import AgentConfig, StrictJSON
 from mmhr.agent_host.transfer.manifest import Root
 

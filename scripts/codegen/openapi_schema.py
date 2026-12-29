@@ -9,10 +9,7 @@ from base.agents.to_user.models import (
     WorkspaceDocumentResponse,
     WorkspaceFileResponse,
 )
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import AgentLivenessState
-from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     ActiveSchedule,
     AgentRoster,
     ChatViewState,
@@ -23,13 +20,15 @@ from base.api_contracts.conversation.live_chat import (
     LiveRosterAgent,
     LiveShell,
 )
-from base.api_contracts.conversation.open_question import (
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.questions.open_question import (
     OpenQuestionsFeed,
     PendingQuestion,
     QuestionsChanged,
 )
-from base.api_contracts.conversation.timeline_note_registry import HarnessNoteDescriptor
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_note_registry import HarnessNoteDescriptor
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     ItemDeltaFrame,
     ItemUpsertFrame,
     ResyncFrame,
@@ -38,9 +37,8 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelinePageV4,
     TimelineStreamFrame,
 )
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot
 from base.api_contracts.harness.values import AttachmentInfo, QuestionAnswer
-from base.api_contracts.host.create_agent import (
+from base.api_contracts.host.agents.create_agent import (
     CreateAgentHarnessOption,
     CreateAgentMachineRow,
     CreateAgentModelOption,
@@ -48,24 +46,30 @@ from base.api_contracts.host.create_agent import (
     CreateAgentResult,
     CreateAgentSubmission,
 )
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     HostTurnActivity,
     LiveHostUsage,
     LiveSubscriptionBalances,
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.api_contracts.runtime_event import (
+from base.api_contracts.host.transport.web.statistics import (
+    AgentCost,
+    AgentInspectStatistics,
+    StatsTokens,
+)
+from base.api_contracts.host.transport.web.submissions import (
+    ForkSubmission,
+    LabelSubmission,
+    QuestionSubmission,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
+from base.api_contracts.runtime.events import (
     ImageDimensions,
     Quote,
     SdkCall,
     TimelineUploadFile,
-)
-from base.api_contracts.web.statistics import AgentCost, AgentInspectStatistics, StatsTokens
-from base.api_contracts.web.submissions import (
-    ForkSubmission,
-    LabelSubmission,
-    QuestionSubmission,
 )
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_mapping, object_of

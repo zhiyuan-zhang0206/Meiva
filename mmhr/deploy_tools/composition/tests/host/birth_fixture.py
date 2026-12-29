@@ -13,8 +13,8 @@ from uuid import UUID, uuid4
 
 import httpx
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import start_daemon_http
 from base.db.sqlite.commit_signal import on_commit

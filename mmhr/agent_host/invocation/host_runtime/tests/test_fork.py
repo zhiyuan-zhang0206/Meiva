@@ -15,10 +15,10 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.peer_capability import SpawnAgentQuery
-from base.api_contracts.identity import build_agent_uuid
-from base.api_contracts.web.submissions import ForkSubmission
+from base.api_contracts.host.capabilities.agent.peer_capability import SpawnAgentQuery
+from base.api_contracts.host.transport.web.submissions import ForkSubmission
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.identity import build_agent_uuid
 from base.db.sqlite.commit_signal import on_commit
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord

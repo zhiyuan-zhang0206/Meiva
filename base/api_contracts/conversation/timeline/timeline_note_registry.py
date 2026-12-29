@@ -15,7 +15,7 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 type NoteTypeKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")]
 type NoteIconKey = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")]

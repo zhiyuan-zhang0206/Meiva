@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     SubscriptionBalance,
     SubscriptionProvider,
     subscription_account_key,

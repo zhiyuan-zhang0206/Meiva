@@ -15,7 +15,7 @@ from pydantic import TypeAdapter, ValidationError
 from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
 
-from base.api_contracts.conversation.open_question import QuestionsChanged
+from base.api_contracts.conversation.questions.open_question import QuestionsChanged
 from base.clock import Clock
 from base.daemon.health import RouteHandler
 from mmhr.browser_http.contracts.session import BrowserError

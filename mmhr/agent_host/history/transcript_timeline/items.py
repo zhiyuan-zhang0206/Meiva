@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, TypeGuard
 
-from base.api_contracts.conversation.user_delivery import UserDeliveryMode
+from base.api_contracts.conversation.chat.user_delivery import UserDeliveryMode
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import ToolStatus

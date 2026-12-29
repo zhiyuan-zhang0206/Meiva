@@ -12,8 +12,11 @@ from datetime import UTC, datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+)
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import wrap_system_note
 from mmhr.agent_host.invocation.projected_turn import ProjectedTurnStatus

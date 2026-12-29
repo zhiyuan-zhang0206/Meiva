@@ -27,7 +27,7 @@ from base.agents.messages.inbound_images import (
 )
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import inbox_text
-from base.api_contracts.conversation.quote import payload_quote, quoted_context
+from base.api_contracts.conversation.inbox.quote import payload_quote, quoted_context
 from base.log import logger
 
 from .message import InboundTimes, inbound_message

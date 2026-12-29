@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-from base.api_contracts.host.root import RootLifecycleRequest
+from base.api_contracts.host.transport.supervisor.root import RootLifecycleRequest
 from mmhr.cli.commands.fleet import (
     client_context,
     emit_error,

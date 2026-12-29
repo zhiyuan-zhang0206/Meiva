@@ -5,7 +5,7 @@ from pathlib import Path
 
 from base.agents.prompt.profile import INPUT_PROFILES
 from base.agents.prompt.recall.skill_questions import index_entry
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.packages.skills.names import skill_md_path
 from base.packages.skills.tree import identifier, target
 from meiva.support.packages.skills import project_skill_roots, skills_in

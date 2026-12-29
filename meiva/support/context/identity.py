@@ -18,7 +18,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import InvalidAgentIdentityError, parse_agent_uuid
 from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
 
 

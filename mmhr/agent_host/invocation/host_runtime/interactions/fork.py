@@ -13,10 +13,10 @@ from sqlite3 import Error as SQLiteError
 from typing import Literal
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness import ForkThreadRequest
-from base.api_contracts.web.submissions import MAX_LABEL_LENGTH
+from base.api_contracts.host.transport.web.submissions import MAX_LABEL_LENGTH
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.registry import FileSessionRegistry
 from base.paths import harness_root, harness_sessions_dir
 from mmhr.agent_host.invocation.external.host_harness import (

@@ -6,7 +6,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItemIn
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.domain.to_user.steps.host_store import read_agent_steps, write_agent_steps
 

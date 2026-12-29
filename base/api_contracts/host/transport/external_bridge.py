@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.events import TaggedArpEvent
 from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
 from base.api_contracts.harness.values import (
@@ -16,7 +16,7 @@ from base.api_contracts.harness.values import (
     AttachmentInfo,
     TimelineItem,
 )
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime.events import MAX_SEQ
 
 INBOX_HINT = "inbox_hint"
 BRIDGE_BINDINGS = "/bridge/v1/bindings"

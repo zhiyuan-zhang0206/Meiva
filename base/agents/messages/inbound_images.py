@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.runtime_event import TimelineUploadFile as TimelineUploadFile
+from base.api_contracts.runtime.events import TimelineUploadFile as TimelineUploadFile
 from base.host.boundary.json_values import is_object_list
 
 # meiva:note

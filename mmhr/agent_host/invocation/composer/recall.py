@@ -17,8 +17,8 @@ import httpx
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import note
 from base.agents.prompt.recall.query import QUERY_MESSAGES
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import NoteTag
 from base.host.env.agent_slices import SkillRecall

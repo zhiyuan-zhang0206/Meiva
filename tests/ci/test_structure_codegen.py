@@ -185,7 +185,7 @@ def test_every_codegen_input_family_selects_freshness() -> None:
         "scripts/codegen/dump_openapi.py",
         "scripts/codegen/openapi_schema.py",
         "mmhr/browser_http/contracts/schedules.py",
-        "base/api_contracts/agent_contract.py",
+        "base/api_contracts/runtime/agent/agent_contract.py",
         "mmhr/browser_http/contracts/receipts.py",
         "meiva_harness/history/timeline.py",
         "mmhr/browser_http/contracts/schedules.py",

@@ -8,7 +8,7 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
 from base.host.atomic_io import write_text_atomic
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
 from base.paths import harness_sessions_dir

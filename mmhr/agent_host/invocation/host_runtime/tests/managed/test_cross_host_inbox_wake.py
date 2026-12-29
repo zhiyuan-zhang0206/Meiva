@@ -16,10 +16,9 @@ import pytest
 from fastapi import FastAPI
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, AskBatch
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_PULL,
     AdmissionReceipt,
@@ -28,6 +27,7 @@ from base.api_contracts.external_bridge.wire import (
     BridgeBinding,
     BridgePage,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_of
 from base.lm.pricing.archive import load_price_book

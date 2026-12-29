@@ -5,19 +5,19 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.agent_liveness import (
+from base.api_contracts.conversation.chat.live_chat import (
+    LiveOperations,
+    LiveRosterAgent,
+)
+from base.api_contracts.harness.values import AttachedRunStatus, agent_liveness_from_attached
+from base.api_contracts.host.transport.external_bridge import BridgeBackgroundItem, BridgeStatus
+from base.api_contracts.runtime.agent.agent_liveness import (
     AgentLivenessState,
     DerivedLiveness,
     NodeActivityFacts,
     derive_liveness_graph,
     derive_state,
 )
-from base.api_contracts.conversation.live_chat import (
-    LiveOperations,
-    LiveRosterAgent,
-)
-from base.api_contracts.external_bridge.wire import BridgeBackgroundItem, BridgeStatus
-from base.api_contracts.harness.values import AttachedRunStatus, agent_liveness_from_attached
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 

@@ -17,7 +17,11 @@ import pytest
 from pydantic import TypeAdapter
 
 import meiva
-from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
+from base.api_contracts.host.capabilities.host_capability_wire import (
+    MemoryHit,
+    MemorySearchRead,
+    SearchMemory,
+)
 from base.paths import meiva_home
 from meiva.sdk_surface.context.installation.state import NO_SURFACE
 from meiva.sdk_surface.context.process import process_context

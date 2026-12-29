@@ -16,16 +16,19 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.ask import parse_ask_items
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.user_delivery import parse_set_steps
+from base.api_contracts.conversation.chat.user_delivery import parse_set_steps
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import parse_ask_items
 from base.api_contracts.harness.arp.jsonl import CallUsage
-from base.api_contracts.host.host_capability_wire import (
+from base.api_contracts.host.capabilities.agent.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+)
+from base.api_contracts.host.capabilities.host_capability_wire import (
     CreateSchedule,
     SearchMemory,
 )
-from base.api_contracts.host.peer_capability import AgentMessageRow, AgentStatusRow
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
@@ -82,7 +85,7 @@ async def _serving(
     memory_root.mkdir(parents=True, exist_ok=True)
     import httpx
 
-    from base.api_contracts.memory_search import memory_content_hash
+    from base.api_contracts.host.capabilities.memory_search import memory_content_hash
 
     ci_body = "# CI\nhow the CI gate runs\n"
     _ = (memory_root / "ci.md").write_text(ci_body, encoding="utf-8")

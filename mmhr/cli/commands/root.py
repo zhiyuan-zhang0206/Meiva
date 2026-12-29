@@ -10,7 +10,7 @@ from subprocess import TimeoutExpired
 
 import httpx
 
-from base.api_contracts.host.root import ROOT_STATUS_PATH, RootStatusReply
+from base.api_contracts.host.transport.supervisor.root import ROOT_STATUS_PATH, RootStatusReply
 from base.host.env.process_lifecycle import DeployOperation, deploy_timeout_s
 from mmhr.cli.database.runtime import CommandRuntime
 from mmhr.host_deploy import HostLayout, SubprocessRunner, select_deployment

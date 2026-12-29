@@ -42,7 +42,7 @@ from base.api_contracts.harness.arp.jsonl import (
     parse_event,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
-from base.api_contracts.host.host_capability_wire import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
     MemoryHit,
     MemorySearchRead,
     SearchMemory,

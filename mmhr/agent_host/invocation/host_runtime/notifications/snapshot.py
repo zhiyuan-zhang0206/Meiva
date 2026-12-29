@@ -13,8 +13,8 @@ from threading import Lock
 from uuid import UUID
 
 from base.agents.messages.reply_intent import normalize_last_message_text
-from base.api_contracts.conversation.open_question import PendingQuestion
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.conversation.questions.open_question import PendingQuestion
+from base.api_contracts.runtime.events import AgentAlias
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import (
     HostLocalWrites,

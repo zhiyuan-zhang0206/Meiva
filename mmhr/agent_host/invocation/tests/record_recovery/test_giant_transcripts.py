@@ -14,12 +14,12 @@ import tracemalloc
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.antigravity.transcript.input_store import (
     MAX_SCAN_BYTES,
     inputs_path,

@@ -9,7 +9,7 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import inbox_text
 from base.agents.prompt.handoff import HandoffFacts, HumanExchange, handoff_notes
 from base.agents.to_user.steps.model import EMPTY_STEPS
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.system_note import unwrap_system_note
 from meiva.support.host_sdk import (
     HOST_SDK_FRAME_LIMIT,

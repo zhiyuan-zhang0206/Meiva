@@ -17,7 +17,7 @@ from base.api_contracts.harness.arp.events import (
     UnsolicitedOutput,
 )
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
-from base.api_contracts.host.status import subscription_account_key
+from base.api_contracts.host.transport.status import subscription_account_key
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.base_session import SessionBinding

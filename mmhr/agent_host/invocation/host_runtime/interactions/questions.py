@@ -6,9 +6,14 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskResult, QuestionResult
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.open_question import PendingQuestion
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import (
+    AnswerQuestions,
+    AskBatch,
+    AskResult,
+    QuestionResult,
+)
+from base.api_contracts.conversation.questions.open_question import PendingQuestion
 from base.api_contracts.harness.values import (
     QuestionAnswer,
     answer_reply,

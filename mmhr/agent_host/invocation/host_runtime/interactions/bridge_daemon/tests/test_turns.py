@@ -6,14 +6,6 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import (
-    BridgeArp,
-    BridgeBackgroundItem,
-    BridgeBinding,
-    BridgePayload,
-    BridgeProjection,
-    BridgeStatus,
-)
 from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnFaulted,
@@ -22,6 +14,14 @@ from base.api_contracts.harness.arp.events import (
     Usage,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeArp,
+    BridgeBackgroundItem,
+    BridgeBinding,
+    BridgePayload,
+    BridgeProjection,
+    BridgeStatus,
+)
 from base.host.boundary.untyped import object_sequence
 from mmhr.agent_host.invocation.directory_activity import read_last_activity
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

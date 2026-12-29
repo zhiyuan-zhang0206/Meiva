@@ -11,7 +11,7 @@ from threading import Lock
 import numpy as np
 from numpy.typing import NDArray
 
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     EXCLUDED_MEMORY_BASENAMES,
     KIND_BODY,
     ChunkHit,

@@ -40,7 +40,7 @@ export const NOTE_TAGS = [
   "harness_switch",
 ] as const;
 
-// meiva:link base/api_contracts/agent_contract.py
+// meiva:link base/api_contracts/runtime/agent/agent_contract.py
 export const HARNESSES = [
   "meiva",
   "claude_code",
@@ -120,7 +120,7 @@ export const ATTACHMENT_PART_BYTES = 262144;
 export const MAX_WATCHED_FILES = 2;
 export const MAX_WATCHED_FILE_CHARS = 8192;
 
-// meiva:link base/api_contracts/web/statistics.py
+// meiva:link base/api_contracts/host/transport/web/statistics.py
 export const STATS_WINDOW_HOURS = [
   0,
   1,
@@ -131,7 +131,7 @@ export const STATS_WINDOW_HOURS = [
   720,
 ] as const;
 
-// meiva:link base/api_contracts/host/status.py
+// meiva:link base/api_contracts/host/transport/status.py
 export const HOST_USAGE_WINDOWS = [
   0,
   1,
@@ -147,12 +147,12 @@ export const SUBSCRIPTION_ACCOUNT_KEY_PREFIXES = [
   "host-",
 ] as const;
 
-// meiva:link base/api_contracts/idempotency.py
+// meiva:link base/api_contracts/runtime/execution/idempotency.py
 export const USER_SEND_OPERATION_PREFIX = "node-send-v2:";
 export const BROWSER_SEND_PREFIX = "web-send:";
 export const BROWSER_SEND_PATTERN = "^(web-send:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})(?::[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})?$";
 
-// meiva:link base/api_contracts/conversation/timeline_note_registry.py
+// meiva:link base/api_contracts/conversation/timeline/timeline_note_registry.py
 export const TIMELINE_NOTE_REGISTRY = {
   "default": {
     "layer": "meta_harness",

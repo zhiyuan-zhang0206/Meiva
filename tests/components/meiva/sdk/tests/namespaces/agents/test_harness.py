@@ -5,7 +5,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva import agents
 from meiva.support.context import MeivaContext
 from meiva.support.host_sdk import (

@@ -12,7 +12,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, Literal
 
-from base.api_contracts.runtime_event import ImageDimensions
+from base.api_contracts.runtime.events import ImageDimensions
 from base.host.boundary.image_probe import verified_image_dimensions
 
 _log = logging.getLogger(__name__)

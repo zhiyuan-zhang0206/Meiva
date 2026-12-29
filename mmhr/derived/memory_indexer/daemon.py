@@ -14,7 +14,7 @@ import httpx
 import numpy as np
 
 from base.agents.prompt.memory_chunking import chunk_rows
-from base.api_contracts.memory_search import clean_memory_path
+from base.api_contracts.host.capabilities.memory_search import clean_memory_path
 from base.clock import SYSTEM_TIMERS, Timers
 from base.daemon.endpoints import ServiceEndpoint
 from base.daemon.health import Liveness, start_health_server, stop_health_server

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from base.api_contracts.agent_contract import DEFAULT_HARNESS, is_built_in
+from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, is_built_in
 from meiva.support.context.identity import AgentIdentity
 
 

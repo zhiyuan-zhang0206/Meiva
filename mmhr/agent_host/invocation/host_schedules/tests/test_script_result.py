@@ -13,7 +13,7 @@ import psutil
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.host.schedule_capability import ScheduleRunResult
+from base.api_contracts.host.capabilities.schedule_capability import ScheduleRunResult
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL

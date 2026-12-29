@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import Literal, TypeGuard, overload
 from uuid import UUID
 
-from base.api_contracts.identity import (
+from base.api_contracts.runtime.agent.identity import (
     InvalidAgentIdentityError,
     parse_agent_uuid,
     try_parse_agent_alias,

@@ -15,8 +15,8 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.host_runtime.host_db.tests.agent_version_5 import (

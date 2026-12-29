@@ -19,15 +19,15 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.reasoning_effort import EFFORT_VOCAB
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     SUBSCRIPTION_ACCOUNT_KEY_PREFIXES,
     SubscriptionAccountID,
     SubscriptionProvider,
 )
-from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
+from base.api_contracts.runtime.events import MAX_SEQ
 from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
 from meiva.support.credentials import relative_credentials_path
 from mmhr.agent_host.invocation.hosted.rows import ENTRY_HARNESS, Runner

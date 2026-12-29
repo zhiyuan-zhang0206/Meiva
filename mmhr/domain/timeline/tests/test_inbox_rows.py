@@ -2,15 +2,18 @@
 
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import (
     HostFileQuote,
     host_chat_payload,
     host_chat_quote,
     quoted_context,
 )
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+)
 from mmhr.domain.timeline.mapping import inbox_item_write
 
 _NOTE = TimelineItemKind.SYSTEM_NOTE

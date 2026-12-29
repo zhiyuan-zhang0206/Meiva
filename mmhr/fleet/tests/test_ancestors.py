@@ -9,7 +9,7 @@ from uuid import UUID
 
 import httpx
 
-from base.api_contracts.host.ancestor_wire import (
+from base.api_contracts.host.agents.ancestor_wire import (
     ANCESTOR_BODY_CHARS_MAX,
     ANCESTOR_MEMORY_PEER_PATH,
     AncestorLayer,

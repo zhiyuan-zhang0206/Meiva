@@ -71,9 +71,8 @@ state to the rows.
   `mcp_tools` enforces that rule before dispatch, verifying a supplied or
   required `caller` through the bridge. `sdk_routes.py`, `mcp_tools` and the
   host-local user routes mount the same rows. The MCP descriptors are
-  generated from the shared base contracts
-  (`base/api_contracts/host/schedule_capability.py`, `memory_search.py`,
-  `agent_roster.py`, `peer_capability.py`, `self_capability.py`); the user
+  generated from the [shared Host capabilities](../../../../../base/api_contracts/host/capabilities/)
+  and the [agent roster contract](../../../../../base/api_contracts/host/agents/agent_roster.py). The user
   action vocabulary is in `mmhr/browser_http/contracts/user_capability.py` and
   its wire contracts in `user/contracts.py`.
 - `user/` is the user HTTP family: `contracts.py` holds the strict

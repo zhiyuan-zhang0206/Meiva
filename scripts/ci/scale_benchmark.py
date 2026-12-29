@@ -26,9 +26,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -39,6 +38,7 @@ from base.api_contracts.harness.arp.events import (
     TurnStarted,
     Usage,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
 from base.host.boundary.untyped import object_of

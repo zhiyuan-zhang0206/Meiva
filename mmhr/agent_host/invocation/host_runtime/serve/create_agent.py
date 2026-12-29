@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from base.api_contracts.host.create_agent import (
+from base.api_contracts.host.agents.create_agent import (
     CreateAgentMachineOptions,
     CreateAgentMachineRow,
     CreateAgentOptionsSnapshot,

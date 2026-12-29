@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     ComputerDaemonStatus,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list

@@ -7,7 +7,7 @@ from typing import Annotated, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.host.status import HostUsageWindow
+from base.api_contracts.host.transport.status import HostUsageWindow
 from mmhr.domain.inbox.attention.host_store import FocusSpan, UserSendRow
 from mmhr.domain.inbox.attention.model import LOOKBACK
 from mmhr.host.net.read_snapshot import SNAPSHOT_TIMEOUT_S

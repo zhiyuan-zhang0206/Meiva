@@ -14,11 +14,11 @@ from threading import Lock
 from typing import assert_never
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AgentRunStatus, AttachedRunStatus
-from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.agents.agent_roster import RosterAgent
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from base.native_process.background_work import BackgroundItem

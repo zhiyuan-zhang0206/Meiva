@@ -17,7 +17,7 @@ import httpx
 import numpy as np
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     EMBEDDING_SPACE_HEADER,
     INDEX_API_PREFIX,
     KIND_BODY,

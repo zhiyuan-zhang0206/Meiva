@@ -9,11 +9,11 @@ from uuid import UUID
 
 from mcp.types import CallToolResult
 
-from base.api_contracts.host.desktop_mcp import (
+from base.api_contracts.host.desktop.desktop_mcp import (
     validate_capture_target_path,
     validate_host_arg,
 )
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from mmhr.desktop.browser.mcp_upstream import UPSTREAM_DOWN_MSG
 from mmhr.desktop.browser.page_lifecycle import PageDaemon

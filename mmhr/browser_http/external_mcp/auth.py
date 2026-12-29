@@ -18,7 +18,7 @@ from fastapi import APIRouter, Form, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from base.api_contracts.host.self_capability import canonical_agent_uuid
+from base.api_contracts.host.capabilities.agent.self_capability import canonical_agent_uuid
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from mmhr.browser_http.contracts.routes import (

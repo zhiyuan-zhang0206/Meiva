@@ -26,7 +26,10 @@ from uuid import UUID
 
 from base.agents.messages.inbound import InboundPeer
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.host.caller_identity import CallerIdentity, is_caller_source
+from base.api_contracts.host.capabilities.agent.caller_identity import (
+    CallerIdentity,
+    is_caller_source,
+)
 from base.lm.prompt_tags import BACKGROUND_TASK_TAG
 from base.lm.system_note import SYSTEM_NOTE_LEAD, SYSTEM_NOTE_TRAIL
 

@@ -14,9 +14,9 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.identity import build_agent_uuid, parse_agent_uuid
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Harness
+from base.api_contracts.runtime.agent.identity import build_agent_uuid, parse_agent_uuid
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import fsync_parent
 from meiva.support.host_sdk import SpawnAgent

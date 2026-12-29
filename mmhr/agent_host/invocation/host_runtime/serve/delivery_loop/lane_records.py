@@ -10,14 +10,14 @@ from datetime import UTC, datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.session.transcript.call_order import call_of_output
 from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,

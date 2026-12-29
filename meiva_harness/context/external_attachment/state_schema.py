@@ -49,7 +49,7 @@ class BaseAgentState(BaseModel):
     pending_exec_notes: list[AnyMessage] = Field(default_factory=_new_any_messages)
     halted: bool = False
     # meiva:note
-    # Why this turn ended (`base/api_contracts/ended_with.py`): the agent's own
+    # Why this turn ended (`base/api_contracts/runtime/execution/ended_with.py`): the agent's own
     # declaration, resolved at claim's turn boundary; the float holds a halting model
     # call's record until that boundary decides whether the turn ended there.
     ended_with: str | None = None

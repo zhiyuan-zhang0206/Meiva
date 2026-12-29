@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from base.api_contracts.agent_contract import DEFAULT_HARNESS
+from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.context.process.identity_plan import (
     caller_facts,

@@ -10,8 +10,8 @@ from random import SystemRandom
 import pytest
 
 import meiva
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.machine_identity import MachineIdentityReader
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from base.clock import Clock
 from base.clock.system_zone import system_clock
 from base.cluster.configured_machine import ConfiguredMachineIdentity

@@ -10,7 +10,7 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from base.api_contracts.host.status import HostAttentionSummary
+from base.api_contracts.host.transport.status import HostAttentionSummary
 from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.log import logger

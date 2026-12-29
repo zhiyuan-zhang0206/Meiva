@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host.desktop_mcp import DesktopPeerReply
+from base.api_contracts.host.desktop.desktop_mcp import DesktopPeerReply
 from base.host.boundary.json_values import is_object_dict
 from meiva.support.context.tests.agents import agent_uuid
 from mmhr.host.permissions_helper.client import PermissionsHelperError, UserAbortError

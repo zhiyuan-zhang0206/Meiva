@@ -14,7 +14,7 @@ import pytest
 from mcp import types
 from PIL import Image
 
-from base.api_contracts.host.desktop_mcp import (
+from base.api_contracts.host.desktop.desktop_mcp import (
     DesktopForwardRequest,
     DesktopPeerReply,
     encode_file_payload,

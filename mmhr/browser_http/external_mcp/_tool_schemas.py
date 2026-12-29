@@ -3,14 +3,14 @@ from __future__ import annotations
 from typing import Final
 
 from base.agents.prompt.note_text import workspace_files_text
-from base.api_contracts.host.desktop_mcp import DesktopMcpService
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     INBOX_MESSAGE_RECEIVED_EVENT_NAME,
     InboxMessageEvent,
     InboxMessageEventTarget,
 )
-from base.api_contracts.host.shared_chrome import shared_chrome_rule
-from base.api_contracts.host.shared_computer import shared_computer_rule
+from base.api_contracts.host.desktop.desktop_mcp import DesktopMcpService
+from base.api_contracts.host.desktop.shared_chrome import shared_chrome_rule
+from base.api_contracts.host.desktop.shared_computer import shared_computer_rule
 from base.host.env.agent_slices import AgentSlices
 
 BRIDGED_DESKTOP_RULES: Final[dict[DesktopMcpService, str]] = {

@@ -18,8 +18,8 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.db.sqlite.schema import SqliteSchema
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.delivery import HarnessInput

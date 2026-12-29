@@ -13,7 +13,8 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     AdmissionReceipt,
     BridgeBackgroundItem,
     BridgeInboxItem,
@@ -21,7 +22,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.peer import PeerMessage

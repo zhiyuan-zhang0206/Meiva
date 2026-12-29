@@ -17,9 +17,9 @@ from uuid import UUID
 from loguru import logger
 from pydantic import BaseModel
 
-from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.create_agent import CreateAgentSubmission
-from base.api_contracts.host.status import HostUsageRequest
+from base.api_contracts.host.agents.agent_roster import RosterAgent
+from base.api_contracts.host.agents.create_agent import CreateAgentSubmission
+from base.api_contracts.host.transport.status import HostUsageRequest
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_directory import (
     one_per_key,

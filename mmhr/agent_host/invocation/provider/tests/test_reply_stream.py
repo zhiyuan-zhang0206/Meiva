@@ -1,4 +1,4 @@
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import TextDelta
 from mmhr.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
 

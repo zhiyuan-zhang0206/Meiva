@@ -41,7 +41,7 @@ async def test_exec_node_preserves_state_update_on_lifecycle(tmp_path: Path):
     code = (
         "import meiva\n"
         "meiva.state_update['plugin__last_action'] = 'about-to-restart'\n"
-        "from base.api_contracts.lifecycle_signals import AgentRestart\n"
+        "from base.api_contracts.runtime.execution.lifecycle_signals import AgentRestart\n"
         "raise AgentRestart\n"
     )
     state = _State(messages=[ai_message_with_code(code)], halted=False)

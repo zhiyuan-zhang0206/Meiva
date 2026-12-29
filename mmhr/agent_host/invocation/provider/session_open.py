@@ -6,8 +6,8 @@ from typing import Protocol
 from uuid import UUID
 
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
-from base.api_contracts.host.shared_chrome import shared_chrome_rule
-from base.api_contracts.host.shared_computer import shared_computer_rule
+from base.api_contracts.host.desktop.shared_chrome import shared_chrome_rule
+from base.api_contracts.host.desktop.shared_computer import shared_computer_rule
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import closed_cli_environment, with_launch_facts

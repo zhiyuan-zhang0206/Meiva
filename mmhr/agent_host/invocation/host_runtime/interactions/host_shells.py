@@ -15,7 +15,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.untyped import object_of, object_sequence

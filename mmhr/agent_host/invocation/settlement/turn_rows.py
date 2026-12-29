@@ -13,8 +13,7 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,
@@ -22,6 +21,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.session.transcript.call_order import call_of_output
 from mmhr.agent_host.invocation.projected_turn import (

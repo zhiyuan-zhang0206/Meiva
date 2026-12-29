@@ -83,7 +83,7 @@ def test_installed_unit_resolves_only_its_payload(tmp_path: Path, unit: str, scr
 from importlib.metadata import distributions as installed
 from pathlib import Path
 from base.native_process.loaded_commit import LoadedCommit
-from base.api_contracts.external_bridge.wire import AdmissionReceipt
+from base.api_contracts.host.transport.external_bridge import AdmissionReceipt
 from base.api_contracts.harness.arp import jsonl
 from base.host.env.harness.owned_tree import OwnedTree
 from base.lm.harness.antigravity import rpc

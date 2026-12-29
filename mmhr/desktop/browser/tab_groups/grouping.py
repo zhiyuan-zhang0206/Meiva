@@ -98,7 +98,7 @@ import websockets
 from pydantic import TypeAdapter
 from websockets.asyncio.client import ClientConnection
 
-from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import InvalidAgentIdentityError, parse_agent_uuid
 from base.clock import Timers
 from base.host.atomic_io import write_bytes_atomic
 from base.host.boundary.json_values import is_object_dict, is_object_list

@@ -1,0 +1,4 @@
+exports = ["agent", "events.py", "execution", "machine_identity.py"]
+
+[purity]
+"." = "strict"

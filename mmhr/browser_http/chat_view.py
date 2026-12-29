@@ -6,8 +6,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import UUID7
 
-from base.api_contracts.conversation.live_chat import ChatViewWrite
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.conversation.chat.live_chat import ChatViewWrite
+from base.api_contracts.runtime.events import AgentAlias
 from mmhr.browser_http.contracts.routes import AGENT_VIEW
 from mmhr.browser_http.contracts.user_capability import HostLocalAction
 

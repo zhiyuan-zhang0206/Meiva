@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.api_contracts import ended_with
+from base.api_contracts.runtime.execution import ended_with
 
 
 @pytest.mark.parametrize(

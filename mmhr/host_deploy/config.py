@@ -14,7 +14,7 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from base.api_contracts.host.root import DEFAULT_ROOT_PORT
+from base.api_contracts.host.transport.supervisor.root import DEFAULT_ROOT_PORT
 from base.host.env.credential_contract import CREDENTIAL_NAMES
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.processes import NETWORK_PROXY_KEYS

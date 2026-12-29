@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from base.api_contracts.memory_search import EXCLUDED_MEMORY_BASENAMES
+from base.api_contracts.host.capabilities.memory_search import EXCLUDED_MEMORY_BASENAMES
 from mmhr.derived.memory_indexer.backends.base import BATCH_COMMIT_TIMEOUT_S
 from mmhr.derived.memory_indexer.patrol_plan import liveness_ceiling_s
 

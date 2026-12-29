@@ -15,7 +15,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from typing import Final
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,

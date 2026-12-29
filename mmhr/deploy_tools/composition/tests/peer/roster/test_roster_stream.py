@@ -13,7 +13,7 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import IteratorBody
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

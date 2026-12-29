@@ -22,7 +22,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from base.agents.prompt.memory_chunking import chunk_text
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     EXCLUDED_MEMORY_BASENAMES,
     INDEX_API_PREFIX,
     MEMORY_RERANK_MAX_CANDIDATES,

@@ -10,9 +10,9 @@ from typing import Final
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
-from base.api_contracts.external_bridge.wire import INBOX_HINT
-from base.api_contracts.host.caller_identity import CALLER_IDENTITY_RECOVERY
-from base.api_contracts.host.self_capability import canonical_agent_uuid
+from base.api_contracts.host.capabilities.agent.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.host.capabilities.agent.self_capability import canonical_agent_uuid
+from base.api_contracts.host.transport.external_bridge import INBOX_HINT
 from mmhr.browser_http.contracts.routes import MCP
 
 from .auth import McpAuthService

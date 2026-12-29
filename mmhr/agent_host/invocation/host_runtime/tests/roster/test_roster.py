@@ -10,7 +10,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.db.sqlite.schema import ensure_database
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import (

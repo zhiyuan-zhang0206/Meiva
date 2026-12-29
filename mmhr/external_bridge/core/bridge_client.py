@@ -15,7 +15,8 @@ from uuid import UUID
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachmentInfo
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
     BRIDGE_BINDINGS,
@@ -38,7 +39,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgePayload,
     BridgePull,
 )
-from base.api_contracts.harness.values import AttachmentInfo
 
 _log = logging.getLogger(__name__)
 

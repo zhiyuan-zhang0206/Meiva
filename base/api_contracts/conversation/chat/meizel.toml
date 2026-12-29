@@ -1,0 +1,4 @@
+exports = ["live_chat.py", "user_delivery.py"]
+
+[purity]
+"." = "strict"

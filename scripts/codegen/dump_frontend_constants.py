@@ -1,12 +1,12 @@
 # meiva:note
 # Generates ui/web/src/lib/contracts/constants-generated.ts from the backend owners of facts the
 # frontend also needs: the NoteTag value set (meiva_harness/messages/kwargs.py), the harness value
-# set (base/api_contracts/agent_contract.py), the attention heartbeat the console keeps while
+# set (base/api_contracts/runtime/agent/agent_contract.py), the attention heartbeat the console keeps while
 # the user looks at an agent (mmhr/domain/inbox/attention/model.py), the browser route vocabulary
-# (mmhr/browser_http/contracts/routes.py), the usage windows (base/api_contracts/web/statistics.py and
-# base/api_contracts/host/status.py), the subscription account key prefixes
-# (base/api_contracts/host/status.py) and the user operation-key prefix
-# (base/api_contracts/idempotency.py), and the size of an attachment upload part
+# (mmhr/browser_http/contracts/routes.py), the usage windows (base/api_contracts/host/transport/web/statistics.py and
+# base/api_contracts/host/transport/status.py), the subscription account key prefixes
+# (base/api_contracts/host/transport/status.py) and the user operation-key prefix
+# (base/api_contracts/runtime/execution/idempotency.py), and the size of an attachment upload part
 # (mmhr/domain/upload_delivery/host_attachments.py), and how many files a page may have
 # watched (mmhr/domain/to_user/file_watch.py).
 # The frontend imports the generated file, so the two sides cannot drift apart. Run it after
@@ -34,16 +34,19 @@ from base.agents.messages.reply_intent import (
     DISPLAY_TO_USER,
     HIDE_FROM_USER,
 )
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_note_registry import export_note_registry
+from base.api_contracts.conversation.timeline.timeline_note_registry import export_note_registry
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host.status import HOST_USAGE_WINDOWS, SUBSCRIPTION_ACCOUNT_KEY_PREFIXES
-from base.api_contracts.idempotency import (
+from base.api_contracts.host.transport.status import (
+    HOST_USAGE_WINDOWS,
+    SUBSCRIPTION_ACCOUNT_KEY_PREFIXES,
+)
+from base.api_contracts.host.transport.web.statistics import StatsWindowHours
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.execution.idempotency import (
     BROWSER_SEND_PATTERN,
     BROWSER_SEND_PREFIX,
     USER_SEND_OPERATION_PREFIX,
 )
-from base.api_contracts.web.statistics import StatsWindowHours
 from base.host.boundary.untyped import object_mapping
 from mmhr.browser_http.contracts import routes as web_routes
 from mmhr.domain.inbox.attention.model import HEARTBEAT_SECONDS
@@ -60,7 +63,7 @@ export const NOTE_TAGS = [
 {note_tags}
 ] as const;
 
-// meiva:link base/api_contracts/agent_contract.py
+// meiva:link base/api_contracts/runtime/agent/agent_contract.py
 export const HARNESSES = [
 {harnesses}
 ] as const;
@@ -78,12 +81,12 @@ export const ATTACHMENT_PART_BYTES = {attachment_part_bytes};
 export const MAX_WATCHED_FILES = {max_watched_files};
 export const MAX_WATCHED_FILE_CHARS = {max_watched_file_chars};
 
-// meiva:link base/api_contracts/web/statistics.py
+// meiva:link base/api_contracts/host/transport/web/statistics.py
 export const STATS_WINDOW_HOURS = [
 {stats_windows}
 ] as const;
 
-// meiva:link base/api_contracts/host/status.py
+// meiva:link base/api_contracts/host/transport/status.py
 export const HOST_USAGE_WINDOWS = [
 {host_usage_windows}
 ] as const;
@@ -92,12 +95,12 @@ export const SUBSCRIPTION_ACCOUNT_KEY_PREFIXES = [
 {subscription_account_key_prefixes}
 ] as const;
 
-// meiva:link base/api_contracts/idempotency.py
+// meiva:link base/api_contracts/runtime/execution/idempotency.py
 export const USER_SEND_OPERATION_PREFIX = {operation_prefix};
 export const BROWSER_SEND_PREFIX = {browser_send_prefix};
 export const BROWSER_SEND_PATTERN = {browser_send_pattern};
 
-// meiva:link base/api_contracts/conversation/timeline_note_registry.py
+// meiva:link base/api_contracts/conversation/timeline/timeline_note_registry.py
 export const TIMELINE_NOTE_REGISTRY = {timeline_note_registry} as const;
 
 // meiva:link base/agents/messages/reply_intent.py

@@ -18,11 +18,11 @@ from sqlite3 import Connection
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.conversation.ask import AskBatch, AskResult
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.questions.ask import AskBatch, AskResult
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import OpenQuestion
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,

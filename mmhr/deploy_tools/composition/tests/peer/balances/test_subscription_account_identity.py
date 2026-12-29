@@ -9,7 +9,7 @@ from textwrap import dedent
 
 import pytest
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     BalanceRateLimitedError,
     SubscriptionBalance,
     SubscriptionProvider,

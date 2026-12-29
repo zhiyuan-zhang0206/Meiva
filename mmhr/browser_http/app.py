@@ -17,18 +17,18 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from base.agents.to_user.models import WorkspaceDocumentKind
-from base.api_contracts.conversation.live_chat import LiveTurnID
-from base.api_contracts.conversation.timeline_v4 import MAX_TIMELINE_PAGE_LIMIT
+from base.api_contracts.conversation.chat.live_chat import LiveTurnID
+from base.api_contracts.conversation.timeline.timeline_v4 import MAX_TIMELINE_PAGE_LIMIT
 from base.api_contracts.harness.values import AttachmentId
-from base.api_contracts.host.create_agent import CreateAgentSubmission
-from base.api_contracts.runtime_event import AgentAlias
-from base.api_contracts.web.statistics import StatsWindowHours
-from base.api_contracts.web.submissions import (
+from base.api_contracts.host.agents.create_agent import CreateAgentSubmission
+from base.api_contracts.host.transport.web.statistics import StatsWindowHours
+from base.api_contracts.host.transport.web.submissions import (
     ForkSubmission,
     LabelSubmission,
     NestSubmission,
     QuestionSubmission,
 )
+from base.api_contracts.runtime.events import AgentAlias
 from mmhr.browser_http.contracts.attention import AttentionFocusIn
 from mmhr.browser_http.contracts.routes import (
     AGENT_ACTIVITY,

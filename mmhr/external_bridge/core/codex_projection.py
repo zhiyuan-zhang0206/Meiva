@@ -7,7 +7,6 @@ import math
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from base.api_contracts.external_bridge.wire import BridgeArp, BridgeItemRef, BridgeProjection
 from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     HarnessCause,
@@ -17,6 +16,11 @@ from base.api_contracts.harness.arp.events import (
     TurnStarted,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeArp,
+    BridgeItemRef,
+    BridgeProjection,
+)
 from base.host.boundary.json_values import is_object_list
 from base.lm.harness.codex.desktop import (
     DesktopTurn,

@@ -10,8 +10,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from base.api_contracts.host.ancestor_wire import ANCESTOR_LEVELS_MAX
-from base.api_contracts.host.host_capability_wire import MemoryHit
+from base.api_contracts.host.agents.ancestor_wire import ANCESTOR_LEVELS_MAX
+from base.api_contracts.host.capabilities.host_capability_wire import MemoryHit
 
 
 class _MemoryRow(BaseModel):

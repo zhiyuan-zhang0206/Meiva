@@ -7,7 +7,7 @@ from collections.abc import Iterator
 import pytest
 
 import meiva.self as self_mod
-from base.api_contracts.machine_identity import MachineFacts
+from base.api_contracts.runtime.machine_identity import MachineFacts
 from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 

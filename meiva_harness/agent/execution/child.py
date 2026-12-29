@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import Literal, NoReturn, Protocol, TextIO
 from uuid import UUID
 
-from base.api_contracts.identity import parse_agent_uuid
-from base.api_contracts.operation_ids import ExecutionIdentity, OperationIds
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
 from base.clock import Clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -530,7 +530,7 @@ def _run_child_process(request_path: str, result_path: str, boot_started_at: flo
     try:
         line_buffered_output()
         _install_signal_handlers()
-        from base.api_contracts.machine_identity import MachineFacts
+        from base.api_contracts.runtime.machine_identity import MachineFacts
         from meiva.boot import ClientInputs, launched_clock, process_clients
         from meiva_harness.agent.execution.protocol import read_request_deferring_report
 

@@ -3,8 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     MAX_ITEM_DELTA_BYTES,
     ItemDeltaFrame,
     ItemUpsertFrame,
@@ -17,6 +16,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineStreamFrame,
     can_transition_status,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 _FRAME_ADAPTER: TypeAdapter[TimelineStreamFrame] = TypeAdapter(TimelineStreamFrame)
 

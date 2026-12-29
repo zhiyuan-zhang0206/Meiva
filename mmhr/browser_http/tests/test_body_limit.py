@@ -8,7 +8,7 @@ import pytest
 from fastapi import APIRouter, Depends, FastAPI, Form, HTTPException, Request
 from pydantic import BaseModel
 
-from base.api_contracts.external_bridge.wire import MAX_BRIDGE_BODY_BYTES
+from base.api_contracts.host.transport.external_bridge import MAX_BRIDGE_BODY_BYTES
 from mmhr.browser_http.doors import Doors
 from mmhr.browser_http.tests.door_fakes import signed_in_web
 from mmhr.host.net.browser_origins import Door

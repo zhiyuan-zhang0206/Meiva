@@ -2,7 +2,7 @@ from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     HOST_USAGE_WINDOWS,
     HostUsageRequest,
     LiveHostUsage,

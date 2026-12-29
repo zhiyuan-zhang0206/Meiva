@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import tzinfo
 from pathlib import Path
 
-from base.api_contracts.external_bridge.wire import BridgeBackgroundItem
+from base.api_contracts.host.transport.external_bridge import BridgeBackgroundItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session import describe

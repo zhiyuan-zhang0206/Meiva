@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
+from base.api_contracts.runtime.events import AgentAlias, UnavailableHosts
 
 type NotificationKind = Literal["question", "unread"]
 

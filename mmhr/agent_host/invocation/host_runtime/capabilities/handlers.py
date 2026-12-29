@@ -7,22 +7,12 @@
 
 from __future__ import annotations
 
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.host.agents.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
 )
-from base.api_contracts.host.host_capability_wire import (
-    AliasClaimed,
-    ClaimAlias,
-    CreateSchedule,
-    ManageSchedule,
-    MemorySearchRead,
-    ScheduleWritten,
-    SearchMemory,
-    SendFromSchedule,
-)
-from base.api_contracts.host.peer_capability import (
+from base.api_contracts.host.capabilities.agent.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     GetLastMessageQuery,
@@ -35,18 +25,10 @@ from base.api_contracts.host.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.host.peer_capability import ListMachinesQuery as HostInventoryQuery
-from base.api_contracts.host.schedule_capability import (
-    CapabilityScheduleActionRow,
-    CapabilityScheduleRow,
-    CreateLocalScheduleQuery,
-    CreateScheduleQuery,
-    GetScheduleQuery,
-    ListSchedulesQuery,
-    ManageScheduleQuery,
-    ScheduleListResult,
+from base.api_contracts.host.capabilities.agent.peer_capability import (
+    ListMachinesQuery as HostInventoryQuery,
 )
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -66,11 +48,31 @@ from base.api_contracts.host.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.host_capability_wire import (
+    AliasClaimed,
+    ClaimAlias,
+    CreateSchedule,
+    ManageSchedule,
+    MemorySearchRead,
+    ScheduleWritten,
+    SearchMemory,
+    SendFromSchedule,
+)
+from base.api_contracts.host.capabilities.memory_search import (
     MemoryReadQuery,
     MemoryReadResult,
     MemorySearchQuery,
     MemorySearchResult,
+)
+from base.api_contracts.host.capabilities.schedule_capability import (
+    CapabilityScheduleActionRow,
+    CapabilityScheduleRow,
+    CreateLocalScheduleQuery,
+    CreateScheduleQuery,
+    GetScheduleQuery,
+    ListSchedulesQuery,
+    ManageScheduleQuery,
+    ScheduleListResult,
 )
 from meiva.support.host_sdk import (
     AgentDirectoryRead,

@@ -9,7 +9,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.agent_contract import Harness, is_built_in
+from base.api_contracts.runtime.agent.agent_contract import Harness, is_built_in
 from base.host.boundary.untyped import object_of
 from base.log import logger
 from mmhr.agent_host.invocation.host_local import (

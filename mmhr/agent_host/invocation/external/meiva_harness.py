@@ -10,9 +10,8 @@ from subprocess import SubprocessError
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import host_chat_quote, quoted_context
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import host_chat_quote, quoted_context
 from base.api_contracts.harness.arp.commands import HarnessInput, TextBlock
 from base.api_contracts.harness.arp.events import ArpEvent
 from base.api_contracts.harness.arp.jsonl import (
@@ -27,6 +26,7 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import OpenQuestion
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import Clock
 from base.host.private_storage import write_private_bytes
 from base.lm.harness.protocol import HarnessSession

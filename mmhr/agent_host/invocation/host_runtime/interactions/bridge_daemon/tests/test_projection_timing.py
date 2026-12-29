@@ -5,9 +5,9 @@ from threading import Lock
 from typing import Literal
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeProjection
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import BridgeBinding, BridgeProjection
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (
     apply_events,

@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline_v4 import TimelineBodyState
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineBodyState
 from base.clock import utc_now
 from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,

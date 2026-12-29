@@ -10,9 +10,9 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.ask import AnswerQuestions, parse_ask_items
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, parse_ask_items
 from base.api_contracts.harness.arp.events import TurnFaulted
 from base.clock.tests.fakes import system_clock
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

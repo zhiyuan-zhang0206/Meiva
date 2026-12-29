@@ -9,8 +9,8 @@ from dataclasses import dataclass
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import BridgeBinding
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
 from base.lm.harness.session import BackgroundItem
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.hosted.rows import Runner

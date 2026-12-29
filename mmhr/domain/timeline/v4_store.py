@@ -11,8 +11,7 @@ import sqlite3
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     DEFAULT_TIMELINE_PAGE_LIMIT,
     MAX_REPLAY_CHANGES,
     MAX_TIMELINE_PAGE_BYTES,
@@ -23,6 +22,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemV4,
     can_transition_status,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of, object_sequence
 from mmhr.domain.timeline.user_view import show_if_unread
 from mmhr.domain.timeline.v4_codec import (
