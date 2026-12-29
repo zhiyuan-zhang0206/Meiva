@@ -20,6 +20,12 @@ export interface AssistantVisibilityInput {
   readonly explicit_visibility?: boolean | null;
 }
 
+function trimReplyStart(text: string): string {
+  // Match Python str.lstrip() so the host and browser agree on the same payload.
+  // eslint-disable-next-line no-control-regex -- Python also treats U+001C through U+001F as whitespace.
+  return text.replace(/^[\p{White_Space}\u001C-\u001F]+/u, "");
+}
+
 function stripMarkerSeparator(rest: string): string {
   let idx = 0;
   while (idx < rest.length && (rest[idx] === " " || rest[idx] === "\t")) {
@@ -39,14 +45,14 @@ function stripMarkerSeparator(rest: string): string {
 export function parseReplyVisibility(
   text: string,
 ): { readonly displayText: string; readonly visible: boolean } | null {
-  const trimmed = text.trimStart();
+  const trimmed = trimReplyStart(text);
   for (const [marker, visible] of [
     [DISPLAY_TO_USER, true],
     [HIDE_FROM_USER, false],
   ] as const) {
     if (trimmed.startsWith(marker)) {
       const body = stripMarkerSeparator(trimmed.slice(marker.length));
-      return body.trim().length > 0
+      return trimReplyStart(body).length > 0
         ? { displayText: body, visible }
         : { displayText: "", visible: false };
     }
@@ -59,7 +65,7 @@ function resolvePrefixReply(
 ): { readonly displayText: string; readonly visible: boolean } | null {
   const parsed = parseReplyVisibility(text);
   if (parsed !== null) return parsed;
-  const trimmed = text.trimStart();
+  const trimmed = trimReplyStart(text);
   if (DISPLAY_TO_USER.startsWith(trimmed) || HIDE_FROM_USER.startsWith(trimmed)) {
     return { displayText: "", visible: false };
   }
@@ -79,13 +85,16 @@ export function classifyAssistantReply(item: AssistantVisibilityInput): Assistan
   const source = item.source ?? null;
 
   if (replyMode === "bridge") {
-    return { displayText: item.payload, userFacing: true };
+    const parsed = parseReplyVisibility(item.payload);
+    return parsed === null
+      ? { displayText: item.payload, userFacing: true }
+      : { displayText: parsed.displayText, userFacing: parsed.visible };
   }
   if (source === "native" && replyMode === null && !explicitVisibility) {
     return { displayText: item.payload, userFacing: false };
   }
   if (replyMode === "naive") {
-    return { displayText: item.payload, userFacing: item.payload.trim().length > 0 };
+    return { displayText: item.payload, userFacing: trimReplyStart(item.payload).length > 0 };
   }
   if (replyMode === "prefix" || explicitVisibility) {
     const resolved = resolvePrefixReply(item.payload);

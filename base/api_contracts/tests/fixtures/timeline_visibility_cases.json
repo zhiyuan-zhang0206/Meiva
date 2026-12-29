@@ -1,24 +1,24 @@
 [
   {
-    "name": "bridge bypasses HIDE marker",
+    "name": "bridge folds and strips HIDE marker",
     "kind": "assistant_message",
     "payload": "MEIVA_HIDE_FROM_USER\nverbatim bridge text",
     "reply_mode": "bridge",
     "non_human_wake": false,
     "explicit_visibility": false,
     "source": null,
-    "expected_display": "MEIVA_HIDE_FROM_USER\nverbatim bridge text",
-    "expected_user_facing": true
+    "expected_display": "verbatim bridge text",
+    "expected_user_facing": false
   },
   {
-    "name": "bridge bypasses DISPLAY marker",
+    "name": "bridge displays and strips DISPLAY marker",
     "kind": "assistant_message",
     "payload": "MEIVA_DISPLAY_TO_USER\nverbatim bridge text",
     "reply_mode": "bridge",
     "non_human_wake": true,
     "explicit_visibility": true,
     "source": null,
-    "expected_display": "MEIVA_DISPLAY_TO_USER\nverbatim bridge text",
+    "expected_display": "verbatim bridge text",
     "expected_user_facing": true
   },
   {
@@ -30,6 +30,61 @@
     "explicit_visibility": false,
     "source": null,
     "expected_display": "Hello from Antigravity",
+    "expected_user_facing": true
+  },
+  {
+    "name": "bridge keeps a complete single-letter reply visible",
+    "kind": "assistant_message",
+    "payload": "M",
+    "reply_mode": "bridge",
+    "non_human_wake": true,
+    "explicit_visibility": true,
+    "source": null,
+    "expected_display": "M",
+    "expected_user_facing": true
+  },
+  {
+    "name": "bridge retains empty unprefixed visibility",
+    "kind": "assistant_message",
+    "payload": "",
+    "reply_mode": "bridge",
+    "non_human_wake": false,
+    "explicit_visibility": false,
+    "source": null,
+    "expected_display": "",
+    "expected_user_facing": true
+  },
+  {
+    "name": "bridge hides a DISPLAY marker with no body",
+    "kind": "assistant_message",
+    "payload": "MEIVA_DISPLAY_TO_USER  \r\n  \t",
+    "reply_mode": "bridge",
+    "non_human_wake": false,
+    "explicit_visibility": false,
+    "source": null,
+    "expected_display": "",
+    "expected_user_facing": false
+  },
+  {
+    "name": "bridge recognizes Python whitespace before a marker",
+    "kind": "assistant_message",
+    "payload": "\u001c\u0085MEIVA_HIDE_FROM_USER\nBridge log",
+    "reply_mode": "bridge",
+    "non_human_wake": false,
+    "explicit_visibility": false,
+    "source": null,
+    "expected_display": "Bridge log",
+    "expected_user_facing": false
+  },
+  {
+    "name": "bridge preserves an unrecognized prefix with a leading BOM",
+    "kind": "assistant_message",
+    "payload": "\ufeffMEIVA_HIDE_FROM_USER\nPlain text",
+    "reply_mode": "bridge",
+    "non_human_wake": false,
+    "explicit_visibility": false,
+    "source": null,
+    "expected_display": "\ufeffMEIVA_HIDE_FROM_USER\nPlain text",
     "expected_user_facing": true
   },
   {

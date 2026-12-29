@@ -31,7 +31,7 @@ first input belongs to that turn only when no reply or other turn's input preced
 
 ## Streamed text: saved when its block opens and when it closes
 
-For every harness, reasoning and hidden text are written to `agent.db` twice: a `streaming` row
+For managed harness turns, reasoning and hidden text are written to `agent.db` twice: a `streaming` row
 with the first piece, and the `completed` row with the whole text. The pieces between go only to
 connected viewers (`item_delta`); a viewer that connects late gets the text so far from the Host's
 memory. A block the harness never closes is saved as received when a later step starts, the turn
@@ -77,9 +77,9 @@ row that the Host already has keeps its place when the Bridge reads the session 
 `non_human_wake`, `explicit_visibility`) with no `user_facing` column.
 Python (`evaluate_assistant_visibility` / `evaluate_item_visibility`) computes `(display_text, user_facing)`
 statelessly at read time using the shared protocol in
-`base.agents.messages.reply_intent`. External Bridge items
-(`reply_mode = "bridge"`) bypass prefix filtering and render verbatim. Reply
-suggestions use only read-time user-facing replies.
+`base.agents.messages.reply_intent`. External Bridge assistant items carry complete
+text blocks. They honor explicit visibility markers and keep unmarked replies visible.
+Reply suggestions use only read-time user-facing replies.
 
 ## Reasoning timing
 

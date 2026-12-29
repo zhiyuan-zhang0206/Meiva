@@ -96,6 +96,32 @@ describe("ItemView: code_output", () => {
   });
 });
 
+it("shows a Bridge reply in the timeline and hides Bridge work until Details opens", () => {
+  const { container } = render(
+    <TimelineView
+      items={[
+        makeItem({
+          item_id: "1.0",
+          kind: "assistant_message",
+          reply_mode: "bridge",
+          payload: "MEIVA_HIDE_FROM_USER\nBridge work log",
+        }),
+        makeItem({
+          item_id: "1.1",
+          kind: "assistant_message",
+          reply_mode: "bridge",
+          payload: "MEIVA_DISPLAY_TO_USER\nBridge answer",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getByText("Bridge answer")).toBeTruthy();
+  expect(screen.queryByText(/Bridge work log/)).toBeNull();
+  fireEvent.click(screen.getByTestId("turn-toggle"));
+  expect(screen.getByText("Bridge work log")).toBeTruthy();
+  expect(container.textContent).not.toMatch(/MEIVA_(?:HIDE_FROM|DISPLAY_TO)_USER/);
+});
+
 describe("ItemView: monochrome secondary headers and turn child defaults", () => {
 
   it("keeps the latest internal assistant text folded and lets the user expand it", () => {
