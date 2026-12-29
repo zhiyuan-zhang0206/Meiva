@@ -11,12 +11,12 @@ from base.api_contracts.harness.arp.jsonl import (
     SDKModelResult,
     UnderstandRequest,
 )
+from base.batching.targets import TargetFailure
 from base.clock import Clock
 from base.lm.provider_keys import ProviderKeys
 from base.lm.usage.recording import CallRecorder
-from meiva_harness.lm.hosted_model import model_key_alias
+from meiva_harness.lm.catalog import model_key_alias
 from meiva_harness.lm.providers.registry import build_model_catalog
-from meiva_harness.sdk.targets import TargetFailure
 
 # The most of a refusal's own words the result repeats.
 _REASON_CHARS = 1_000
@@ -44,10 +44,10 @@ def run_model(
     *,
     record_call: Callable[[CallUsage], None] | None = None,
 ) -> SDKModelResult:
-    from meiva.understand.errors import UnderstandError
-    from meiva.understand.plans import Plan, TargetSpec
-    from meiva.web.errors import FetchError
-    from meiva.web.plans import FetchPlan
+    from base.lm.understand.errors import UnderstandError
+    from base.lm.understand.plans import Plan, TargetSpec
+    from base.lm.web.http.errors import FetchError
+    from base.lm.web.plans import FetchPlan
     from meiva_harness.sdk.understand import answer, wiring
     from meiva_harness.sdk.web import runner
     from meiva_harness.sdk.web.wiring import fetch_deps_for

@@ -9,8 +9,7 @@ from datetime import datetime
 
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.provider_keys import ProviderKeys
-from meiva.web.configs import DeepSeekFetchConfig, JinaConfig
-from meiva.web.deps import ReaderProvider
+from base.lm.web.config import DeepSeekFetchConfig, JinaConfig, ReaderProvider
 from meiva_harness.lm.catalog import ModelCatalog
 
 

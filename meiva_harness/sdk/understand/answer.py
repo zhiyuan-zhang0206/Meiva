@@ -1,9 +1,7 @@
 # meiva:note
-# Answer one prompt per target: read the files, call the provider, and save the answers. `meiva/understand/__init__.py` is the namespace function; it
-# validates its arguments (`plans.py`), builds the `UnderstandDeps` of this process (`wiring.py`)
-# and calls `run`. What each call is (`calls.py`) and what is saved (`outputs.py`) are decided
-# from values; this shell builds the model through the real provider factory, reads and writes
-# the files.
+# Answer one prompt per target under the Harness model command. The SDK validates the
+# arguments and sends the ARP request. The Harness binds `UnderstandDeps`, reads the files,
+# calls the provider, and saves the answers.
 # meiva:link meiva/understand/README.md
 
 from __future__ import annotations
@@ -14,31 +12,31 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from base.batching.targets import TargetFailure, run_targets
 from base.clock import Clock
 from base.host.boundary.image_probe import image_dimensions
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.attach.constants import media_type_for_mime
 from base.lm.provider_keys import ProviderKeys
-from meiva.sdk_surface.operations.attachments.attach_plan import resolve_in
-from meiva.understand import outputs
-from meiva.understand.errors import UnderstandError
-from meiva.understand.plans import Plan, TargetSpec
+from base.lm.understand.errors import UnderstandError
+from base.lm.understand.plans import Plan, TargetSpec
+from base.paths.expand import resolve_in
 from meiva_harness.lm import factory
 from meiva_harness.lm.call import invoke_text
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.errors import build_refusal_reason
 from meiva_harness.lm.usage.metering import unmeter
-from meiva_harness.sdk.targets import TargetFailure, run_targets
-from meiva_harness.sdk.understand import calls, routing
-from meiva_harness.sdk.understand.calls import EffortChoice, MediaSettings, ModelCall
-from meiva_harness.sdk.understand.content import (
+from meiva_harness.sdk.understand import outputs
+from meiva_harness.sdk.understand.planning import calls, routing
+from meiva_harness.sdk.understand.planning.calls import EffortChoice, MediaSettings, ModelCall
+from meiva_harness.sdk.understand.planning.content import (
     MediaPart,
     Part,
     TextPart,
     content_for,
     content_types,
 )
-from meiva_harness.sdk.understand.routing import UnderstandModels
+from meiva_harness.sdk.understand.planning.routing import UnderstandModels
 
 __all__ = [
     "OutputSite",

@@ -41,7 +41,9 @@ consumes events on stdout, and projects committed evidence into its own database
 - **Model calls.** Each finished call is written to `model_calls.db` beside the record and sent as
   `ModelCallFinished`, so the Host books it whether or not the turn ends ([LLM usage](lm/usage/README.md)).
 - **One-shot model operations.** `--models` returns provider-free metadata. `--sdk-model` answers SDK understand and web
-  read requests. The CLI entry points are `meiva-harness` and `python -m meiva_harness.cli`.
+  read requests. Catalog discovery and provider execution use the shared contracts and
+  [web transport](../base/lm/web/). The Host usage recorder loads its socket client when
+  there is a completed model call to book. The CLI entry points are `meiva-harness` and `python -m meiva_harness.cli`.
 - **Lifetime.** The child keeps stdin open across serial graph turns. Each turn has a
   fresh claim and stop scope and uses the latest checkpoint. Idle compaction runs the
   existing graph control transition and reports its outcome by command ID. A targeted

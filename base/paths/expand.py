@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__all__ = ["expand_home"]
+__all__ = ["expand_home", "resolve_in"]
 
 
 # meiva:note
@@ -31,3 +31,11 @@ def expand_home(path: str | Path, *, user_home: Path) -> Path:
             "give an absolute path, or one starting with ~/ or ~"
         )
     return Path(raw)
+
+
+# meiva:note
+# Where a path lands: an absolute path as it is, a relative one under the caller's workspace
+# base. The base is a value the caller read (the agent's workspace, or `$HOME` before an
+# identity is bound) and `~` is expanded by the caller. The files namespace shares this rule.
+def resolve_in(base: Path, expanded: Path) -> Path:
+    return expanded if expanded.is_absolute() else base / expanded

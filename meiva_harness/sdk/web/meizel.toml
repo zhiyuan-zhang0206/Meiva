@@ -1,10 +1,11 @@
-exports = ["deps.py", "runner.py", "wiring.py"]
+exports = ["deps.py", "request.py", "runner.py", "wiring.py"]
 
 
 [uses]
-"reader.py" = ["deps.py"]
+"reader.py" = ["deps.py", "request.py"]
 "runner.py" = ["deps.py", "reader.py"]
 "wiring.py" = ["deps.py"]
 
 [purity]
 "deps.py" = "strict"
+"request.py" = "strict"

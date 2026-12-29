@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.attach.constants import (
@@ -25,14 +24,6 @@ OUTSIDE_TURN_MESSAGE = (
     "meiva.self.attach only works inside an agent turn (execute_code); "
     "outside a turn there is no runner to deliver the attachment"
 )
-
-
-# meiva:note
-# Where a path lands: an absolute path as it is, a relative one under the caller's workspace
-# base. The base is a value the caller read (the agent's workspace, or `$HOME` before an
-# identity is bound) and `~` is expanded by the caller. The files namespace shares this rule.
-def resolve_in(base: Path, expanded: Path) -> Path:
-    return expanded if expanded.is_absolute() else base / expanded
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,12 +17,12 @@ from langchain_core.messages import AIMessage, BaseMessage
 from pydantic import SecretStr
 
 from base.api_contracts.harness.arp.jsonl import CallUsage
+from base.batching.targets import TargetFailure
 from base.clock.tests.seeded_rng import seeded_rng
 from base.lm.usage.reading import UsageReading
 from base.lm.usage.recording import CallRecorder
 from meiva.web import FetchError
 from meiva_harness.lm.usage_reading import reading_kwargs
-from meiva_harness.sdk.targets import TargetFailure
 from tests.components.meiva.sdk.tests.namespaces.web._web_helpers import (
     Received,
     Reply,

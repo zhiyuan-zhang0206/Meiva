@@ -16,7 +16,7 @@ from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.jsonl import ModelFacts
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import host_schedule_sdk_socket_from
-from base.paths.expand import expand_home
+from base.paths.expand import expand_home, resolve_in
 from base.paths.home import home_from_env, user_home
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.context.validation import peer_target
@@ -25,7 +25,6 @@ from meiva.sdk_surface.operations.attachments.attach_plan import (
     ATTACH_CHANNEL,
     OUTSIDE_TURN_MESSAGE,
     appended_channel,
-    resolve_in,
 )
 from meiva.sdk_surface.operations.attachments.attach_request import (
     FileFacts,

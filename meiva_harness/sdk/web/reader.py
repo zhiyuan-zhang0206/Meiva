@@ -8,13 +8,15 @@ from typing import assert_never
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, effort_note
 from base.host.net.resilience import Policy
-from meiva.web import deepseek, transport, wire
-from meiva.web.deps import ReaderProvider
-from meiva.web.errors import FetchError
-from meiva.web.policy import WEB_READ_POLICY
+from base.lm.web.config import ReaderProvider
+from base.lm.web.http import transport
+from base.lm.web.http.errors import FetchError
+from base.lm.web.http.policy import WEB_READ_POLICY
+from base.lm.web.providers import deepseek, wire
 from meiva_harness.lm import factory
 from meiva_harness.lm.call import answer_text
 from meiva_harness.sdk.web.deps import FetchDeps
+from meiva_harness.sdk.web.request import plan_answer
 
 __all__ = ["fetch_one"]
 
@@ -60,7 +62,7 @@ def _answer(
     deps: FetchDeps,
 ) -> str:
     fm = deps.fetch_model
-    request = wire.plan_answer(fm.model, fm.reasoning, page, prompt, effort)
+    request = plan_answer(fm.model, fm.reasoning, page, prompt, effort)
     used = fm.catalog.effort_for(request.model, request.effort)
     answer = answer_text(
         request.prompt,

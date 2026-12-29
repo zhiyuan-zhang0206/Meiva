@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from langchain_core.messages import BaseMessage
 
+from base.batching.targets import TargetFailure
 from meiva.understand import understand
-from meiva_harness.sdk.targets import TargetFailure
 from tests.components.meiva.sdk.tests.namespaces.understand.provider_support import (
     UnderstandHarness,
 )

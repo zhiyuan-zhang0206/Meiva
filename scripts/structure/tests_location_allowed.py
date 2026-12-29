@@ -91,10 +91,6 @@ ALLOWED: dict[str, tuple[Category, str]] = {
         "integration",
         "checks SDK help against the configured MCP catalog as an external caller",
     ),
-    "tests/components/meiva/sdk/tests/bootstrap/test_sdk_credentials.py": (
-        "integration",
-        "checks SDK installation and first use against Host bootstrap credentials",
-    ),
     "tests/components/meiva/sdk/tests/bootstrap/test_sdk_disable.py": (
         "contract",
         "starts fresh interpreter processes to check the installed SDK namespace against launch settings",

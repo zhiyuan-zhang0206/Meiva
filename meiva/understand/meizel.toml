@@ -1,9 +1,1 @@
-exports = ["errors.py", "outputs.py", "plans.py"]
-
-[uses]
-"__init__.py" = ["errors.py", "plans.py"]
-
-[purity]
-"errors.py" = "strict"
-"outputs.py" = "strict"
-"plans.py" = "strict"
+exports = []

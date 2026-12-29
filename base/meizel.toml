@@ -1,4 +1,4 @@
-exports = ["agents", "api_contracts", "clock", "cluster", "daemon", "db", "embeddings", "host", "lm", "log", "native_process", "packages", "paths", "telemetry", "tests", "toolchain"]
+exports = ["agents", "api_contracts", "batching", "clock", "cluster", "daemon", "db", "embeddings", "host", "lm", "log", "native_process", "packages", "paths", "telemetry", "tests", "toolchain"]
 
 [uses]
 "agents" = ["api_contracts", "clock", "host", "lm", "native_process", "packages"]
@@ -8,7 +8,7 @@ exports = ["agents", "api_contracts", "clock", "cluster", "daemon", "db", "embed
 "db" = ["host"]
 "embeddings" = ["api_contracts", "host"]
 "host" = ["clock", "native_process", "paths"]
-"lm" = ["api_contracts", "clock", "host", "log", "native_process", "paths", "telemetry"]
+"lm" = ["api_contracts", "batching", "clock", "host", "log", "native_process", "paths", "telemetry"]
 "log" = ["paths"]
 "native_process" = ["log"]
 "packages" = ["host", "log", "paths"]

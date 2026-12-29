@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from base.api_contracts.harness.arp.jsonl import ModelFacts
-from meiva.sdk_surface.context.validation import coerce_str
+from base.host.boundary.arguments import coerce_str
 from meiva.sdk_surface.operations.attachments.attach_model import modalities_for
 from meiva.sdk_surface.operations.attachments.attach_plan import (
     AttachFacts,

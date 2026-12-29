@@ -9,11 +9,11 @@ __all_for_meiva__ = [
 from dataclasses import dataclass
 from typing import Literal
 
-from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
-from meiva.web import plans
-from meiva.web.errors import FetchError as FetchError
-from meiva.web.errors import SearchError as SearchError
-from meiva.web.errors import WebError as WebError
+from base.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from base.lm.web import plans
+from base.lm.web.http.errors import FetchError as FetchError
+from base.lm.web.http.errors import SearchError as SearchError
+from base.lm.web.http.errors import WebError as WebError
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class SearchResult:
 
 # KEEP: `count`'s omission default is the
 # per-call convenience value (10 = a compact page); the cap callers cannot
-# exceed is `wiring.BRAVE_MAX_RESULTS` (Brave free tier).
+# exceed is `config.BRAVE_MAX_RESULTS` (Brave free tier).
 def search(
     queries: list[str], count: int = 10, max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT
 ) -> list[list[SearchResult]]:
@@ -46,16 +46,15 @@ def search(
     plan = plans.plan_search(queries, count, max_concurrent)
     # Imported here: `import meiva` loads this module, and the web stack is not needed until a
     # call is made.
+    from base.lm.web.config import search_deps_for
+    from base.lm.web.providers.search import run_search
     from meiva.sdk_surface.context import settings as sdk_settings
-    from meiva.web import runner, wiring
 
+    rng = sdk_settings.rng()
+    deps = search_deps_for(sdk_settings.provider_keys(), rng=rng)
     return [
         [SearchResult(title=h.title, url=h.url, snippet=h.snippet, kind=h.kind) for h in hits]
-        for hits in runner.run_search(
-            plan,
-            wiring.search_deps(rng=sdk_settings.rng()),
-            timers=sdk_settings.clock(),
-        )
+        for hits in run_search(plan, deps, timers=sdk_settings.clock())
     ]
 
 

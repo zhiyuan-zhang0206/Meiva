@@ -1,8 +1,8 @@
 # meiva:note
 # The harness the meiva.web tests share: a real HTTP listener on port 0 that answers the
 # providers' requests, a scripted chat model for the answer step, and the SDK calls run against
-# deps whose endpoints point at the listener. The deps come from the same `wiring` functions the
-# SDK uses, over the test's catalog, so nothing is patched.
+# deps whose endpoints point at the listener. The helpers use the production config builders
+# with the test's catalog and endpoints.
 
 from __future__ import annotations
 
@@ -19,20 +19,21 @@ import pytest
 from langchain_core.messages import AIMessage, BaseMessage
 from pydantic import SecretStr
 
+from base.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from base.batching.targets import TargetFailure
 from base.clock import SYSTEM_TIMERS, Timers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests import port_lease
 from base.lm.provider_keys import ProviderKeys
-from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from base.lm.web import config, plans
+from base.lm.web.config import ReaderProvider, SearchDeps, SearchProvider
+from base.lm.web.http.policy import WEB_READ_POLICY
+from base.lm.web.providers import search
+from base.lm.web.providers.wire import Hit
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedModels
 from meiva.tests.fixtures.scripted_chat_model import Reply as ScriptedReply
-from meiva.web import plans, runner, wiring
-from meiva.web.deps import ReaderProvider, SearchDeps, SearchProvider
-from meiva.web.policy import WEB_READ_POLICY
-from meiva.web.wire import Hit
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
-from meiva_harness.sdk.targets import TargetFailure
 from meiva_harness.sdk.web import runner as fetch_runner
 from meiva_harness.sdk.web import wiring as fetch_wiring
 from meiva_harness.sdk.web.deps import FetchDeps
@@ -205,7 +206,7 @@ class WebHarness:
         count: int = 10,
         max_concurrent: int | None = DEFAULT_BATCH_MAX_CONCURRENT,
     ) -> list[list[Hit]]:
-        return runner.run_search(
+        return search.run_search(
             plans.plan_search(queries, count, max_concurrent),
             self.search_deps,
             timers=self.timers,
@@ -237,7 +238,7 @@ def web_harness(
 ) -> Iterator[WebHarness]:
     from base.host.env.tests.configuration import model_overrides
 
-    search = wiring.search_deps_for(ProviderKeys({}), rng=seeded_rng())
+    search = config.search_deps_for(ProviderKeys({}), rng=seeded_rng())
     fetch = fetch_wiring.fetch_deps_for(
         inert_keys(model_catalog),
         catalog=model_catalog,

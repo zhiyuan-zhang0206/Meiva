@@ -12,12 +12,12 @@ from base.api_contracts.harness.arp.jsonl import (
     UnderstandRequest,
     UnderstandTarget,
 )
+from base.batching.targets import TargetFailure
 from base.clock import Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests.configuration import model_overrides
 from meiva_harness.sdk.model import outgoing_answers, run_model
-from meiva_harness.sdk.targets import TargetFailure
 
 KEY = "sk-not-a-real-key"
 

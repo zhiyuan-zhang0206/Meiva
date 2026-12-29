@@ -1,0 +1,12 @@
+exports = ["deepseek.py", "deepseek_wire.py", "search.py", "wire.py"]
+
+[purity]
+"brave.py" = { mode = "off", why = "sends the Brave request and decodes its response using the provider wire plan" }
+"deepseek.py" = { mode = "off", why = "runs DeepSeek Search and Fetch HTTP requests under the caller's pacing and retry policies" }
+"search.py" = { mode = "off", why = "executes the configured search provider for each query through the ordered batch executor" }
+
+[uses]
+"brave.py" = ["wire.py"]
+"deepseek.py" = ["deepseek_wire.py", "wire.py"]
+"deepseek_wire.py" = ["wire.py"]
+"search.py" = ["brave.py", "deepseek.py", "wire.py"]

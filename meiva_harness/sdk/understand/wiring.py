@@ -1,8 +1,7 @@
 # meiva:note
 # Build the `UnderstandDeps` of this process: its models and knobs (module constants: tunables
-# with no user story), the model catalog, the bound agent's workspace and output site.
-# `understand_deps_for` takes the process facts as values; `understand_deps` reads them once from
-# this process's SDK installation.
+# with no user story), the Harness model catalog, and the workspace and output site received
+# in the SDK model request.
 
 from __future__ import annotations
 
@@ -15,7 +14,7 @@ from base.host.env.agent_slices import ModelOverrides
 from base.lm.provider_keys import ProviderKeys
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.sdk.understand.answer import OutputSite, RetryPolicy, UnderstandDeps
-from meiva_harness.sdk.understand.routing import UnderstandModels
+from meiva_harness.sdk.understand.planning.routing import UnderstandModels
 
 __all__ = ["understand_deps_for"]
 
@@ -34,8 +33,7 @@ RETRY = RetryPolicy(attempts=1, delay_seconds=2.0, max_delay_seconds=30.0)
 
 
 # meiva:note
-# The bound agent's `.exec_output/` site, under the Meiva home `context` carries, or None outside
-# an agent process.
+# The caller names its workspace and optional output site in the SDK model request.
 def understand_deps_for(
     *,
     catalog: ModelCatalog,

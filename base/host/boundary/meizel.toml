@@ -1,11 +1,12 @@
-exports = ["fields.py", "image_probe.py", "json_values.py", "options.py", "process.py", "tests", "untyped.py"]
+exports = ["arguments.py", "fields.py", "image_probe.py", "json_values.py", "options.py", "process.py", "tests", "untyped.py"]
 
 [uses]
 "fields.py" = ["json_values.py"]
-"tests" = ["fields.py", "image_probe.py", "options.py", "process.py"]
+"tests" = ["arguments.py", "fields.py", "image_probe.py", "options.py", "process.py"]
 
 [purity]
 "__init__.py" = "strict"
+"arguments.py" = "strict"
 "options.py" = "strict"
 "json_values.py" = "strict"
 "untyped.py" = "strict"

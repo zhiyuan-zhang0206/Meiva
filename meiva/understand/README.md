@@ -34,7 +34,7 @@ failed and the type of the error. Error wording alone never grants provider retr
 
 ## Key Dependencies
 - [meiva.files — File System](../docs/files.md) — `paths` uses the same path resolution (workspace-relative)
-- [Language Model Provider Layer](../../meiva_harness/docs/lm/lm/lm.md) — underlying chat model factory (the model of each content type is `wiring.MODELS`)
+- [Language Model Provider Layer](../../meiva_harness/docs/lm/lm/lm.md) — underlying chat model factory (the model of each content type is selected by the [Harness](../../meiva_harness/sdk/understand/wiring.py))
 
 ## Routing
 
@@ -68,5 +68,10 @@ The Gemini-only knob `MEDIA_RESOLUTION` (`high`) applies only when the chosen mo
 
 `meiva.understand` and `meiva.self.attach` ([meiva.self — Agent Self](../self/README.md)) are the agent's two ways to use a media file: attach puts the pixels in the agent's own context (it sees them itself, and they stay in the conversation); `understand` has a separate model answer in text and keeps the context small.
 
-## Structure
-`meiva/understand/__init__.py` is the namespace function: it validates through `plans.normalize` (no ambient reads), builds this process's `UnderstandDeps` in `wiring.py` (the only place that reads the configured model of each type and the knobs, the model catalog, the bound agent's workspace and output site) and calls `answer.run`. The deps are plain values; `understand_deps_for` takes the configuration and the process facts as arguments, `understand_deps` reads them once. What a target becomes is decided from values: `routing.py` holds the configured model of each type and picks the one model of a target, `content.py` classifies the files read as parts and builds the content blocks that model receives, `calls.py` plans the model call (build options, which configuration is refused before a model is built, how a suffix classifies a file) and `outputs.py` renders the saved copy of an answer and names the files that fall out of the ring. `answer.py` is the shell: it reads the files, builds the planned model through the real provider factory, invokes it and writes the saved files. Tests build the deps with `understand_deps_for`, give files under `tmp_path` and script the models through `llm_override`; the plans are asserted on values.
+## Execution boundary
+
+The SDK sends a validated [ARP request](../../base/api_contracts/harness/model/operations.py)
+with its resolved workspace and output directory. The Meiva Harness owns file
+reads, model calls, and saving answers. It saves successful results after the
+batch returns, in input order, so their timestamped files sort in the order
+the caller submitted them.

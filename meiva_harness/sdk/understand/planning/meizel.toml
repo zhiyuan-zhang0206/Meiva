@@ -1,0 +1,7 @@
+exports = ["calls.py", "content.py", "routing.py"]
+
+[purity]
+"." = "strict"
+
+[uses]
+"calls.py" = ["routing.py"]

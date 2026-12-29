@@ -4,7 +4,7 @@ Parent: [meiva.web — Web Access](web.md).
 
 ## Choosing
 
-Each call's provider is a constant in `meiva/web/wiring.py`; switching it is a code change:
+Search selects its engine in the [shared web config](../../../base/lm/web/config.py). Fetch selects its reader in [the Harness](../../../meiva_harness/sdk/web/wiring.py). Switching providers is a code change.
 
 | Constant | Value | Values | Selects |
 |---|---|---|---|
@@ -27,7 +27,7 @@ The values stay on the incumbent pair: adding a provider must not move them. The
 
 DeepSeek allows 5 requests per second per account across Search and Fetch and answers 429 above it, so `meiva.web` reserves DeepSeek request slots `1/DEEPSEEK_QPS` apart; a 12-wide batch waits locally before its attempts. An unthrottled batch draws 429 rejections and the retries make it slower than a paced one. The retry policy (3 attempts, exponential backoff, `Retry-After`) stays the second line of defence. Brave has no such pacing need at this workload.
 
-The deps carry the rate as a value (`qps`); `runner.py` builds one limiter per batch and every DeepSeek attempt of that batch waits for its reserved slot. A late wake-up or connection/server scheduling can compress actual request or receipt gaps: this is a reservation schedule, not a guarantee of network spacing or account-wide compliance. Two concurrent `meiva.web` calls in one process each pace themselves: the account limit is shared, the limiter is not. The limiter waits on the clock its caller hands the batch — the process clock from `meiva.web.search`/`fetch`, or a test's own `Timers` — so the spacing it enforces is a value, not the machine's own clock.
+The deps carry the rate as a value (`qps`); each batch builds one limiter and every DeepSeek attempt of that batch waits for its reserved slot. A late wake-up or connection/server scheduling can compress actual request or receipt gaps: this is a reservation schedule, not a guarantee of network spacing or account-wide compliance. Two concurrent `meiva.web` calls in one process each pace themselves: the account limit is shared, the limiter is not. The limiter waits on the clock its caller hands the batch — the process clock from `meiva.web.search`/`fetch`, or a test's own `Timers` — so the spacing it enforces is a value, not the machine's own clock.
 
 The DeepSeek path authenticates with DEEPSEEK_API_KEY, clamps count to the DeepSeek result ceiling, maps each result to SearchResult with kind web and the snippet-or-summary text, waits on the batch's rate limiter before every request attempt, and raises SearchError or FetchError carrying the provider's own error message.
 

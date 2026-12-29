@@ -8,19 +8,19 @@ from __future__ import annotations
 import pytest
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort
-from meiva.web.configs import BraveConfig
-from meiva.web.deepseek_wire import (
+from base.lm.web.config import BraveConfig
+from base.lm.web.http.errors import FetchError, SearchError
+from base.lm.web.providers.deepseek_wire import (
     deepseek_page,
 )
-from meiva.web.errors import FetchError, SearchError
-from meiva.web.wire import (
+from base.lm.web.providers.wire import (
     Hit,
     Page,
     brave_hits,
     brave_request,
     jina_page,
-    plan_answer,
 )
+from meiva_harness.sdk.web.request import plan_answer
 
 
 def test_brave_request_needs_a_key() -> None:

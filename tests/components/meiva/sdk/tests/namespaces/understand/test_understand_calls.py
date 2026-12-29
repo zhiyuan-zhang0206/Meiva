@@ -10,18 +10,18 @@ import dataclasses
 
 import pytest
 
-from meiva.understand.errors import UnderstandError
-from meiva.understand.outputs import slugify
+from base.lm.understand.errors import UnderstandError
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.sdk.understand import wiring
-from meiva_harness.sdk.understand.calls import (
+from meiva_harness.sdk.understand.outputs import slugify
+from meiva_harness.sdk.understand.planning.calls import (
     EffortChoice,
     MediaSettings,
     plan_call,
     plan_text_call,
 )
-from meiva_harness.sdk.understand.content import MediaPart, content_for
-from meiva_harness.sdk.understand.routing import (
+from meiva_harness.sdk.understand.planning.content import MediaPart, content_for
+from meiva_harness.sdk.understand.planning.routing import (
     UnderstandModels,
     route,
 )

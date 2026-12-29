@@ -1,0 +1,11 @@
+exports = ["batch.py", "batch_plan.py", "targets.py"]
+
+[purity]
+"batch.py" = { mode = "off", why = "the executor behind the SDK batch APIs: it runs the worker over every item on threads under a semaphore and gathers the results in order; the max_concurrent contract it honours is checked by the strict batch_plan.py" }
+"batch_plan.py" = "strict"
+"targets.py" = { mode = "off", why = "runs the batch, collects worker failures and logs unknown exceptions before returning sanitized outcomes" }
+
+[uses]
+"batch.py" = ["batch_plan.py"]
+"targets.py" = ["batch.py"]
+"tests" = ["batch.py", "batch_plan.py"]

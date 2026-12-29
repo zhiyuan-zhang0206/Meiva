@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+from base.batching.targets import TargetFailure, run_targets
 from base.clock import Timers
 from base.host.net.resilience import Policy
-from meiva.web.errors import FetchError
-from meiva.web.plans import FetchPlan
-from meiva.web.policy import WEB_READ_POLICY
-from meiva.web.transport import RateLimiter
-from meiva_harness.sdk.targets import TargetFailure, run_targets
+from base.lm.web.http.errors import FetchError
+from base.lm.web.http.policy import WEB_READ_POLICY
+from base.lm.web.http.transport import RateLimiter
+from base.lm.web.plans import FetchPlan
 from meiva_harness.sdk.web import reader
 from meiva_harness.sdk.web.deps import FetchDeps
 

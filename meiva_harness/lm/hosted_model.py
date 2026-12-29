@@ -8,26 +8,12 @@ from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_slices import AgentSlices
 from base.lm.provider_keys import ProviderKeys
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials, read_credentials_file
-from meiva_harness.lm.catalog import ModelCatalog
+from meiva_harness.lm.catalog import ModelCatalog, model_key_alias
 from meiva_harness.lm.factory import build_chat_model_bound
 
 
 class HarnessModelUnavailableError(RuntimeError):
     """The launch spec cannot bind a chat model; the turn is refused before submission."""
-
-
-def model_key_alias(model: str, catalog: ModelCatalog) -> str | None:
-    """The name of the provider credential `model` needs, or None for an unknown model."""
-    if model not in catalog.models:
-        return None
-    return next(
-        (
-            binding.key_env
-            for prefix, binding in catalog.bindings.items()
-            if model.startswith(prefix)
-        ),
-        None,
-    )
 
 
 def read_spec_credentials(spec: HarnessLaunchSpec) -> HostCredentials:
@@ -81,6 +67,5 @@ def bind_harness_model(
 __all__ = [
     "HarnessModelUnavailableError",
     "bind_harness_model",
-    "model_key_alias",
     "read_spec_credentials",
 ]

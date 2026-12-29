@@ -1,0 +1,9 @@
+exports = ["errors.py", "policy.py", "request.py", "transport.py"]
+
+[purity]
+"policy.py" = { mode = "off", why = "binds the shared web read policy to the host HTTP retry classifier" }
+"transport.py" = { mode = "off", why = "opens provider HTTP connections and executes the retry and pacing policies using caller-supplied timers and entropy" }
+
+[uses]
+"tests" = ["pacing.py", "transport.py"]
+"transport.py" = ["errors.py", "failures.py", "pacing.py", "policy.py", "request.py"]
