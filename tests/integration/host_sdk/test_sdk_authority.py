@@ -113,8 +113,6 @@ from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import (
     record_hosted,
     set_runner,
 )
-from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
-from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from mmhr.deploy_tools.composition.tests.host.birth_fixture import (
     capability_bridge,
     fixture_fleet,
@@ -215,15 +213,6 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
     home = tmp_path.resolve()
     writes = _host(home)
     turns = RecordedTurns()
-    configs = HostHarnessConfig(
-        Harness.CLAUDE_CODE,
-        home,
-        {"HOME": str(home)},
-        Path(sys.executable),
-        home,
-        meiva_home=Path("/meiva-home"),
-        settings=prompt_settings(),
-    )
     delivery = AgentMessageDelivery(writes)
     fleet = fixture_fleet(home / "state", (AGENT, 42))
     async with AsyncExitStack() as lifetime:
@@ -234,7 +223,7 @@ async def test_live_sdk_lease_refuses_writes_after_handoff_and_revokes(
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        with sdk.tools(AGENT, configs).register(caller.pid):
+        with sdk.tools(AGENT).register(caller.pid):
             assert await _request(caller, b"identity") == str(AGENT)
             assert "needs text or an attached file" in await _request(caller, b"send-blank")
             drop_hosted(writes.node.host_db, AGENT)
@@ -363,16 +352,7 @@ async def test_ordinary_agent_sdk_reads_require_a_registered_process(
         caller = await lifetime.enter_async_context(_tool_process(path))
         await _reject_unauthorized(caller, b"list")
         await _reject_unauthorized(caller, b"status")
-        configs = HostHarnessConfig(
-            Harness.CLAUDE_CODE,
-            home,
-            {"HOME": str(home)},
-            Path(sys.executable),
-            home,
-            meiva_home=Path("/meiva-home"),
-            settings=prompt_settings(),
-        )
-        launch = sdk.tools(AGENT, configs)
+        launch = sdk.tools(AGENT)
         assert launch.peer_tools == ()
         with launch.register(caller.pid):
             assert (await _request(caller, b"list")).endswith("cluster_unavailable")
@@ -388,7 +368,7 @@ async def test_ordinary_agent_sdk_reads_require_a_registered_process(
             assert (await _request(caller, b"last")).endswith("unavailable")
         bridge = _sdk_test_bridge(home, writes, turns, fleet)
         sdk.register_external_bridge(bridge)
-        launch = sdk.tools(AGENT, configs)
+        launch = sdk.tools(AGENT)
         assert launch.peer_tools == (
             "list_agents",
             "get_status",
@@ -519,9 +499,6 @@ class _Slots:
 
     def running_slot(self, pid: int) -> ScheduleRun | None:
         return self.running.get(pid)
-
-    def workspace(self, owner: UUID) -> Path:
-        return Path("/workspaces") / str(owner)
 
 
 async def test_a_schedule_process_cannot_use_agent_or_schedule_features_even_with_a_bridge(
@@ -716,15 +693,6 @@ async def test_live_sdk_set_steps_persists_reports_the_change_and_enforces_hando
     now = datetime(2026, 12, 15, 11, 0, tzinfo=UTC)
     turns = RecordedTurns()
     changed: list[UUID] = []
-    configs = HostHarnessConfig(
-        Harness.CLAUDE_CODE,
-        home,
-        {"HOME": str(home)},
-        Path(sys.executable),
-        home,
-        meiva_home=Path("/meiva-home"),
-        settings=prompt_settings(),
-    )
     steps = HostSteps(writes, lambda: now)
     async with AsyncExitStack() as lifetime:
         path = host_sdk_socket_path(home, lifetime)
@@ -734,7 +702,7 @@ async def test_live_sdk_set_steps_persists_reports_the_change_and_enforces_hando
         sdk.register_external_bridge(bridge)
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_tool_process(path))
-        enabled = sdk.tools(AGENT, configs)
+        enabled = sdk.tools(AGENT)
         assert enabled.may_set_steps
 
         with enabled.register(caller.pid):

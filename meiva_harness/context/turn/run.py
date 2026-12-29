@@ -29,6 +29,7 @@ from base.host.boundary.untyped import object_mapping
 from base.host.env.agent_slices import AgentSlices
 from base.native_process.runtime_incarnation import RuntimeIncarnation
 from base.packages.composer_commands import CommandCatalog
+from base.paths import agent_workspace_path
 
 from ..extensions import EMPTY, ExtensionRegistry
 from .progress import TurnProgress
@@ -192,11 +193,8 @@ class HarnessContext:
         return agent_id
 
     def agent_workspace(self) -> Path:
-        """The workspace the host registered for this run's agent."""
-        workspace = self.require_identity().workspace
-        if workspace is None:
-            raise RuntimeError("this HarnessContext carries no registered agent workspace")
-        return workspace
+        """The canonical workspace of this run's Agent."""
+        return agent_workspace_path(self.require_meiva_home(), self.require_agent_id())
 
     hosted_resources: HostedTurnResources | None = None
     """The actual turn's domains and late completions, shared by copied contexts."""

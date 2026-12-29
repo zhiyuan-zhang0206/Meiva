@@ -125,7 +125,7 @@ def _setup_synthetic_roster_host(
         Lock(),
     )
     writes = HostLocalWrites(node, lambda _p, _a: False, _NoWake())
-    shells = HostShells(writes, home, lambda: _BASE_TIME)
+    shells = HostShells(writes, home, lambda: _BASE_TIME, meiva_home=home)
     shells.open()
     workers = user_worker_identities(registry, agents, lambda _entry: "model-x")
     schedule_calls: list[int] = []

@@ -8,16 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # meiva:note
-# Background command output is teed to `.shell_logs/` inside the agent's workspace and the session capture. The log survives session close and scrollback limits and lives at a predictable spot: the workspace is the default base of the agent's file and shell tools, so `.shell_logs/<sid>_<name>.log` is readable by relative path, and the path is reconstructable from the session id alone. Sibling of `.exec_output/` (oversized exec-output overflow), with its own ring so the two cannot evict each other.
-OUTPUT_DIRNAME = ".shell_logs"
-
-# meiva:note
 # Ring: keep the most recent N logs per workspace and prune older ones, so the directory does not grow unbounded across a long-lived agent.
 OUTPUT_KEEP = 20
-
-
-def output_dir(workspace: Path) -> Path:
-    return workspace / OUTPUT_DIRNAME
 
 
 def log_path(directory: Path, session_id: int, name: str) -> Path:

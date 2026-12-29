@@ -778,7 +778,7 @@ def _measure_roster_size(total_agents: int, hidden_fraction: float) -> RosterPoi
             home, agent_ids, visible_count=visible_count, cluster_id=f"scale-roster-{total_agents}"
         )
         writes = HostLocalWrites(node, lambda _p, _a: False, _NoWake())
-        shells = HostShells(writes, home.resolve(), lambda: _BASE_TIME)
+        shells = HostShells(writes, home.resolve(), lambda: _BASE_TIME, meiva_home=home.resolve())
         shells.open()
         activity = UserActivity(
             writes=writes,

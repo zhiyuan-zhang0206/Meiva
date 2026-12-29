@@ -134,7 +134,7 @@ def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None
     tools = HostToolLaunch(
         root / "sdk.sock",
         Path(sys.executable),
-        UUID(int=1),
+        UUID("0190a000-0000-7000-8000-000000000001"),
         lambda _: nullcontext(),
         may_send=False,
     )
@@ -157,6 +157,8 @@ def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None
     assert Path(env["MEIVA_PYTHON"]).is_file()
     assert env["MEIVA_PYTHON_EXECUTABLE"] == sys.executable
     assert env["MEIVA_HOST_SDK_SOCKET"] == str(tools.socket_path)
+    assert env["MEIVA_AGENT_ID"] == str(tools.agent_id)
+    assert env["MEIVA_EXTERNAL_TOOL"] == "1"
     assert session.config.developer_instructions is not None
     assert "meiva.self.AGENT_ID" in session.config.developer_instructions
     assert "meiva.agents.send_message" not in session.config.developer_instructions
@@ -167,14 +169,14 @@ import os
 from pathlib import Path
 import meiva
 
-assert 'MEIVA_HOME' not in os.environ and 'MEIVA_DB_URL' not in os.environ
+assert 'MEIVA_DB_URL' not in os.environ
 assert Path(meiva.__file__).resolve().is_relative_to(Path(os.environ['MEIVA_PYTHON']).parents[4])
 meiva.help()
 for namespace in (meiva.self, meiva.agents, meiva.ui, meiva.files, meiva.schedules):
     meiva.help(namespace)
 assert meiva.self.ALIAS == 42
 assert str(meiva.self.AGENT_ID) == '0190a000-0000-7000-8000-000000000001'
-assert meiva.files.workspace() == Path.cwd()
+assert meiva.files.workspace() == Path(os.environ['MEIVA_HOME']) / 'workspaces' / os.environ['MEIVA_AGENT_ID']
 assert not meiva.agents.list_agents(limit=20).agents
 assert meiva.agents.get_status(43).status == 'idling'
 assert meiva.agents.get_last_message(43).text == 'last'
@@ -194,13 +196,13 @@ async def test_code_mode_sdk_without_settings_or_postgres(tmp_path: Path) -> Non
 
 
 async def _code_mode_round_trip(work: Path, socket: Path) -> None:
-    tools = HostToolLaunch(socket, Path(sys.executable), UUID(int=1), lambda _: nullcontext())
+    agent = UUID("0190a000-0000-7000-8000-000000000001")
+    tools = HostToolLaunch(socket, Path(sys.executable), agent, lambda _: nullcontext())
     replies: dict[str, dict[str, object]] = {
         "identity": {
             "result": "identity",
             "agent": "0190a000-0000-7000-8000-000000000001",
             "alias": 42,
-            "workspace": str(work),
         },
         "read_agents": {
             "result": "agent_directory",
@@ -242,7 +244,12 @@ async def _code_mode_round_trip(work: Path, socket: Path) -> None:
             writer.close()
             await writer.wait_closed()
 
-    env = {"HOME": str(work), "PATH": "/usr/bin:/bin", **tools.environment()}
+    env = {
+        "HOME": str(work),
+        "MEIVA_HOME": str(work),
+        "PATH": "/usr/bin:/bin",
+        **tools.environment(),
+    }
     _ = (work / "meiva.py").write_text("raise RuntimeError('workspace shadowed the SDK')\n")
     async with await asyncio.start_unix_server(handle, socket):
         child = await asyncio.create_subprocess_exec(

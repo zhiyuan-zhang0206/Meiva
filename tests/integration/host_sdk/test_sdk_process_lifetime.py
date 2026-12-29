@@ -4,7 +4,6 @@ import os
 import sys
 from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager, suppress
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -100,8 +99,6 @@ from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import (
     record_hosted,
 )
 from mmhr.agent_host.invocation.provider.sdk_tools import ProcessSDKRegistration
-from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
-from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from mmhr.deploy_tools.composition.tests.host.birth_fixture import (
     alone_alias_at_birth,
     birth_writer,
@@ -232,29 +229,13 @@ class _Slots:
     def running_slot(self, pid: int) -> ScheduleRun | None:
         return self.running.get(pid)
 
-    def workspace(self, owner: UUID) -> Path:
-        return Path("/workspaces") / str(owner)
-
-
-def _config(home: Path) -> HostHarnessConfig:
-    return HostHarnessConfig(
-        Harness.CLAUDE_CODE,
-        home,
-        {"HOME": str(home)},
-        Path(sys.executable),
-        home,
-        meiva_home=Path("/meiva-home"),
-        settings=prompt_settings(),
-    )
-
 
 def _register_process(
     sdk: HostSDKServer,
     pid: int,
-    config: HostHarnessConfig,
 ) -> ProcessSDKRegistration:
     registration = ProcessSDKRegistration()
-    registration.follow(sdk.tools(AGENT, config), pid)
+    registration.follow(sdk.tools(AGENT), pid)
     return registration
 
 
@@ -291,7 +272,7 @@ async def test_sdk_follows_the_provider_process_after_its_turn_settled(tmp_path:
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))
         outsider = await lifetime.enter_async_context(_caller(path, nested=False))
-        registration = _register_process(sdk, cli.pid, _config(home))
+        registration = _register_process(sdk, cli.pid)
 
         _ = await complete_codex(home, writes)
 
@@ -352,9 +333,7 @@ async def test_a_nested_harness_process_spawns_and_schedules_and_an_outsider_can
         # The harness process is registered; the SDK caller is the Python it started.
         harness = await lifetime.enter_async_context(_caller(path, nested=True))
         outsider = await lifetime.enter_async_context(_caller(path, nested=False))
-        with sdk.register_harness_process(
-            parent.agent, state.registry.workspaces[parent.agent], harness.pid
-        ):
+        with sdk.register_harness_process(parent.agent, harness.pid):
             for effect in effects:
                 assert _refusal(await _request(outsider, _wire(effect))) == "unauthorized"
             assert state.registry.entry(OTHER_AGENT) is None
@@ -387,7 +366,7 @@ async def test_sdk_refuses_the_process_once_its_agent_moved(tmp_path: Path) -> N
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         cli = await lifetime.enter_async_context(_caller(path, nested=True))
-        registration = _register_process(sdk, cli.pid, _config(home))
+        registration = _register_process(sdk, cli.pid)
         assert await _request(cli, b"identity") == str(AGENT)
 
         drop_hosted(writes.node.host_db, AGENT)
@@ -445,14 +424,11 @@ async def test_self_restart_and_timeline_use_the_authenticated_process(
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
-        profile = (
-            _config(home) if origin is Harness.MEIVA else replace(_config(home), harness=origin)
-        )
-        registration = _register_process(sdk, caller.pid, profile)
-        _ = lifetime.callback(registration.close)
         if origin is Harness.MEIVA:
-            registration.close()
-            _ = lifetime.enter_context(sdk.register_harness_process(AGENT, home, caller.pid))
+            _ = lifetime.enter_context(sdk.register_harness_process(AGENT, caller.pid))
+        else:
+            registration = _register_process(sdk, caller.pid)
+            _ = lifetime.callback(registration.close)
 
         _ = await complete_codex(home, writes)
         tables_before = _tables(writes)
@@ -480,7 +456,7 @@ async def test_socket_lifecycle_and_shell_rows_enforce_principal_refusals(
     home = tmp_path.resolve()
     writes = _host(home)
     now = datetime(2026, 12, 17, tzinfo=UTC)
-    shells = HostShells(writes, home, lambda: now, token_factory=lambda: "tok-1")
+    shells = HostShells(writes, home, lambda: now, meiva_home=home, token_factory=lambda: "tok-1")
     shells.open()
     restarts: list[UUID] = []
 
@@ -540,15 +516,14 @@ async def test_socket_lifecycle_and_shell_rows_enforce_principal_refusals(
                 "reason": "unauthorized",
             }, type(request).__name__
 
-        config = _config(home)
-        registration = _register_process(sdk, caller.pid, config)
+        registration = _register_process(sdk, caller.pid)
         registration.close()
         for request in requests:
             assert _reply_object(await _request(caller, _wire(request))) == {
                 "result": "refused",
                 "reason": "unauthorized",
             }, type(request).__name__
-        with sdk.register_harness_process(AGENT, home, caller.pid):
+        with sdk.register_harness_process(AGENT, caller.pid):
             assert _reply_object(await _request(caller, _wire(restart_request))) == {
                 "result": "restart_queued"
             }
@@ -579,7 +554,7 @@ async def test_socket_lifecycle_rows_report_missing_hooks(tmp_path: Path) -> Non
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_caller(path, nested=True))
-        _ = _register_process(sdk, caller.pid, _config(home))
+        _ = _register_process(sdk, caller.pid)
         restart = RestartSelf(
             message="m",
             config_overlay=SelfRestartOverlay(harness=Harness.CODEX, llm_model="m"),
@@ -671,12 +646,11 @@ async def test_sdk_self_rows_dispatch_questions_steps_and_identity(tmp_path: Pat
     def caller() -> AgentCaller:
         return AgentCaller(
             AGENT,
-            workspace=home,
             alias_for=fleet.alias,
         )
 
     identity = await sdk_routes.dispatch(service, caller(), IdentifyCaller())
-    assert identity == CallerIdentity(agent=AGENT, workspace=home, alias=42)
+    assert identity == CallerIdentity(agent=AGENT, alias=42)
     body = parse_ask_items([{"title": "Which option?"}])
     asked = await sdk_routes.dispatch(
         service, caller(), AskUser(body=body, operation_key="sdk-ask")

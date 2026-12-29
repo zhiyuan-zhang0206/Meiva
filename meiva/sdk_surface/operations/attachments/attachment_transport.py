@@ -17,11 +17,10 @@ from base.api_contracts.harness.arp.jsonl import ModelFacts
 from base.daemon.host_sdk import (
     HostSDKClient,
     HostSDKError,
-    HostSDKTransportError,
     host_sdk_client,
 )
 from base.host.boundary.json_values import is_object_dict
-from base.host.env.agent_env import host_schedule_sdk_socket_from
+from base.host.env.agent_env import EXTERNAL_TOOL_ENV, host_schedule_sdk_socket_from
 from base.paths.expand import expand_home, resolve_in
 from base.paths.home import home_from_env, user_home
 from meiva.sdk_surface.context.process import process_context
@@ -123,11 +122,13 @@ def host_client() -> HostSDKClient | None:
 
 
 # meiva:note
-# Whether this is a tool process of an external harness, such as its shell: the Host gave it the
-# SDK socket, but no context is bound. The Meiva Harness's exec child binds one, and a script or
-# schedule an agent launches builds one from the id in its environment.
+# An external tool uses its launch facts without binding a turn context. A socket-only tool
+# also uses the external help profile. The Meiva Harness exec child and schedule entry bind
+# their own contexts.
 def is_external_tool_process() -> bool:
-    return process_context.ambient_context() is None and host_client() is not None
+    if process_context.ambient_context() is not None:
+        return False
+    return host_process_environ().get(EXTERNAL_TOOL_ENV) == "1" or host_client() is not None
 
 
 # meiva:note
@@ -137,20 +138,6 @@ def external_tool_home() -> Path | None:
     if not is_external_tool_process():
         return None
     return home_from_env(host_process_environ(), user_home=user_home())
-
-
-# meiva:note
-# The workspace of an external harness tool process, read from its host SDK identity. When the
-# socket is unreachable (e.g. an offline probe with no listener), returns `None` so global skills
-# under `MEIVA_HOME/skills/` remain readable; protocol and refusal errors still propagate.
-def external_tool_workspace() -> Path | None:
-    client = host_client()
-    if client is None or process_context.ambient_context() is not None:
-        return None
-    try:
-        return client.identity().workspace
-    except HostSDKTransportError:
-        return None
 
 
 # meiva:note

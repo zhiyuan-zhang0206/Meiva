@@ -16,7 +16,7 @@ from base.api_contracts.host.capabilities.host_capability_wire import SearchMemo
 from base.daemon.host_sdk import host_sdk_client
 from base.host.boundary.arguments import coerce_str, coerce_typed
 from base.host.env.agent_env import MEIVA_HOME_ENV
-from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.process import agent_identity, process_context
 from meiva.sdk_surface.introspection.render.const import const
 from meiva.sdk_surface.operations.attachments import attachment_transport
 
@@ -57,7 +57,7 @@ def __getattr__(name: str) -> Path:
 # meiva:note
 # The shared pool: the bound context's (its hosted pool, else its home's), else the pool of the home
 # the launching host named in `MEIVA_HOME` — the case of a bare process a host started, such as an
-# external harness's CodeAct subprocess, which binds no context. A process that is neither bound
+# external harness's Code Mode subprocess, which binds no context. A process that is neither bound
 # nor host-launched has no pool; the refusal is an `AttributeError`, as the module hook's must be.
 def _shared_root() -> Path:
     ctx = process_context.ambient_context()
@@ -72,22 +72,11 @@ def _shared_root() -> Path:
     return base.paths.memory_dir(home=home)
 
 
-# meiva:note
-# The personal folder: the workspace of the agent the host SDK socket identifies when this process
-# holds one (bound or bare, as `meiva.self.AGENT_ID` reads it), else that of the bound context's
-# agent.
 def _personal_root() -> Path:
-    host = host_sdk_client(attachment_transport.host_process_environ())
-    if host is not None:
-        return host.identity().workspace / "memory"
-
-    from meiva.sdk_surface.context.process.agent_identity import agent_id
-
-    ctx = process_context.ambient_context()
-    owner = None if ctx is None else agent_id(ctx)
-    if ctx is None or owner is None:
+    workspace = agent_identity.local_workspace()
+    if workspace is None:
         raise AttributeError("meiva.memory.PERSONAL_PATH needs an established agent identity")
-    return ctx.agent_workspace() / "memory"
+    return workspace / "memory"
 
 
 def pool_root() -> Path:

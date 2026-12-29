@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS
-from base.api_contracts.runtime.agent.identity import AgentIdentity
+from base.api_contracts.runtime.agent.identity import AgentIdentity, parse_agent_uuid
+from base.host.env.agent_env import AGENT_ID_ENV, EXTERNAL_TOOL_ENV
+from base.paths import agent_workspace_path
+from base.paths.home import resolve_meiva_home
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.context.process.model.context import MeivaContext
 from meiva.sdk_surface.context.process.model.identity_plan import (
@@ -56,6 +61,19 @@ def agent_id(context: MeivaContext | None = None) -> UUID | None:
     """
     facts = caller_facts(_bound(context))
     return None if facts is None else facts.agent_id
+
+
+def local_workspace(context: MeivaContext | None = None) -> Path | None:
+    """Resolve a local workspace without a Host capability call."""
+    context = context if context is not None else process_context.ambient_context()
+    if context is not None:
+        return context.agent_workspace() if agent_id(context) is not None else None
+    if os.environ.get(EXTERNAL_TOOL_ENV) != "1":
+        return None
+    raw = os.environ.get(AGENT_ID_ENV)
+    return (
+        None if raw is None else agent_workspace_path(resolve_meiva_home(), parse_agent_uuid(raw))
+    )
 
 
 def require_agent_id(context: MeivaContext | None = None) -> UUID:

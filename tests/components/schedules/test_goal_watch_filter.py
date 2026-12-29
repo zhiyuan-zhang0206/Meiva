@@ -56,7 +56,7 @@ def _host(statuses: list[Answer]) -> Callable[[HostSDKRequest], Answer]:
         if isinstance(request, ReadAgentStatus) and statuses:
             return statuses.pop(0)
         if isinstance(request, IdentifyCaller):
-            return CallerIdentity(agent=_LAUNCHER, workspace=Path("/workspace"), alias=7)
+            return CallerIdentity(agent=_LAUNCHER, alias=7)
         if isinstance(request, SendToAgent):
             return SendDelivered()
         return HostSDKRefusal(reason="invalid_request")

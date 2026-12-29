@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from uuid import RFC_4122, UUID
 
 __all__ = [
@@ -89,8 +88,6 @@ class AgentIdentity:
 
     - `agent_id`: the UUID of the agent whose work this process attributes its calls to; None for
       a process with no agent (a gateway-hosted schedule).
-    - `workspace`: the workspace the host registered for that agent; None in a launched script,
-      which asks the host.
     - `owns_loop`: True where this process is the agent's own turn path (the exec child, a host
       turn); False in a script the agent launched, which must not compact or restart the agent
       whose identity it carries.
@@ -101,4 +98,3 @@ class AgentIdentity:
     agent_id: UUID | None
     owns_loop: bool
     actor: str | None = None
-    workspace: Path | None = None

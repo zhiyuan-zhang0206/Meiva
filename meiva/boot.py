@@ -33,7 +33,7 @@ from base.api_contracts.runtime.machine_identity import MachineFacts, MachineIde
 from base.clock import SYSTEM_TIMERS, Clock
 from base.clock.system_zone import system_clock
 from base.host.boundary.untyped import object_mapping
-from base.host.env.agent_env import AGENT_ID_ENV, SCHEDULE_ID_ENV
+from base.host.env.agent_env import AGENT_ID_ENV, EXTERNAL_TOOL_ENV, SCHEDULE_ID_ENV
 from base.host.env.agent_slices import CHILD_SETTING_NAMES, LaunchedFields, setting_default
 from base.host.env.credential_contract import FORBIDDEN_ENV_NAMES
 from base.host.env.credentials import CredentialSource, HostCredentials
@@ -154,6 +154,9 @@ def launched_identity(env: Mapping[str, str]) -> AgentIdentity | None:
 def launched_context(*, env: Mapping[str, str]) -> MeivaContext | None:
     """Build the SDK process context from its launch environment."""
     guard_default_logging()
+    # External tools inherit an Agent for local paths, but do not have a Meiva turn context.
+    if env.get(EXTERNAL_TOOL_ENV) == "1":
+        return None
     identity = launched_identity(env)
     if identity is None:
         return None
@@ -198,7 +201,7 @@ def _launch_facts(context: MeivaContext | None, env: Mapping[str, str]) -> Launc
     return LaunchFacts(
         context_bound=context is not None,
         identity=_identity_facts(context),
-        env_has_agent_id=AGENT_ID_ENV in env,
+        env_has_agent_id=AGENT_ID_ENV in env and env.get(EXTERNAL_TOOL_ENV) != "1",
         env_has_schedule_id=SCHEDULE_ID_ENV in env,
     )
 

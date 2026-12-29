@@ -1,6 +1,5 @@
 """Requests and replies on the Host capability socket."""
 
-from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -78,7 +77,6 @@ class IdentifyCaller(SdkWire):
 class CallerIdentity(SdkWire):
     result: Literal["identity"] = "identity"
     agent: UUID7
-    workspace: Path
     alias: AgentAlias | None = None
 
 

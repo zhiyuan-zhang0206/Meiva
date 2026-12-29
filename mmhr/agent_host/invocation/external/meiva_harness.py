@@ -73,9 +73,7 @@ from .meiva_harness_records import read_records
 class HarnessProcessSDK(Protocol):
     path: Path
 
-    def register_harness_process(
-        self, agent: UUID, workspace: Path, pid: int
-    ) -> AbstractContextManager[None]: ...
+    def register_harness_process(self, agent: UUID, pid: int) -> AbstractContextManager[None]: ...
 
 
 class MeivaHarnessSessions:

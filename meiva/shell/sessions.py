@@ -19,6 +19,7 @@ from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import PROCESS_RECIPES
 from base.host.runtime_interpreter import runtime_venv
 from base.paths import repo_root
+from meiva.sdk_surface.context.process.agent_identity import local_workspace
 from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.shell import session_env, session_plan
 from meiva.shell.env_forwarding import cwd_is_inside_checkout
@@ -36,7 +37,10 @@ class HostShellSessions:
         return self._host_client
 
     def workspace(self) -> Path:
-        return self._host_client.identity().workspace
+        workspace = local_workspace()
+        if workspace is None:
+            raise RuntimeError("Shell sessions require an established local Agent workspace")
+        return workspace
 
     @staticmethod
     def _backend(pty_socket: Path) -> PtySessionBackend:
@@ -164,7 +168,7 @@ def host_sessions() -> HostShellSessions:
 
 
 # meiva:note
-# Allocate the next session id and create the shell session. Internal: `new()` and the background runs use it. `cwd` defaults to the agent's workspace as the agent host names it.
+# Allocate the next session id and create the shell session. Internal: `new()` and the background runs use it. `cwd` defaults to the agent's workspace derived from the local Agent identity.
 def create_session(
     name: str | None = None,
     *,

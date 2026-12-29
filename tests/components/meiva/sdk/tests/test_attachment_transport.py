@@ -84,8 +84,8 @@ def test_register_gates_on_the_model_its_settings_configure(
 
 
 # meiva:note
-# `meiva.self.attach` resolves a relative path under the workspace the bound identity carries. The
-# context's Meiva home differs from it, so a path built from a home would not find the file.
+# Attachment paths use the context's Meiva home and Agent UUID, independently of the
+# account home and of the home used by the test suite.
 def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
     tmp_path: Path,
     model_catalog: ModelCatalog,
@@ -101,7 +101,8 @@ def test_attach_resolves_a_relative_path_under_the_identitys_workspace(
     context_home = tmp_path / "context-home"
     user_home = tmp_path / "user-home"
     pin_agent(7, meiva_home=unit_home)
-    image = fixture_workspace(7, unit_home) / "result.png"
+    image = fixture_workspace(7, context_home) / "result.png"
+    image.parent.mkdir(parents=True)
     image.write_bytes(b"png")
     bound = process_context.current_context()
     process_context.unbind_context()

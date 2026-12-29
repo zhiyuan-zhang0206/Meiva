@@ -98,10 +98,7 @@ def run(
     # back to $HOME — the same base files.resolve uses, never the process
     # cwd, so the two surfaces agree in every state.
     if cwd is None:
-        host_client = attachment_transport.host_client()
-        if host_client is not None:
-            cwd = str(host_client.identity().workspace)
-        elif process_context.in_exec_turn():
+        if process_context.in_exec_turn():
             from meiva.files import cwd as _cwd
 
             cwd = str(_cwd.get())

@@ -31,7 +31,6 @@ from base.paths.home import user_home
 from meiva.sdk_surface.context.installation.state import installed
 from meiva.sdk_surface.context.process import agent_identity, process_context
 from meiva.sdk_surface.context.process.model.context import MeivaContext
-from meiva.sdk_surface.operations.attachments import attachment_transport
 
 
 def _home() -> Path:
@@ -52,44 +51,21 @@ def workspace() -> Path:
     return workspace_base()
 
 
-# meiva:note
-# The base a relative path resolves against: the agent's workspace, or `$HOME` before a process
-# identity is bound. The workspace is a framework concept, so it lives here in the SDK core -
-# plugins may layer cwd tracking on top, but the no-plugin baseline must not silently fall back
-# to `$HOME`. The workspace is the one the host registered: the host SDK names it,
-# else the bound context carries it. Before a context carrying an identity is bound (test / dev REPL
-# without a bootstrap) there is no workspace; `Path.home()` is the documented pre-bootstrap base,
-# read per call so a changed `$HOME` takes effect immediately. The one owner of this rule: a
-# caller that resolves many paths reads the base once and passes it down.
 def workspace_base() -> Path:
-    host = attachment_transport.host_client()
-    if host is not None:
-        return host.identity().workspace
-    aid = agent_identity.agent_id()
-    if aid is None:
-        return _home()
-    return process_context.current_context().agent_workspace()
+    """The base for relative paths before a logical cwd is in use."""
+    return agent_identity.local_workspace() or _home()
 
 
-# meiva:note
-# The same base for the agent `context` acts as: the workspace the Host names when one launched this
-# process, else the one under the Meiva home the context carries, and the invoking user's home
-# before an identity is established.
-# A caller that holds the process context (an agent turn, a self action) takes the base from here
-# and reads no home of its own; `workspace_base()` is the form for a caller with no context in
-# hand.
 def workspace_base_for(context: MeivaContext) -> Path:
-    if agent_identity.agent_id(context) is None:
-        return context.require_user_home()
-    host = attachment_transport.host_client()
-    return context.agent_workspace() if host is None else host.identity().workspace
+    return agent_identity.local_workspace(context) or context.require_user_home()
 
 
 def default_cwd() -> str:
     """Initial cwd for a fresh agent state: the agent's own workspace."""
-    if agent_identity.agent_id() is not None:
-        with contextlib.suppress(RuntimeError):
-            return str(workspace_base())
+    with contextlib.suppress(RuntimeError):
+        workspace = agent_identity.local_workspace()
+        if workspace is not None:
+            return str(workspace)
     return str(user_home())
 
 

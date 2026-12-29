@@ -652,7 +652,7 @@ def open_runtime_harnesses(
     configs: dict[UUID, HostHarnessConfig],
     settings: Callable[[AgentConfig], HostHarnessConfig],
     clock: Clock,
-    register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None,
+    register_tools: Callable[[UUID], HostToolLaunch] | None,
     rng: random.Random,
 ) -> RuntimeHarnesses:
     writes = runtime.writes

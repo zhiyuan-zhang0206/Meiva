@@ -110,7 +110,7 @@ def meiva_test_home(tmp_path: Path) -> Path:
 # The workspace of agent 1 under that home, with no dumps in it: the auto-compact tests run as agent 1 and write where the production code writes.
 @pytest.fixture
 def agent_workspace(meiva_test_home: Path) -> Path:
-    workspace = fixture_workspace(1)
+    workspace = fixture_workspace(1, meiva_test_home)
     _clear(workspace / "message-history")
     return workspace
 

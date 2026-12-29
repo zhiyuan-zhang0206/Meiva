@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from uuid import UUID
 
 from base.native_process.ownership import OwnedProcess
@@ -23,7 +22,6 @@ class UnverifiedCallerError(PermissionError): ...
 class LaunchSession:
     process: OwnedProcess
     agent: UUID
-    workspace: Path
 
 
 # The SDK registration of one schedule script run: a caller only while the engine still lists

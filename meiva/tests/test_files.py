@@ -1,7 +1,7 @@
 # meiva:note
 # Unit tests for `meiva.files.read / write / append / edit / glob / delete`, over real files: each
 # test gets an independent `tmp_path`. Relative paths do not depend on the system cwd; by default
-# they resolve to the workspace registered on the bound identity (conftest globally
+# they resolve to the workspace derived from the bound identity (conftest globally
 # binds agent number 1), and before an identity is bound to `$HOME`. `~/...` goes through
 # expanduser and always points to `$HOME`; absolute paths are unchanged. The shared `workspace`
 # fixture pins agent number 1 and returns its workspace, under the
@@ -15,23 +15,18 @@ import os
 import resource
 import subprocess
 import sys
-from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import replace
 from multiprocessing import get_context
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 
 import meiva
-from meiva.mcps.tests.stub_daemon import CLOSE, Respond, StubDaemon, line
-from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
+from base.tests.agent_identity import fixture_workspace
 from meiva.sdk_surface.context.process import process_context
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva.tests.fixtures.workspace import workspace as workspace
-
-_AGENT_UUID = UUID("0190a000-0000-7000-8000-000000000001")
 
 # Permission tests are ineffective when run as root (root bypasses all fs permissions). CI container
 # defaults to root, local dev / prod is non-root.
@@ -245,26 +240,18 @@ def test_relative_resolves_to_home_before_identity(default_home: Path) -> None:
     assert (default_home / "out.txt").read_text() == "hi"
 
 
-# meiva:note
-# A Host names the Agent's workspace, which need not be the numbered directory under the Meiva home.
-# `meiva.files` and `meiva.self.attach` read the base through different doors and must agree, or an
-# Agent could not attach a file it just wrote by its relative name.
-def test_both_workspace_bases_are_the_one_the_host_names(
-    tmp_path: Path, stub_daemon: Callable[[Respond], StubDaemon]
-) -> None:
-    workspace = tmp_path / "host-workspace"
-    host = stub_daemon(
-        lambda _request: [
-            line({"result": "identity", "agent": str(_AGENT_UUID), "workspace": str(workspace)}),
-            CLOSE,
-        ]
+def test_both_workspace_bases_work_without_the_host_socket(tmp_path: Path) -> None:
+    pin_agent(7, meiva_home=tmp_path)
+    bound = replace(
+        process_context.current_context(),
+        environ={"MEIVA_HOST_SDK_SOCKET": str(tmp_path / "unavailable.sock")},
     )
-    pin_agent(7)
-    bound = replace(process_context.current_context(), environ={"MEIVA_HOST_SDK_SOCKET": host.path})
-    process_context.unbind_context()
     process_context.bind_context(bound)
-    assert meiva.files.workspace_base() == workspace
+    workspace = fixture_workspace(7, tmp_path)
+    assert meiva.files.workspace() == workspace
     assert meiva.files.workspace_base_for(bound) == workspace
+    _ = (workspace / "example.txt").write_text("local read", encoding="utf-8")
+    assert meiva.files.read("example.txt") == "local read"
 
 
 def test_tilde_expanduser(default_home: Path) -> None:

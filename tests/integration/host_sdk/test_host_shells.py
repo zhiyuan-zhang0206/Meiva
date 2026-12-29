@@ -33,7 +33,7 @@ from base.daemon.pty.paths import service_socket_path
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
-from base.paths import repo_root, run_dir
+from base.paths import agent_workspace_path, repo_root, run_dir
 from mmhr.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -170,16 +170,18 @@ async def _pty_service(home: Path) -> AsyncGenerator[PtySessionBackend]:
 
 async def _run_code_mode(
     sdk: HostSDKServer,
-    workspace: Path,
+    meiva_home: Path,
     action: str,
 ) -> dict[str, object]:
     env = {
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-        "HOME": os.environ.get("HOME", str(workspace)),
+        "HOME": os.environ.get("HOME", str(meiva_home)),
         "PYTHONPATH": f"{repo_root()}:{os.environ.get('PYTHONPATH', '')}",
-        "MEIVA_NODE_HOME": str(workspace.parent / "host"),
-        "MEIVA_HOME": str(workspace.parent / "meiva"),
+        "MEIVA_NODE_HOME": str(meiva_home),
+        "MEIVA_HOME": str(meiva_home),
         HOST_SDK_SOCKET_ENV: str(sdk.path),
+        "MEIVA_AGENT_ID": str(AGENT),
+        "MEIVA_EXTERNAL_TOOL": "1",
     }
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
@@ -190,7 +192,7 @@ async def _run_code_mode(
         env=env,
     )
     assert proc.pid is not None
-    with sdk.register_harness_process(AGENT, workspace, proc.pid):
+    with sdk.register_harness_process(AGENT, proc.pid):
         out, err = await asyncio.wait_for(proc.communicate(), timeout=20.0)
     assert proc.returncode == 0, f"Code Mode failed ({proc.returncode}): {err.decode()}"
     return TypeAdapter(dict[str, object]).validate_json(out)
@@ -206,7 +208,9 @@ def _read_system_inbox(writes: HostLocalWrites) -> list[tuple[str, str, str]]:
 
 def _make_shells(writes: HostLocalWrites, home: Path, clock: _Clock) -> HostShells:
     counter = count(1)
-    shells = HostShells(writes, home, clock.now, token_factory=lambda: f"tok-{next(counter)}")
+    shells = HostShells(
+        writes, home, clock.now, meiva_home=home, token_factory=lambda: f"tok-{next(counter)}"
+    )
     shells.open()
     return shells
 
@@ -251,8 +255,8 @@ async def _assert_activity_shell_count(activity: UserActivity, expected: int) ->
 @pytest.mark.asyncio
 async def test_code_mode_shells_lifecycle_and_active_counts(short_tmp: Path) -> None:
     home = short_tmp.resolve()
-    workspace = (home / "workspace").resolve()
-    workspace.mkdir()
+    workspace = agent_workspace_path(home, AGENT)
+    workspace.mkdir(parents=True)
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
     writes = _host(home, waker)
@@ -293,7 +297,7 @@ async def test_code_mode_shells_lifecycle_and_active_counts(short_tmp: Path) -> 
         assert shells.active_counts((AGENT,)) == {}
         await _assert_activity_shell_count(activity, 0)
 
-        res = await _run_code_mode(sdk, workspace, "lifecycle-create")
+        res = await _run_code_mode(sdk, home, "lifecycle-create")
         assert res["rc"] == 0
         assert Path(str(res["pwd"])).resolve() == workspace
         assert res["sid"] == 0
@@ -304,7 +308,7 @@ async def test_code_mode_shells_lifecycle_and_active_counts(short_tmp: Path) -> 
         assert (shells.db_path.stat().st_mode & 0o777) == 0o600
         await _assert_activity_shell_count(activity, 1)
 
-        killed = await _run_code_mode(sdk, workspace, "lifecycle-kill")
+        killed = await _run_code_mode(sdk, home, "lifecycle-kill")
         assert killed["listed"] == {}
         assert shells.active_counts((AGENT,)) == {}
         assert backend.list_sessions() == []
@@ -314,8 +318,8 @@ async def test_code_mode_shells_lifecycle_and_active_counts(short_tmp: Path) -> 
 @pytest.mark.asyncio
 async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
     home = short_tmp.resolve()
-    workspace = (home / "workspace").resolve()
-    workspace.mkdir()
+    workspace = agent_workspace_path(home, AGENT)
+    workspace.mkdir(parents=True)
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
     writes = _host(home, waker)
@@ -335,7 +339,7 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
         _wire_shell_capabilities(sdk, writes, home, clock, shells)
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
-        res = await _run_code_mode(sdk, workspace, "ttl-create")
+        res = await _run_code_mode(sdk, home, "ttl-create")
         assert res["sid"] == 0
         assert shells.active_counts((AGENT,)) == {AGENT: 1}
         assert len(backend.list_sessions()) == 1
@@ -350,8 +354,8 @@ async def test_ttl_reaper_kills_expired_pty_session(short_tmp: Path) -> None:
 @pytest.mark.asyncio
 async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Path) -> None:
     home = short_tmp.resolve()
-    workspace = (home / "workspace").resolve()
-    workspace.mkdir()
+    workspace = agent_workspace_path(home, AGENT)
+    workspace.mkdir(parents=True)
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
     writes = _host(home, waker)
@@ -369,7 +373,7 @@ async def test_run_background_delivers_completion_inbox_and_wakes(short_tmp: Pat
         _ = await stack.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
 
         waker.woken.clear()
-        res = await _run_code_mode(sdk, workspace, "bg-start")
+        res = await _run_code_mode(sdk, home, "bg-start")
         assert res["sid"] == 0
         log_path = Path(str(res["log"]))
         assert log_path.parent == workspace / ".shell_logs"
@@ -408,7 +412,7 @@ def _completion_diagnostic(log_path: Path, backend: PtySessionBackend) -> str:
 async def _shell_host(
     home: Path, workspace: Path
 ) -> AsyncGenerator[tuple[HostSDKServer, HostLocalWrites, HostShells, PtySessionBackend]]:
-    workspace.mkdir()
+    workspace.mkdir(parents=True)
     clock = _Clock(datetime.now(UTC))
     writes = _host(home, _WakeRecorder())
     shells = _make_shells(writes, home, clock)
@@ -456,9 +460,9 @@ async def test_run_moves_a_slow_command_to_the_background_and_reports_its_end(
     short_tmp: Path,
 ) -> None:
     home = short_tmp.resolve()
-    workspace = home / "workspace"
+    workspace = agent_workspace_path(home, AGENT)
     async with _shell_host(home, workspace) as (sdk, writes, shells, _backend):
-        moved = _MOVED.validate_python(await _run_code_mode(sdk, workspace, "run-moves"))
+        moved = _MOVED.validate_python(await _run_code_mode(sdk, home, "run-moves"))
         pid = moved.pid
         command_pid = moved.stdout.removeprefix("early ").strip()
         assert (moved.session_id, moved.stderr) == (0, "warned\n")
@@ -482,14 +486,14 @@ async def test_run_moves_a_slow_command_to_the_background_and_reports_its_end(
 @pytest.mark.asyncio
 async def test_killing_a_moved_command_stops_its_whole_process_group(short_tmp: Path) -> None:
     home = short_tmp.resolve()
-    workspace = home / "workspace"
+    workspace = agent_workspace_path(home, AGENT)
     async with _shell_host(home, workspace) as (sdk, _writes, shells, backend):
-        moved = _MOVED.validate_python(await _run_code_mode(sdk, workspace, "run-moves-tree"))
+        moved = _MOVED.validate_python(await _run_code_mode(sdk, home, "run-moves-tree"))
         pid = moved.pid
         child = int(moved.stdout)
         assert os.getpgid(child) == pid
 
-        assert await _run_code_mode(sdk, workspace, "kill-first") == {"listed": {}}
+        assert await _run_code_mode(sdk, home, "kill-first") == {"listed": {}}
         assert await _until(lambda: not _group_alive(pid))
         assert not psutil.pid_exists(child)
         assert shells.active_rows(AGENT) == ()
@@ -507,8 +511,8 @@ def _group_alive(pgid: int) -> bool:
 
 def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
     home = tmp_path.resolve()
-    workspace = (home / "workspace").resolve()
-    workspace.mkdir()
+    workspace = agent_workspace_path(home, AGENT)
+    workspace.mkdir(parents=True)
     clock = _Clock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
     waker = _WakeRecorder()
     writes = _host(home, waker)
@@ -523,7 +527,6 @@ def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
             is_background=True,
             notify_policy="on_failure",
         ),
-        workspace=workspace,
     )
     assert ok_job.log_path is not None
     Path(ok_job.log_path).parent.mkdir(parents=True, exist_ok=True)
@@ -540,7 +543,6 @@ def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
             is_background=True,
             notify_policy="never",
         ),
-        workspace=workspace,
     )
     assert silent_job.log_path is not None
     Path(silent_job.log_path).write_text("boom\n[exit 1]\n")
@@ -557,7 +559,6 @@ def test_background_notify_policies_and_sweep_fallback(tmp_path: Path) -> None:
             is_background=True,
             notify_policy="on_failure",
         ),
-        workspace=workspace,
     )
     assert fail_job.log_path is not None
     Path(fail_job.log_path).write_text("err line 1\nerr line 2\n[exit 2]\n")
@@ -583,7 +584,9 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
     proof = "tok-1"
     other_proof = "wrong"
     tokens = iter([proof])
-    shells = HostShells(writes, home, lambda: now[0], token_factory=lambda: next(tokens))
+    shells = HostShells(
+        writes, home, lambda: now[0], meiva_home=home, token_factory=lambda: next(tokens)
+    )
     shells.open()
 
     async with AsyncExitStack() as lifetime:
@@ -604,7 +607,7 @@ async def test_socket_shell_errors_and_detached_completion_tokens_use_the_real_s
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_wire_caller(path))
         outsider = await lifetime.enter_async_context(_wire_caller(path))
-        _ = lifetime.enter_context(sdk.register_harness_process(AGENT, home, caller.pid))
+        _ = lifetime.enter_context(sdk.register_harness_process(AGENT, caller.pid))
         assert _reply_object(
             await _request(caller, _wire(RenewShellSession(session_id=42, ttl_seconds=60)))
         ) == {"result": "refused", "reason": "shell_not_found"}
@@ -690,12 +693,11 @@ async def test_a_closed_store_refuses_with_its_reason_and_loses_no_completion(
     job = _make_shells(writes, home, clock).allocate(
         AGENT,
         AllocateShellSession(label="job", cwd=str(home), ttl_seconds=60, is_background=True),
-        workspace=home,
     )
     assert job.log_path is not None
     Path(job.log_path).parent.mkdir(parents=True)
     # The Host started again, and the store does not open.
-    shells = HostShells(writes, home, clock.now)
+    shells = HostShells(writes, home, clock.now, meiva_home=home)
     renamed = shells.db_path.rename(shells.db_path.with_suffix(".away"))
     _ = shells.db_path.write_bytes(b"this is not a database" * 100)
     with pytest.raises(DatabaseError):
@@ -718,7 +720,7 @@ async def test_a_closed_store_refuses_with_its_reason_and_loses_no_completion(
         )
         _ = await lifetime.enter_async_context(serve_host_sdk(sdk, euid=os.geteuid()))
         caller = await lifetime.enter_async_context(_wire_caller(path))
-        _ = lifetime.enter_context(sdk.register_harness_process(AGENT, home, caller.pid))
+        _ = lifetime.enter_context(sdk.register_harness_process(AGENT, caller.pid))
         for request in (
             AllocateShellSession(cwd=str(home), ttl_seconds=60),
             RenewShellSession(session_id=0, ttl_seconds=60),

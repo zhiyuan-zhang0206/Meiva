@@ -612,7 +612,7 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     _ = provision(writes, state.config, state.registry, home=request.home, user_home=request.home)
     roster = {parent.agent: Harness.ANTIGRAVITY}
     identities = user_worker_identities(state.registry, roster, lambda entry: entry.model)
-    shells = HostShells(writes, request.home, lambda: now)
+    shells = HostShells(writes, request.home, lambda: now, meiva_home=request.home)
     shells.open()
     _ = shells.allocate(
         parent.agent,
@@ -622,7 +622,6 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
             ttl_seconds=120,
             is_background=True,
         ),
-        workspace=state.registry.workspaces[parent.agent],
     )
 
     async def register(entry: AgentConfig) -> None:

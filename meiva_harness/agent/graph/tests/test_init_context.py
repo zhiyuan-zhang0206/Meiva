@@ -95,7 +95,7 @@ def _runtime(
         return Runtime(context=ctx)
     workspace = fixture_workspace(_TID, home)
     workspace.mkdir(parents=True, exist_ok=True)
-    return Runtime(context=as_meiva_harness_host(ctx, workspace))
+    return Runtime(context=as_meiva_harness_host(ctx, home))
 
 
 # meiva:note

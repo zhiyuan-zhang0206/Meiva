@@ -90,6 +90,12 @@ def _ensure_pty_started(
         raise RuntimeError(f"failed to create session {pty_name!r}")
 
 
+def _background_log_directory(log_path: str | None) -> Path:
+    if log_path is None:
+        raise RuntimeError("The Agent Host did not allocate a log for the background shell")
+    return Path(log_path).parent
+
+
 def start_host(
     host_client: HostSDKClient,
     *,
@@ -118,11 +124,7 @@ def start_host(
     launch_path: Path | None = None
     pty_started = False
     try:
-        log_dir = (
-            Path(allocated.log_path).parent
-            if allocated.log_path is not None
-            else log_ring.output_dir(identity.workspace)
-        )
+        log_dir = _background_log_directory(allocated.log_path)
         live_ids = frozenset(row.session_id for row in host_client.list_shells().sessions)
         output_path = allocate_output_path(
             allocated.session_id, name, log_dir=log_dir, live=live_ids

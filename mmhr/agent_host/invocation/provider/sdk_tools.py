@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
+from base.host.env.agent_env import AGENT_ID_ENV, EXTERNAL_TOOL_ENV, HOST_SDK_SOCKET_ENV
 from base.host.env.harness_binaries import meiva_python_env
 
 
@@ -41,6 +41,8 @@ class HostToolLaunch:
     def environment(self) -> dict[str, str]:
         return {
             **meiva_python_env(str(self.python)),
+            AGENT_ID_ENV: str(self.agent_id),
+            EXTERNAL_TOOL_ENV: "1",
             HOST_SDK_SOCKET_ENV: str(self.socket_path),
         }
 

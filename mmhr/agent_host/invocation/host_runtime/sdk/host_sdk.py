@@ -38,7 +38,6 @@ from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelive
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_schedules import ScheduleRun, operation_key
 from mmhr.agent_host.invocation.provider.sdk_tools import HostToolLaunch
-from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.domain.inbox.host_write import (
     EmptyMessageError,
     NotCurrentHostError,
@@ -111,8 +110,6 @@ def sdk_refusal(exc: Exception) -> HostSDKRefusal | None:
 class ScheduleSlots(Protocol):
     def running_slot(self, pid: int) -> ScheduleRun | None: ...
 
-    def workspace(self, owner: UUID) -> Path: ...
-
 
 class HostSDKServer:
     def __init__(
@@ -148,9 +145,9 @@ class HostSDKServer:
     # meiva:note
     # The launch's `register` is bound to the agent: a provider enters
     # it once, when its process opens, and leaves it when the process closes.
-    def tools(self, agent: UUID, config: HostHarnessConfig) -> HostToolLaunch:
+    def tools(self, agent: UUID) -> HostToolLaunch:
         births = self._births
-        register = partial(self._register, agent, config.workspace)
+        register = partial(self._register, agent)
         return HostToolLaunch(
             self.path,
             self.interpreter,
@@ -178,20 +175,19 @@ class HostSDKServer:
         return provider_tools(service_available=self._external_bridge is not None)
 
     @contextmanager
-    def register_harness_process(self, agent: UUID, workspace: Path, pid: int) -> Generator[None]:
+    def register_harness_process(self, agent: UUID, pid: int) -> Generator[None]:
         """Register one Meiva Harness process for its whole life; its exec children inherit it."""
-        with self._register(agent, workspace, pid):
+        with self._register(agent, pid):
             yield
 
     @contextmanager
     def _register(
         self,
         agent: UUID,
-        workspace: Path,
         cli_pid: int | None,
     ) -> Generator[None]:
         provider = self._child_identity(cli_pid)
-        self._launched[provider.pid] = LaunchSession(provider, agent, workspace)
+        self._launched[provider.pid] = LaunchSession(provider, agent)
         try:
             yield
         finally:
@@ -263,13 +259,12 @@ class HostSDKServer:
         caller: SdkCaller
         alias_for = None if bridge is None else bridge.fleet.alias
         if isinstance(launch, LaunchSession):
-            caller = AgentCaller(launch.agent, launch.workspace, alias_for)
+            caller = AgentCaller(launch.agent, alias_for=alias_for)
         elif launch.run.owner is None or isinstance(request, SendFromSchedule):
             caller = ScheduleProcessCaller(launch.run.owner, operation_key(*launch.run))
         else:
             # Its messages name the schedule; for the rest an Agent's script is its owner.
-            workspace = None if self._slots is None else self._slots.workspace(launch.run.owner)
-            caller = AgentCaller(launch.run.owner, workspace, alias_for)
+            caller = AgentCaller(launch.run.owner, alias_for=alias_for)
         await asyncio.to_thread(self._require_entry, launch)
         return await sdk_routes.dispatch(
             bridge.capabilities if bridge is not None else None, caller, request

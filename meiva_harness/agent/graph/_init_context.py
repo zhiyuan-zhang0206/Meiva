@@ -102,7 +102,7 @@ async def init_context_node(
         # recorded, so the drift check names it one extra time, where the reverse
         # order would mark it known and drop it silently until the next
         # compaction.
-        workspace = None if ctx.identity is None else ctx.identity.workspace
+        workspace = ctx.agent_workspace() if ctx.identity and ctx.identity.agent_id else None
         slices = ctx.require_agent()
         catalog = require_model_catalog(ctx.require_catalog())
         indexed = indexed_skill_identifiers(
