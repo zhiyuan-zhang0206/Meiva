@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from mcp.types import CallToolResult, ImageContent, TextContent, Tool
 
-from meiva.mcps.wire import (
+from mmhr.entrypoints.mcp_daemon.wire import (
     call_response,
     tools_response,
 )

@@ -1,7 +1,4 @@
-exports = ["mcp_config.py", "mcp_enabled.py", "memory_config.py", "skills"]
-
-[uses]
-"mcp_config.py" = ["mcp_enabled.py"]
+exports = ["memory_config.py", "skills"]
 
 [purity]
 "__init__.py" = "strict"

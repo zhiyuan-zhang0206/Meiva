@@ -14,17 +14,17 @@ import pytest
 from mcp.shared.auth import OAuthToken
 from mcp.types import TextContent
 
-import meiva.mcps.browser as browser_mod
+import base.host.net.mcp.desktop.browser as browser_mod
 import mmhr.entrypoints.mcp_server as daemon_mod
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.host.env.tests import port_lease
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
+from base.host.net.mcp.transport import MCPError
 from base.paths import chrome_mcp_socket, computer_mcp_socket
-from meiva.mcps.config import MCPError
-from meiva.mcps.oauth import FileTokenStorage
-from meiva.mcps.policy import DaemonConfig
-from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.support.context.tests.agents import agent_uuid
+from mmhr.entrypoints.mcp_daemon.oauth import FileTokenStorage
+from mmhr.entrypoints.mcp_daemon.planning.policy import DaemonConfig
 from mmhr.entrypoints.tests.mcp_server.daemon_support import (
     CDP_PORT,
     IDLE_PROCESS,

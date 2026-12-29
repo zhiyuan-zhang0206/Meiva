@@ -1,0 +1,9 @@
+exports = ["config.py", "desktop", "enabled.py", "transport.py"]
+
+[uses]
+"config.py" = ["enabled.py", "transport.py"]
+"desktop" = ["transport.py"]
+"tests" = ["config.py", "enabled.py", "transport.py"]
+
+[purity]
+"transport.py" = "strict"

@@ -1,5 +1,5 @@
 """Unit tests for the MCP-daemon direct dial to the computer-mcp service
-(meiva/mcps/computer.py): line-protocol round-trips, agent-identity stamping,
+(base/host/net/mcp/desktop/computer.py): line-protocol round-trips, agent-identity stamping,
 and self-healing on a desynced stream.
 """
 
@@ -11,14 +11,14 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import suppress
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
-from meiva.mcps.computer import ComputerLineSession, connect_computer_direct
-from meiva.mcps.tests.line_streams import short_dir as short_dir
-from meiva.support.context.tests.agents import agent_uuid
+from base.host.net.mcp.desktop.computer import ComputerLineSession, connect_computer_direct
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
 
 
 class FakeServer:
@@ -94,13 +94,14 @@ async def test_call_tool_carries_agent_id(
     session_and_server: tuple[ComputerLineSession, FakeServer],
 ) -> None:
     session, server = session_and_server
-    session.client_agent_id = agent_uuid(42)
+    agent = UUID("01900000-0000-7000-8000-000000000042")
+    session.client_agent_id = agent
     await session.call_tool("click", {"x": 1, "y": 2})
     req = server.requests[0]
     assert req["method"] == "call_tool"
     assert req["tool"] == "click"
     assert req["args"] == {"x": 1, "y": 2}
-    assert req["agent_id"] == str(agent_uuid(42))
+    assert req["agent_id"] == str(agent)
 
 
 async def test_desync_rebuilds_and_fails_loud(

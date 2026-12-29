@@ -12,7 +12,7 @@ daemon (`mmhr/entrypoints/mcp_server.py`). On macOS the Host runs it as its
 `mcp-daemon` sidecar; on Linux, where no units are managed, start
 `python -m mmhr.entrypoints.mcp_server` yourself. Tool
 discovery is **lazy, not at startup**: config reloads on every call
-(`meiva/mcps/config.py:load_mcp_config`), and tool lists load on first access (daemon → 24h disk
+(`base/host/net/mcp/config.py:load_mcp_config`), and tool lists load on first access (daemon → 24h disk
 cache for metadata only) — `meiva.help(meiva.mcps)` lists the servers from configuration and
 `meiva.help(meiva.mcps.<server>)` prioritizes the cache, so neither triggers a connection; the daemon does not prefetch at boot.
 
@@ -37,7 +37,7 @@ session for each stdio child and stops it when that connection's stack closes.
 The daemon uses the shared shutdown signal helper and
 its own socket identity check to reap a stale daemon before binding.
 
-**Remote servers**: a `url` entry (validated by `meiva/mcps/config.py:server_url`) is an http(s) Streamable HTTP endpoint — mutually exclusive with `command` — with one auth mode: static `headers` (str → str, API-key style) or `"oauth": true`, a full OAuth 2.1 authorization-code + PKCE browser flow ([MCP OAuth 2.1 Flow](../../../docs/mcps/oauth.md)).
+**Remote servers**: a `url` entry (validated by `base/host/net/mcp/config.py:server_url`) is an http(s) Streamable HTTP endpoint — mutually exclusive with `command` — with one auth mode: static `headers` (str → str, API-key style) or `"oauth": true`, a full OAuth 2.1 authorization-code + PKCE browser flow ([MCP OAuth 2.1 Flow](../../../docs/mcps/oauth.md)).
 
 
 **Context ownership**: the SDK stores one daemon socket client on the bound `MeivaContext` (`meiva/mcps/clients.py:McpClients`). Closing the context closes that client. No portal, local MCP session or SDK-owned server subprocess is created.
@@ -63,10 +63,10 @@ its own socket identity check to reap a stale daemon before binding.
 
 ## Where Servers Come From
 
-The server set is determined by config (not enumerated in `meiva/` source code). `meiva/mcps/config.py:load_mcp_config` **two-layer merge** (later overwrites same name):
+The server set is determined by config (not enumerated in `meiva/` source code). `base/host/net/mcp/config.py:load_mcp_config` **two-layer merge** (later overwrites same name):
 1. builtin `<repo>/meiva_builtins/mcps/*/.mcp.json` (builtin layer, symmetric with builtin skills);
 2. machine-level `$MEIVA_HOME/mcp.json` (applied last, overwrites defaults of same name).
-On top of this, per-host **disabled overlay** (`meiva/support/packages/mcp_enabled.py:read_enabled`) — servers marked disabled are excluded from the returned map by default.
+On top of this, per-host **disabled overlay** (`base/host/net/mcp/enabled.py:read_enabled`) — servers marked disabled are excluded from the returned map by default.
 An absent overlay uses the existing default-on policy. An unreadable or invalid
 overlay raises a configuration error before server selection; it never becomes
 an empty server list or enables servers by default. `meiva mcp list` reports the
@@ -79,7 +79,7 @@ still list prior tools; it does not authorize their execution.
 Built-in servers spawn with the repo root as cwd; machine returns None (keeping daemon cwd).
 
 Server entries may carry `requires` host-capability pre-checks. The shared
-`meiva/mcps/config.py:validate_requirements` accepts missing, null or an empty map
+`base/host/net/mcp/config.py:validate_requirements` accepts missing, null or an empty map
 as no requirements; otherwise only `display` with a boolean
 value is valid. Invalid declarations fail before a host probe in connections,
 inventory capability checks and CLI list/enable. The CLI checks only declaration

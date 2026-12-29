@@ -1,15 +1,14 @@
 # Package primitives
 
-`base/packages/` owns documentation parsing, package installation, MCP configuration, the memory configuration image
-and the shared text-length budget primitive. Its component nodes describe the current
+The package primitives cover documentation parsing, package installation, the memory configuration image
+and the shared text-length budget. Its component nodes describe the current
 contracts and implementation.
 
 `memory_config.py` owns the schema of the memory feature's one config image,
 `<home>/configs/meiva_memory/config.json`; `read_memory_config` reads it directly (a
 missing file is the default, an invalid one raises) and no process writes it.
 
-`mcp_config.py` and `mcp_enabled.py` own MCP server definitions (built-in and machine
-layers) and the per-host enable overlay.
+The MCP daemon, CLI and Agent SDK share [MCP configuration](../../../../docs/mcps/configuration.md).
 
 `composer_commands.py` owns the composer `/name` commands: where their files live, the
 merged and sorted catalog, and how a message expands. The skill scan reads

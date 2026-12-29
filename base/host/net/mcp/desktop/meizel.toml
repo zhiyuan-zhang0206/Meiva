@@ -1,0 +1,4 @@
+exports = ["browser.py", "computer.py", "tests"]
+
+[uses]
+"tests" = ["browser.py", "computer.py"]

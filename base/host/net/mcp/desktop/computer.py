@@ -23,8 +23,8 @@ from mcp.types import CallToolResult, ListToolsResult, Tool
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.net.mcp.transport import MCPCallError, MCPConnectError, ToolInfo
 from base.host.net.resilience import Policy, aretry, retry_asleep
-from meiva.mcps.config import MCPCallError, MCPConnectError, ToolInfo
 
 # Snapshot results stay small (PNG metadata), but keep the same generous line
 # cap as the browser direct-dial so a future inline-image tier fits.
@@ -160,7 +160,7 @@ async def dial_computer_mcp(
 
 
 # meiva:note
-# Dial the computer-mcp service socket `sock`; return (session, stack). Mirrors `meiva.mcps.browser.connect_browser_direct`: the returned stack is empty (the socket is the whole connection; nothing to close beyond the session's own writer), kept for interface parity with the stdio path.
+# Dial the computer-mcp service socket `sock`; return (session, stack). Mirrors `base.host.net.mcp.desktop.browser.connect_browser_direct`: the returned stack is empty (the socket is the whole connection; nothing to close beyond the session's own writer), kept for interface parity with the stdio path.
 async def connect_computer_direct(
     sock: str, *, asleep: Callable[[float], Awaitable[None]] = retry_asleep
 ) -> tuple[ComputerLineSession, AsyncExitStack]:

@@ -11,8 +11,8 @@ import psutil
 import mmhr.entrypoints.mcp_server as daemon_mod
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
 from base.paths import mcp_daemon_shared_socket
-from meiva.mcps.tests.line_streams import short_dir as short_dir
 from mmhr.entrypoints.tests.mcp_server.daemon_support import (
     daemon_config,
     fixture_entry,

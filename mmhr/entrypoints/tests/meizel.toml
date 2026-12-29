@@ -1,0 +1,2 @@
+[uses]
+"test_mcp_sdk_import_boundary.py" = ["mcp_sdk_import_child.py"]

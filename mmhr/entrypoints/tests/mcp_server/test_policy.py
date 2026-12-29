@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from meiva.mcps.policy import RetryPolicy, retry_delay
+from mmhr.entrypoints.mcp_daemon.planning.policy import RetryPolicy, retry_delay
 
 DEFAULT = RetryPolicy()
 

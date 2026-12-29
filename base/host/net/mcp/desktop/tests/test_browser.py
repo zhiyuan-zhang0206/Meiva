@@ -1,5 +1,5 @@
 # meiva:note
-# Unit tests for meiva.mcps.browser, the in-daemon client for the browser-mcp service. No real browser daemon: the line protocol runs over a real socket pair or a real unix socket under a short temp home. Mirrors the wrapper's protocol expectations: the service answers `list_tools` with a bare tool-dict list and `call_tool` with a CallToolResult dump, both as one JSON line.
+# Unit tests for base.host.net.mcp.desktop.browser, the in-daemon client for the browser-mcp service. No real browser daemon: the line protocol runs over a real socket pair or a real unix socket under a short temp home. Mirrors the wrapper's protocol expectations: the service answers `list_tools` with a bare tool-dict list and `call_tool` with a CallToolResult dump, both as one JSON line.
 from __future__ import annotations
 
 import asyncio
@@ -9,15 +9,15 @@ import tempfile
 from collections.abc import AsyncGenerator, Iterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 
-import meiva.mcps.browser as browser_mod
+import base.host.net.mcp.desktop.browser as browser_mod
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.net.mcp.desktop.tests.line_streams import LinePeer, line_pair
 from base.paths import chrome_mcp_socket
-from meiva.mcps.tests.line_streams import LinePeer, line_pair
-from meiva.support.context.tests.agents import agent_uuid
 
 CDP_PORT = 9333
 
@@ -222,7 +222,8 @@ async def test_call_tool_wire_carries_agent_id() -> None:
         "result": {"content": [{"type": "text", "text": "hello"}], "isError": False},
     }
     async with scripted_session([answer]) as (session, requests):
-        session.client_agent_id = agent_uuid(7)
+        agent = UUID("01900000-0000-7000-8000-000000000007")
+        session.client_agent_id = agent
         result = await session.call_tool("take_snapshot", {})
     assert result.is_error is False
     assert requests == [
@@ -231,6 +232,6 @@ async def test_call_tool_wire_carries_agent_id() -> None:
             "method": "call_tool",
             "tool": "take_snapshot",
             "args": {},
-            "agent_id": str(agent_uuid(7)),
+            "agent_id": str(agent),
         }
     ]

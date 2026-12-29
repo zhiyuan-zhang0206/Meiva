@@ -37,7 +37,7 @@ Entry-owned image and database: [Computer MCP process composition](process-compo
 agent execute_code
   -> meiva.mcps.computer_use.<tool>        [meiva/mcps/__init__.py — generic client]
   -> mcp-daemon                          [mmhr/entrypoints/mcp_server.py, shared="computer_use"]
-  -> meiva/mcps/computer.py (direct dial, per-connection socket)
+  -> base/host/net/mcp/desktop/computer.py (direct dial, per-connection socket)
   -> mmhr/desktop/computer/{mcp_daemon,execute,batch,ocr/text,screen,errors}.py
                                          [route + check leases + execute + audit]
   -> mmhr/host/permissions_helper/client  [the TCC grant-holder]

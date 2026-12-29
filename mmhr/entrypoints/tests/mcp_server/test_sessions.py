@@ -207,8 +207,8 @@ async def test_buckets_close_releases_every_stack_even_when_one_fails() -> None:
 # Concurrent calls on a shared session are serialized under one lock: the inner session sees one
 # in-flight call at a time.
 async def test_serial_session_serializes_concurrent_calls() -> None:
-    from meiva.mcps.browser import BrowserLineSession
-    from meiva.mcps.tests.line_streams import line_pair
+    from base.host.net.mcp.desktop.browser import BrowserLineSession
+    from base.host.net.mcp.desktop.tests.line_streams import line_pair
 
     entered = 0
     in_flight = 0

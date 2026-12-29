@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
+from base.host.net.mcp.transport import MCPCallError, ToolInfo
 from meiva.mcps._tools import call_raw, list_tools
-from meiva.mcps.config import MCPCallError, ToolInfo
 from meiva.mcps.tests._mcps_helpers import local_mcp_clients, stored_tools, tool_source
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, ok_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon

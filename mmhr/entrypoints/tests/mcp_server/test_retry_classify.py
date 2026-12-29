@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import errno
 
-from meiva.mcps.config import is_transport_error
+from mmhr.entrypoints.mcp_daemon.guards import is_transport_error
 
 
 def test_native_transport_errno_is_retryable() -> None:

@@ -5,7 +5,7 @@ How the repository's bundled packages reach an agent. Meiva has two extension me
 
 ## Core Responsibilities
 - **Skill system**: markdown instruction packages loaded on demand — agents read the full SKILL.md at the path `meiva.help(meiva.skills.<path>)` shows
-- **MCP integration**: calls external MCP tool servers via `meiva.mcps.<server>.<tool>()`; the server set is a two-layer merge of **built-in `<repo>/meiva_builtins/mcps/*` (chrome) + per-machine `mcpServers` JSON** (`meiva/mcps/config.py`) — the machine file is an override/enable-disable layer, not the sole source
+- **MCP integration**: calls external MCP tool servers via `meiva.mcps.<server>.<tool>()`; the server set is a two-layer merge of **built-in `<repo>/meiva_builtins/mcps/*` (chrome) + per-machine `mcpServers` JSON** (`base/host/net/mcp/config.py`) — the machine file is an override/enable-disable layer, not the sole source
 - **Built-in features**: graph contributions are listed in one place, `meiva_harness/features/registry.py`; the SDK surface an exec child gets is `meiva_harness/features/code/surface.py` — [Built-in features](../features/README.md)
 
 ## Key Dependencies

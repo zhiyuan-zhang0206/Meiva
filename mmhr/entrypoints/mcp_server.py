@@ -52,6 +52,23 @@ from base.host.boundary.untyped import object_of
 from base.host.env.port_table import FIXED_PORTS
 from base.host.env.process_lifecycle import ProcessKind, SidecarKind
 from base.host.env.processes import FORBIDDEN_ENV_NAMES, ProcessHomes, process_environment
+from base.host.net.mcp.config import (
+    load_mcp_config,
+    server_cwd,
+    server_url,
+    validate_requirements,
+)
+from base.host.net.mcp.desktop.browser import BrowserLineSession, connect_browser_direct
+from base.host.net.mcp.desktop.computer import (
+    LINE_LIMIT,
+    ComputerLineSession,
+    connect_computer_direct,
+)
+from base.host.net.mcp.transport import (
+    MCP_CONNECT_TIMEOUT_SECONDS,
+    MCPCallError,
+    MCPError,
+)
 from base.host.system.hostport import Host
 from base.host.system.probes import display_available
 from base.log.sinks import add_sink
@@ -62,24 +79,22 @@ from base.paths import (
 )
 from base.paths.home import user_home
 from base.paths.private_dir import ensure_private_dir
-from meiva.mcps.browser import BrowserLineSession, connect_browser_direct
-from meiva.mcps.computer import LINE_LIMIT, ComputerLineSession, connect_computer_direct
-from meiva.mcps.config import (
-    MCP_CONNECT_TIMEOUT_SECONDS,
-    MCPCallError,
-    MCPError,
+from mmhr.entrypoints.mcp_daemon.guards import (
     is_transport_error,
-    load_mcp_config,
-    server_cwd,
-    server_url,
-    validate_requirements,
+    reap_stale_daemons,
+    socket_is_live,
+    unlink_own_socket,
 )
-from meiva.mcps.guards import reap_stale_daemons, socket_is_live, unlink_own_socket
-from meiva.mcps.oauth import OAUTH_FLOW_TIMEOUT_S
-from meiva.mcps.plan import HttpConnect, StdioConnect, plan_connect, unmet_requirement
-from meiva.mcps.policy import DaemonConfig, retry_delay
-from meiva.mcps.startup import USAGE, refusal_to_start, socket_for_args
-from meiva.mcps.wire import (
+from mmhr.entrypoints.mcp_daemon.oauth import OAUTH_FLOW_TIMEOUT_S
+from mmhr.entrypoints.mcp_daemon.planning.plan import (
+    HttpConnect,
+    StdioConnect,
+    plan_connect,
+    unmet_requirement,
+)
+from mmhr.entrypoints.mcp_daemon.planning.policy import DaemonConfig, retry_delay
+from mmhr.entrypoints.mcp_daemon.planning.startup import USAGE, refusal_to_start, socket_for_args
+from mmhr.entrypoints.mcp_daemon.wire import (
     call_response,
     encode_line,
     error_response,
@@ -293,7 +308,7 @@ async def connect_stdio(
 
 
 # meiva:note
-# Connect to a remote Streamable HTTP MCP server, with no child process. The 2026-07-28 protocol revision is stateless over HTTP: every request is self-describing (protocol version and client capabilities ride in `_meta`), so one endpoint serves every agent connection with no session state on either side. Static auth (API keys) goes in `plan.headers` via the SDK's own client factory; `plan.oauth` builds an OAuth 2.1 provider instead (authorization code + PKCE, browser flow, see `meiva/mcps/oauth.py`). An OAuth connect envelope is far more generous than `timeout_seconds`, since the user clicks through a browser. On failure the local stack is closed so no HTTP client leaks; the caller owns the returned stack. `create_mcp_http_client` is re-exported from `mcp.shared._httpx_utils`, which pyright reports as a private import.
+# Connect to a remote Streamable HTTP MCP server, with no child process. The 2026-07-28 protocol revision is stateless over HTTP: every request is self-describing (protocol version and client capabilities ride in `_meta`), so one endpoint serves every agent connection with no session state on either side. Static auth (API keys) goes in `plan.headers` via the SDK's own client factory; `plan.oauth` builds an OAuth 2.1 provider instead (authorization code + PKCE, browser flow, see `mmhr/entrypoints/mcp_daemon/oauth.py`). An OAuth connect envelope is far more generous than `timeout_seconds`, since the user clicks through a browser. On failure the local stack is closed so no HTTP client leaks; the caller owns the returned stack. `create_mcp_http_client` is re-exported from `mcp.shared._httpx_utils`, which pyright reports as a private import.
 async def connect_http(
     plan: HttpConnect, oauth_locks: dict[str, asyncio.Lock], timeout_seconds: float, home: Path
 ) -> tuple[ClientSession, AsyncExitStack]:
@@ -306,7 +321,7 @@ async def connect_http(
     timeout = OAUTH_FLOW_TIMEOUT_S if plan.oauth else timeout_seconds
     try:
         if plan.oauth:
-            from meiva.mcps.oauth import oauth_http_client
+            from mmhr.entrypoints.mcp_daemon.oauth import oauth_http_client
 
             http_client = await oauth_http_client(
                 plan.url, plan.server, oauth_locks, home, open_browser=webbrowser.open

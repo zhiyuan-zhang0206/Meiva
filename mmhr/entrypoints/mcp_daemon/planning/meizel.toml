@@ -1,0 +1,4 @@
+exports = ["plan.py", "policy.py", "startup.py"]
+
+[purity]
+"." = "strict"

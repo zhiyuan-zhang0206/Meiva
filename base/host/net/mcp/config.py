@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import errno
 import json
 from pathlib import Path
-from typing import TypedDict, TypeGuard
+from typing import TypeGuard
 
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
+from base.host.net.mcp.transport import MCPError
 from base.paths import repo_root
 
 
@@ -16,25 +16,6 @@ def _is_object_dict(value: object) -> TypeGuard[dict[object, object]]:
 
 def _is_server_map(value: object) -> TypeGuard[dict[str, dict[str, object]]]:
     return isinstance(value, dict)
-
-
-# meiva:link meiva/mcps/docs/mcps.md
-class MCPError(Exception):
-    pass
-
-
-class MCPConnectError(MCPError):
-    pass
-
-
-class MCPCallError(MCPError):
-    pass
-
-
-class ToolInfo(TypedDict):
-    name: str
-    description: str
-    input_schema: dict[str, object]
 
 
 # meiva:link meiva/mcps/docs/mcps.md
@@ -102,7 +83,7 @@ def read_servers(path: Path) -> dict[str, dict[str, object]]:
 
 # meiva:link meiva/mcps/docs/mcps.md
 def builtin_mcp_paths() -> list[Path]:
-    root = Path(__file__).resolve().parents[3] / "meiva_builtins" / "mcps"
+    root = repo_root() / "meiva_builtins" / "mcps"
     if not root.is_dir():
         return []
     paths: list[Path] = []
@@ -138,27 +119,7 @@ def load_mcp_config(*, include_disabled: bool = False, home: Path) -> dict[str, 
     merged.update(read_servers(machine_config_path(home=home)))
     if include_disabled:
         return merged
-    from meiva.support.packages.mcp_enabled import read_enabled
+    from base.host.net.mcp.enabled import read_enabled
 
     enabled = read_enabled(home=home)
     return {k: v for k, v in merged.items() if enabled.get(k, True)}
-
-
-# meiva:link meiva/mcps/docs/mcps.md
-def is_transport_error(exc: BaseException) -> bool:
-    from anyio import BrokenResourceError, ClosedResourceError
-    from mcp import MCPError as MCPProtocolError
-    from mcp.types import CONNECTION_CLOSED, REQUEST_TIMEOUT
-
-    if isinstance(exc, (BrokenResourceError, ClosedResourceError, TimeoutError)):
-        return True
-    if isinstance(exc, OSError):
-        return isinstance(exc, (BrokenPipeError, ConnectionResetError, ConnectionRefusedError)) or (
-            exc.errno in (errno.EPIPE, errno.ECONNRESET, errno.ECONNREFUSED)
-        )
-    if isinstance(exc, MCPProtocolError):
-        if exc.code in (CONNECTION_CLOSED, REQUEST_TIMEOUT):
-            return True
-        if exc.__cause__ is not None:
-            return is_transport_error(exc.__cause__)
-    return False

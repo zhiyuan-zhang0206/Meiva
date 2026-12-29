@@ -16,7 +16,7 @@ from mmhr.cli.commands.extensions.mcp import (
 
 
 def test_enable_then_disable_writes_overlay(unit_home: Path) -> None:
-    from meiva.support.packages.mcp_enabled import read_enabled
+    from base.host.net.mcp.enabled import read_enabled
 
     assert cmd_mcp_enable("foo", home=unit_home) == 0
     assert read_enabled(home=unit_home) == {"foo": True}
@@ -26,7 +26,7 @@ def test_enable_then_disable_writes_overlay(unit_home: Path) -> None:
 
 
 def test_disable_filters_from_default_load(unit_home: Path) -> None:
-    from meiva.mcps.config import load_mcp_config
+    from base.host.net.mcp.config import load_mcp_config
 
     cmd_mcp_add("foo", None, "npx", ["-y", "server-foo"], [], home=unit_home)
     assert "foo" in load_mcp_config(home=unit_home)
@@ -42,7 +42,7 @@ def test_enable_rejects_invalid_requirements_without_writing(
     unit_home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     requires = {"gpu": False}
-    from meiva.support.packages.mcp_enabled import local_config_path
+    from base.host.net.mcp.enabled import local_config_path
 
     spec = json.dumps({"command": "server-foo", "requires": requires})
     assert cmd_mcp_add("foo", spec, None, [], [], home=unit_home) == 0
@@ -58,7 +58,7 @@ def test_enable_rejects_invalid_requirements_without_writing(
 
 
 def test_disable_preserves_invalid_requirements_as_a_close_operation(unit_home: Path) -> None:
-    from meiva.support.packages.mcp_enabled import read_enabled
+    from base.host.net.mcp.enabled import read_enabled
 
     spec = {"command": "server-foo", "requires": {"gpu": "invalid"}}
     assert cmd_mcp_add("foo", json.dumps(spec), None, [], [], home=unit_home) == 0
@@ -74,7 +74,7 @@ def test_enable_and_list_accept_a_valid_declaration(
     unit_home: Path,
 ) -> None:
     requires = {"display": True}
-    from meiva.support.packages.mcp_enabled import read_enabled
+    from base.host.net.mcp.enabled import read_enabled
 
     spec = json.dumps({"command": "server-foo", "requires": requires})
     assert cmd_mcp_add("foo", spec, None, [], [], home=unit_home) == 0

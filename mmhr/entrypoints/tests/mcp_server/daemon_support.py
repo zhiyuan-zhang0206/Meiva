@@ -12,8 +12,8 @@ from pathlib import Path
 import pytest
 
 import mmhr.entrypoints.mcp_server as daemon_mod
-from meiva.mcps.policy import DaemonConfig, RetryPolicy
-from meiva.mcps.tests.line_streams import LinePeer, line_pair
+from base.host.net.mcp.desktop.tests.line_streams import LinePeer, line_pair
+from mmhr.entrypoints.mcp_daemon.planning.policy import DaemonConfig, RetryPolicy
 
 FIXTURE_SERVER = Path(__file__).with_name("mcp_fixture_server.py")
 IDLE_PROCESS = Path(__file__).with_name("idle_process.py")

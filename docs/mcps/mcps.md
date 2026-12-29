@@ -36,12 +36,12 @@ Native vs installed (mirroring skills), the relative-path `.mcp.json` startup fo
 
 ## Entry Points
 - `meiva/mcps/__init__.py` — agent-facing tool invocation interface
-- `meiva/mcps/config.py` — config loading, two-layer merging
-- `meiva/mcps/oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
+- `base/host/net/mcp/config.py` — config loading, two-layer merging
+- `mmhr/entrypoints/mcp_daemon/oauth.py` — OAuth 2.1 authorization-code + PKCE client builder (browser flow, loopback callback, per-server token storage)
 - `mmhr/entrypoints/mcp_server.py` — **shared daemon process main loop** (`python -m mmhr.entrypoints.mcp_server`): binds the shared Unix socket (`$MEIVA_HOME/run/mcp_daemon.sock`) and manages every MCP server's session for every agent connection (per-connection isolation + `"shared"` server buckets)
-- `meiva/mcps/browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path)
+- `base/host/net/mcp/desktop/browser.py` — in-daemon line-protocol client for the browser-mcp service (the `"shared": "browser"` chrome path)
 - `mmhr/cli/commands/extensions/mcp.py` — `meiva mcp install/uninstall/upgrade/ls/add/remove/enable/disable`
-- `meiva/support/packages/mcp_enabled.py` — enable/disable configuration management
+- `base/host/net/mcp/enabled.py` — enable/disable configuration management
 - `meiva_builtins/mcps/chrome/.mcp.json` — chrome server definition (`"shared": "browser"` selects a direct dial in the MCP daemon)
 - `meiva-mcp-bridge` — desktop stdio bridge mounted by external harness providers
 

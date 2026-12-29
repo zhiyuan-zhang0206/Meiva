@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from meiva.mcps.startup import (
+from mmhr.entrypoints.mcp_daemon.planning.startup import (
     ProcessFacts,
     is_daemon_cmdline,
     socket_for_args,

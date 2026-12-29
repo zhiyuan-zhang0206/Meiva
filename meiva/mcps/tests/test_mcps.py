@@ -10,6 +10,8 @@ import pytest
 import meiva.mcps as mcps_mod
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
+from base.host.net.mcp.desktop.tests.line_streams import leftover_socket
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
 from meiva.mcps._tools import DiskCache, ServerProxy, cached_tools, list_tools
 from meiva.mcps.clients import McpClients
 from meiva.mcps.tests._mcps_helpers import (
@@ -22,8 +24,6 @@ from meiva.mcps.tests._mcps_helpers import (
     tool_wire,
 )
 from meiva.mcps.tests._mcps_helpers import machine_config as machine_config
-from meiva.mcps.tests.line_streams import leftover_socket
-from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, error_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
 from meiva.sdk_surface.context.process.tests.agent_binding import BindAgent

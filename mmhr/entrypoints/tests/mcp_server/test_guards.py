@@ -11,14 +11,14 @@ from pathlib import Path
 
 import psutil
 
-from meiva.mcps.guards import (
+from base.host.net.mcp.desktop.tests.line_streams import leftover_socket
+from base.host.net.mcp.desktop.tests.line_streams import short_dir as short_dir
+from mmhr.entrypoints.mcp_daemon.guards import (
     process_facts,
     reap_stale_daemons,
     socket_is_live,
     unlink_own_socket,
 )
-from meiva.mcps.tests.line_streams import leftover_socket
-from meiva.mcps.tests.line_streams import short_dir as short_dir
 
 
 # meiva:note

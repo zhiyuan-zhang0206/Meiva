@@ -50,7 +50,7 @@ agent's shared MCP daemon (mmhr.entrypoints.mcp_server)
 
 - **chrome-devtools-mcp upstream** (Chrome DevTools MCP): the npm package that actually speaks CDP to drive Chrome. Its collector subscribes to targets across the **entire browser**, so each upstream buffers network/console traffic for all tabs.
 - **mcp_daemon** (`mmhr.desktop.browser.mcp_daemon`): the in-unit child of the `browser` launchd unit (the socket and service are still named `browser-mcp`). A per-machine **single** upstream, shared across all agents via a Unix socket. With one upstream per agent, every upstream buffers all browser traffic and memory grows with the number of browser agents; sharing one means each tab's traffic is received only once.
-- **in-daemon line client** (`meiva/mcps/browser.py:connect_browser_direct`, wired via `"shared": "browser"` in `mcps/chrome/.mcp.json`): the agent's shared MCP daemon dials the browser-mcp service's line protocol directly, **no child process at all**. Each agent connection keeps its own socket, so the daemon's per-connection page affinity still isolates agents; `renew_page` is a daemon-owned tool appended after the upstream catalog (see "Page Lifetime (TTL)"). The client self-heals a desynced stream (a response id that does not match the request, or a corrupt line): it rebuilds the socket and restarts the id counter, so a lost response line fails one call but never bricks the connection.
+- **in-daemon line client** (`base/host/net/mcp/desktop/browser.py:connect_browser_direct`, wired via `"shared": "browser"` in `mcps/chrome/.mcp.json`): the agent's shared MCP daemon dials the browser-mcp service's line protocol directly, **no child process at all**. Each agent connection keeps its own socket, so the daemon's per-connection page affinity still isolates agents; `renew_page` is a daemon-owned tool appended after the upstream catalog (see "Page Lifetime (TTL)"). The client self-heals a desynced stream (a response id that does not match the request, or a corrupt line): it rebuilds the socket and restarts the id counter, so a lost response line fails one call but never bricks the connection.
 
 ## Two Invariants (daemon side, to make a single upstream safe for multiple clients)
 - **Serial lock**: machine-wide one-at-a-time browser operations, multi-step sequences do not interleave.
@@ -82,7 +82,7 @@ host provider, which launches the staged `meiva-mcp-bridge --kind browser`.
 
 ## Entry Points
 - `mcps/chrome/.mcp.json` — chrome MCP server definition (`"shared": "browser"` selects the direct dial)
-- `meiva/mcps/browser.py` — in-daemon line-protocol client (the live chrome path)
+- `base/host/net/mcp/desktop/browser.py` — in-daemon line-protocol client (the live chrome path)
 - `meiva-mcp-bridge --kind browser` — the stdio bridge launched by the host turn provider
 - `mmhr/desktop/browser/mcp_daemon.py` — per-machine shared upstream daemon, the in-unit child of the `browser` launchd unit (socket/service named `browser-mcp`)
 
