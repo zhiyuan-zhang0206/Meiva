@@ -104,9 +104,10 @@ def _only_on(target: Machine, source: Machine, old_workspace: Path) -> AgentConf
     """The Agent's entry on `target`, after checking that `source` let go of it."""
     new = target.registry.entry(AGENT)
     assert new is not None and new.moving is None
-    assert new.workspace == target.meiva_home / "spawned-workspaces" / str(AGENT)
-    assert (new.workspace / "notes.txt").read_text() == "kept"
-    assert (new.workspace / "latest").readlink() == Path("notes.txt")
+    workspace = target.registry.workspaces[AGENT]
+    assert workspace == target.meiva_home / "workspaces" / str(AGENT)
+    assert (workspace / "notes.txt").read_text() == "kept"
+    assert (workspace / "latest").readlink() == Path("notes.txt")
     assert source.registry.entry(AGENT) is None
     assert not old_workspace.exists() and not source.agent_db().exists()
     assert list((source.home / "state" / "moved").iterdir())
@@ -122,23 +123,23 @@ async def test_the_agent_leaves_one_host_and_resumes_its_session_on_the_other(
         alpha.source.aliases.record({AGENT: 7})
         old = alpha.registry.entry(AGENT)
         assert old is not None
-        _ = (old.workspace / "notes.txt").write_text("kept")
-        (old.workspace / "latest").symlink_to("notes.txt")
+        _ = (alpha.workspace() / "notes.txt").write_text("kept")
+        (alpha.workspace() / "latest").symlink_to("notes.txt")
         said: list[str] = []
 
         await alpha.source.move(AGENT, "beta", "more disk there", Direct(beta.target), said.append)
 
-        new = _only_on(beta, alpha, old.workspace)
+        _ = _only_on(beta, alpha, alpha.workspace())
         assert beta.target.aliases.agent(7) == AGENT
         [notice] = _notices(beta)
-        assert "more disk there" in notice and str(new.workspace) in notice
+        assert "more disk there" in notice and str(beta.workspace()) in notice
         # The provider's record is where the CLI looks for the new workspace, and it is resumed.
-        assert "before the move" in beta.records(new.workspace)
+        assert "before the move" in beta.records(beta.workspace())
         record = next((beta.home / "state" / "harness" / "sessions").iterdir())
         binding = _BINDING.validate_json(record.read_bytes())
-        assert binding["cwd"] == str(new.workspace)
+        assert binding["cwd"] == str(beta.workspace())
         await _answered(beta, "after the move")
-        assert "after the move" in beta.records(new.workspace)
+        assert "after the move" in beta.records(beta.workspace())
 
 
 class _NoMessage:
@@ -297,8 +298,8 @@ async def test_an_agent_can_move_back(tmp_path: Path) -> None:
         await beta.source.move(AGENT, "alpha", "and back", Direct(alpha.target), lambda _: None)
 
         await _answered(alpha, "home again")
-        assert "first stay" in alpha.records(old.workspace)
-        assert "away" in alpha.records(old.workspace)
+        assert "first stay" in alpha.records(alpha.workspace())
+        assert "away" in alpha.records(alpha.workspace())
         assert beta.registry.entry(AGENT) is None
 
 
@@ -377,7 +378,7 @@ async def test_a_turn_stopped_for_a_move_that_failed_is_resumed(tmp_path: Path) 
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
         await wait_for(
-            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            lambda: "fixture interruptible wait" in alpha.records(alpha.workspace(entry.agent)),
             "the turn did not start",
         )
 
@@ -388,7 +389,7 @@ async def test_a_turn_stopped_for_a_move_that_failed_is_resumed(tmp_path: Path) 
 
         # Nobody sends anything: the Agent is told it was stopped, and works again.
         await wait_for(
-            lambda: "stopped your work" in alpha.records(entry.workspace),
+            lambda: "stopped your work" in alpha.records(alpha.workspace(entry.agent)),
             "the stopped turn was not resumed",
         )
         assert _turn_status(alpha, inbox_id) != "completed"
@@ -433,14 +434,14 @@ async def test_asking_an_activated_target_again_touches_no_file(tmp_path: Path) 
 
             async def activate(self, request: ActivateRequest) -> ActivateReply:
                 _ = await beta.target.activate(request)
-                _ = (request.entry.workspace / "made-there").write_text("new")
+                _ = (beta.workspace(request.entry.agent) / "made-there").write_text("new")
                 return await beta.target.activate(request)
 
         await alpha.source.move(AGENT, "beta", "why", Changing(beta.target), lambda _: None)
 
         new = beta.registry.entry(AGENT)
         assert new is not None
-        assert (new.workspace / "made-there").read_text() == "new"
+        assert (beta.workspace() / "made-there").read_text() == "new"
         # A later rerun finds the Agent there and does nothing.
         said: list[str] = []
         await alpha.source.move(AGENT, "beta", "why", Direct(beta.target), said.append)
@@ -479,9 +480,8 @@ async def test_refusals_change_nothing(tmp_path: Path) -> None:
         store.load()
         with pytest.raises(MoveRefusedError, match="its saved settings cannot be read"):
             await alpha.source.move(AGENT, "beta", "why", Direct(beta.target), lambda _: None)
-        other = beta.meiva_home
         assert AGENT in alpha.workers.active and alpha.registry.entry(AGENT) is not None
-        assert not (other / "spawned-workspaces").exists()
+        assert not beta.workspace().exists()
 
 
 class _AsksMeanwhile(Direct):
@@ -506,7 +506,7 @@ async def test_an_agent_whose_new_settings_wait_does_not_move(
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
         await wait_for(
-            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            lambda: "fixture interruptible wait" in alpha.records(alpha.workspace(entry.agent)),
             "the turn did not start",
         )
 
@@ -553,7 +553,7 @@ async def test_new_settings_that_were_saved_are_not_lost_by_a_move(
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
         await wait_for(
-            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            lambda: "fixture interruptible wait" in alpha.records(alpha.workspace(entry.agent)),
             "the turn did not start",
         )
         judging, go_on = asyncio.Event(), threading.Event()
@@ -625,7 +625,7 @@ async def test_a_cli_that_will_not_close_is_ended_before_the_agent_runs_again(
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
         await wait_for(
-            lambda: "fixture interruptible wait" in alpha.records(entry.workspace),
+            lambda: "fixture interruptible wait" in alpha.records(alpha.workspace(entry.agent)),
             "the turn did not start",
         )
         old = _cli_pid(alpha)
@@ -790,7 +790,10 @@ async def test_a_file_that_goes_away_while_the_size_is_counted_does_not_stop_the
         await _answered(alpha, "before")
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
-        first, second = entry.workspace / "a.tmp", entry.workspace / "b.tmp"
+        first, second = (
+            alpha.workspace(entry.agent) / "a.tmp",
+            alpha.workspace(entry.agent) / "b.tmp",
+        )
         _ = first.write_text("x")
         _ = second.write_text("x")
 
@@ -832,9 +835,11 @@ async def test_a_file_that_goes_away_while_it_is_packed_keeps_the_agent_and_is_n
         await _answered(alpha, "before")
         entry = alpha.registry.entry(AGENT)
         assert entry is not None
-        _ = (entry.workspace / "a.tmp").write_text("the first file")
-        _ = (entry.workspace / "b.tmp").write_text("x")
-        target = _RemovesWhilePacked(beta.target, b"the first file", entry.workspace / "b.tmp")
+        _ = (alpha.workspace(entry.agent) / "a.tmp").write_text("the first file")
+        _ = (alpha.workspace(entry.agent) / "b.tmp").write_text("x")
+        target = _RemovesWhilePacked(
+            beta.target, b"the first file", alpha.workspace(entry.agent) / "b.tmp"
+        )
 
         with pytest.raises(MoveRefusedError, match=r"b\.tmp"):
             await alpha.source.move(AGENT, "beta", "why", target, lambda _: None)

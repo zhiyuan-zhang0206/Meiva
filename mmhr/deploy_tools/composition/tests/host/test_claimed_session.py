@@ -54,7 +54,7 @@ _SESSION = BridgeClaim(
 )
 
 
-def _boot(request: BirthRequest, workspaces: Path) -> ManagedBirthState:
+def _boot(request: BirthRequest) -> ManagedBirthState:
     # A restart reads the claimed Agent with the config, so its executable is in host.json.
     node = object_of(json.loads, request.config.read_text())
     assert is_object_dict(node)
@@ -62,13 +62,10 @@ def _boot(request: BirthRequest, workspaces: Path) -> ManagedBirthState:
     _ = request.config.write_text(json.dumps(node))
     config = read_config(request.config, home=request.home).model_copy(
         update={
-            "workspace_root": workspaces,
             "enable_sdk": True,
         }
     )
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=request.home
-    )
+    state = prepare_managed_birth(config, registry=fixture_registry(request.home))
     assert state is not None
     return state
 
@@ -96,9 +93,8 @@ def _births(request: BirthRequest, state: ManagedBirthState) -> ManagedBirthServ
 
 async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
-    workspaces = tmp_path / "child-workspaces"
-    workspaces.mkdir(mode=0o700)
-    state = _boot(request, workspaces)
+    workspaces = request.home / "workspaces"
+    state = _boot(request)
     store = BridgeIdentityStore(
         state.registry.database, False, lambda: "seed", nullcontext(), lambda: "token"
     )
@@ -118,7 +114,8 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
     )
     with pytest.raises(RuntimeError, match="fixture binding failure"):
         _ = await claim(bind=fail)
-    assert claimed() is None and not list(workspaces.iterdir())
+    assert claimed() is None
+    assert not (workspaces / str(_DISCARDED)).exists()
 
     def bind(conn: Connection, agent: UUID) -> None:
         store.bind(conn, agent, _SESSION)
@@ -128,7 +125,7 @@ async def test_a_claimed_session_gets_one_agent_that_reopens_attached(tmp_path: 
         (_CLAIMED, False),
     ]
 
-    restarted = _boot(request, workspaces)
+    restarted = _boot(request)
     provisioned = provision(
         birth_writer(request),
         restarted.config,
@@ -144,9 +141,7 @@ async def test_a_claim_that_may_be_committed_keeps_the_workspace_of_its_agent(
     tmp_path: Path,
 ) -> None:
     request, _ = birth_fixture(tmp_path)
-    workspaces = tmp_path / "child-workspaces"
-    workspaces.mkdir(mode=0o700)
-    state = _boot(request, workspaces)
+    state = _boot(request)
     store = BridgeIdentityStore(
         state.registry.database, False, lambda: "seed", nullcontext(), lambda: "token"
     )
@@ -172,9 +167,7 @@ async def test_a_claim_that_may_be_committed_keeps_the_workspace_of_its_agent(
 
 async def test_a_repeated_claim_opens_no_database_on_the_event_loop(tmp_path: Path) -> None:
     request, _ = birth_fixture(tmp_path)
-    workspaces = tmp_path / "child-workspaces"
-    workspaces.mkdir(mode=0o700)
-    state = _boot(request, workspaces)
+    state = _boot(request)
     registry = state.registry
     claim = session_claims(
         BridgeIdentityStore(

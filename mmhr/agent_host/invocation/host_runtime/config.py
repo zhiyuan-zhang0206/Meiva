@@ -29,6 +29,7 @@ from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.api_contracts.runtime.events import MAX_SEQ
 from base.db.sqlite.schema import DEFAULT_POOL_MAX_CONNECTIONS
+from base.paths import agent_workspace_path
 from meiva.support.credentials import relative_credentials_path
 from mmhr.agent_host.invocation.hosted.rows import ENTRY_HARNESS, Runner
 from mmhr.host_deploy import LocalDeployConfig
@@ -79,7 +80,6 @@ class ChatBirthConfig(StrictJSON):
     label: Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")] | None = None
     harness: Harness
     executable: Path
-    workspace_root: Path
     model: Annotated[str, Field(min_length=1)] | None = None
     reasoning_effort: str | None = None
 
@@ -99,8 +99,6 @@ class Move(StrictJSON):
 
     transfer_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
     target: HostName
-    workspace: Path
-    """The Agent's workspace on the target."""
     message: str
 
 
@@ -112,7 +110,6 @@ class ForkOrigin(StrictJSON):
     source_agent: UUID7
     source_harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY]
     source_session_id: Annotated[str, Field(min_length=1, max_length=256)] | None = None
-    source_workspace: Path | None = None
 
 
 class AgentConfig(StrictJSON):
@@ -122,7 +119,6 @@ class AgentConfig(StrictJSON):
     model_config = ConfigDict(frozen=True)
 
     agent: UUID
-    workspace: Path
     activate: bool
     harness: Literal[Harness.MEIVA, Harness.CLAUDE_CODE, Harness.CODEX, Harness.ANTIGRAVITY] = (
         ENTRY_HARNESS
@@ -173,10 +169,6 @@ class AgentConfig(StrictJSON):
             raise ValueError("fork_origin harness must match the forked Agent's birth harness")
         if self.harness is not Harness.MEIVA and origin.source_session_id is None:
             raise ValueError("External harness fork requires source_session_id")
-        if self.harness is Harness.CLAUDE_CODE and (
-            origin.source_workspace is None or not origin.source_workspace.is_absolute()
-        ):
-            raise ValueError("Claude Code fork requires an absolute source_workspace")
         return self
 
     @property
@@ -197,7 +189,6 @@ class NodeConfig(StrictJSON):
     cluster: str
     port: Port
     credentials_file: Path | None = None
-    workspace_root: Path | None = None
     meiva_harness_executable: Path | None = None
     claude: Path | None = None
     codex: Path | None = None
@@ -380,6 +371,13 @@ def require_external_directory(
     directory = require_directory(path)
     reject_protected_state(directory, home=home, allow_parent_of_home=allow_parent_of_home)
     return directory
+
+
+def require_workspace(meiva_home: Path, agent: UUID, *, host_home: Path) -> Path:
+    workspace = agent_workspace_path(meiva_home, agent)
+    if require_external_directory(workspace, home=host_home) != workspace:
+        raise ValueError(f"Agent workspace must be a canonical directory: {workspace}")
+    return workspace
 
 
 def require_executable(path: Path) -> Path:

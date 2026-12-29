@@ -116,19 +116,18 @@ def _build_config(base: Path) -> tuple[Path, Path, HostConfig]:
     home, user_home, ws_root, parent_ws = (
         base / "host",
         base / "user",
-        base / "child",
-        base / "parent",
+        base / "host" / "workspaces",
+        base / "host" / "workspaces" / str(AGENT),
     )
     for d in (home, user_home / ".claude", user_home / ".codex", ws_root, parent_ws):
-        d.mkdir(parents=True, mode=0o700)
+        d.mkdir(parents=True, mode=0o700, exist_ok=True)
     cfg = HostConfig(
         node="mini",
         cluster=CLUSTER,
-        agents=[AgentConfig(agent=AGENT, workspace=parent_ws, activate=True)],
+        agents=[AgentConfig(agent=AGENT, activate=True)],
         claude=Path("/usr/bin/false").resolve(),
         codex=Path("/usr/bin/false").resolve(),
         antigravity=Path("/usr/bin/false").resolve(),
-        workspace_root=ws_root,
         enable_sdk=True,
         port=18281,
     )
@@ -149,7 +148,6 @@ def setup_bridge_app(
     state = prepare_managed_birth(
         config,
         registry=seeded_registry(home, *config.agents),
-        meiva_home=user_home,
     )
     assert state is not None
     agents_dir = home / "state" / "agents"
@@ -185,7 +183,7 @@ def setup_bridge_app(
         roster[entry.agent] = entry.harness
         active.add(entry.agent)
         if workspaces is not None:
-            workspaces[entry.agent] = entry.workspace
+            workspaces[entry.agent] = state.registry.workspaces[entry.agent]
         registered.append(entry)
 
     uuids = iter(UUID(f"01900000-0000-7000-8000-{i:012d}") for i in range(500, 580))
@@ -237,6 +235,7 @@ def setup_bridge_app(
         writes=writes,
         provider_roster=roster,
         entries=entries,
+        workspaces=state.registry.workspaces,
         fleet=fleet,
         delivery=turns,
         projection=ProjectionReader(writes, now=lambda: now),
@@ -425,7 +424,9 @@ async def test_issuer_url_config_and_router_wiring(
             browser=browser_enabled,
             computer=computer_enabled,
         )
-    assert all(stat.S_IMODE(entry.workspace.stat().st_mode) == 0o700 for entry in registered)
+    assert all(
+        stat.S_IMODE(bridge.workspaces[entry.agent].stat().st_mode) == 0o700 for entry in registered
+    )
 
 
 def _assert_route_boundaries(app: FastAPI) -> None:
@@ -482,7 +483,7 @@ def _claim(provider: str, session: str, label: str) -> dict[str, object]:
 
 
 async def _claim_two_sessions(
-    client: httpx.AsyncClient, registered: list[AgentConfig]
+    client: httpx.AsyncClient, bridge: HostExternalMcpBridge, registered: list[AgentConfig]
 ) -> tuple[dict[str, object], dict[str, object]]:
     claude = _claim("claude_code", _SESSIONS[0], "  Reviewer  ")
     for bad in (
@@ -500,7 +501,10 @@ async def _claim_two_sessions(
     )
     assert first == repeated
     (entry,) = registered
-    assert (first["agent_uuid"], first["workspace"]) == (str(entry.agent), str(entry.workspace))
+    assert (first["agent_uuid"], first["workspace"]) == (
+        str(entry.agent),
+        str(bridge.workspaces[entry.agent]),
+    )
     assert (entry.harness, entry.label) == (Harness.CLAUDE_CODE, "Reviewer")
     second = await _local_ok(
         client, "claim_identity", _claim("antigravity", _SESSIONS[1], "Builder")
@@ -562,7 +566,7 @@ async def _exercise_local_sessions(
         "/mcp/local", headers=_LOCAL_AUTH, json={**listing, "method": "server/discover"}
     )
     assert _OBJ.validate_python(discovery.json()["result"])["instructions"] == told
-    first, second = await _claim_two_sessions(client, registered)
+    first, second = await _claim_two_sessions(client, bridge, registered)
     rules = str(first["instructions"])
     assert rules == second["instructions"] and rules in told
     for prefix in ("chrome_*", "computer_*"):

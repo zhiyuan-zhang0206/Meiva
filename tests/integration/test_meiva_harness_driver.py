@@ -44,6 +44,7 @@ from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import WORKLOAD_NICE, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
 from base.lm.harness.protocol import HarnessSession
+from base.paths import agent_workspace_path
 from meiva.support.credentials import NO_CREDENTIALS, HostCredentials
 from meiva.support.packages.skills.tests.homes import start_without_builtins
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
@@ -156,8 +157,8 @@ def _host(home: Path) -> HostLocalWrites:
 
 
 def _node_config(home: Path, *, thread_id: int | None = 42, enable_sdk: bool = False) -> HostConfig:
-    workspace = home / "workspace"
-    workspace.mkdir(exist_ok=True)
+    workspace = agent_workspace_path(home, AGENT)
+    workspace.mkdir(exist_ok=True, parents=True)
     return HostConfig(
         meiva_harness_executable=Path(sys.executable).with_name("meiva-harness"),
         node="mini",
@@ -165,7 +166,6 @@ def _node_config(home: Path, *, thread_id: int | None = 42, enable_sdk: bool = F
         agents=[
             AgentConfig(
                 agent=AGENT,
-                workspace=workspace,
                 activate=True,
                 harness=Harness.MEIVA,
                 model=_MODEL,

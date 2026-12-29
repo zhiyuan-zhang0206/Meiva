@@ -14,7 +14,7 @@ from mmhr.agent_host.invocation.external.meiva_harness_config import (
 )
 from mmhr.agent_host.invocation.provider.prompt_settings import PromptSettings
 
-from ..config import AgentConfig, require_external_directory
+from ..config import AgentConfig, require_workspace
 
 # These call the Host over its SDK socket, which a Host with `enable_sdk` off does not open.
 _NEEDS_HOST_SDK = ("agents", "schedules", "self", "ui")
@@ -84,7 +84,7 @@ def _entry_harness_config(
         profiles=profiles,
         disabled_sdk=disabled_sdk,
     )
-    workspace = require_external_directory(entry.workspace, home=homes.host_home)
+    workspace = require_workspace(homes.meiva_home, entry.agent, host_home=homes.host_home)
     return MeivaHarnessConfig(
         agent=entry.agent,
         thread_id=entry.meiva_thread_id,

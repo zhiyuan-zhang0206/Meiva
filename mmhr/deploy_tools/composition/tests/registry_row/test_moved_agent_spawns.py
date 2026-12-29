@@ -56,18 +56,15 @@ def _births(
     stop: asyncio.Event,
     alias_at_birth: Callable[[UUID], Awaitable[int | None]] | None = None,
 ) -> ManagedBirthService:
-    children = machine.meiva_home / "child-workspaces"
-    children.mkdir(mode=0o700)
     config = HostConfig(
         node=machine.name,
         cluster=CLUSTER,
         port=1,
         agents=list(machine.registry.entries()),
         claude=Path("/usr/bin/false").resolve(),
-        workspace_root=children,
         enable_sdk=True,
     )
-    state = prepare_managed_birth(config, registry=machine.registry, meiva_home=machine.meiva_home)
+    state = prepare_managed_birth(config, registry=machine.registry)
     assert state is not None
     fleet = fixture_fleet(machine.home / "state", node=machine.name)
     return ManagedBirthService(

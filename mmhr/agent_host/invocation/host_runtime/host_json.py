@@ -30,7 +30,6 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "antigravity",
     "port",
     "credentials_file",
-    "workspace_root",
     "peer",
     "subscription_account_aliases",
     "enable_sdk",

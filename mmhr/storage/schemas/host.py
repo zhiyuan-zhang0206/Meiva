@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
 from sqlite3 import Connection
 from typing import Final
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from base.db.sqlite.schema import SqliteSchema
-from base.host.boundary.untyped import object_of
+from base.db.sqlite.schema import SchemaVersionError, SqliteSchema
+from base.host.boundary.untyped import object_of, object_sequence
+from base.paths import agent_workspace_path
 from mmhr.storage.schemas.inbox_migration import drop_outbox
 from mmhr.storage.schemas.shared import SCHEDULES_DDL
 
@@ -416,10 +421,36 @@ def _roster_flags(conn: Connection) -> None:
     _ = conn.execute(_ROSTER_FLAGS_DDL)
 
 
+def _remove_workspace_paths(conn: Connection, *, meiva_home: Path | None = None) -> None:
+    """Only a completed offline relocation makes the stored path safe to discard."""
+    rows = conn.execute(
+        "SELECT agent_uuid, json_extract(entry_json, '$.workspace'), "
+        "json_extract(entry_json, '$.moving') FROM host_agent_registry WHERE runner <> 'cloud'"
+    )
+    for row in object_sequence(rows.fetchall()):
+        match row:
+            case (str() as agent, str() as previous, None) if meiva_home is not None:
+                workspace = agent_workspace_path(meiva_home, UUID(agent))
+                if (
+                    previous == str(workspace)
+                    and workspace.is_dir()
+                    and workspace.resolve() == workspace
+                ):
+                    continue
+            case _:
+                pass
+        raise SchemaVersionError("Complete the offline Agent workspace migration before upgrading")
+    _ = conn.execute(
+        "UPDATE host_agent_registry SET entry_json = "
+        "json_remove(entry_json, '$.workspace', '$.fork_origin.source_workspace')"
+    )
+
+
 _FLEET_ALIASES_VERSION: Final = 10
 _HOSTED_AGENTS_VERSION: Final = 11
 _ATTENTION_UUID_VERSION: Final = 12
-HOST_DB_VERSION: Final = 13
+WORKSPACE_PATHS_VERSION: Final = 13
+HOST_DB_VERSION: Final = 14
 
 HOST_DB: Final[SqliteSchema] = SqliteSchema(
     version=HOST_DB_VERSION,
@@ -433,6 +464,19 @@ HOST_DB: Final[SqliteSchema] = SqliteSchema(
         (_FLEET_ALIASES_VERSION - 1, _FLEET_ALIASES_VERSION, _fleet_aliases),
         (_FLEET_ALIASES_VERSION, _HOSTED_AGENTS_VERSION, _hosted_agents_only),
         (_HOSTED_AGENTS_VERSION, _ATTENTION_UUID_VERSION, _attention_by_uuid),
-        (_ATTENTION_UUID_VERSION, HOST_DB_VERSION, _roster_flags),
+        (_ATTENTION_UUID_VERSION, WORKSPACE_PATHS_VERSION, _roster_flags),
+        (WORKSPACE_PATHS_VERSION, HOST_DB_VERSION, _remove_workspace_paths),
     ),
 )
+
+
+def host_db_at(meiva_home: Path) -> SqliteSchema:
+    """Supply the workspace authority to the one upgrade that verifies old paths."""
+    migration = partial(_remove_workspace_paths, meiva_home=meiva_home)
+    return replace(
+        HOST_DB,
+        migrations=(
+            *HOST_DB.migrations[:-1],
+            (WORKSPACE_PATHS_VERSION, HOST_DB_VERSION, migration),
+        ),
+    )

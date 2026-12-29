@@ -9,7 +9,6 @@ from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from base.db.sqlite.schema import SchemaVersionError, discard_uninstalled
-from base.host.atomic_io import fsync_parent
 from base.lm.harness.session.failure import HarnessStillRunningError
 from mmhr.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from mmhr.agent_host.invocation.harness_process_store import read_harness_process
@@ -21,7 +20,7 @@ from mmhr.agent_host.invocation.host_local import (
 from mmhr.agent_host.invocation.hosted.rows import RosterFlags, Runner
 from mmhr.storage.schemas.agent import AGENT_DB
 
-from .config import AgentConfig, NodeConfig, reject_protected_state, require_external_directory
+from .config import AgentConfig, NodeConfig, require_workspace
 from .history.resume import ResumeEvidenceError, verify_startup_session
 from .registry.host_registry import HostRegistry
 
@@ -64,20 +63,14 @@ def provision(
     active: set[UUID] = set()
     agents = tuple(map(resume, registry.agents.values()))
     for entry in _free_agents(writes, agents):
-        other_workspaces = tuple(
-            other.workspace
-            for other in agents
-            if other.agent != entry.agent and other.runner is not Runner.CLOUD
-        )
         try:
             _open_local_placement(
                 writes,
                 entry,
                 config,
-                registry,
                 home=home,
+                meiva_home=registry.meiva_home,
                 user_home=user_home,
-                other_workspaces=other_workspaces,
                 prepare_agent=prepare_agent,
                 switched=entry.agent in switched,
             )
@@ -99,41 +92,6 @@ def provision(
         run_by[Runner.BRIDGE],
         run_by[Runner.CLOUD],
     )
-
-
-def ensure_bridge_workspace(
-    workspace: Path,
-    *,
-    home: Path,
-    other_workspaces: Iterable[Path] = (),
-) -> Path:
-    if not workspace.is_absolute():
-        raise ValueError(f"an existing absolute directory is required: {workspace}")
-    if workspace.is_symlink():
-        raise ValueError("Bridge Agent workspace must not be a symlink")
-    if workspace.exists() and not workspace.is_dir():
-        raise ValueError(f"Bridge Agent workspace is not a directory: {workspace}")
-    resolved_home = home.resolve()
-    candidate = workspace.resolve()
-    reject_protected_state(candidate, home=resolved_home)
-    _reject_overlapping_workspace(candidate, other_workspaces)
-    created = not workspace.exists()
-    if created:
-        workspace.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        workspace.mkdir(mode=0o700, exist_ok=True)
-    verified = require_external_directory(workspace, home=resolved_home)
-    _reject_overlapping_workspace(verified, other_workspaces)
-    if created:
-        verified.chmod(0o700)
-        fsync_parent(verified)
-    return verified
-
-
-def _reject_overlapping_workspace(candidate: Path, other_workspaces: Iterable[Path]) -> None:
-    for other in other_workspaces:
-        resolved_other = other.resolve()
-        if candidate.is_relative_to(resolved_other) or resolved_other.is_relative_to(candidate):
-            raise ValueError("Bridge Agent workspace overlaps another Agent workspace")
 
 
 def ensure_placement_directory(writes: HostLocalWrites, agent: UUID) -> Path:
@@ -197,11 +155,10 @@ def _open_local_placement(
     writes: HostLocalWrites,
     entry: AgentConfig,
     config: NodeConfig,
-    registry: HostRegistry,
     *,
     home: Path,
+    meiva_home: Path,
     user_home: Path,
-    other_workspaces: tuple[Path, ...],
     prepare_agent: Callable[[AgentConfig], None] | None,
     switched: bool,
 ) -> None:
@@ -216,6 +173,7 @@ def _open_local_placement(
                     entry,
                     config,
                     home=home,
+                    meiva_home=meiva_home,
                     user_home=user_home,
                     switched=switched,
                 )
@@ -223,13 +181,7 @@ def _open_local_placement(
                 raise _RefusedError(f"its runtime resume was refused: {exc}") from exc
     if entry.runner is Runner.BRIDGE:
         try:
-            verified = ensure_bridge_workspace(
-                entry.workspace,
-                home=home,
-                other_workspaces=other_workspaces,
-            )
-            if verified != entry.workspace:
-                registry.set_workspace(entry.agent, verified)
+            _ = require_workspace(meiva_home, entry.agent, host_home=home)
         except (OSError, RuntimeError, SQLiteError, ValueError) as exc:
             raise _RefusedError(f"its Bridge workspace could not open: {exc}") from exc
     elif entry.runner is Runner.HOST and prepare_agent is not None:

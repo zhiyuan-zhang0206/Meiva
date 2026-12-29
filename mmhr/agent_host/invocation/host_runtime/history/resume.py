@@ -12,7 +12,7 @@ from mmhr.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
 )
 
-from ..config import AgentConfig, NodeConfig, require_external_directory
+from ..config import AgentConfig, NodeConfig, require_external_directory, require_workspace
 
 
 class ResumeEvidenceError(ValueError): ...
@@ -24,6 +24,7 @@ def verify_startup_session(
     config: NodeConfig,
     *,
     home: Path,
+    meiva_home: Path,
     user_home: Path,
     switched: bool = False,
 ) -> None:
@@ -39,6 +40,7 @@ def verify_startup_session(
                 entry,
                 config,
                 home=home,
+                meiva_home=meiva_home,
                 user_home=user_home,
                 switched=switched,
             )
@@ -52,6 +54,7 @@ def _verify_existing_session(
     config: NodeConfig,
     *,
     home: Path,
+    meiva_home: Path,
     user_home: Path,
     switched: bool,
 ) -> None:
@@ -62,6 +65,7 @@ def _verify_existing_session(
             entry,
             config,
             home=home,
+            meiva_home=meiva_home,
             user_home=user_home,
         )
 
@@ -86,10 +90,10 @@ def _resume_anchor(
 
 
 def _require_record_paths(
-    entry: AgentConfig, config: NodeConfig, *, home: Path, user_home: Path
+    entry: AgentConfig, config: NodeConfig, *, home: Path, meiva_home: Path, user_home: Path
 ) -> None:
     _, provider = config.provider_for(entry, user_home=user_home)
-    _ = require_external_directory(entry.workspace, home=home)
+    _ = require_workspace(meiva_home, entry.agent, host_home=home)
     _ = require_external_directory(provider, home=home, allow_parent_of_home=True)
 
 
@@ -99,6 +103,7 @@ def _verify_completed(
     config: NodeConfig,
     *,
     home: Path,
+    meiva_home: Path,
     user_home: Path,
 ) -> None:
     result = turn.result
@@ -112,4 +117,4 @@ def _verify_completed(
         if turn.reply_item_id is not None and result.meiva_reply is None:
             raise ResumeEvidenceError("Projected Meiva Harness reply is missing")
         return
-    _require_record_paths(entry, config, home=home, user_home=user_home)
+    _require_record_paths(entry, config, home=home, meiva_home=meiva_home, user_home=user_home)

@@ -14,6 +14,7 @@ from threading import Lock, Thread
 from typing import override
 from uuid import UUID
 
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.hosted.rows import Runner
 from mmhr.storage.schemas.host import HOST_DB
 
@@ -108,13 +109,15 @@ class HostRegistry:
         self,
         home: Path,
         *,
+        meiva_home: Path,
         darwin: bool,
         now: Callable[[], datetime],
         timeout_s: float = 5.0,
         changed: Callable[[], None] = lambda: None,
     ) -> None:
         """`changed` is called after each change of what is held."""
-        self.home, self.darwin, self.timeout_s = home, darwin, timeout_s
+        self.home, self.meiva_home = home, meiva_home
+        self.darwin, self.timeout_s = darwin, timeout_s
         self._now = now
         self._ready = False
         self._changed = changed
@@ -130,7 +133,11 @@ class HostRegistry:
         self.agents: Mapping[UUID, AgentConfig] = self.view(lambda entry: entry)
         self.workspaces: Mapping[UUID, Path] = self.view(
             # A cloud client works in no directory of this machine.
-            lambda entry: None if entry.runner is Runner.CLOUD else entry.workspace
+            lambda entry: (
+                None
+                if entry.runner is Runner.CLOUD
+                else agent_workspace_path(self.meiva_home, entry.agent)
+            )
         )
 
     def view[V](self, read: Callable[[AgentConfig], V | None]) -> Mapping[UUID, V]:
@@ -161,7 +168,12 @@ class HostRegistry:
 
     def _install(self) -> None:
         if not self._ready:
-            _ = ensure_host_db(self.database.parent, darwin=self.darwin, timeout_s=self.timeout_s)
+            _ = ensure_host_db(
+                self.database.parent,
+                meiva_home=self.meiva_home,
+                darwin=self.darwin,
+                timeout_s=self.timeout_s,
+            )
             self._ready = True
 
     @property
@@ -279,10 +291,6 @@ class HostRegistry:
     def set_nested_under(self, agent: UUID, nested_under: UUID | None) -> None:
         """Put `agent` under another Agent, or with None back where it was born."""
         self._set(agent, "nested_under", nested_under)
-
-    def set_workspace(self, agent: UUID, workspace: Path) -> None:
-        """Record the directory `agent` works in, once it is verified."""
-        self._set(agent, "workspace", workspace)
 
     def _set(self, agent: UUID, field: str, value: object) -> None:
         with self.write() as conn:

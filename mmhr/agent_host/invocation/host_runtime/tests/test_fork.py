@@ -177,14 +177,13 @@ class _ForkHostFixture:
 
 
 def _build_fork_host(tmp_path: Path) -> _ForkHostFixture:
-    home, meiva_home, user_home, ws_root = (
-        tmp_path / name for name in ("host", "meiva", "user", "workspaces")
-    )
+    home, meiva_home, user_home = (tmp_path / name for name in ("host", "meiva", "user"))
+    ws_root = meiva_home / "workspaces"
     for d in (home, meiva_home, user_home, ws_root):
         d.mkdir(parents=True)
     exe = _make_fake_meiva_exec(tmp_path)
     now = lambda: datetime(2026, 12, 25, tzinfo=UTC)  # noqa: E731
-    registry = HostRegistry(home, darwin=sys.platform == "darwin", now=now)
+    registry = HostRegistry(home, meiva_home=meiva_home, darwin=sys.platform == "darwin", now=now)
     registry.seed(source_sha256="0" * 64)
     registry.load()
     agents = {
@@ -210,7 +209,6 @@ def _build_fork_host(tmp_path: Path) -> _ForkHostFixture:
         registry.register(
             AgentConfig(
                 agent=agents[key],
-                workspace=ws,
                 activate=True,
                 runner=runner,
                 harness=harness,
@@ -246,15 +244,12 @@ def _build_fork_host(tmp_path: Path) -> _ForkHostFixture:
         cluster="c",
         port=9000,
         enable_sdk=True,
-        workspace_root=ws_root,
         meiva_harness_executable=exe,
         codex=exe,
         claude=exe,
         antigravity=exe,
     )
-    profiles = tuple(
-        ChatBirthConfig(harness=h, executable=exe, workspace_root=ws_root) for h in Harness
-    )
+    profiles = tuple(ChatBirthConfig(harness=h, executable=exe) for h in Harness)
     seq = {"n": 100}
 
     def alloc() -> UUID:
@@ -327,15 +322,12 @@ def test_fork_origin_validation_and_exclude_unset(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()
 
-    plain = AgentConfig(
-        agent=src, workspace=ws, activate=True, harness=Harness.CODEX, model="gpt-6.2-sol"
-    )
+    plain = AgentConfig(agent=src, activate=True, harness=Harness.CODEX, model="gpt-6.2-sol")
     assert "fork_origin" not in json.loads(plain.model_dump_json(exclude_unset=True))
 
     with pytest.raises(ValidationError, match="forked from itself"):
         _ = AgentConfig(
             agent=src,
-            workspace=ws,
             activate=True,
             harness=Harness.CODEX,
             model="gpt-6.2-sol",
@@ -346,7 +338,6 @@ def test_fork_origin_validation_and_exclude_unset(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="must match"):
         _ = AgentConfig(
             agent=child,
-            workspace=ws,
             activate=True,
             harness=Harness.CODEX,
             model="gpt-6.2-sol",
@@ -354,28 +345,24 @@ def test_fork_origin_validation_and_exclude_unset(tmp_path: Path) -> None:
                 source_agent=src,
                 source_harness=Harness.CLAUDE_CODE,
                 source_session_id="sess-1",
-                source_workspace=ws,
             ),
         )
     with pytest.raises(ValidationError, match="source_session_id"):
         _ = AgentConfig(
             agent=child,
-            workspace=ws,
             activate=True,
             harness=Harness.ANTIGRAVITY,
             model="gemini-4-neon-high",
             fork_origin=ForkOrigin(source_agent=src, source_harness=Harness.ANTIGRAVITY),
         )
     with pytest.raises(ValidationError, match="source_workspace"):
-        _ = AgentConfig(
-            agent=child,
-            workspace=ws,
-            activate=True,
-            harness=Harness.CLAUDE_CODE,
-            model="claude-sonnet-5-6",
-            fork_origin=ForkOrigin(
-                source_agent=src, source_harness=Harness.CLAUDE_CODE, source_session_id="sess-1"
-            ),
+        _ = ForkOrigin.model_validate(
+            {
+                "source_agent": src,
+                "source_harness": Harness.CLAUDE_CODE,
+                "source_session_id": "sess-1",
+                "source_workspace": ws,
+            }
         )
 
 
@@ -393,7 +380,7 @@ def test_claude_fork_stage_and_cleanup_never_touches_source(tmp_path: Path) -> N
     staged = project_record_path(provider_home, child_ws, src_id)
     assert staged.is_file() and not staged.is_symlink()
     assert staged.read_text() == '{"type":"user"}\n'
-    remove_claude_fork_stage(provider_home, src_ws, child_ws, src_id)
+    remove_claude_fork_stage(provider_home, child_ws, src_id)
     assert not staged.exists()
     assert src_path.is_file()
     with pytest.raises(HarnessConfigurationError, match="not found"):
@@ -443,17 +430,17 @@ def test_host_fork_service_all_harnesses(tmp_path: Path) -> None:
             assert res.entry.fork_origin.source_agent == src
             assert res.entry.fork_origin.source_session_id == expected_sid
             assert res.entry.label == f"Fork of src-{res.entry.harness.value}"
-            assert res.entry.workspace != fx.registry.agents[src].workspace
+            assert fx.registry.workspaces[res.entry.agent] != fx.registry.workspaces[src]
             if key == "claude":
                 staged = project_record_path(
-                    fx.user_home / ".claude", res.entry.workspace, _CLAUDE_SID
+                    fx.user_home / ".claude", fx.registry.workspaces[res.entry.agent], _CLAUDE_SID
                 )
                 with fx.claude_rec.open("a") as fh:
                     _ = fh.write('{"type":"user","turn":2}\n')
                 stage_claude_fork_transcript(
                     fx.user_home / ".claude",
-                    fx.registry.agents[src].workspace,
-                    res.entry.workspace,
+                    fx.registry.workspaces[src],
+                    fx.registry.workspaces[res.entry.agent],
                     _CLAUDE_SID,
                 )
                 assert staged.read_text() == '{"type":"user"}\n'
@@ -526,7 +513,7 @@ def test_host_fork_service_scheduled_final_refusal(tmp_path: Path) -> None:
             held_lock.release()
         _ = fx.registry.set_moving(
             src_codex,
-            Move(transfer_id="0" * 32, target="peer", workspace=fx.ws_root / "moved", message="m"),
+            Move(transfer_id="0" * 32, target="peer", message="m"),
         )
         assert await fx.service.drain_pending(src_codex) is True
         assert not fx.service.has_pending(src_codex)
@@ -598,8 +585,7 @@ async def test_a_fork_that_may_be_registered_keeps_its_state(tmp_path: Path, key
 async def test_a_fork_that_is_not_registered_leaves_no_state(tmp_path: Path, key: str) -> None:
     fx = _build_fork_host(tmp_path)
     child = _uuid(101)
-    taken = AgentConfig(agent=child, workspace=fx.ws_root / "taken", activate=False)
-    taken.workspace.mkdir()
+    taken = AgentConfig(agent=child, activate=False)
     fx.registry.register(taken)
 
     with pytest.raises(RegistryConflictError):

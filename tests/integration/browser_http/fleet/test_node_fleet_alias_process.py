@@ -24,6 +24,7 @@ from mmhr.agent_host.invocation.host_runtime.host_db.tests.version_4 import (
     downgrade_to_version_6,
 )
 from mmhr.browser_http.contracts.routes import MCP_LOCAL
+from mmhr.deploy_tools.composition.tests.host.registry_fixture import store_legacy_workspace_fields
 from mmhr.host.host_bootstrap import local_mcp_token_file, meiva_token_file
 from mmhr.storage.schemas.host import HOST_DB_VERSION
 from tests.integration.browser_http.node_fixture import (
@@ -57,13 +58,10 @@ class _Node:
     def join(self, *peers: _Node) -> None:
         """(Re)write the bootstrap so this Host names `peers` as the rest of its fleet."""
         document = read_node_document(self.home, self.config)
-        workspaces = self.home / "workspaces"
-        workspaces.mkdir(mode=0o700, exist_ok=True)
         agents = TypeAdapter(list[dict[str, JsonValue]]).validate_python(document["agents"])
         document.update(
             node=self.name,
             antigravity="/usr/bin/false",
-            workspace_root=str(workspaces),
             peer={
                 "host": "127.0.0.1",
                 "port": self.peer_port,
@@ -226,6 +224,7 @@ async def test_an_old_database_opens_empty_and_aliases_loaded_by_hand_are_kept(
     node, _ = _pair(tmp_path.resolve())
     node.join()
     database = node.home / "state" / "host.db"
+    store_legacy_workspace_fields(database, node.home)
     downgrade_to_version_6(database)
     with closing(sqlite3.connect(database)) as conn, conn:
         _ = conn.execute("DELETE FROM host_agent_numbers")
@@ -250,9 +249,7 @@ async def test_an_old_database_opens_empty_and_aliases_loaded_by_hand_are_kept(
 
 async def test_a_fresh_single_machine_names_its_first_agent_1(tmp_path: Path) -> None:
     home = tmp_path.resolve() / "home"
-    workspaces = tmp_path.resolve() / "workspaces"
-    for directory in (home, workspaces):
-        directory.mkdir(mode=0o700)
+    home.mkdir(mode=0o700)
     credentials = home / "credentials"
     _ = credentials.write_text("ANTHROPIC_API_KEY=fixture-model-key\n", encoding="utf-8")
     credentials.chmod(0o600)
@@ -269,7 +266,6 @@ async def test_a_fresh_single_machine_names_its_first_agent_1(tmp_path: Path) ->
         "enable_sdk": True,
         "meiva_harness_executable": str(Path(sys.executable).with_name("meiva-harness")),
         "credentials_file": credentials.name,
-        "workspace_root": str(workspaces),
     }
     _ = config.write_text(json.dumps(document), encoding="utf-8")
     seed = await asyncio.create_subprocess_exec(

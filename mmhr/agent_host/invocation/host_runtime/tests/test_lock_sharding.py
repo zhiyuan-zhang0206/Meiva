@@ -219,7 +219,7 @@ def _build_host(
 ) -> tuple[HostRegistry, HostLocalWrites, dict[UUID, Harness]]:
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    registry = HostRegistry(home, darwin=False, now=lambda: _BASE_TIME)
+    registry = HostRegistry(home, meiva_home=home, darwin=False, now=lambda: _BASE_TIME)
     if not (home / "state" / "host.db").exists():
         registry.seed(source_sha256="d" * 64)
     registry.load()
@@ -257,7 +257,6 @@ def test_concurrent_accept_pause_and_exclusive_barrier_have_no_busy_or_deadlock(
             agent=uid,
             harness=Harness.CODEX,
             runner=Runner.HOST,
-            workspace=home / "ws",
             label=f"a-{i}",
             display_to_user=True,
             activate=True,
@@ -327,7 +326,6 @@ async def test_hidden_worker_shown_flag_survives_cold_restart_without_hear_commi
             agent=root_id,
             harness=Harness.CODEX,
             runner=Runner.HOST,
-            workspace=home / "ws",
             label="root",
             display_to_user=True,
             activate=True,
@@ -336,7 +334,6 @@ async def test_hidden_worker_shown_flag_survives_cold_restart_without_hear_commi
             agent=hidden_shown,
             harness=Harness.CODEX,
             runner=Runner.HOST,
-            workspace=home / "ws",
             label="shown-worker",
             display_to_user=False,
             parent=root_id,
@@ -346,7 +343,6 @@ async def test_hidden_worker_shown_flag_survives_cold_restart_without_hear_commi
             agent=hidden_idle,
             harness=Harness.CODEX,
             runner=Runner.HOST,
-            workspace=home / "ws",
             label="idle-worker",
             display_to_user=False,
             parent=root_id,
@@ -413,7 +409,6 @@ async def test_lane_records_orders_same_agent_and_shards_distinct_agents(tmp_pat
             agent=uid,
             harness=Harness.CODEX,
             runner=Runner.HOST,
-            workspace=home / "ws",
             label=f"lane-{i}",
             display_to_user=True,
             activate=True,
@@ -618,7 +613,6 @@ def test_host_local_writes_low_pool_limit_has_no_busy_or_fd_leak(tmp_path: Path)
             agent=uid,
             harness=Harness.CODEX,
             runner=Runner.HOST,
-            workspace=home / "ws",
             label=f"low-{i}",
             display_to_user=True,
             activate=True,
@@ -627,7 +621,7 @@ def test_host_local_writes_low_pool_limit_has_no_busy_or_fd_leak(tmp_path: Path)
     )
     agents_dir = home / "state" / "agents"
     agents_dir.mkdir(parents=True, exist_ok=True)
-    registry = HostRegistry(home, darwin=False, now=lambda: _BASE_TIME)
+    registry = HostRegistry(home, meiva_home=home, darwin=False, now=lambda: _BASE_TIME)
     registry.seed(source_sha256="e" * 64)
     registry.load()
     with registry.write() as conn:

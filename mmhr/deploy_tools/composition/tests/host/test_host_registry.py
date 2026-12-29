@@ -10,6 +10,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
+from base.paths import agent_workspace_path
 from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_runtime.birth import (
     BirthRequest,
@@ -65,21 +66,20 @@ def test_seed_registry_prepares_a_fresh_node(tmp_path: Path) -> None:
     ).encode()
     _ = config.write_bytes(raw)
 
-    assert seed_registry(home, config, darwin=False) == home
+    assert seed_registry(home, config, meiva_home=home, darwin=False) == home
     stored = read_stored_registry(home / "state" / "host.db")
     assert stored is not None and stored.source_sha256 == sha256(raw).hexdigest()
     node = read_config(config, home=home)
     assert node.agents == []
     assert config.read_bytes() == raw
     with pytest.raises(RegistryConflictError, match="already seeded"):
-        _ = seed_registry(home, config, darwin=False)
+        _ = seed_registry(home, config, meiva_home=home, darwin=False)
 
 
 def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> None:
     home = (tmp_path / "fresh").resolve()
     home.mkdir()
-    workspace = home / "workspace"
-    workspace.mkdir()
+    agent_workspace_path(home, _OFFLINE).mkdir(parents=True)
     config = home / "host.json"
     _ = config.write_text(
         json.dumps(
@@ -99,7 +99,6 @@ def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> Non
                 "agents": [
                     {
                         "agent": str(_OFFLINE),
-                        "workspace": str(workspace),
                         "activate": True,
                     }
                 ],
@@ -107,7 +106,7 @@ def test_seed_registry_accepts_a_fresh_node_seed_document(tmp_path: Path) -> Non
         ),
         encoding="utf-8",
     )
-    assert seed_registry(home, config, darwin=False, seed=seed) == home
+    assert seed_registry(home, config, meiva_home=home, darwin=False, seed=seed) == home
     node = read_config(config, home=home)
     assert [entry.agent for entry in node.agents] == [_OFFLINE]
 
@@ -130,7 +129,7 @@ def test_seed_registry_rejects_unknown_seed_keys(tmp_path: Path) -> None:
     seed = home / "seed.json"
     _ = seed.write_text('{"owner": "old"}', encoding="utf-8")
     with pytest.raises(ValueError, match="unknown registry seed keys"):
-        _ = seed_registry(home, config, darwin=False, seed=seed)
+        _ = seed_registry(home, config, meiva_home=home, darwin=False, seed=seed)
     assert read_stored_registry(home / "state" / "host.db") is None
 
 
@@ -149,11 +148,13 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
         }
     ).encode()
     _ = config.write_bytes(raw)
-    request = BirthRequest(home, config, root, None)
+    request = BirthRequest(home, config, None)
     receipt = configure_birth(
         request,
         allocate_agent=lambda: _OFFLINE,
-        registry=HostRegistry(home, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC)),
+        registry=HostRegistry(
+            home, meiva_home=home, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC)
+        ),
     )
     assert config.read_bytes() == raw
     assert read_stored_registry(home / "state" / "host.db") is not None
@@ -162,14 +163,11 @@ def test_fresh_node_birth_seeds_the_registry_and_writes_only_host_db(tmp_path: P
     assert receipt.agent == _OFFLINE
 
 
-def _managed_state(request: BirthRequest, tmp_path: Path) -> HostConfig:
-    workspace = tmp_path / "child-workspaces"
-    workspace.mkdir(mode=0o700)
+def _managed_state(request: BirthRequest) -> HostConfig:
     executable = Path("/usr/bin/false").resolve()
     config = read_config(request.config, home=request.home).model_copy(
         update={
             "claude": executable,
-            "workspace_root": workspace,
             "enable_sdk": True,
         }
     )
@@ -181,12 +179,12 @@ async def test_managed_birth_writes_only_host_db(
     tmp_path: Path,
 ) -> None:
     request, _ = seeded_home(tmp_path, agents=1)
-    base = _managed_state(request, tmp_path)
+    base = _managed_state(request)
     registry = fixture_registry(request.home)
     config = read_config(request.config, home=request.home)
     assert config == base
     bootstrap = request.config.read_bytes()
-    state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
+    state = prepare_managed_birth(config, registry=registry)
     assert state is not None
     writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
@@ -221,11 +219,11 @@ async def test_a_refused_birth_leaves_nothing_behind(
     tmp_path: Path,
 ) -> None:
     request, _ = seeded_home(tmp_path, agents=1)
-    base = _managed_state(request, tmp_path)
+    base = _managed_state(request)
     registry = fixture_registry(request.home)
     config = read_config(request.config, home=request.home)
     assert config == base
-    state = prepare_managed_birth(config, registry=registry, meiva_home=request.home)
+    state = prepare_managed_birth(config, registry=registry)
     assert state is not None
     writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state")
@@ -245,12 +243,12 @@ async def test_a_refused_birth_leaves_nothing_behind(
         register,
         asyncio.Event(),
     )
-    blocker = AgentConfig(agent=_CHILD, workspace=config.agents[0].workspace, activate=False)
+    blocker = AgentConfig(agent=_CHILD, activate=False)
     registry.register(blocker)
     parent = config.agents[0].agent
     with pytest.raises(RegistryConflictError, match="already configured differently"):
         _ = await birth.create_child(parent, SpawnAgent(model="child-model", label="child"))
-    assert not (tmp_path / "child-workspaces" / str(_CHILD)).exists()
+    assert not agent_workspace_path(request.home, _CHILD).exists()
     assert not registered
     assert registry.entry(_CHILD) == blocker
     with registry.write() as conn:
@@ -266,13 +264,14 @@ def test_host_registry_update_model_persists_entry_json(tmp_path: Path) -> None:
     agent = _CHILD
     entry = AgentConfig(
         agent=agent,
-        workspace=tmp_path / "ws",
         activate=True,
         harness=Harness.ANTIGRAVITY,
         model=None,
         reasoning_effort=None,
     )
-    registry = HostRegistry(tmp_path, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC))
+    registry = HostRegistry(
+        tmp_path, meiva_home=tmp_path, darwin=False, now=lambda: datetime(2026, 12, 21, tzinfo=UTC)
+    )
     registry.seed(source_sha256="seed", agents=(entry,))
 
     assert registry.update_model(agent, model="gemini-4-neon", reasoning_effort="high")

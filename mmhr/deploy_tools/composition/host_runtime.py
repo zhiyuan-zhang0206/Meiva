@@ -260,7 +260,6 @@ def _serve(
     verify_sqlite_version(sqlite3.sqlite_version_info)
     instance = HeldInstanceLock(home)
     try:
-        migrate_host_db(registry_database(home), darwin=sys.platform == "darwin")
         clock = Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS)
         bootstrap = read_fleet_bootstrap(args.config, home=home)
         config = apply_external_runtime_overrides(
@@ -272,7 +271,12 @@ def _serve(
         if credentials.names():
             _log.info("Host credentials loaded: %s", ", ".join(credentials.names()))
         user_home = resolve_user_home().resolve()
-        homes = ProcessHomes(user_home, home, home_from_env(os.environ, user_home=user_home))
+        homes = ProcessHomes(
+            user_home, home, home_from_env(os.environ, user_home=user_home).resolve()
+        )
+        migrate_host_db(
+            registry_database(home), meiva_home=homes.meiva_home, darwin=sys.platform == "darwin"
+        )
         unit_environment = process_environment(
             ProcessKind.HOST,
             environ=os.environ,

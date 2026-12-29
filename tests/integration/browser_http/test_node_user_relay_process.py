@@ -10,6 +10,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import agent_workspace_path
 from mmhr.domain.peer_contract.tests.ids import (
     AGENT,
     CLUSTER,
@@ -642,7 +643,7 @@ async def test_workspace_documents_follow_the_host_without_grants(
             serve_fixture(target, "host.log", receiver),
         ):
             _ = await get_when(client, document, lambda r: r.status_code == 200)
-            await _assert_workspace_read(client, target / "workspace")
+            await _assert_workspace_read(client, agent_workspace_path(target, AGENT))
 
 
 # meiva:note

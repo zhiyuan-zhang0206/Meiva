@@ -15,6 +15,7 @@ import httpx
 from pydantic import JsonValue, TypeAdapter
 
 from base.host.boundary.untyped import object_of
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
 from mmhr.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
@@ -373,19 +374,16 @@ async def test_no_entry_opens_a_database_on_the_loop(
         unused_tcp_port_factory() for _ in range(6)
     )
     origin, host = configure_user_relay(source, target, air, mini, air_peer, mini_peer, mini_peer)
-    site = target / "workspace" / "site"
+    site = agent_workspace_path(target, AGENT) / "site"
     site.mkdir()
     _ = (site / "index.html").write_text("<p>site</p>")
     _ = (site / "style.css").write_text("p { color: gray; }")
     (site / "escape").symlink_to(host)
-    workspaces = target / "workspaces"
-    workspaces.mkdir(mode=0o700)
     document = read_node_document(target, host)
     document.update(
         enable_sdk=True,
         codex=str(signed_in_codex(target)),
         antigravity="/usr/bin/false",
-        workspace_root=str(workspaces),
     )
     save_node_config(target, host, document)
 

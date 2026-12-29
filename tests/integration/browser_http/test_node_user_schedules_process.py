@@ -8,6 +8,7 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger
 from mmhr.agent_host.invocation.host_schedules.store import (
     NewSchedule,
@@ -68,8 +69,8 @@ async def _start_one_of_three(
 def _add_hidden_worker(
     config: Path, *, node: str, agent: UUID = OTHER_AGENT, parent: UUID = AGENT
 ) -> None:
-    workspace = config.parent / str(agent)
-    workspace.mkdir()
+    workspace = agent_workspace_path(config.parent, agent)
+    workspace.mkdir(parents=True)
     value = read_node_document(config.parent, config)
     entries = _ROWS.validate_python(value["agents"])
     value["agents"] = [
@@ -77,7 +78,6 @@ def _add_hidden_worker(
         {
             "agent": str(agent),
             "activate": True,
-            "workspace": str(workspace),
             "parent": str(parent),
             "display_to_user": False,
             "label": "Hidden checks",

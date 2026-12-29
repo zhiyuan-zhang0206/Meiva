@@ -71,7 +71,6 @@ def _runtime(tmp_path: Path, writes: HostLocalWrites, harness: Harness) -> Runti
     executable = tmp_path / "never-launched"
     entry = AgentConfig(
         agent=AGENT,
-        workspace=tmp_path,
         activate=True,
         harness=harness,
         meiva_harness=MeivaHarnessProfile(delivery="prefix") if built_in else None,

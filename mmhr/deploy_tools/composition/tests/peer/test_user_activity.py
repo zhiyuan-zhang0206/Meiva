@@ -74,8 +74,6 @@ def _managed_worker_fixture(
 ) -> tuple[BirthRequest, AgentConfig, ManagedBirthState, datetime]:
     request, parent = birth_fixture(tmp_path)
     config = read_config(request.config, home=request.home)
-    workspace = tmp_path / "child-workspaces"
-    workspace.mkdir(mode=0o700)
     executable = Path("/usr/bin/false").resolve()
     now = datetime(2026, 12, 13, tzinfo=UTC)
     config = config.model_copy(
@@ -83,13 +81,10 @@ def _managed_worker_fixture(
             "claude": executable,
             "codex": executable,
             "antigravity": executable,
-            "workspace_root": workspace,
             "enable_sdk": True,
         }
     )
-    state = prepare_managed_birth(
-        config, registry=fixture_registry(request.home), meiva_home=request.home
-    )
+    state = prepare_managed_birth(config, registry=fixture_registry(request.home))
     assert state is not None
     return request, parent, state, now
 
@@ -497,7 +492,7 @@ async def test_birth_selection_allows_all_configured_harnesses_without_permits(
         parent_harness,
         enable_antigravity=enable_antigravity,
     )
-    state = prepare_managed_birth(config, registry=original.registry, meiva_home=request.home)
+    state = prepare_managed_birth(config, registry=original.registry)
     assert state is not None
     writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
@@ -536,7 +531,7 @@ async def test_birth_supports_grandchild_and_external_caller(
 ) -> None:
     request, parent, original, now = _managed_worker_fixture(tmp_path)
     config = _birth_selection_config(original, parent, Harness.CLAUDE_CODE)
-    state = prepare_managed_birth(config, registry=original.registry, meiva_home=request.home)
+    state = prepare_managed_birth(config, registry=original.registry)
     assert state is not None
     writes = birth_writer(request)
     fleet = fixture_fleet(request.home / "state", (parent.agent, 42))
@@ -619,9 +614,12 @@ async def test_user_live_agents_projects_harness_subagents_and_unified_shells(
     _ = shells.allocate(
         parent.agent,
         AllocateShellSession(
-            label="dev-server", cwd=str(parent.workspace), ttl_seconds=120, is_background=True
+            label="dev-server",
+            cwd=str(state.registry.workspaces[parent.agent]),
+            ttl_seconds=120,
+            is_background=True,
         ),
-        workspace=parent.workspace,
+        workspace=state.registry.workspaces[parent.agent],
     )
 
     async def register(entry: AgentConfig) -> None:

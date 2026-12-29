@@ -44,6 +44,7 @@ from mmhr.deploy_tools.composition.tests.host.boot_fixture import (
 from mmhr.deploy_tools.composition.tests.host.registry_fixture import (
     bulk_agent,
     seeded_home,
+    store_legacy_workspace_fields,
 )
 from mmhr.domain.inbox.host_write import (
     InboundRequest,
@@ -139,7 +140,6 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_inbox_message_
             "port": port,
             "claude": _claude(home),
             "enable_sdk": True,
-            "workspace_root": request.workspace_root,
         }
     )
     write_bootstrap(request.config, config)
@@ -174,6 +174,7 @@ async def test_a_host_updated_from_an_earlier_release_keeps_every_inbox_message_
         )
     for agent in (sender, receiver):
         downgrade(database(agent))
+    store_legacy_workspace_fields(state / "host.db", home)
     downgrade_host_to_version_6(state / "host.db")
     queue_unsent(database(sender), str(receiver), "sdk-unsent", _UNSENT_PEER)
     queue_unsent(state / "host.db", str(receiver), "schedule:node:8:fire", _UNSENT_SCHEDULE)
@@ -232,6 +233,7 @@ async def test_a_host_updated_from_the_bridge_event_log_release_boots_and_keeps_
     with closing(sqlite3.connect(host_db)) as conn, conn:
         _ = conn.execute(_BINDING, (str(agent),))
     downgrade_to_version_8(agent_db)
+    store_legacy_workspace_fields(host_db, home)
     downgrade_host_to_version_8(host_db)
     with closing(sqlite3.connect(agent_db)) as conn, conn:
         _ = conn.execute("INSERT INTO host_bridge_home VALUES (1)")
@@ -272,6 +274,7 @@ async def test_a_host_updated_from_the_previous_release_boots_and_keeps_its_hist
         await send(client, 1, _READ)
         await _until(lambda: _column(agent_db, _PROJECTED) != [])
     downgrade_to_version_12(agent_db)
+    store_legacy_workspace_fields(host_db, home)
     downgrade_host_to_version_10(host_db)
     with closing(sqlite3.connect(agent_db)) as conn, conn:
         _ = conn.execute("INSERT INTO host_authority VALUES (1, 'c', ?)", (str(agent),))

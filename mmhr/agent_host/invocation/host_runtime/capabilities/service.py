@@ -13,6 +13,7 @@ import asyncio
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
+from pathlib import Path
 from sqlite3 import Connection
 from typing import overload
 from uuid import UUID
@@ -63,10 +64,9 @@ from base.api_contracts.host.capabilities.memory_search import (
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_schedules import HostScheduleEngine
-from mmhr.agent_host.invocation.hosted.rows import RegisteredAgent, read_registered
+from mmhr.agent_host.invocation.hosted.rows import read_registered
 from mmhr.domain.inbox.host_write import NotCurrentHostError, OperationKey
 
-from ..config import AgentConfig
 from ..user_views.agent_label import ReadRosterFacts, RosterFacts
 from ..user_views.lineage import effective_parents
 from .callers import (
@@ -133,7 +133,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         default_timezone: str | None,
         routing: CapabilityRouting,
         memory: MemoryAccess,
-        entries: Mapping[UUID, AgentConfig],
+        workspaces: Mapping[UUID, Path],
         provider_roster: Mapping[UUID, Harness],
         roster_facts: ReadRosterFacts,
         peer: PeerAccess,
@@ -150,7 +150,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         self._default_timezone = default_timezone
         self._routing = routing
         self._memory = memory
-        self._entries = entries
+        self._workspaces = workspaces
         self._provider_roster = provider_roster
         self._roster_facts = roster_facts
         self._peer = peer
@@ -548,9 +548,7 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
         )
         facts = self._roster_facts(chain.agents)
         layers = tuple(
-            self._ancestor_layer(
-                agent, registered[agent], facts, max_body_chars=query.max_body_chars
-            )
+            self._ancestor_layer(agent, facts, max_body_chars=query.max_body_chars)
             for agent in chain.agents
         )
         return AncestorReply(node=self._local_node, layers=layers, next=chain.next)
@@ -558,14 +556,11 @@ class HostCapabilityService(LifecycleOperations, UserOperations):
     def _ancestor_layer(
         self,
         agent: UUID,
-        row: RegisteredAgent,
         facts: Mapping[UUID, RosterFacts],
         *,
         max_body_chars: int,
     ) -> AncestorLayer:
-        workspace = row.workspace
-        if workspace is None and (entry := self._entries.get(agent)) is not None:
-            workspace = entry.workspace
+        workspace = self._workspaces.get(agent)
         path = None if workspace is None else workspace / "memory" / "INHERIT.md"
         label = None if (found := facts.get(agent)) is None else found.label
         return AncestorLayer(

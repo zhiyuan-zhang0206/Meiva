@@ -38,23 +38,22 @@ _WRITES: dict[str, Callable[[HostRegistry], object]] = {
     "register": lambda registry: registry.register(_entry(registry.home, _NEW, parent=AGENT)),
     "set_nested_under": lambda registry: registry.set_nested_under(AGENT, OTHER_AGENT),
     "update_model": lambda registry: registry.update_model(AGENT, "new-model", "high"),
-    "set_workspace": lambda registry: registry.set_workspace(AGENT, registry.home),
     "set_moving": lambda registry: registry.set_moving(
         AGENT,
-        Move(transfer_id="0" * 32, target="beta", workspace=registry.home, message="more memory"),
+        Move(transfer_id="0" * 32, target="beta", message="more memory"),
     ),
     "remove": lambda registry: registry.remove(AGENT),
 }
 
 
 def _entry(home: Path, agent: UUID, **settings: object) -> AgentConfig:
-    return AgentConfig.model_validate(
-        {"agent": agent, "workspace": home / str(agent), "activate": True, **settings}
-    )
+    return AgentConfig.model_validate({"agent": agent, "activate": True, **settings})
 
 
 def _registry(home: Path, changed: Callable[[], None] = lambda: None) -> HostRegistry:
-    registry = HostRegistry(home, darwin=False, now=system_clock().now, changed=changed)
+    registry = HostRegistry(
+        home, meiva_home=home, darwin=False, now=system_clock().now, changed=changed
+    )
     registry.seed(source_sha256="fixture", agents=(_entry(home, AGENT), _entry(home, OTHER_AGENT)))
     registry.load()
     return registry

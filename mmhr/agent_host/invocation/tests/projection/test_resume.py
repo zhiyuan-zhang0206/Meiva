@@ -88,11 +88,10 @@ def _entry(
     *,
     harness: Harness = Harness.CLAUDE_CODE,
 ) -> AgentConfig:
-    workspace = home / "workspace"
-    workspace.mkdir(exist_ok=True)
+    workspace = home / "workspaces" / str(AGENT)
+    workspace.mkdir(exist_ok=True, parents=True)
     return AgentConfig(
         agent=AGENT,
-        workspace=workspace,
         activate=True,
         harness=harness,
         model="fixture-model",
@@ -224,8 +223,8 @@ def test_boot_accepts_a_completed_turn_without_reading_its_record(
             conn, key, [inbox_id], agent=AGENT, created_at=fixed_now().isoformat()
         )
     provider = home / ".claude"
-    workspace = home / "workspace"
-    workspace.mkdir()
+    workspace = home / "workspaces" / str(AGENT)
+    workspace.mkdir(parents=True)
     path = project_record_path(provider, workspace, _SESSION)
     _write_claude_turn(path, key, "completed turn")
     source = ExternalRecordSource("claude_code", provider, workspace)
@@ -237,7 +236,7 @@ def test_boot_accepts_a_completed_turn_without_reading_its_record(
         assert read_projected_turn_for_inbox(conn, inbox_id) is not None
         # The first session open reads the record: `test_host_delivery_choice.py`.
         path.unlink()
-        verify_startup_session(conn, entry, config, home=home, user_home=home)
+        verify_startup_session(conn, entry, config, meiva_home=home, home=home, user_home=home)
 
 
 def _project_provider_failure(writes: HostLocalWrites, text: str, session_id: str) -> None:
@@ -272,8 +271,8 @@ def test_startup_resume_anchors_on_the_last_completed_turn_past_a_provider_failu
             conn, key, [inbox_id], agent=AGENT, created_at=fixed_now().isoformat()
         )
     provider = home / ".claude"
-    workspace = home / "workspace"
-    workspace.mkdir()
+    workspace = home / "workspaces" / str(AGENT)
+    workspace.mkdir(parents=True)
     path = project_record_path(provider, workspace, _SESSION)
     _write_claude_turn(path, key, "completed turn")
     source = ExternalRecordSource("claude_code", provider, workspace)
@@ -306,7 +305,7 @@ def test_startup_resume_accepts_a_provider_failure_as_the_only_turn(tmp_path: Pa
 
 def _boots(writes: HostLocalWrites, config: HostConfig, registry: HostRegistry) -> bool:
     """Restart the Host on its saved runtime choices and report whether the Agent starts."""
-    home = config.agents[0].workspace.parent
+    home = registry.home
     runtime = RuntimeStore(writes, config, registry.agents)
     runtime.load()
     booted = provision(
@@ -336,9 +335,9 @@ def _complete_claude(writes: HostLocalWrites, text: str) -> Path:
         record_delivery_batch(
             conn, key, [inbox_id], agent=AGENT, created_at=fixed_now().isoformat()
         )
-    path = project_record_path(home / ".claude", home / "workspace", _SESSION)
+    path = project_record_path(home / ".claude", home / "workspaces" / str(AGENT), _SESSION)
     _write_claude_turn(path, key, text)
-    source = ExternalRecordSource("claude_code", home / ".claude", home / "workspace")
+    source = ExternalRecordSource("claude_code", home / ".claude", home / "workspaces" / str(AGENT))
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _ = store_scan(conn, source, _SESSION, now=fixed_now(), writer_alive=True)
     return path
@@ -440,7 +439,7 @@ def test_restart_refuses_another_harness_turn_without_a_switch(tmp_path: Path) -
         AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn,
         pytest.raises(ResumeEvidenceError, match="configured harness conflicts"),
     ):
-        verify_startup_session(conn, entry, config, home=home, user_home=home)
+        verify_startup_session(conn, entry, config, meiva_home=home, home=home, user_home=home)
     assert not _boots(writes, config, registry)
     # A later turn on the configured harness does not hide the mismatch.
     _settle(writes, "codex", ProjectedTurnStatus.INTERRUPTED, hours=1)

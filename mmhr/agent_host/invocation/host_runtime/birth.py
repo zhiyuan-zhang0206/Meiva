@@ -5,7 +5,6 @@ import logging
 import secrets
 import stat
 import sys
-import tempfile
 from collections.abc import Awaitable, Callable, Set
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,6 +18,8 @@ from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Har
 from base.api_contracts.runtime.agent.identity import build_agent_uuid, parse_agent_uuid
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import fsync_parent
+from base.paths import agent_workspace_path, workspaces_path
+from base.paths.home import resolve_meiva_home
 from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
@@ -44,14 +45,13 @@ from .config import (
     read_bootstrap_config,
     read_config,
     read_host_json,
+    reject_protected_state,
     require_directory,
     require_executable,
-    require_external_directory,
 )
 from .provider_settings import (
     CheckModel,
     build_local_birth_profiles,
-    open_workspace_root,
     resolve_target_machine,
     select_birth_profile,
 )
@@ -70,7 +70,6 @@ class BirthReceipt(StrictJSON):
 class BirthRequest:
     home: Path
     config: Path
-    workspace_root: Path
     model: str | None
 
 
@@ -98,11 +97,10 @@ def configure_birth(
             _ = read_bootstrap_config(request.config, home=locked)
             registry.seed(source_sha256=hashlib.sha256(raw).hexdigest())
         _ = read_config(request.config, home=locked)
-        workspace_root = require_external_directory(request.workspace_root, home=locked)
         agent = parse_agent_uuid(allocate_agent())
         prepared = _prepare_configured_birth(
             agent=agent,
-            workspace_root=workspace_root,
+            root=_open_workspaces(registry),
             model=request.model,
         )
         _ = _register_birth(registry, prepared)
@@ -114,12 +112,12 @@ def configure_birth(
 def _prepare_configured_birth(
     *,
     agent: UUID,
-    workspace_root: Path,
+    root: Path,
     model: str | None,
 ) -> PreparedBirth:
-    workspace = _create_workspace(workspace_root, agent, managed=False)
+    workspace = _create_workspace(root, agent)
     try:
-        entry = AgentConfig(agent=agent, workspace=workspace, activate=True, model=model)
+        entry = AgentConfig(agent=agent, activate=True, model=model)
     except BaseException:
         _discard_birth_workspace(workspace)
         raise
@@ -171,7 +169,6 @@ def _register_birth(
 def _managed_entry(
     *,
     agent: UUID,
-    workspace: Path,
     profile: ChatBirthConfig,
     model: str | None,
     reasoning_effort: str | None,
@@ -183,7 +180,6 @@ def _managed_entry(
 ) -> AgentConfig:
     return AgentConfig(
         agent=agent,
-        workspace=workspace,
         activate=True,
         runner=runner,
         harness=profile.harness,
@@ -205,19 +201,23 @@ def _meiva_harness_profile(harness: Harness) -> MeivaHarnessProfile | None:
     return MeivaHarnessProfile(delivery="prefix")
 
 
-def _create_workspace(root: Path, agent: UUID, *, managed: bool) -> Path:
-    if managed:
-        path = root / str(agent)
-        try:
-            path.mkdir(mode=0o700)
-        except FileExistsError as exc:
-            raise PeerContractError("Child birth workspace already exists") from exc
-    else:
-        path = Path(tempfile.mkdtemp(prefix=f"{agent}-", dir=root))
+def _open_workspaces(registry: HostRegistry) -> Path:
+    root = workspaces_path(registry.meiva_home)
+    if root.resolve() != root:
+        raise ValueError(f"Agent workspace root must be a canonical directory: {root}")
+    reject_protected_state(root, home=registry.home)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return root
+
+
+def _create_workspace(root: Path, agent: UUID) -> Path:
+    path = agent_workspace_path(root.parent, agent)
     try:
-        _ = _canonical_workspace(path, root=root)
-        if managed:
-            _require_private_empty_workspace(path, root)
+        path.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise PeerContractError("Agent workspace already exists") from exc
+    try:
+        _require_private_empty_workspace(path, root)
         fsync_parent(path)
     except BaseException:
         _discard_birth_workspace(path)
@@ -233,12 +233,6 @@ def _require_private_empty_workspace(path: Path, root: Path) -> None:
         or any(path.iterdir())
     ):
         raise PeerContractError("Child birth workspace must be private and empty")
-
-
-def _canonical_workspace(path: Path, *, root: Path) -> Path:
-    if path.parent != root or path.resolve(strict=True) != path or not path.is_dir():
-        raise ValueError("birth workspace must be a canonical child of the workspace root")
-    return path
 
 
 def _discard_birth_workspace(path: Path) -> None:
@@ -264,26 +258,19 @@ class ManagedBirthState:
     def home(self) -> Path:
         return self.registry.home
 
-    def open_root(self, root: Path) -> Path:
-        return open_workspace_root(
-            root, home=self.home, workspaces=tuple(self.registry.workspaces.values())
-        )
-
     def check(self) -> None:
-        """Raises while no Agent can be born here for want of a directory for its workspace."""
-        for root in {profile.workspace_root for profile in self.profiles}:
-            _ = self.open_root(root)
+        """Raise if the Host cannot open the directory in which Agents are born."""
+        _ = _open_workspaces(self.registry)
 
 
 def prepare_managed_birth(
     config: NodeConfig,
     *,
     registry: HostRegistry,
-    meiva_home: Path,
 ) -> ManagedBirthState | None:
     if not config.enable_sdk:
         return None
-    profiles = build_local_birth_profiles(config, meiva_home=meiva_home)
+    profiles = build_local_birth_profiles(config)
     if not profiles:
         return None
     return ManagedBirthState(config, profiles, registry)
@@ -399,12 +386,10 @@ class ManagedBirthService:
     ) -> PreparedBirth:
         _ = require_executable(profile.executable)
         agent_id = parse_agent_uuid(self._allocate() if agent is None else agent)
-        workspace_root = self._state.open_root(profile.workspace_root)
-        workspace = _create_workspace(workspace_root, agent_id, managed=True)
+        workspace = _create_workspace(_open_workspaces(self._state.registry), agent_id)
         try:
             entry = _managed_entry(
                 agent=agent_id,
-                workspace=workspace,
                 profile=profile,
                 model=model,
                 reasoning_effort=reasoning_effort,
@@ -685,7 +670,6 @@ def _require_spawn_text(request: SpawnAgent) -> None:
 class _Arguments(argparse.Namespace):
     home: Path
     config: Path
-    workspace_root: Path
     model: str | None
 
 
@@ -695,7 +679,6 @@ def main() -> None:
     )
     _ = parser.add_argument("--home", type=Path, required=True)
     _ = parser.add_argument("--config", type=Path, required=True)
-    _ = parser.add_argument("--workspace-root", type=Path, required=True)
     _ = parser.add_argument("--model", default=None)
     args = _Arguments()
     _ = parser.parse_args(namespace=args)
@@ -708,11 +691,15 @@ def main() -> None:
         BirthRequest(
             home,
             args.config,
-            args.workspace_root,
             args.model,
         ),
         allocate_agent=lambda: fresh_agent(clock),
-        registry=HostRegistry(home, darwin=sys.platform == "darwin", now=clock.now),
+        registry=HostRegistry(
+            home,
+            meiva_home=resolve_meiva_home().resolve(),
+            darwin=sys.platform == "darwin",
+            now=clock.now,
+        ),
     )
     _ = sys.stdout.write(receipt.model_dump_json() + "\n")
 

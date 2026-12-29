@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Set
+from collections.abc import Awaitable, Callable, Mapping, Set
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -18,7 +18,6 @@ from base.api_contracts.host.agents.create_agent import (
 from base.api_contracts.runtime.agent.agent_contract import Harness, ProbedHarnessModel
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
-from base.paths import workspaces_path
 from meiva.sdk_surface.operations.harness_cli import request_harness
 from meiva.support.credentials import read_host_credentials
 from mmhr.agent_host.invocation.host_runtime.host_db.subscription_balances import (
@@ -39,6 +38,7 @@ from .config import (
     NodeConfig,
     require_executable,
     require_external_directory,
+    require_workspace,
 )
 
 CREATION_DISABLED = (
@@ -88,7 +88,7 @@ def harness_config(
     # Without skip permissions no harness CLI gets a tool call approved, so nothing is mounted.
     return HostHarnessConfig(
         harness=entry.harness,
-        workspace=require_external_directory(entry.workspace, home=home),
+        workspace=require_workspace(meiva_home, entry.agent, host_home=home),
         environ=environ,
         executable=require_executable(executable),
         provider_home=require_external_directory(
@@ -106,9 +106,6 @@ def harness_config(
         computer_service=config.harness_skip_permissions and config.has_computer_service,
         fork_from_session_id=(
             None if entry.fork_origin is None else entry.fork_origin.source_session_id
-        ),
-        fork_source_workspace=(
-            None if entry.fork_origin is None else entry.fork_origin.source_workspace
         ),
     )
 
@@ -129,20 +126,7 @@ def linked_file_policy(
     return LinkedFilePolicy(user_home.resolve(), darwin=darwin)
 
 
-def open_workspace_root(root: Path, *, home: Path, workspaces: Iterable[Path]) -> Path:
-    """The directory new Agents get their workspaces in, created when it is missing. Raises when no
-    Agent can be born there; `workspaces` are those of the Agents the Host has."""
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    verified_root = require_external_directory(root, home=home)
-    if any(verified_root.is_relative_to(workspace.resolve()) for workspace in workspaces):
-        raise ValueError("workspace_root overlaps an existing Agent workspace")
-    return verified_root
-
-
-def build_local_birth_profiles(
-    config: NodeConfig, *, meiva_home: Path
-) -> tuple[ChatBirthConfig, ...]:
-    workspace_root = config.workspace_root or workspaces_path(meiva_home)
+def build_local_birth_profiles(config: NodeConfig) -> tuple[ChatBirthConfig, ...]:
     profiles: list[ChatBirthConfig] = []
     candidates: tuple[tuple[Harness, Path | None], ...] = (
         (Harness.CLAUDE_CODE, config.claude),
@@ -157,7 +141,6 @@ def build_local_birth_profiles(
             ChatBirthConfig(
                 harness=harness,
                 executable=executable,
-                workspace_root=workspace_root,
                 model=None,
                 reasoning_effort=None,
             )

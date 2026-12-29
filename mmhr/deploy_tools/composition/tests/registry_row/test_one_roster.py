@@ -64,8 +64,8 @@ async def test_a_running_host_has_each_entry_in_memory_once(
     home, config = _node(tmp_path, unused_tcp_port)
     _ = seeded_registry(
         home,
-        AgentConfig(agent=AGENT, workspace=home / "workspace", activate=True),
-        AgentConfig(agent=OTHER_AGENT, workspace=home / "workspace", activate=False),
+        AgentConfig(agent=AGENT, activate=True),
+        AgentConfig(agent=OTHER_AGENT, activate=False),
     )
 
     async with booted_host(home, config, unused_tcp_port, "host.log") as client:
@@ -83,7 +83,6 @@ async def test_a_host_refuses_agents_that_share_a_thread(
         *(
             AgentConfig(
                 agent=agent,
-                workspace=home / "workspace",
                 activate=False,
                 harness=Harness.MEIVA,
                 model="any",

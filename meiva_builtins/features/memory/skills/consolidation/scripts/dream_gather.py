@@ -24,6 +24,7 @@ from meiva_builtins.features.memory.skills.consolidation.scripts.workspace_memor
     merge_candidates,
     record_review,
     scope_traps,
+    workspace_notes,
 )
 from meiva_builtins.features.memory.template.validate import (
     body_links,
@@ -253,8 +254,7 @@ def _workspace_memory_candidates(home: Path, since_cutoff: _dt.date) -> list[dic
     if not workspaces.is_dir():
         return []
     candidates: list[dict[str, str]] = []
-    paths = sorted({*workspaces.glob("*/memory/*.md"), *workspaces.glob("*/memory/inherit/*.md")})
-    for path in paths:
+    for path in workspace_notes(workspaces):
         try:
             st = path.stat()
         except OSError:

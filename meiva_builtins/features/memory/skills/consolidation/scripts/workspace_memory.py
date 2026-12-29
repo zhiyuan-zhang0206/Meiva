@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from math import ceil
 from pathlib import Path
+from uuid import UUID
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -29,14 +30,28 @@ def summary(text: str) -> dict[str, str]:
     }
 
 
+def _workspace_name(name: str) -> bool:
+    try:
+        return str(UUID(name)) == name
+    except ValueError:
+        return False
+
+
+def workspace_notes(root: Path) -> list[Path]:
+    paths = {*root.glob("*/memory/*.md"), *root.glob("*/memory/inherit/*.md")}
+    return sorted(
+        path
+        for path in paths
+        if _workspace_name(path.relative_to(root).parts[0]) and path.resolve() == path
+    )
+
+
 def collect_candidates(home: Path, machine: str) -> list[dict[str, str]]:
     if not machine or ":" in machine or "/" in machine:
         raise ValueError("machine must be a non-empty name without ':' or '/'")
     root = home / "workspaces"
     result: list[dict[str, str]] = []
-    for path in sorted({*root.glob("*/memory/*.md"), *root.glob("*/memory/inherit/*.md")}):
-        if path.is_symlink():
-            continue
+    for path in workspace_notes(root):
         try:
             raw = path.read_bytes()
             text = raw.decode("utf-8")
@@ -65,6 +80,7 @@ def _valid_path(raw: str) -> Path:
         path.is_absolute()
         or ".." in path.parts
         or len(path.parts) < 3
+        or not _workspace_name(path.parts[0])
         or path.parts[1] != "memory"
         or path.suffix != ".md"
     ):

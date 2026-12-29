@@ -10,11 +10,13 @@ import pytest
 from meiva_builtins.features.memory.skills.consolidation.scripts import workspace_memory as wm
 
 TODAY = dt.date(2026, 11, 11)
+AGENT = "0190d000-0000-7000-8000-000000000001"
+OTHER = "0190d000-0000-7000-8000-000000000002"
 
 
 def _note(
     home: Path,
-    agent: str = "1",
+    agent: str = AGENT,
     name: str = "rule.md",
     text: str = "# Retry budget\n\nRetries need a bounded budget.",
 ) -> Path:
@@ -36,7 +38,7 @@ def test_hash_ledger_recovers_old_notes_and_skips_reviewed_content(tmp_path: Pat
     wm.record_review(
         tmp_path,
         ledger,
-        "mini:1/memory/rule.md",
+        f"mini:{AGENT}/memory/rule.md",
         "local_only",
         None,
         TODAY,
@@ -70,7 +72,7 @@ def test_legacy_keys_empty_notes_and_inherit_details(tmp_path: Path) -> None:
 def test_remote_merge_is_deterministic_and_rejects_conflicts(tmp_path: Path) -> None:
     _ = _note(tmp_path)
     local = wm.collect_candidates(tmp_path, "mini")
-    remote = [{**local[0], "machine": "air", "agent_id": "2", "path": "2/memory/rule.md"}]
+    remote = [{**local[0], "machine": "air", "agent_id": OTHER, "path": f"{OTHER}/memory/rule.md"}]
     export = tmp_path / "remote.json"
     _ = export.write_text(json.dumps(remote))
     merged = wm.merge_candidates(local, [export, export])
@@ -78,18 +80,20 @@ def test_remote_merge_is_deterministic_and_rejects_conflicts(tmp_path: Path) -> 
     _ = export.write_text(json.dumps([{**local[0], "sha256": "a" * 64}]))
     with pytest.raises(ValueError, match="Conflicting"):
         _ = wm.merge_candidates(local, [export])
-    _ = export.write_text(json.dumps([{**remote[0], "path": "2/memory/../../secret.md"}]))
+    _ = export.write_text(json.dumps([{**remote[0], "path": f"{OTHER}/memory/../../secret.md"}]))
     with pytest.raises(ValueError, match="Invalid workspace"):
         _ = wm.merge_candidates(local, [export])
 
 
 def test_scope_traps_require_distinct_agents_and_low_pool_coverage(tmp_path: Path) -> None:
-    _ = _note(tmp_path, "1")
-    _ = _note(tmp_path, "2")
+    _ = _note(tmp_path, AGENT)
+    _ = _note(tmp_path, OTHER)
     rows = wm.collect_candidates(tmp_path, "mini")
     assert len(wm.scope_traps(rows, [], None)) == 2
     assert wm.scope_traps(rows, ["# Retry budget\nRetries need a bounded budget."], None) == []
-    assert wm.scope_traps([rows[0], {**rows[0], "path": "1/memory/other.md"}], [], None) == []
+    assert (
+        wm.scope_traps([rows[0], {**rows[0], "path": f"{AGENT}/memory/other.md"}], [], None) == []
+    )
     assert wm.scope_traps([rows[0]], [], None) == []
 
 
@@ -102,7 +106,15 @@ def test_prune_updates_index_and_keeps_referenced_pointer(tmp_path: Path) -> Non
     _ = (pool / "retry.md").write_text("# Retry budget")
     ledger = tmp_path / "ledger.json"
     wm.record_review(
-        tmp_path, ledger, "mini:1/memory/rule.md", "promoted", "retry.md", TODAY, True, "mini", pool
+        tmp_path,
+        ledger,
+        f"mini:{AGENT}/memory/rule.md",
+        "promoted",
+        "retry.md",
+        TODAY,
+        True,
+        "mini",
+        pool,
     )
     assert index.read_text() == "- [Rule](~/.meiva/vault/memory/retry.md)\n"
     assert note.read_text() == "[Shared memory](~/.meiva/vault/memory/retry.md)\n"
@@ -116,26 +128,34 @@ def test_unreferenced_note_is_removed_and_bad_reviews_do_not_mutate(tmp_path: Pa
     _ = (pool / "rule.md").write_text("# Retry budget")
     ledger = tmp_path / "ledger.json"
     for key, status, promoted in [
-        ("air:1/memory/rule.md", "promoted", "rule.md"),
-        ("mini:1/memory/../../x.md", "promoted", "rule.md"),
-        ("mini:1/memory/rule.md", "unknown", None),
-        ("mini:1/memory/rule.md", "promoted", "../rule.md"),
-        ("mini:1/memory/rule.md", "promoted", "missing.md"),
+        (f"air:{AGENT}/memory/rule.md", "promoted", "rule.md"),
+        (f"mini:{AGENT}/memory/../../x.md", "promoted", "rule.md"),
+        (f"mini:{AGENT}/memory/rule.md", "unknown", None),
+        (f"mini:{AGENT}/memory/rule.md", "promoted", "../rule.md"),
+        (f"mini:{AGENT}/memory/rule.md", "promoted", "missing.md"),
     ]:
         with pytest.raises(ValueError):
             wm.record_review(tmp_path, ledger, key, status, promoted, TODAY, True, "mini", pool)
         assert note.exists()
         assert not ledger.exists()
     wm.record_review(
-        tmp_path, ledger, "1/memory/rule.md", "promoted", "rule.md", TODAY, True, "mini", pool
+        tmp_path,
+        ledger,
+        f"{AGENT}/memory/rule.md",
+        "promoted",
+        "rule.md",
+        TODAY,
+        True,
+        "mini",
+        pool,
     )
     assert not note.exists()
-    assert "mini:1/memory/rule.md" in ledger.read_text()
+    assert f"mini:{AGENT}/memory/rule.md" in ledger.read_text()
 
 
 def test_prune_rejects_symlink_index_and_cross_agent_detail(tmp_path: Path) -> None:
     note = _note(tmp_path)
-    other = _note(tmp_path, "2")
+    other = _note(tmp_path, OTHER)
     pool = tmp_path / "pool"
     pool.mkdir()
     _ = (pool / "retry.md").write_text("# Retry budget")
@@ -146,7 +166,7 @@ def test_prune_rejects_symlink_index_and_cross_agent_detail(tmp_path: Path) -> N
         wm.record_review(
             tmp_path,
             ledger,
-            "mini:1/memory/rule.md",
+            f"mini:{AGENT}/memory/rule.md",
             "promoted",
             "retry.md",
             TODAY,
@@ -163,7 +183,7 @@ def test_prune_rejects_symlink_index_and_cross_agent_detail(tmp_path: Path) -> N
         wm.record_review(
             tmp_path,
             ledger,
-            "mini:1/memory/link.md",
+            f"mini:{AGENT}/memory/link.md",
             "promoted",
             "retry.md",
             TODAY,
@@ -172,3 +192,8 @@ def test_prune_rejects_symlink_index_and_cross_agent_detail(tmp_path: Path) -> N
             pool,
         )
     assert other.exists()
+
+
+def test_numeric_workspace_notes_are_ignored(tmp_path: Path) -> None:
+    _ = _note(tmp_path, "123")
+    assert wm.collect_candidates(tmp_path, "mini") == []

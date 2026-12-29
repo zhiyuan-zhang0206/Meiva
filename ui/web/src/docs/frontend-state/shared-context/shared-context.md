@@ -164,19 +164,10 @@ The panel is a file viewer (decision record
   with `Range` support, so a video plays and seeks while it arrives, and there is no size limit.
   A transfer between Hosts has no total deadline; it fails when no byte arrives for 30 s. The
   session cookie admits these requests, from the same origin only.
-Normal Markdown links are directly clickable in conversation messages and `to_user.md`;
-explicit `.meiva/workspaces/<id>/...` references keep the viewer attached to the
-active conversation's panel while routing content/raw reads and nested relative
-Markdown links or images to `<id>`'s workspace across machines.
-
-One shallow scanner per ops process polls numeric workspace roots and their
-immediate `to_user.md` target, on a worker thread. Creation,
-atomic replacement and deletion broadcast the `to_user_changed` event.
-The global fold invalidates the affected agent's
-document query and refreshes it on reconnect or when a
-runner announces a workspace panel resync after startup. Refresh and
-focus recheck the shared document's referenced file stamps so same-name
-attachment replacements receive new versioned URLs even without a body edit.
+Markdown links open in the active conversation's panel. The Agent's files are
+served by its Host from the UUID workspace. The conversation's file watch
+resolves each displayed document or linked file with the same Host policy,
+so it can report replacements and removals for the paths the page reads.
 
 Agent workspaces seed an empty `to_user.md` at boot, so the panel surface exists
 from the agent's first turn; until the agent writes, the document area shows its

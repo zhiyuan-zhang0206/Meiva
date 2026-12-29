@@ -3,6 +3,7 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import agent_workspace_path
 from tests.integration.browser_http.node_fixture import (
     configure_node,
     read_node_document,
@@ -49,11 +50,10 @@ def configure_user_relay(
 
 
 def _numberless_agent(home: Path, agent: UUID) -> JsonValue:
-    workspace = home / "numberless-workspace"
-    workspace.mkdir()
+    workspace = agent_workspace_path(home, agent)
+    workspace.mkdir(parents=True)
     return {
         "agent": str(agent),
-        "workspace": str(workspace),
         "activate": True,
         "display_to_user": False,
     }

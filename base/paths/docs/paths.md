@@ -24,9 +24,9 @@ The helpers that make a directory or sit on the home itself (`logs_dir`,
 `harness_sessions_dir`) take a
 required **keyword form** `H(*, home)`: the absolute home is created owner-only (0700, as `meiva_home()` creates the
 ambient one) and the helper derives from it, reading no environment; a relative home is refused,
-and a call without `home=` is a `TypeError`. `logs_dir` also creates its own directory. No helper derives one
-Agent's workspace: it is the path the Host registered, and a process gets it from
-its launch spec or the Host SDK.
+and a call without `home=` is a `TypeError`. `logs_dir` also creates its own directory.
+`agent_workspace_path(home, agent)` derives the path from the Meiva home and the Agent UUID.
+A launch spec or the Host SDK supplies that path to its process.
 
 `base/paths/expand.py` owns what a leading `~` in a path a person typed means: `expand_home(path,
 *, user_home)` turns `~` and `~/...` into paths under a home the caller read, keeps an absolute or
@@ -46,7 +46,7 @@ reads). It is `strict` and reads no home of its own.
   reads `MEIVA_HOME`. The Host owns `host.json`, its local token, state, releases, logs and the
   PTY service socket and ledger. The CLI, runtime and deployed PTY service use this same root.
   The permissions-helper app, label and socket, shared MCP socket and machine MCP config,
-  Chrome profile, shared memory vault and default workspace root use the Meiva home.
+  Chrome profile, shared memory vault and Agent workspaces use the Meiva home.
   The host bootstrap and
   CLI/deploy/bridge/memory consumers use this owner, and the Rust desktop app is parity-tested
   against the shared `mmhr/host/tests/fixtures/host_home_cases.json` fixture through
@@ -61,13 +61,12 @@ the file named by `host.json` relative to the host home.
 
 ## Layout
 
-A new Agent's workspace is named by its UUID. Older directories keep the number they
-were created under: nothing derives a path from either name, the Host registry records it.
+Host and Bridge Agent workspaces use the UUID. Cloud Agents have no workspace on the Host.
 
 ```
 $MEIVA_HOME/
 ├── vault/                      # shared memory repository
-├── workspaces/<name>/          # agent working directories; each Agent's path is in host.db
+├── workspaces/<uuid>/          # agent working directories
 ├── chrome-profile/             # shared headed Chrome profile
 ├── mcp.json  mcp_enabled.json  # machine MCP definitions and enable overlay
 └── run/                        # Meiva-scoped sockets and pidfiles
@@ -82,8 +81,8 @@ $MEIVA_NODE_HOME/
 
 ## Notes
 
-- `workspaces_path()` owns the `workspaces` path segment (`workspaces_root()` derives
-  from it). Do not compose `meiva_home() / "workspaces"` elsewhere.
+- `workspaces_path()` owns the `workspaces` path segment. Use `agent_workspace_path()`
+  for an Agent and `workspaces_root()` when an operation needs to create the parent.
 - The home is `MEIVA_HOME` when set, else `~/.meiva`
   (`base/paths/home.py:resolve_meiva_home`), never from cwd and never from a
   flag: no pointer file, no checkout claim, no in-process override. Cluster identity **is** this path — there is no cluster name;

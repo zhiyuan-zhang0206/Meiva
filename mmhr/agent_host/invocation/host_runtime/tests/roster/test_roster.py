@@ -232,7 +232,6 @@ def test_meiva_harness_children_carry_the_system_timezone_not_a_fixed_utc() -> N
 def _born(tmp_path: Path, *, display_to_user: bool) -> AgentConfig:
     return AgentConfig(
         agent=AGENT,
-        workspace=tmp_path,
         activate=True,
         display_to_user=display_to_user,
     )

@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
 
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from mmhr.agent_host.invocation.host_runtime.config import AgentConfig, Move
 from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
@@ -249,13 +250,10 @@ class SourceHost:
         if reply.refusal is not None:
             raise MoveRefusedError(reply.refusal)
         theirs = {root: Path(path) for root, path in reply.roots.items()}
-        workspace = theirs[Root.MEIVA_HOME] / entry.workspace.relative_to(
-            self.roots[Root.MEIVA_HOME]
-        )
+        workspace = agent_workspace_path(theirs[Root.MEIVA_HOME], agent)
         move = Move(
             transfer_id=self.new_transfer_id().hex,
             target=target_node,
-            workspace=workspace,
             message=message,
         )
         report(f"moving {size.files} files, {_megabytes(size.bytes)}, to {target_node}")
@@ -273,7 +271,7 @@ class SourceHost:
             notice = moved_notice(
                 source=self._node,
                 target=target_node,
-                old_workspace=entry.workspace,
+                old_workspace=agent_workspace_path(self.roots[Root.MEIVA_HOME], entry.agent),
                 new_workspace=workspace,
                 stopped=stopped,
                 message=message,
@@ -334,17 +332,14 @@ class SourceHost:
             target=target,
             here=node.local_node,
             known_hosts=node.known_hosts,
-            meiva_home=self.roots[Root.MEIVA_HOME],
-            workspaces={
-                other.agent: other.workspace
-                for other in self.registry.entries()
-                if other.agent != entry.agent
-            },
             harnesses={harness for harness, _ in sessions},
         )
 
     def _size(self, entry: AgentConfig, sessions: frozenset[tuple[str, str]]) -> Size:
-        paths = [path for _, path in originals(self.roots, entry.agent, entry.workspace, sessions)]
+        workspace = agent_workspace_path(self.roots[Root.MEIVA_HOME], entry.agent)
+        if not workspace.is_dir() or workspace.resolve() != workspace:
+            raise MoveRefusedError(f"Agent workspace is missing or a symlink: {workspace}")
+        paths = [path for _, path in originals(self.roots, entry.agent, workspace, sessions)]
         for path in paths:
             if path.is_symlink():
                 raise MoveRefusedError(f"{path} is a symlink, and what it leads to would not move")
@@ -363,10 +358,10 @@ class SourceHost:
         return pack_items(
             self.roots,
             entry.agent,
-            entry.workspace,
+            agent_workspace_path(self.roots[Root.MEIVA_HOME], entry.agent),
             sessions,
             target_roots=theirs,
-            target_workspace=move.workspace,
+            target_workspace=agent_workspace_path(theirs[Root.MEIVA_HOME], entry.agent),
             staging=staging,
             transfer_id=move.transfer_id,
             notice=notice,
@@ -385,7 +380,6 @@ class SourceHost:
             raise _unfinished(move, "the Agent's registry row is gone")
         try:
             data = latest.model_dump(exclude_unset=True, exclude={"moving"})
-            data["workspace"] = move.workspace
             reply = await target.activate(
                 ActivateRequest(
                     transfer_id=move.transfer_id,
@@ -422,7 +416,7 @@ class SourceHost:
             archive(
                 self.roots,
                 agent,
-                entry.workspace,
+                agent_workspace_path(self.roots[Root.MEIVA_HOME], entry.agent),
                 sessions,
                 home / "state" / "moved" / move.transfer_id,
             )

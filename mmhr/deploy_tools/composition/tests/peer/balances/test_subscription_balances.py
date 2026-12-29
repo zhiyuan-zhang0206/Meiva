@@ -19,6 +19,7 @@ from base.api_contracts.host.transport.status import (
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import RateLimitObserved
+from base.paths import agent_workspace_path
 from mmhr.agent_host.invocation.host_runtime.config import (
     read_config,
 )
@@ -615,6 +616,7 @@ async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) ->
     store = _local_balances(request.home, config.node, {"claude": "fallback"}, lambda: now)
     account = subscription_account_key("first@example.com", kind="email")
     other = agent.model_copy(update={"agent": UUID("0190a000-0000-7000-8000-000000000099")})
+    agent_workspace_path(request.home, other.agent).mkdir()
     for entry, window in ((agent, "five_hour"), (other, "seven_day")):
         harness_cfg = harness_config(
             config,
@@ -622,7 +624,7 @@ async def test_any_local_claude_agent_can_supply_observations(tmp_path: Path) ->
             entry,
             {"HOME": str(tmp_path)},
             user_home=tmp_path,
-            meiva_home=tmp_path,
+            meiva_home=request.home,
             balances=store,
             input_settings=InputSettings(None, 0),
         )

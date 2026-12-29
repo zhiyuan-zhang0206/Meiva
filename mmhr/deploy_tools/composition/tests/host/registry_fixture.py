@@ -1,6 +1,9 @@
+from contextlib import closing
 from pathlib import Path
+from sqlite3 import connect
 from uuid import UUID
 
+from base.paths import workspaces_path
 from mmhr.agent_host.invocation.host_runtime.birth import BirthRequest
 from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,
@@ -27,8 +30,8 @@ def seeded_home(tmp_path: Path, *, agents: int, active: int = 0) -> tuple[BirthR
     """A home whose bootstrap `host.json` sits beside a seeded host.db roster."""
     request, original = birth_fixture(tmp_path)
     base = read_config(request.config, home=request.home)
-    workspaces = request.home / "bulk-workspaces"
-    workspaces.mkdir()
+    workspaces = request.home / "workspaces"
+    workspaces.mkdir(exist_ok=True)
     configured: list[AgentConfig] = [original]
     for index in range(agents):
         agent = bulk_agent(index)
@@ -37,7 +40,6 @@ def seeded_home(tmp_path: Path, *, agents: int, active: int = 0) -> tuple[BirthR
         configured.append(
             AgentConfig(
                 agent=agent,
-                workspace=workspace,
                 activate=index < active,
                 model="claude-fixture",
             )
@@ -58,3 +60,13 @@ def seeded_home(tmp_path: Path, *, agents: int, active: int = 0) -> tuple[BirthR
     )
     assert request.config.stat().st_size < 2048
     return request, expected
+
+
+def store_legacy_workspace_fields(database: Path, home: Path) -> None:
+    """Restore the fields a pre-v14 Host would have saved before downgrading a fixture."""
+    with closing(connect(database)) as conn, conn:
+        _ = conn.execute(
+            "UPDATE host_agent_registry "
+            "SET entry_json = json_set(entry_json, '$.workspace', ? || '/' || agent_uuid)",
+            (str(workspaces_path(home)),),
+        )

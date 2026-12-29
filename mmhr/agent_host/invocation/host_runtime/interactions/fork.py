@@ -18,7 +18,7 @@ from base.api_contracts.harness import ForkThreadRequest
 from base.api_contracts.host.transport.web.submissions import MAX_LABEL_LENGTH
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.registry import FileSessionRegistry
-from base.paths import harness_root, harness_sessions_dir
+from base.paths import agent_workspace_path, harness_root, harness_sessions_dir
 from mmhr.agent_host.invocation.external.host_harness import (
     remove_claude_fork_stage,
     stage_claude_fork_transcript,
@@ -122,6 +122,8 @@ def _fork_note(
     source: AgentConfig,
     source_alias: int | None,
     source_label: str | None,
+    *,
+    workspace: Path,
 ) -> str:
     child_tag = f"#{child_alias} ({child.agent})" if child_alias is not None else str(child.agent)
     src_bits = [str(source.agent)]
@@ -133,7 +135,7 @@ def _fork_note(
     return (
         f"You were forked from agent {src_tag} on harness {child.harness.value}.\n"
         f"- Your new agent identity: {child_tag}\n"
-        f"- Your new workspace: {child.workspace}\n"
+        f"- Your new workspace: {workspace}\n"
         "You inherited the conversation context up to the fork point, and your session is now "
         "independent of the source agent."
     )
@@ -241,7 +243,9 @@ class HostForkService:
         source_kind = harness.value
         if source_kind not in ("claude_code", "codex", "antigravity"):
             raise ForkUnavailableError(f"Harness {harness.value!r} does not support external fork")
-        record_source = ExternalRecordSource(source_kind, provider_home, entry.workspace)
+        record_source = ExternalRecordSource(
+            source_kind, provider_home, agent_workspace_path(self._meiva_home, entry.agent)
+        )
         registry = FileSessionRegistry(harness_sessions_dir(home=self._writes.node.host_db.parent))
         binding = registry.load(entry.agent.int, harness=harness.value)
         if binding is not None and external_record_signature(record_source, binding.session_id):
@@ -371,7 +375,6 @@ class HostForkService:
             source_agent=source.agent,
             source_harness=source_harness,
             source_session_id=source_session_id,
-            source_workspace=(source.workspace if source_harness is Harness.CLAUDE_CODE else None),
         )
         claude_home = (
             NodeConfig.default_external_provider_home(source_harness.value, self._user_home)
@@ -379,6 +382,7 @@ class HostForkService:
             else None
         )
         prompt_principal = item.request.prompt_principal or self._local_principal
+        source_workspace = agent_workspace_path(self._meiva_home, source.agent)
 
         def prepare_state(child: AgentConfig) -> None:
             self._require_source_idle(source.agent)
@@ -386,7 +390,10 @@ class HostForkService:
                 self._clone_meiva_state(source, child)
             elif claude_home is not None and source_session_id is not None:
                 stage_claude_fork_transcript(
-                    claude_home, source.workspace, child.workspace, source_session_id
+                    claude_home,
+                    source_workspace,
+                    agent_workspace_path(self._meiva_home, child.agent),
+                    source_session_id,
                 )
 
         def cleanup_state(child: AgentConfig) -> None:
@@ -394,11 +401,20 @@ class HostForkService:
                 _unlink_meiva_db(self._meiva_home, child.agent)
             elif claude_home is not None and source_session_id is not None:
                 remove_claude_fork_stage(
-                    claude_home, source.workspace, child.workspace, source_session_id
+                    claude_home,
+                    agent_workspace_path(self._meiva_home, child.agent),
+                    source_session_id,
                 )
 
         def after_register(child: AgentConfig, alias: int | None) -> None:
-            note = _fork_note(child, alias, source, item.source_alias, item.source_label)
+            note = _fork_note(
+                child,
+                alias,
+                source,
+                item.source_alias,
+                item.source_label,
+                workspace=agent_workspace_path(self._meiva_home, child.agent),
+            )
             _ = self._writes.store_notice(
                 InboundRequest(
                     agent=child.agent,

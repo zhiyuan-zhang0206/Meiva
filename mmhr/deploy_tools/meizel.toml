@@ -1,13 +1,14 @@
-exports = ["__init__.py", "__main__.py", "cli.py", "composition", "plist.py", "tests"]
+exports = ["__init__.py", "__main__.py", "cli.py", "composition", "plist.py", "tests", "workspace_migration.py"]
 
 [uses]
 "__main__.py" = ["cli.py"]
 "cli.py" = ["plist.py"]
-"tests" = ["plist.py"]
+"tests" = ["plist.py", "workspace_migration.py"]
 
 [roots]
 "__main__.py" = { kinds = ["argv"], why = "the `__main__` guard reads argv[1:] once and hands it to main" }
 "cli.py" = { kinds = ["argv", "environ", "home", "pid", "platform"], why = "the staged preflight reads argv, environment, platform and account and Host homes" }
+"workspace_migration.py" = { kinds = ["argv", "platform"], why = "Offline workspace relocation takes explicit homes and selects the platform SQLite write mode." }
 
 [purity]
 "__init__.py" = "strict"

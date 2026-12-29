@@ -12,6 +12,7 @@ import httpx
 import psutil
 from pydantic import JsonValue, TypeAdapter
 
+from base.paths import agent_workspace_path
 from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from tests.integration.browser_http.node_fixture import (
     HOST_TOKEN,
@@ -95,19 +96,19 @@ async def _cluster(tmp_path: Path, port: Callable[[], int]) -> AsyncGenerator[tu
     air_config, mini_config = configure_user_relay(
         air_home, mini_home, ports[0], ports[1], ports[2], ports[3], ports[3]
     )
-    root_workspace = mini_home / "workspaces" / "root"
-    (root_workspace / "memory").mkdir(parents=True)
+    root_workspace = agent_workspace_path(mini_home, _ROOT)
+    (root_workspace / "memory").mkdir(parents=True, exist_ok=True)
     _ = (root_workspace / "memory" / "INHERIT.md").write_text(
         f"---\ntitle: root memory\n---\n\n{_ROOT_MEMORY}\n", encoding="utf-8"
     )
-    child_workspace = air_home / "workspaces" / "child"
-    child_workspace.mkdir(parents=True)
-    for home, config, agent, workspace in (
-        (mini_home, mini_config, _ROOT, root_workspace),
-        (air_home, air_config, _CHILD, child_workspace),
+    child_workspace = agent_workspace_path(air_home, _CHILD)
+    child_workspace.mkdir(parents=True, exist_ok=True)
+    for home, config, agent in (
+        (mini_home, mini_config, _ROOT),
+        (air_home, air_config, _CHILD),
     ):
         document = read_node_document(home, config)
-        document["agents"] = [{"agent": str(agent), "workspace": str(workspace), "activate": True}]
+        document["agents"] = [{"agent": str(agent), "activate": True}]
         save_node_config(home, config, document)
     mini, air = _Host(mini_home, mini_config, ports[4]), _Host(air_home, air_config, ports[5])
     try:

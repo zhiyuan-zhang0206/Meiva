@@ -1,5 +1,4 @@
 from pathlib import Path
-from uuid import UUID
 
 import pytest
 
@@ -13,27 +12,22 @@ from mmhr.agent_host.moving.decide import (
 )
 from mmhr.domain.peer_contract.tests.ids import AGENT
 
-_OTHER = UUID(int=2)
-_HOME = Path("/home/one/.meiva")
 
-
-def _refusal(*, workspace: Path = _HOME / "ws" / "a", runner: Runner = Runner.HOST,
-             others: dict[UUID, Path] | None = None, harnesses: tuple[str, ...] = (),
-             target: str = "beta") -> str | None:  # fmt: skip
-    entry = AgentConfig(agent=AGENT, workspace=workspace, activate=True, runner=runner)
+def _refusal(
+    *, runner: Runner = Runner.HOST, harnesses: tuple[str, ...] = (), target: str = "beta"
+) -> str | None:
+    entry = AgentConfig(agent=AGENT, activate=True, runner=runner)
     return source_refusal(
         entry,
         target=target,
         here="alpha",
         known_hosts=("alpha", "beta"),
-        meiva_home=_HOME,
-        workspaces=others or {},
         harnesses=harnesses,
     )
 
 
 def test_an_agent_this_host_runs_in_its_own_workspace_can_move() -> None:
-    assert _refusal(others={_OTHER: _HOME / "ws" / "ab"}) is None
+    assert _refusal() is None
 
 
 @pytest.mark.parametrize(
@@ -43,13 +37,6 @@ def test_an_agent_this_host_runs_in_its_own_workspace_can_move() -> None:
         (_refusal(target="gamma"), "not another Host"),
         (_refusal(runner=Runner.BRIDGE), "attached or cloud"),
         (_refusal(harnesses=(Harness.ANTIGRAVITY.value,)), "Antigravity"),
-        (_refusal(workspace=Path("/home/one/project")), "not inside"),
-        (_refusal(workspace=_HOME), "not inside"),
-        (_refusal(others={_OTHER: _HOME / "ws" / "a"}), str(_OTHER)),
-        (_refusal(others={_OTHER: _HOME / "ws"}), str(_OTHER)),
-        (_refusal(others={_OTHER: _HOME / "ws" / "a" / "b"}), str(_OTHER)),
-        # Claude Code keeps the sessions of both in `projects/…-ws-a-b`.
-        (_refusal(workspace=_HOME / "ws" / "a_b", others={_OTHER: _HOME / "ws" / "a-b"}), "Claude"),
     ],
 )
 def test_what_keeps_an_agent_here(refusal: str | None, said: str) -> None:
