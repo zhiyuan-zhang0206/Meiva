@@ -134,15 +134,10 @@ def test_shadow_jobs_observe_static_pytest_without_owning_its_verdict() -> None:
     )
 
     pytest_step = _string(_step(static, "Run static pytest contracts")["run"], "static pytest")
-    assert "--splits ${{ strategy.job-total }} --group ${{ matrix.group }}" in pytest_step
-    assert "shadow" not in pytest_step
+    assert "--shards ${{ strategy.job-total }} --group ${{ matrix.group }}" in pytest_step
+    assert "scripts.ci.test_cache_evidence observe pytest" in pytest_step
     planned = _string(_step(plan, "Plan the whole static lane")["run"], "shadow plan")
-    for option in (
-        "--test-environment=static",
-        "error::pytest.PytestUnhandledThreadExceptionWarning",
-    ):
-        assert option in pytest_step
-        assert f"--pytest-arg={option}" in planned
+    assert "scripts.ci.test_cache_evidence plan pytest" in planned
 
     assert report["continue-on-error"] is True
     assert "backend-static-cache-report" not in cast("list[str]", jobs["pr-result"]["needs"])
@@ -151,3 +146,33 @@ def test_shadow_jobs_observe_static_pytest_without_owning_its_verdict() -> None:
         _step(report, "Report shadow results and refresh passes")["run"], "report"
     )
     assert f"--shards {len(_GROUPS)} " in report_step
+
+
+def test_vitest_observer_is_outside_the_frontend_dependency_chain() -> None:
+    jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
+    frontend = jobs["frontend"]
+    plan = jobs["frontend-cache-plan"]
+    report = jobs["frontend-cache-report"]
+
+    assert frontend["needs"] == plan["needs"] == ["classify"]
+    assert report["needs"] == ["classify", "frontend-cache-plan", "frontend"]
+    assert plan["continue-on-error"] is True
+    assert report["continue-on-error"] is True
+    assert "frontend-cache-report" not in cast("list[str]", jobs["pr-result"]["needs"])
+    assert "scripts.ci.test_cache_evidence observe vitest" in _string(
+        _step(frontend, "Unit tests (vitest run)")["run"], "native Vitest"
+    )
+    assert "scripts.ci.test_cache_evidence plan vitest" in _string(
+        _step(plan, "Plan the whole Vitest lane")["run"], "Vitest plan"
+    )
+
+
+def test_vitest_receipt_output_is_outside_the_input_snapshot() -> None:
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", "ui/web/junit.json"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ignored.returncode == 0, ignored.stderr

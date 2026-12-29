@@ -1,7 +1,7 @@
 # `meizel` Adapter and Phase 3b Completion
 
 `scripts/rules/meizel_adapter.py` is the single adapter boundary between
-`scripts/` (plus `tests/ci/`) and the `meizel` CLI (pinned to `v0.16.0`
+`scripts/` (plus `tests/ci/`) and the `meizel` CLI (pinned to `v0.17.1`
 prebuilt Rust wheels bundling `meizel-rs`). Pure stdlib contracts consumed by
 `strict` rule modules live beside it in `scripts/rules/contracts.py` with zero
 `meizel` imports and zero I/O.

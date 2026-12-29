@@ -19,7 +19,8 @@ permissions:
 env:
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
-  STATIC_TEST_CACHE_KEY: static-test-cache-v1-${{ github.ref }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+  VITEST_CACHE_KEY: vitest-cache-v2-${{ github.ref }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+  STATIC_TEST_CACHE_KEY: static-test-cache-v2-${{ github.ref }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 concurrency:
   # PRs group by ref only, so a new push cancels the superseded run. Every
@@ -605,7 +606,7 @@ jobs:
     defaults:
       run:
         shell: bash
-    timeout-minutes: 5
+    timeout-minutes: 10
     continue-on-error: true
     needs: [classify]
     if: needs.classify.outputs.backend == 'true'
@@ -625,32 +626,22 @@ jobs:
           path: tmp/static-shadow/passes.jsonl
           key: ${{ env.STATIC_TEST_CACHE_KEY }}
           restore-keys: |
-            static-test-cache-v1-${{ github.ref }}-
-            static-test-cache-v1-refs/heads/main-
+            static-test-cache-v2-${{ github.ref }}-
+            static-test-cache-v2-refs/heads/main-
 
-      - name: Install the pinned meizel
-        id: meizel
+      - name: Install Python deps
+        id: deps
         if: steps.checkout.outcome == 'success'
         continue-on-error: true
-        uses: ./.github/actions/meizel
+        uses: ./.github/actions/uv-sync
 
       - name: Plan the whole static lane
         id: plan
-        if: steps.meizel.outcome == 'success'
+        if: steps.deps.outcome == 'success'
         continue-on-error: true
-        run: |
-          python_bin="$(python3 scripts/provision/project_python.py)"
-          mkdir -p tmp/static-shadow
-          if [[ -s tmp/static-shadow/passes.jsonl ]] &&
-            ! "$python_bin" -m meizel test-cache import tmp/static-shadow/passes.jsonl; then
-            echo "::warning::Could not import static test passes. Planning with an empty cache."
-            rm tmp/static-shadow/passes.jsonl
-          fi
-          # Distribution and JUnit settings belong to individual shards. The plan covers all cases.
-          "$python_bin" -m meizel test-cache plan --lane static \
-            --pytest-arg=--test-environment=static \
-            --pytest-arg=-W --pytest-arg=error::pytest.PytestUnhandledThreadExceptionWarning \
-            > tmp/static-shadow/plan.json
+        run: >-
+          uv run --no-sync python -m scripts.ci.test_cache_evidence plan pytest
+          --output tmp/static-shadow
 
       - name: Upload the static shadow snapshot
         id: snapshot
@@ -659,7 +650,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: static-test-cache-plan-${{ github.run_attempt }}
-          path: tmp/static-shadow/
+          path: |
+            tmp/static-shadow/plan.json
+            tmp/static-shadow/passes.jsonl
           if-no-files-found: error
 
   backend-static-tests:
@@ -718,16 +711,11 @@ jobs:
 
       - name: Run static pytest contracts
         id: pytest-static
-        run: |
-          set -euo pipefail
-          mkdir -p tmp
-          uv run pytest \
-            --test-environment=static \
-            -q -n 4 --dist=loadfile \
-            -W error::pytest.PytestUnhandledThreadExceptionWarning \
-            --junit-xml=tmp/junit-backend-static-${{ matrix.group }}.xml \
-            -o junit_family=xunit1 \
-            --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration
+        run: >-
+          uv run --no-sync python -m scripts.ci.test_cache_evidence observe pytest
+          --output tmp/static-runner
+          --junit tmp/junit-backend-static-${{ matrix.group }}.xml
+          --shards ${{ strategy.job-total }} --group ${{ matrix.group }}
 
       - name: Report executed test counts
         if: ${{ !cancelled() && needs.classify.outputs.backend == 'true' }}
@@ -765,7 +753,12 @@ jobs:
 
       - name: Name the validated static shard report
         if: ${{ success() && steps.validate-static.outcome == 'success' }}
-        run: cp "tmp/junit-backend-static-${{ matrix.group }}.xml" "tmp/$STATIC_PASS.xml"
+        run: |
+          junit=tmp/junit-backend-static-${{ matrix.group }}
+          cp "$junit.xml" "tmp/$STATIC_PASS.xml"
+          if [[ -f "$junit.json" ]]; then
+            cp "$junit.json" "tmp/$STATIC_PASS.json" || echo "::warning::Could not copy shadow evidence."
+          fi
 
       - name: Publish static shard pass
         id: static-pass-upload
@@ -774,7 +767,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.STATIC_PASS }}
-          path: tmp/${{ env.STATIC_PASS }}.xml
+          path: tmp/${{ env.STATIC_PASS }}.*
           if-no-files-found: error
 
       - name: Retry static shard pass upload
@@ -784,7 +777,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.STATIC_PASS }}
-          path: tmp/${{ env.STATIC_PASS }}.xml
+          path: tmp/${{ env.STATIC_PASS }}.*
           if-no-files-found: error
           overwrite: true
 
@@ -800,6 +793,8 @@ jobs:
         run: |
           junit=tmp/junit-backend-static-${{ matrix.group }}.xml
           if [[ -f "$junit" ]]; then cp "$junit" "tmp/failed-$STATIC_PASS.xml"; fi
+          evidence="${junit%.xml}.json"
+          if [[ -f "$evidence" ]]; then cp "$evidence" "tmp/failed-$STATIC_PASS.json"; fi
 
       - name: Upload failed static JUnit for shadow reporting
         if: ${{ !cancelled() && failure() && steps.validate-static.outcome == 'failure' }}
@@ -808,7 +803,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: failed-${{ env.STATIC_PASS }}
-          path: tmp/failed-${{ env.STATIC_PASS }}.xml
+          path: tmp/failed-${{ env.STATIC_PASS }}.*
           if-no-files-found: ignore
 
   # meiva:note
@@ -1431,12 +1426,13 @@ jobs:
         if: steps.junit.outcome == 'success'
         continue-on-error: true
         env:
-          RECORD_RUN: ${{ needs.backend-static-tests.result == 'success' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
+          RUNNER_OUTCOME: ${{ needs.backend-static-tests.result }}
         run: >-
-          python3 -m scripts.ci.test_cache_shadow
+          python3 -m scripts.ci.test_cache_shadow --runner pytest
           --snapshot tmp/static-shadow-input --reports tmp/static-shadow-reports
           --prefix "$STATIC_PASS_PREFIX" --shards 5 --summary "$GITHUB_STEP_SUMMARY"
-          --record-run "$RECORD_RUN" --export-cache tmp/static-shadow/passes.jsonl
+          --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --outcome "$RUNNER_OUTCOME"
+          --export-cache tmp/static-shadow/passes.jsonl
 
       - name: Save static test passes
         if: ${{ steps.report.outcome == 'success' && hashFiles('tmp/static-shadow/passes.jsonl') != '' }}
@@ -1555,10 +1551,14 @@ jobs:
         working-directory: ui/web
         run: pnpm run lint
 
+      - name: Install the optional cache observer
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/meizel
+
       - name: Unit tests (vitest run)
         id: vitest
-        working-directory: ui/web
-        run: pnpm exec vitest run --config tests/vitest.config.mts
+        run: python3 -m scripts.ci.test_cache_evidence observe vitest --output tmp/vitest-runner
 
       - name: Flaky unit tests (vitest run, serial)
         id: vitest-flaky
@@ -1591,6 +1591,145 @@ jobs:
             ui/web/junit.xml
             ui/web/junit-flaky.xml
           if-no-files-found: warn
+
+      - name: Upload the current Vitest evidence
+        if: ${{ !cancelled() && steps.vitest.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vitest-shadow-evidence-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}
+          path: |
+            ui/web/junit.xml
+            ui/web/junit.json
+          overwrite: true
+          if-no-files-found: ignore
+
+  frontend-cache-plan:
+    name: frontend Vitest cache plan (shadow)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    needs: [classify]
+    if: needs.classify.outputs.frontend == 'true'
+    outputs:
+      artifact-id: ${{ steps.plan-artifact.outputs.artifact-id }}
+    steps:
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: node
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - id: pnpm
+        if: steps.node.outcome == 'success'
+        continue-on-error: true
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11
+          cache: true
+          cache_dependency_path: ui/web/pnpm-lock.yaml
+
+      - id: deps
+        if: steps.pnpm.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/pnpm-install
+        timeout-minutes: 5
+
+      - id: meizel
+        if: steps.deps.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/meizel
+
+      - name: Restore Vitest passes
+        if: steps.meizel.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tmp/vitest-shadow/passes.jsonl
+          key: ${{ env.VITEST_CACHE_KEY }}
+          restore-keys: |
+            vitest-cache-v2-${{ github.ref }}-
+            vitest-cache-v2-refs/heads/main-
+
+      - name: Plan the whole Vitest lane
+        id: plan
+        if: steps.meizel.outcome == 'success'
+        continue-on-error: true
+        run: python3 -m scripts.ci.test_cache_evidence plan vitest --output tmp/vitest-shadow
+
+      - name: Upload the Vitest shadow plan
+        id: plan-artifact
+        if: steps.plan.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vitest-shadow-plan-${{ github.run_attempt }}
+          path: |
+            tmp/vitest-shadow/plan.json
+            tmp/vitest-shadow/passes.jsonl
+          if-no-files-found: error
+
+  frontend-cache-report:
+    name: frontend Vitest cache report (shadow)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    needs: [classify, frontend-cache-plan, frontend]
+    if: ${{ !cancelled() && needs.frontend-cache-plan.outputs.artifact-id != '' }}
+    steps:
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - id: meizel
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/meizel
+
+      - name: Download the Vitest shadow plan
+        id: plan
+        if: steps.meizel.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.frontend-cache-plan.outputs.artifact-id }}
+          path: tmp/vitest-shadow-input
+
+      - name: Download Vitest evidence
+        id: evidence
+        if: steps.plan.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vitest-shadow-evidence-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}
+          path: tmp/vitest-shadow-reports
+
+      - name: Report shadow results and refresh Vitest passes
+        id: report
+        if: steps.evidence.outcome == 'success'
+        continue-on-error: true
+        env:
+          RUNNER_OUTCOME: ${{ needs.frontend.result }}
+        run: >-
+          python3 -m scripts.ci.test_cache_shadow --runner vitest
+          --snapshot tmp/vitest-shadow-input --reports tmp/vitest-shadow-reports
+          --shards 1 --summary "$GITHUB_STEP_SUMMARY"
+          --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --outcome "$RUNNER_OUTCOME"
+          --export-cache tmp/vitest-shadow/passes.jsonl
+
+      - name: Save Vitest passes
+        if: ${{ steps.report.outcome == 'success' && hashFiles('tmp/vitest-shadow/passes.jsonl') != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tmp/vitest-shadow/passes.jsonl
+          key: ${{ env.VITEST_CACHE_KEY }}
 
   rust:
     name: rust (fmt + clippy + test + build + parity)

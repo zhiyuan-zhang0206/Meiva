@@ -2,9 +2,18 @@
 
 from __future__ import annotations
 
+import json
+from hashlib import sha256
 from pathlib import Path
 
-from scripts.ci.test_cache_shadow import junit_durations, shadow_summary, static_shard_reports
+import pytest
+
+from scripts.ci.test_cache_shadow import (
+    junit_durations,
+    shadow_receipt,
+    shadow_summary,
+    static_shard_reports,
+)
 
 
 def _receipt(root: Path, name: str) -> Path:
@@ -74,3 +83,42 @@ def test_summary_highlights_false_positives_and_incomplete_evidence() -> None:
     assert "unknown-module (5), dynamic-read (2)" in summary
     assert "| Uncacheable | 2 |" in summary
     assert "| Estimated testcase seconds saved | 1.75 |" in summary
+
+
+def _evidence(junit: Path, *, after: str, dirty: bool = False) -> None:
+    document = {
+        "before": {"snapshot": "tree", "invocation": "run", "dirty": False},
+        "after": {"snapshot": after, "invocation": "run", "dirty": dirty},
+        "exit_code": 0,
+        "completed_day": "2026-12-29",
+        "report_digest": sha256(junit.read_bytes()).hexdigest(),
+    }
+    _ = junit.with_suffix(".json").write_text(json.dumps(document), encoding="utf-8")
+
+
+def test_receipt_binds_each_shard_and_report_order(tmp_path: Path) -> None:
+    first, second = _receipt(tmp_path, "first"), _receipt(tmp_path, "second")
+    _ = second.write_text("<testsuite tests='0'/>", encoding="utf-8")
+    for report in (first, second):
+        _evidence(report, after="tree")
+    plan = {"snapshot": "tree", "invocation": "run", "plan_id": "plan"}
+    receipt = shadow_receipt(plan, [second, first], ["tests/test_case.py"], "run-1")
+    assert receipt is not None
+    assert receipt["reports"] == [
+        sha256(second.read_bytes()).hexdigest(),
+        sha256(first.read_bytes()).hexdigest(),
+    ]
+    assert receipt["snapshot_before"] == receipt["snapshot_after"] == plan["snapshot"]
+    assert receipt["read_only"] is False
+    assert receipt["attempted"] == ["tests/test_case.py"]
+
+
+@pytest.mark.parametrize("defect", ["dirty", "changed", "replaced", "missing"])
+def test_receipt_refuses_inconsistent_boundary_evidence(tmp_path: Path, defect: str) -> None:
+    report = _receipt(tmp_path, "first")
+    if defect != "missing":
+        _evidence(report, after="other" if defect == "changed" else "tree", dirty=defect == "dirty")
+    if defect == "replaced":
+        _ = report.write_text("<other/>", encoding="utf-8")
+    plan = {"snapshot": "tree", "invocation": "run", "plan_id": "plan"}
+    assert shadow_receipt(plan, [report], [], "run-1") is None
