@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva/sdk_surface/pure/plans/batch_plan.py` unit tests: the `max_concurrent` contract every SDK
+# `meiva/sdk_surface/operations/batching/batch_plan.py` unit tests: the `max_concurrent` contract every SDK
 # batch API shares, asserted by value.
 
 from __future__ import annotations
@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pytest
 
-from meiva.sdk_surface.pure.plans.batch_plan import (
+from meiva.sdk_surface.operations.batching.batch_plan import (
     validate_max_concurrent,
 )
 

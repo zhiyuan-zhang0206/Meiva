@@ -12,7 +12,7 @@ from tests.fixtures import env_bootstrap
 pytest_plugins = ["tests.fixtures.env_bootstrap", "tests.fixtures.identity_restore"]
 
 import meiva
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from base.cluster.tests.machine_identity import machine_identity as machine_identity

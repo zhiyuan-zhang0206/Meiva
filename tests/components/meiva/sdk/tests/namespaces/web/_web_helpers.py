@@ -23,7 +23,7 @@ from base.clock import SYSTEM_TIMERS, Timers
 from base.clock.tests.seeded_rng import seeded_rng
 from base.host.env.tests import port_lease
 from base.lm.provider_keys import ProviderKeys
-from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.tests.fixtures.scripted_chat_model import OVERRIDE, Script, ScriptedModels
 from meiva.tests.fixtures.scripted_chat_model import Reply as ScriptedReply
 from meiva.web import plans, runner, wiring

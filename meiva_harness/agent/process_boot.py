@@ -4,7 +4,7 @@ from collections.abc import Callable, Sequence
 from typing import TypeGuard
 
 from base.host.env.agent_slices import agent_setting
-from meiva.sdk_surface import sdk_disable
+from meiva.sdk_surface.lifecycle.members import sdk_disable
 
 
 # meiva:note

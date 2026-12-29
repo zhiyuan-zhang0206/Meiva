@@ -10,8 +10,9 @@ import pytest
 
 from base.clock.tests.seeded_rng import seeded_rng
 from meiva import boot
-from meiva.sdk_surface import install, process_context
-from meiva.sdk_surface import settings as sdk_settings
+from meiva.sdk_surface.context import settings as sdk_settings
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import install
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.credentials import HostCredentials

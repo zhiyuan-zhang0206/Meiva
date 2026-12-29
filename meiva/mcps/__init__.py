@@ -41,10 +41,11 @@ from meiva.mcps.config import (
 from meiva.mcps.config import (
     load_mcp_config,
 )
-from meiva.sdk_surface import attachment_transport, process_context
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.operations.attachments import attachment_transport
 
 # The module whose `call_raw` every tool call funnels through, text form and `raw` form alike.
-# The SDK call-counting wrapper replaces that attribute (`meiva/sdk_surface/call_counting.py`), so it reaches
+# The SDK call-counting wrapper replaces that attribute (`meiva/sdk_surface/lifecycle/members/call_counting.py`), so it reaches
 # the module through this name instead of importing the private `_tools`.
 call_funnel = _tools
 

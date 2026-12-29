@@ -149,7 +149,7 @@
     "mmhr/host_root/rust_supervisor/parity_check.py": 1
   },
   "node_schedule": {
-    "meiva/sdk_surface/attachment_transport.py": 2,
+    "meiva/sdk_surface/operations/attachments/attachment_transport.py": 2,
     "meiva_builtins/features/memory/skills/scripts/arbiter_merge.py": 1,
     "mmhr/agent_host/invocation/agent_message_delivery.py": 2,
     "mmhr/agent_host/invocation/agent_message_wire.py": 1,
@@ -177,7 +177,7 @@
     "mmhr/cli/commands/management/schedules.py": 1
   },
   "node_host": {
-    "meiva/sdk_surface/attachment_transport.py": 1,
+    "meiva/sdk_surface/operations/attachments/attachment_transport.py": 1,
     "meiva/shell/sessions.py": 1,
     "meiva/support/host_sdk.py": 28,
     "mmhr/agent_host/invocation/agent_message_delivery.py": 1
@@ -264,9 +264,9 @@
     "meiva/mcps/startup.py": 1,
     "meiva/memory.py": 1,
     "meiva/schedules/__init__.py": 3,
-    "meiva/sdk_surface/call_counting.py": 1,
-    "meiva/sdk_surface/discovery.py": 1,
-    "meiva/sdk_surface/help.py": 2,
+    "meiva/sdk_surface/lifecycle/members/call_counting.py": 1,
+    "meiva/sdk_surface/introspection/discovery.py": 1,
+    "meiva/sdk_surface/introspection/help.py": 2,
     "meiva/self/__init__.py": 12,
     "meiva/shell/command_plan.py": 1,
     "meiva/shell/session_env.py": 1,
@@ -403,7 +403,7 @@
   "machine_name": {
     "base/api_contracts/machine_identity.py": 8,
     "base/cluster/configured_machine.py": 4,
-    "meiva/sdk_surface/call_counting.py": 1,
+    "meiva/sdk_surface/lifecycle/members/call_counting.py": 1,
     "mmhr/cli/commands/extensions/mcp.py": 2,
     "mmhr/cli/database/host_node.py": 7,
     "mmhr/desktop/browser/daemon.py": 2,

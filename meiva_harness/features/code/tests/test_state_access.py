@@ -8,8 +8,9 @@ from collections.abc import Iterator
 
 import pytest
 
-from meiva.sdk_surface import install, process_context
-from meiva.sdk_surface.installation import NO_SURFACE
+from meiva.sdk_surface.context.installation.state import NO_SURFACE
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import install
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn
 from meiva_harness.agent.state import build_agent_state
 from meiva_harness.features.code import _state_access

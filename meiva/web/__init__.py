@@ -9,7 +9,7 @@ __all_for_meiva__ = [
 from dataclasses import dataclass
 from typing import Literal
 
-from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.web import plans
 from meiva.web.errors import FetchError as FetchError
 from meiva.web.errors import SearchError as SearchError
@@ -46,7 +46,7 @@ def search(
     plan = plans.plan_search(queries, count, max_concurrent)
     # Imported here: `import meiva` loads this module, and the web stack is not needed until a
     # call is made.
-    from meiva.sdk_surface import settings as sdk_settings
+    from meiva.sdk_surface.context import settings as sdk_settings
     from meiva.web import runner, wiring
 
     return [
@@ -82,8 +82,8 @@ def fetch(
     """
     plan = plans.plan_fetch(targets, max_chars, effort, max_concurrent)
     from base.api_contracts.harness.arp.jsonl import WebReadRequest
-    from meiva.sdk_surface import settings
-    from meiva.sdk_surface.installation import require_model_endpoint
+    from meiva.sdk_surface.context import settings
+    from meiva.sdk_surface.context.installation.state import require_model_endpoint
 
     try:
         endpoint = require_model_endpoint()

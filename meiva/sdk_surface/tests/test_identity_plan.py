@@ -1,16 +1,12 @@
 # meiva:note
-# The strict decision modules under `meiva/sdk_surface/pure`, as tables over values.
+# Caller identity and installation-load decisions, as tables over values.
 
 
 from __future__ import annotations
 
 import pytest
 
-from meiva.sdk_surface.pure.caller.identity_plan import (
-    CallerFacts,
-    self_action_refusal,
-)
-from meiva.sdk_surface.pure.plans.load_plan import (
+from meiva.sdk_surface.context.installation.plans.load_plan import (
     IdentityFacts,
     LaunchFacts,
     LoadFacts,
@@ -21,6 +17,10 @@ from meiva.sdk_surface.pure.plans.load_plan import (
     launched_process,
     plan_load,
     plan_missing_name,
+)
+from meiva.sdk_surface.context.process.identity_plan import (
+    CallerFacts,
+    self_action_refusal,
 )
 from meiva.support.context.tests.agents import agent_uuid
 

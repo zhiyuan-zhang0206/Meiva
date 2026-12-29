@@ -339,8 +339,8 @@ def run_code(
     code: str, payload: ResultPayload, *, execution_identity: ExecutionIdentity | None = None
 ) -> None:
     import meiva
-    from meiva.sdk_surface import process_context
-    from meiva.sdk_surface.help import HelpRouter
+    from meiva.sdk_surface.context.process import process_context
+    from meiva.sdk_surface.introspection.help import HelpRouter
     from meiva.support.sdk.tally import SdkCallTally, tally_entries
 
     register_agent_source(code)
@@ -447,7 +447,7 @@ def run_child(
     payload = ResultPayload(kind="done")
 
     settings = LaunchedFields(request.launch.settings)
-    from meiva.sdk_surface import process_context
+    from meiva.sdk_surface.context.process import process_context
 
     process_context.bind_context(
         _request_context(
@@ -461,7 +461,7 @@ def run_child(
 
     import meiva
     from meiva.boot import initialize_context
-    from meiva.sdk_surface.installation import require_surface
+    from meiva.sdk_surface.context.installation.state import require_surface
 
     init_logger(request.agent_id, now=clock.now, home=home)
     initialize_context(
@@ -504,9 +504,9 @@ def run_child(
 # Release the SDK context only when this process got far enough to import it: a boot failure before
 # that point must not turn its crash path into an import of the module that failed to load.
 def _unbind_exec_context() -> MeivaContext | None:
-    if "meiva.sdk_surface.process_context" not in sys.modules:
+    if "meiva.sdk_surface.context.process.process_context" not in sys.modules:
         return None
-    from meiva.sdk_surface.process_context import unbind_context
+    from meiva.sdk_surface.context.process.process_context import unbind_context
 
     return unbind_context()
 

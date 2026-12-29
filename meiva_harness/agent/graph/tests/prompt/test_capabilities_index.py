@@ -4,7 +4,9 @@ from pathlib import Path
 
 from base.agents.prompt.capabilities import capabilities_section
 from base.agents.prompt.skill_selection import indexed_skill_identifiers
-from meiva.sdk_surface.tests.context_home import context_over_unit_home as context_over_unit_home
+from meiva.sdk_surface.context.process.tests.context_home import (
+    context_over_unit_home as context_over_unit_home,
+)
 from meiva_harness.agent.graph.tests.prompt.skill_support import skill_view, write_skill
 
 

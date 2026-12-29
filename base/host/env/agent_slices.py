@@ -341,7 +341,7 @@ class AgentSlices:
 
 
 # meiva:note
-# The settings an exec child reads through `meiva.sdk_surface.settings.agent_setting` and the
+# The settings an exec child reads through `meiva.sdk_surface.context.settings.agent_setting` and the
 # per-agent boot (`apply_per_agent_*`). The parent resolves each one for the agent (its pin, else
 # the live default) and delivers the value in the request's launch block, so the child reads no
 # configuration of its own. `llm_model` is the agent's brain, delivered the same way.

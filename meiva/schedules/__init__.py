@@ -15,8 +15,8 @@ from base.api_contracts.host.schedule_capability import (
 from base.api_contracts.host.schedule_capability import (
     ScheduleRunResult as ScheduleRunResult,
 )
-from meiva.sdk_surface import attachment_transport
-from meiva.sdk_surface.validation import peer_target
+from meiva.sdk_surface.context.validation import peer_target
+from meiva.sdk_surface.operations.attachments import attachment_transport
 
 __all_for_meiva__ = [
     "Schedule",

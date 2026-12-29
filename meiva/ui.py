@@ -10,7 +10,8 @@ __all_for_meiva__ = [
 
 from uuid import uuid4
 
-from meiva.sdk_surface import attachment_transport, process_context
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.operations.attachments import attachment_transport
 
 
 def ask(questions: list[dict[str, object]], *, operation_key: str | None = None) -> list[int]:

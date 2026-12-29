@@ -20,7 +20,7 @@ from pydantic import TypeAdapter, ValidationError
 from base.api_contracts.operation_ids import ExecutionIdentity, OperationIds
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva import ui
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
 from meiva.support.context.tests.agents import agent_uuid

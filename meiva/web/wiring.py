@@ -7,7 +7,7 @@ import random
 from pydantic import SecretStr
 
 from base.lm.provider_keys import ProviderKeys
-from meiva.sdk_surface import settings as sdk_settings
+from meiva.sdk_surface.context import settings as sdk_settings
 from meiva.web.configs import BraveConfig, DeepSeekSearchConfig
 from meiva.web.deps import SearchDeps, search_provider
 

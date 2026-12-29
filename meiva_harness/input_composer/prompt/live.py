@@ -64,7 +64,7 @@ def resolved_setting(setting: str, inputs: SectionInputs) -> object:
 
 
 def effective_sdk_disable(configured: Sequence[str]) -> tuple[str, ...]:
-    from meiva.sdk_surface import sdk_disable
+    from meiva.sdk_surface.lifecycle.members import sdk_disable
 
     return (*configured, *sorted(sdk_disable.applied_entries()))
 
@@ -178,7 +178,7 @@ def read_live_sdk(
 # does not serve.
 def read_expand_entry(path: str) -> tuple[object | None, ExpandSkip | None]:
     import meiva
-    from meiva.sdk_surface.help import is_documentable_target
+    from meiva.sdk_surface.introspection.help import is_documentable_target
 
     head, _, rest = path.partition(".")
     try:
@@ -241,7 +241,7 @@ def skipped_expand_entries(
 
 def discover_all_namespaces(disabled: Sequence[str]) -> list[str]:
     import meiva
-    from meiva.sdk_surface.discovery import agent_visible_names
+    from meiva.sdk_surface.introspection.discovery import agent_visible_names
 
     discovered: list[str] = []
 
@@ -269,8 +269,8 @@ def render_expanded_reference(
     catalog: ModelCatalog,
     report: bool,
 ) -> str:
-    from meiva.sdk_surface.help import ModelHelpProfile
-    from meiva.sdk_surface.help import render as render_help
+    from meiva.sdk_surface.introspection.help import ModelHelpProfile
+    from meiva.sdk_surface.introspection.help import render as render_help
 
     profile = ModelHelpProfile.for_model(model, catalog=catalog)
 

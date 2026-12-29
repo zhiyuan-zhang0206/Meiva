@@ -8,7 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 
-# The SDK itself is introspected (`meiva.sdk_surface.help.render(meiva)`), not called.
+# The SDK itself is introspected (`meiva.sdk_surface.introspection.help.render(meiva)`), not called.
 import meiva
 from base.agents.prompt.sdk_scope import fence_sdk_stub
 
@@ -38,8 +38,8 @@ def capture_meiva_overview() -> str:
     function stubs *without* repeating the docstring (help(meiva.X) drops a
     submodule target's own docstring — see meiva._format_module_stub).
     """
-    from meiva.sdk_surface.help import ModelHelpProfile
-    from meiva.sdk_surface.help import render as render_help
+    from meiva.sdk_surface.introspection.help import ModelHelpProfile
+    from meiva.sdk_surface.introspection.help import render as render_help
 
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):

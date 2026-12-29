@@ -1,11 +1,11 @@
 # meiva:note
-# `meiva/sdk_surface/pure/plans/installation/lifecycle_plan.py` unit tests: the clock a load
+# `meiva/sdk_surface/context/installation/plans/lifecycle_plan.py` unit tests: the clock a load
 # carries over from the installation it replaces, and the failure a rollback ends with. Asserted by
 # value; the loads and the rollbacks themselves are covered by the install tests.
 
 from __future__ import annotations
 
-from meiva.sdk_surface.pure.plans.installation.lifecycle_plan import rollback_outcome
+from meiva.sdk_surface.context.installation.plans.lifecycle_plan import rollback_outcome
 
 
 def test_a_primary_failure_stays_primary_and_collects_the_cleanup_failures_as_notes() -> None:

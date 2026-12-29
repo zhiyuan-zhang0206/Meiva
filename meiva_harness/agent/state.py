@@ -191,7 +191,7 @@ class PluginStateHandle[T: BaseModel]:
             PluginStateOutsideTurnError: not inside an exec turn (`meiva.state` is unbound).
         """
         # lazy import: avoid circular (meiva imports meiva_harness.agent.state via plugin loading)
-        from meiva.sdk_surface import process_context
+        from meiva.sdk_surface.context.process import process_context
 
         slot = process_context.get_state()
         return self._cls.model_validate(
@@ -215,7 +215,7 @@ class PluginStateHandle[T: BaseModel]:
             TypeError: the exec code replaced `meiva.state_update` with a non-dict.
             ValueError: delta contains a key outside the BaseModel schema (plugin author typo).
         """
-        from meiva.sdk_surface import process_context
+        from meiva.sdk_surface.context.process import process_context
 
         slot = process_context.get_state()
         accumulated = process_context.get_state_update()
@@ -256,7 +256,7 @@ def compact_version() -> int:
     Raises:
         PluginStateOutsideTurnError: not inside an exec turn (`meiva.state` is unbound).
     """
-    from meiva.sdk_surface import process_context
+    from meiva.sdk_surface.context.process import process_context
 
     slot = process_context.get_state()
     if not isinstance(slot, BaseAgentState):

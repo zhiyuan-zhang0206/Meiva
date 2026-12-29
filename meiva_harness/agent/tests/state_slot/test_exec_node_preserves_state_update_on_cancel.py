@@ -11,7 +11,7 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.turn_resources import HostedTurnResources
 from meiva.tests.fixtures.pin_agent import hosted_resources as hosted_resources
 from meiva_harness.agent.graph.exec.node import exec_node_impl

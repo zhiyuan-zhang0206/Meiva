@@ -13,8 +13,9 @@ from base.api_contracts.machine_identity import MachineIdentityReader
 from base.clock.system_zone import system_clock
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.paths.home import resolve_meiva_home
-from meiva.sdk_surface import call_counting, process_context
-from meiva.sdk_surface.installation import installed
+from meiva.sdk_surface.context.installation.state import installed
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle.members import call_counting
 from meiva.support.context import MeivaContext
 from meiva.support.context.tests.agents import fixture_identity
 from meiva.tests.fixtures.sdk_clients import default_clients

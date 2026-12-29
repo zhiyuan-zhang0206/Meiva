@@ -7,7 +7,7 @@ import pytest
 
 
 def plugin_registrations_present() -> bool:
-    installation = sys.modules.get("meiva.sdk_surface.installation")
+    installation = sys.modules.get("meiva.sdk_surface.context.installation.state")
     if installation is None:
         return False
     installed: object = getattr(installation, "installed", None)
@@ -15,7 +15,7 @@ def plugin_registrations_present() -> bool:
 
 
 def drop_plugin_registrations() -> None:
-    install = sys.modules.get("meiva.sdk_surface.install")
+    install = sys.modules.get("meiva.sdk_surface.lifecycle.install")
     if install is None:
         return
     uninstall: object = getattr(install, "uninstall", None)

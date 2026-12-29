@@ -11,7 +11,7 @@ __all_for_meiva__ = [
 
 from typing import Literal
 
-from meiva.sdk_surface.pure.plans.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
+from meiva.sdk_surface.operations.batching.batch_plan import DEFAULT_BATCH_MAX_CONCURRENT
 from meiva.understand import plans
 from meiva.understand.errors import UnderstandError
 
@@ -45,8 +45,9 @@ def understand(
     plan = plans.normalize(targets, effort, max_concurrent)
     from base.api_contracts.harness.arp.jsonl import UnderstandRequest, UnderstandTarget
     from meiva import files
-    from meiva.sdk_surface import agent_identity, process_context, settings
-    from meiva.sdk_surface.installation import require_model_endpoint
+    from meiva.sdk_surface.context import settings
+    from meiva.sdk_surface.context.installation.state import require_model_endpoint
+    from meiva.sdk_surface.context.process import agent_identity, process_context
 
     try:
         endpoint = require_model_endpoint()

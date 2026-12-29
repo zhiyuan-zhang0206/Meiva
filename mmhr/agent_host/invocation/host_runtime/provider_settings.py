@@ -16,7 +16,7 @@ from base.api_contracts.host.create_agent import CreateAgentHarnessOption, Creat
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path
-from meiva.sdk_surface.harness_cli import request_harness
+from meiva.sdk_surface.operations.harness_cli import request_harness
 from meiva.support.credentials import read_host_credentials
 from mmhr.agent_host.invocation.host_runtime.host_db.subscription_balances import (
     LocalSubscriptionBalances,

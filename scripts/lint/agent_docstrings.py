@@ -306,7 +306,7 @@ def module_doc_child_reference_violations(
 
 
 def static_agent_visible_names(tree: ast.Module) -> set[str] | None:
-    """Mirror `meiva/sdk_surface/discovery.py:agent_visible_names` discovery, statically.
+    """Mirror `meiva/sdk_surface/introspection/discovery.py:agent_visible_names` discovery, statically.
 
     Returns the set of names whose docstrings appear in agent-visible
     `help()` output for this module. `None` means "no `__all_for_meiva__`

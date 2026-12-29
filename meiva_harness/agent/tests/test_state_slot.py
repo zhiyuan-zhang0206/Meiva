@@ -43,7 +43,7 @@ from base.host.boundary.json_values import is_object_list
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.paths import meiva_home, resolve_meiva_home
 from base.tests.langgraph_views import command_update
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.context import MeivaContext
 from meiva.support.context.extensions import ExtensionRegistry, FeatureContributions
 from meiva.support.context.tests.agents import fixture_identity

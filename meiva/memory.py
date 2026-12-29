@@ -14,9 +14,10 @@ from typing import NamedTuple
 import base.paths
 from base.api_contracts.host.host_capability_wire import SearchMemory
 from base.host.env.agent_env import MEIVA_HOME_ENV
-from meiva.sdk_surface import attachment_transport, process_context
-from meiva.sdk_surface.pure.render.const import const
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.introspection.render.const import const
+from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.support.host_sdk import host_sdk_client
 
 __all_for_meiva__ = ["SHARED_PATH", "PERSONAL_PATH", "MemoryMatch", "search"]
@@ -81,7 +82,7 @@ def _personal_root() -> Path:
     if host is not None:
         return host.identity().workspace / "memory"
 
-    from meiva.sdk_surface.agent_identity import agent_id
+    from meiva.sdk_surface.context.process.agent_identity import agent_id
 
     ctx = process_context.ambient_context()
     owner = None if ctx is None else agent_id(ctx)

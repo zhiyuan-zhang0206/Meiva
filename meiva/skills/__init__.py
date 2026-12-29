@@ -11,7 +11,9 @@ from pathlib import Path
 from base.agents.prompt.profile import display_path
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
 from base.paths import skills_dir
-from meiva.sdk_surface import attachment_transport, process_context, skill_sources
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import skill_sources
+from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
 # meiva:note
@@ -77,7 +79,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
 
 # Plugin-contributed skill-root providers: the installed list lives in
-# `meiva.sdk_surface.skill_sources` (framework-internal, written only by `meiva.sdk_surface.install`), off
+# `meiva.sdk_surface.lifecycle.skill_sources` (framework-internal, written only by `meiva.sdk_surface.lifecycle.install`), off
 # this disable-able `meiva.skills` module.
 
 
@@ -169,7 +171,7 @@ def _record_skill_invoked(skill: Skill) -> None:
     Every SKILL.md read is one event. Skipped outside an agent process (no identity to
     attribute to) and in a process with no bound context.
     """
-    from meiva.sdk_surface.agent_identity import require_agent_id
+    from meiva.sdk_surface.context.process.agent_identity import require_agent_id
 
     context = process_context.ambient_context()
     try:

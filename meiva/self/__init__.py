@@ -9,9 +9,10 @@ from uuid import UUID
 from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
 from base.api_contracts.lifecycle_signals import SystemHalt
 from meiva.files import workspace_base_for
-from meiva.sdk_surface import attachment_transport, process_context
-from meiva.sdk_surface.attachment_transport import host_client
-from meiva.sdk_surface.validation import coerce_str
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.validation import coerce_str
+from meiva.sdk_surface.operations.attachments import attachment_transport
+from meiva.sdk_surface.operations.attachments.attachment_transport import host_client
 from meiva.self import lifecycle_plans
 from meiva.support.host_sdk import ReadSelfTimeline, RestartSelf
 
@@ -28,7 +29,7 @@ __all_for_meiva__ = [
 ]
 
 # AGENT_ID is the agent-facing read of this process's identity. The canonical
-# slot lives framework-internally in `meiva.sdk_surface.agent_identity` (set once by the bootstrap at
+# slot lives framework-internally in `meiva.sdk_surface.context.process.agent_identity` (set once by the bootstrap at
 # process startup); this is a re-export served by the module `__getattr__`
 # below, NOT a stored attribute — so the kernel never reaches through this
 # disable-able `meiva.self` module to learn who it is, and `MEIVA_SDK_DISABLE` can
@@ -65,9 +66,9 @@ def __getattr__(name: str) -> object:
             return None if host is None else host.identity().alias
         if host is not None:
             return host.identity().agent
-        import meiva.sdk_surface.agent_identity
+        from meiva.sdk_surface.context.process import agent_identity
 
-        return meiva.sdk_surface.agent_identity.agent_id()
+        return agent_identity.agent_id()
     if name == "MACHINE_SPEC":
         host_identity = process_context.current_context().require_host_identity()
         return MachineSpec(host_identity.name(), host_identity.description() or "")
@@ -79,8 +80,8 @@ def __getattr__(name: str) -> object:
 # another harness, or it is a tool process of an external one, which binds no context. The
 # decision is `identity_plan.meiva_harness_refusal`.
 def _assert_meiva_harness_self_action(action: str) -> None:
-    from meiva.sdk_surface import sdk_disable
-    from meiva.sdk_surface.pure.caller.identity_plan import meiva_harness_refusal
+    from meiva.sdk_surface.context.installation.failure import raise_load_failure
+    from meiva.sdk_surface.context.process.identity_plan import meiva_harness_refusal
 
     ctx = process_context.ambient_context()
     harness: str | None
@@ -89,7 +90,7 @@ def _assert_meiva_harness_self_action(action: str) -> None:
     elif attachment_transport.is_external_tool_process():
         harness = None
     else:
-        sdk_disable.raise_load_failure()
+        raise_load_failure()
         harness = "meiva"
     refused = meiva_harness_refusal(harness, action)
     if refused is not None:
@@ -171,7 +172,7 @@ def compact(summary: str) -> NoReturn:
     summary = coerce_str(summary, "summary")
     if not summary.strip():
         raise ValueError("meiva.self.compact() needs a summary: it replaces your whole history")
-    from meiva.sdk_surface import agent_identity
+    from meiva.sdk_surface.context.process import agent_identity
 
     _assert_meiva_harness_self_action("compact")
     agent_identity.assert_self_action("compact")

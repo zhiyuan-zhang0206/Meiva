@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from meiva.sdk_surface import agent_identity
+from meiva.sdk_surface.context.process import agent_identity
 from meiva.support.context import MeivaContext
 from meiva.support.context.identity import AgentIdentity
 from meiva.support.context.tests.agents import agent_uuid

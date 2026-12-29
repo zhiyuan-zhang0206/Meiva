@@ -209,7 +209,7 @@ check-typed-exception = true
 # (allowlist lock). New use points must be
 # justified in the PR description before joining this list.
 "meiva/support/turn_resources.py" = ["TID251"]
-"meiva/sdk_surface/help.py" = ["TID251"]
+"meiva/sdk_surface/introspection/help.py" = ["TID251"]
 # A user CLI: its report on stdout is the contract.
 # tests may import contextvars to exercise the propagation contracts
 "meiva/tests/test_turn_identity_meiva.py" = ["TID251"]

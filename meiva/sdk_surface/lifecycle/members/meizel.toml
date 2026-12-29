@@ -1,0 +1,12 @@
+exports = ["call_counting.py", "plans", "sdk_disable.py"]
+
+[dynamic-attrs]
+"call_counting.py" = "wraps and restores the (parent, attr) routines of the counted surface, which is the live SDK surface including plugin namespaces"
+"sdk_disable.py" = "applies the user's MEIVA_SDK_DISABLE entries by name, and DisabledSDKModule is a sentinel that answers any attribute with the disable error"
+
+[purity]
+"call_counting.py" = { mode = "off", why = "the wrapping half of SDK call counting: it walks the live namespace, decides from the live attributes whether a target still needs a recorder, writes the recorders over the public routines and counts every call in the execution tally; what makes a callable a recorder, what stripping or restoring one leaves, how the walk tells members apart and the MCP call name are decided by the strict plans/recorder_plan.py and plans/surface_plan.py" }
+"sdk_disable.py" = "strict"
+
+[uses]
+"call_counting.py" = ["plans"]

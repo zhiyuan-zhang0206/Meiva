@@ -1,6 +1,6 @@
 """Child process for the `MEIVA_SDK_DISABLE` tests: import `meiva`, install the SDK surface, run a scenario.
 
-The disable machinery runs as the first step of the SDK install (`meiva.sdk_surface.install`), not
+The disable machinery runs as the first step of the SDK install (`meiva.sdk_surface.lifecycle.install`), not
 at `import meiva`: a real agent child reaches the load itself, so a bare script loads explicitly.
 Usage: `child_sdk_disable.py <scenario>`; the parent sets `MEIVA_SDK_DISABLE`.
 """
@@ -44,7 +44,7 @@ def attribute_keeps_module() -> None:
 
 
 def apply_is_cumulative() -> None:
-    from meiva.sdk_surface.sdk_disable import apply_sdk_disable
+    from meiva.sdk_surface.lifecycle.members.sdk_disable import apply_sdk_disable
 
     # meiva:note
     # The env baseline disabled schedules at install time.
@@ -69,9 +69,9 @@ def noop() -> None:
 
 
 def runtime_refuses_framework_module() -> None:
-    from meiva.sdk_surface.sdk_disable import apply_sdk_disable
+    from meiva.sdk_surface.lifecycle.members.sdk_disable import apply_sdk_disable
 
-    for entry in ("sdk_surface", "sdk_surface.agent_identity.agent_id"):
+    for entry in ("sdk_surface", "sdk_surface.context.process.agent_identity.agent_id"):
         try:
             apply_sdk_disable([entry])
         except ValueError as exc:

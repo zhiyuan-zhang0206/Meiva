@@ -15,7 +15,7 @@ pytest_plugins = [
 
 def pytest_unconfigure(config):
     assert "meiva" not in sys.modules
-    assert "meiva.sdk_surface.install" not in sys.modules
+    assert "meiva.sdk_surface.lifecycle.install" not in sys.modules
     assert {"base.db", "base.telemetry", "mmhr.cli.commands.probe",
                 "mmhr.desktop.permissions_helper"}.isdisjoint(sys.modules)
 """
@@ -26,7 +26,7 @@ import sys
 
 def test_guarded_pure_case(request):
     assert "meiva" not in sys.modules
-    assert "meiva.sdk_surface.install" not in sys.modules
+    assert "meiva.sdk_surface.lifecycle.install" not in sys.modules
     assert {"base.db", "base.telemetry", "mmhr.cli.commands.probe",
                 "mmhr.desktop.permissions_helper"}.isdisjoint(sys.modules)
     assert {"_restore_agent_identity", "_restore_call_counting",

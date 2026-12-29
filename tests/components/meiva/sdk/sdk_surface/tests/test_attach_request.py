@@ -1,5 +1,5 @@
 # meiva:note
-# `meiva/sdk_surface/pure/media/attach/{attach_model,attach_request}.py` unit tests: what a model
+# `meiva/sdk_surface/operations/attachments/{attach_model,attach_request}.py` unit tests: what a model
 # can receive and which members that gates, and the steps of one registration around the read the
 # shell makes (the gate and validation, the decision over the file facts). What a leading `~` means is `base.paths.expand`'s, tested beside
 # it. Asserted by value over catalogs and facts the test builds; the registration against a real
@@ -14,11 +14,11 @@ from pathlib import Path
 import pytest
 
 from base.lm.attach.constants import ATTACH_MAX_FILE_BYTES, ATTACH_MAX_LABEL_CHARS
-from meiva.sdk_surface.pure.media.attach.attach_model import (
+from meiva.sdk_surface.operations.attachments.attach_model import (
     media_gated_members,
     modalities_for,
 )
-from meiva.sdk_surface.pure.media.attach.attach_request import (
+from meiva.sdk_surface.operations.attachments.attach_request import (
     FileFacts,
     decide_media,
     prepare_media,

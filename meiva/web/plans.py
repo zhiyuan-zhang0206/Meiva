@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import TypeGuard
 
 from base.api_contracts.harness.model.reasoning_effort import ReasoningEffort, coerce_effort
-from meiva.sdk_surface.pure.plans.batch_plan import validate_max_concurrent
-from meiva.sdk_surface.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.context.validation import coerce_str, coerce_typed
+from meiva.sdk_surface.operations.batching.batch_plan import validate_max_concurrent
 
 __all__ = ["FetchPlan", "SearchPlan", "plan_fetch", "plan_search"]
 

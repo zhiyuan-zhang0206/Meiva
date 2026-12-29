@@ -51,7 +51,7 @@ def plugin_surface_load() -> dict[str, object]:
 
 
 def _snapshot(tag: str) -> dict[str, object]:
-    from meiva.sdk_surface import process_context
+    from meiva.sdk_surface.context.process import process_context
 
     # Child imports may continue while the report is filtered. Observe one table.
     modules = sys.modules.copy()

@@ -13,7 +13,7 @@ from typing import Protocol
 
 import meiva
 from base.host.boundary.untyped import object_of
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 
 
 class _StateSnapshot(Protocol):

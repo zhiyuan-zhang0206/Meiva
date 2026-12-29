@@ -30,8 +30,8 @@ def test_an_sdk_load_leaves_no_installation_behind(request: pytest.FixtureReques
     that: it is wired onto every test, it sees a real `load_extensions()`, and its reset removes
     the installation.
     """
-    from meiva.sdk_surface.extensions import load_extensions
-    from meiva.sdk_surface.installation import installed
+    from meiva.sdk_surface.context.installation.state import installed
+    from meiva.sdk_surface.lifecycle.extensions import load_extensions
     from tests.fixtures.plugin_registrations import (
         drop_plugin_registrations,
         plugin_registrations_present,

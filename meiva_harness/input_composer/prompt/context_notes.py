@@ -27,7 +27,7 @@ from .live import (
 
 def _established_agent_id(ctx: MeivaContext, note: str) -> UUID | None:
 
-    from meiva.sdk_surface.agent_identity import agent_id
+    from meiva.sdk_surface.context.process.agent_identity import agent_id
 
     aid = agent_id(ctx)
     if aid is None:

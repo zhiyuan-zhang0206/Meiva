@@ -1,5 +1,5 @@
 # meiva:note
-# meiva.sdk_surface.agent_identity — the identity read off the bound context, and the owns_loop
+# meiva.sdk_surface.context.process.agent_identity — the identity read off the bound context, and the owns_loop
 # guard.
 #
 # The guard is the safety behavior the launched-script work added: a background script

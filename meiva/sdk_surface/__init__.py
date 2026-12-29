@@ -1,47 +1,9 @@
-"""Implementation of the `meiva` SDK entry surface — what the agent sees and how —
-plus the per-call plumbing every SDK namespace shares.
+"""Framework internals that back the agent-facing `meiva` SDK.
 
-Each module holds one cohesive slice of the entry-point machinery:
-
-- `const` — the `meiva.const()` documented-value factory;
-- `sdk_disable` — the `MEIVA_SDK_DISABLE` machinery (parse + sentinel swap);
-- `discovery` — kind predicates, `_Constant`, and the module/class child
-  walkers behind `agent_visible_names` (the single source of truth shared by
-  help rendering, SDK-expand discovery, doc linting, and call counting);
-- `help` — the `meiva.help()` renderer (stub-format docs for SDK targets);
-- `installation` — the frozen `Installation` value (project-context reader, skill
-  providers, call-counting ledger, applied-disable set, faces flag), the single slot
-  on the `meiva` module that holds it, and `installed()`, the read every other SDK
-  piece shares;
-- `install` — the one writer of the `meiva` module: installs a registry's SDK
-  surface (namespaces, members, project context, skill sources, flags, config)
-  and undoes it, producing one `Installation` — a change builds a new value and
-  swaps the holder;
-- `process_context` — the process-local SDK entry: the context and exec-turn state slots behind
-  `meiva.context` / `meiva.state` / `meiva.state_update`, and the loaded code
-  image (`meiva/boot.py` builds the contexts and clients and loads plugins above it);
-- `extensions` — `load_extensions`: installs the SDK surface the built-in features declare
-  (`SdkSurface`: project-context reader and skill roots) through `install`;
-- `skill_sources` — feature-contributed skill-root providers, carried by the
-  installation and kept off the `meiva.skills` namespace so the installer can write
-  them even when `MEIVA_SDK_DISABLE` stubs that namespace out; `scoped` holds one
-  extra for the duration of a call.
-
-The per-call plumbing the namespaces (`meiva.files`, `meiva.web`, ...) share:
-
-- `validation` — argument coercion (`coerce_str` / `coerce_typed`) at every SDK
-  entry point;
-- `batch` — the bounded concurrent executor behind the SDK batch APIs
-  (`meiva.web.search` / `meiva.web.fetch` / `meiva.understand`);
-- `call_counting` — the transparent per-call recorder that counts each public
-  `meiva.*` call in the execution tally.
-
-`meiva/__init__.py` re-exports the framework entry points (`meiva.help`, ...). The
-agent kernel drives rendering by passing `help()` its render parameters, and reads
-the installed surface through `installation.installed()` and the
-`sdk_disable` entries. None of it is agent-facing: `help(meiva)` lists only the
-`__all_for_meiva__` whitelist, and `MEIVA_SDK_DISABLE` refuses to disable a
-framework module such as this package.
+The owning packages keep process context and installation state, apply and
+reverse installations, inspect the live SDK surface, and execute shared SDK
+operations. This module gives them a common anchor on the live `meiva` module
+so reloading the public SDK retains the same process slots.
 """
 
 import sys as _sys

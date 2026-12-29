@@ -1,4 +1,0 @@
-exports = ["identity_plan.py"]
-
-[purity]
-"." = "strict"

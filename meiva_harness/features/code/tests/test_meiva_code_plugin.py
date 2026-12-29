@@ -13,7 +13,8 @@ import pytest
 
 import meiva
 from base.host.env.tests.configuration import SettingValues
-from meiva.sdk_surface import install, process_context
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import install
 from meiva.support.context.extensions import ExtensionRegistry
 from meiva.support.context.tests.agents import fixture_workspace
 from meiva.tests.fixtures.exec_slot import unbind_exec_turn

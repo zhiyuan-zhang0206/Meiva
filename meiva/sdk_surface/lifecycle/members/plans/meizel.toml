@@ -1,0 +1,4 @@
+exports = ["recorder_plan.py", "surface_plan.py"]
+
+[purity]
+"." = "strict"

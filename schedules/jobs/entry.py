@@ -21,7 +21,7 @@ from meiva.boot import (
     launched_host_identity,
     process_clients,
 )
-from meiva.sdk_surface import process_context
+from meiva.sdk_surface.context.process import process_context
 
 __all__ = ["fresh_schedule_entry", "open_schedule_entry"]
 

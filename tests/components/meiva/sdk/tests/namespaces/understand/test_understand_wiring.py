@@ -5,9 +5,9 @@ from pathlib import Path
 
 import meiva
 from base.api_contracts.harness.arp.jsonl import SDKModelRequest, UnderstandRequest
-from meiva.sdk_surface import process_context
-from meiva.sdk_surface.installation import Installation
-from meiva.sdk_surface.tests.installation_holder import held_installation
+from meiva.sdk_surface.context.installation.state import Installation
+from meiva.sdk_surface.context.installation.tests.installation_holder import held_installation
+from meiva.sdk_surface.context.process import process_context
 from meiva.tests.fixtures.pin_agent import pin_agent
 from meiva_harness.lm.tests.packages.model_owner import model_installation as model_installation
 from meiva_harness.lm.tests.packages.model_owner import sdk_model_owner as sdk_model_owner

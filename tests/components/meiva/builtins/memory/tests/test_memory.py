@@ -19,8 +19,9 @@ from pydantic import TypeAdapter
 import meiva
 from base.api_contracts.host.host_capability_wire import MemoryHit, MemorySearchRead, SearchMemory
 from base.paths import meiva_home
-from meiva.sdk_surface import install, process_context
-from meiva.sdk_surface.installation import NO_SURFACE
+from meiva.sdk_surface.context.installation.state import NO_SURFACE
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import install
 from meiva.support.host_sdk import CallerIdentity, HostSDKRefusal, HostSDKRequest, IdentifyCaller
 from meiva.support.tests.host_sdk.host_sdk_stub import host_sdk_stub
 

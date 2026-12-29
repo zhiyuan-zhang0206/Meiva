@@ -14,8 +14,8 @@ __description__ = "Meiva Code conventions — maintains cwd and auto-injects pro
 from pathlib import Path
 
 from base.log import logger
-from meiva.sdk_surface import process_context
-from meiva.sdk_surface.installation import SdkSurface
+from meiva.sdk_surface.context.installation.state import SdkSurface
+from meiva.sdk_surface.context.process import process_context
 from meiva.support.packages.skills import project_skill_roots
 
 from ._state_access import read_state, update_state
@@ -52,8 +52,8 @@ def _process_context_file(
     # Agent-runtime half only: reachable when a live state slot exists
     # (a stateful child / the agent process), so these imports stay off the
     # surface boot.
-    from meiva.sdk_surface import process_context
-    from meiva.sdk_surface import settings as sdk_settings
+    from meiva.sdk_surface.context import settings as sdk_settings
+    from meiva.sdk_surface.context.process import process_context
     from meiva_harness.agent.graph.exec.output import overflow_dir, truncate_both_ends
     from meiva_harness.agent.messages import NoteTag, harness_note_message
 
@@ -156,7 +156,7 @@ def _read_project_context(path: Path) -> None:
     # 4. Inject / mark walk results. For multiple reads in the same turn,
     # read_state() reflects values updated earlier (update_state
     # synchronously mutates the meiva.state working copy); no extra cache needed.
-    from meiva.sdk_surface import settings as sdk_settings
+    from meiva.sdk_surface.context import settings as sdk_settings
 
     raw_max: object = sdk_settings.agent_setting("context_file_max_chars")
     max_chars = raw_max if isinstance(raw_max, int) and not isinstance(raw_max, bool) else 0

@@ -19,7 +19,7 @@ from base.host.boundary.image_probe import image_dimensions
 from base.host.env.agent_slices import ModelOverrides
 from base.lm.attach.constants import media_type_for_mime
 from base.lm.provider_keys import ProviderKeys
-from meiva.sdk_surface.pure.media.attach.attach_plan import resolve_in
+from meiva.sdk_surface.operations.attachments.attach_plan import resolve_in
 from meiva.understand import outputs
 from meiva.understand.errors import UnderstandError
 from meiva.understand.plans import Plan, TargetSpec

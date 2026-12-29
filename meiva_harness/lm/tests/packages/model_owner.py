@@ -5,8 +5,8 @@ from collections.abc import Iterator
 import pytest
 
 from base.host.env.tests.configuration import SettingValues
-from meiva.sdk_surface.installation import Installation
-from meiva.sdk_surface.tests.installation_holder import held_installation
+from meiva.sdk_surface.context.installation.state import Installation
+from meiva.sdk_surface.context.installation.tests.installation_holder import held_installation
 from meiva_harness.lm.catalog import ModelCatalog
 from meiva_harness.lm.tests.packages.model_catalog import inert_keys
 

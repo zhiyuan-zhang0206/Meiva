@@ -5,8 +5,10 @@ from collections.abc import Iterator
 import pytest
 
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
-from meiva.sdk_surface import install, process_context, settings
-from meiva.sdk_surface.installation import NO_SURFACE
+from meiva.sdk_surface.context import settings
+from meiva.sdk_surface.context.installation.state import NO_SURFACE
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle import install
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 

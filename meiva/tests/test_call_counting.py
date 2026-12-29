@@ -1,5 +1,5 @@
 # meiva:note
-# Unit tests for meiva/sdk_surface/call_counting.py — the per-call SDK recorder.
+# Unit tests for meiva/sdk_surface/lifecycle/members/call_counting.py — the per-call SDK recorder.
 #
 # The recorder wraps every public `meiva.*` callable to count each public entry in the execution's
 # tally. These tests pin the two things that make it safe to bolt onto the whole SDK surface: it
@@ -24,8 +24,10 @@ import meiva
 from base.api_contracts.machine_identity import MachineFacts
 from base.host.boundary.untyped import object_of
 from base.paths import meiva_home
-from meiva.sdk_surface import call_counting, meiva_module, process_context
-from meiva.sdk_surface.pure.plans.call_counting.recorder_plan import is_recorder
+from meiva.sdk_surface import meiva_module
+from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.lifecycle.members import call_counting
+from meiva.sdk_surface.lifecycle.members.plans.recorder_plan import is_recorder
 from meiva.support.context import MeivaContext
 from meiva.support.context.clients import ClientSet
 from meiva.support.sdk.tally import SdkCallTally

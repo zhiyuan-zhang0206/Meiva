@@ -26,7 +26,7 @@ from meiva.mcps.tests.line_streams import leftover_socket
 from meiva.mcps.tests.line_streams import short_dir as short_dir
 from meiva.mcps.tests.stub_daemon import Respond, StubDaemon, error_line
 from meiva.mcps.tests.stub_daemon import stub_daemon as stub_daemon
-from meiva.sdk_surface.tests.agent_binding import BindAgent
+from meiva.sdk_surface.context.process.tests.agent_binding import BindAgent
 from meiva.support.context.clients import ClientSet
 from meiva.support.context.tests.agents import fixture_identity
 
