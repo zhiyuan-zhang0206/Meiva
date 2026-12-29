@@ -9,8 +9,8 @@ from uuid import UUID
 import httpx
 from fastapi import Response
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.create_agent import CreateAgentResult
+from base.api_contracts.host.agents.create_agent import CreateAgentResult
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.browser_http.app import build_browser_fastapi_app
 from mmhr.browser_http.tests.door_fakes import signed_in_web
 

@@ -1,0 +1,4 @@
+exports = ["ended_with.py", "idempotency.py", "lifecycle_signals.py", "operation_ids.py"]
+
+[purity]
+"." = "strict"

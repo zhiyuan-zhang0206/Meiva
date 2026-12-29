@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from pydantic import ValidationError
 
-from base.api_contracts.runtime_event import ImageDimensions as ImageDimensions
+from base.api_contracts.runtime.events import ImageDimensions as ImageDimensions
 from base.host.boundary.json_values import is_object_list
 
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"

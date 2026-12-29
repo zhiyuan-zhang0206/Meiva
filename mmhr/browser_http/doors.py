@@ -9,7 +9,7 @@ from starlette.requests import HTTPConnection
 from starlette.routing import BaseRoute, Match
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from base.api_contracts.external_bridge.wire import MAX_BRIDGE_BODY_BYTES
+from base.api_contracts.host.transport.external_bridge import MAX_BRIDGE_BODY_BYTES
 from mmhr.host.net.browser_origins import Admission, Door
 
 type Admit = Callable[[str, str | None, Iterable[tuple[str, str]]], Admission | None]

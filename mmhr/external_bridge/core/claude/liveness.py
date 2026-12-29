@@ -7,7 +7,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import tzinfo
 
-from base.api_contracts.external_bridge.wire import BridgeBackgroundItem
+from base.api_contracts.host.transport.external_bridge import BridgeBackgroundItem
 from base.clock.recurring import cron_fire_after
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.inbound import ScheduledWork, cron_zone_name

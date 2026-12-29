@@ -12,7 +12,7 @@ turn's own record. That is structural, not an oversight: any reason written ther
 have to be guessed, and the guess would be wrong on exactly the turns the field exists to
 count. The halting attempt holds its measured call instead (`turn_end_held_seconds`), and
 the turn boundary (`meiva_harness/agent/graph/claim/turn_end.py`) writes it once, with `ended_with` —
-the closed vocabulary of `base/api_contracts/ended_with.py`:
+the closed vocabulary of `base/api_contracts/runtime/execution/ended_with.py`:
 
 - `no_input` — claim ended the turn at its idle boundary: nothing more arrived;
 - `budget` — a budget rail ended it (truncated output, exhausted retry budget), the only

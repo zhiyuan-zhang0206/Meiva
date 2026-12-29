@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.host_runtime.config import ForkOrigin
 from mmhr.agent_host.invocation.host_schedules.plan import ScheduleTrigger

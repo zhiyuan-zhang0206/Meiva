@@ -6,7 +6,7 @@ from base.agents.messages.reply_intent import (
     AssistantVisibility,
     evaluate_assistant_payload_visibility,
 )
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.api_contracts.harness.values import TimelineItem
 
 

@@ -1,0 +1,4 @@
+exports = ["health.py", "root.py"]
+
+[purity]
+"." = "strict"

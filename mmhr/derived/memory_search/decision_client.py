@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 import httpx
 
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     MemoryContextBlock,
     MemorySearchPurpose,
     RerankCandidate,

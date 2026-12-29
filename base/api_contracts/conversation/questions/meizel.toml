@@ -1,0 +1,4 @@
+exports = ["ask.py", "open_question.py"]
+
+[purity]
+"." = "strict"

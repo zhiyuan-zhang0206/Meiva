@@ -15,7 +15,7 @@ import pytest
 from pydantic import BaseModel
 
 from base.agents.to_user.models import WorkspaceDirListing, WorkspaceFileResponse
-from base.api_contracts.conversation.quote import HostChatQuote, HostMessageQuote
+from base.api_contracts.conversation.inbox.quote import HostChatQuote, HostMessageQuote
 from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from mmhr.domain.timeline.visibility import evaluate_assistant_payload_visibility
 from mmhr.domain.upload_delivery.host_attachments import CHUNK_BYTES

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.machine_identity import MachineFacts
+from base.api_contracts.runtime.machine_identity import MachineFacts
 from base.paths import vault_dir
 from base.paths.tests.homes import unit_home as unit_home
 from mmhr.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold

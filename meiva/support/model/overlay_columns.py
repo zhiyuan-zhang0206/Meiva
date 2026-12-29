@@ -1,7 +1,7 @@
 from collections.abc import Mapping
 from typing import NamedTuple
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 __all__ = [
     "COLUMN_OVERLAY_KEYS",

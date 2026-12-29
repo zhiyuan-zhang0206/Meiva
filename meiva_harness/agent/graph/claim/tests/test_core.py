@@ -5,7 +5,7 @@ from __future__ import annotations
 from langgraph.runtime import Runtime
 
 from base.agents.messages.inbound import ClaimedInbound
-from base.api_contracts.lifecycle_signals import AgentRestart
+from base.api_contracts.runtime.execution.lifecycle_signals import AgentRestart
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.tests.langgraph_views import command_update
 from meiva.support.context import MeivaContext

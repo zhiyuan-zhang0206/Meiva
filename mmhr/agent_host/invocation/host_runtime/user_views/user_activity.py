@@ -5,8 +5,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveDescendant,
     LiveHostModel,
     LiveOperations,
@@ -14,6 +13,7 @@ from base.api_contracts.conversation.live_chat import (
     WorkerObservation,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem
 from meiva.support.host_sdk import ShellSessionRow

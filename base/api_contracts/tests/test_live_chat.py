@@ -6,11 +6,11 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveDescendant,
     LiveShell,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 _AGENT = UUID("0190a000-0000-7000-8000-000000000001")
 _NOW = datetime(2026, 12, 16, tzinfo=UTC)

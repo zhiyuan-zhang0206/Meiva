@@ -25,9 +25,8 @@ from uuid import UUID
 import pytest
 from loguru import logger
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,
@@ -38,6 +37,7 @@ from base.api_contracts.harness.arp.events import (
     ToolProgress,
     is_droppable,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 from base.lm.harness.antigravity.transcript.input_store import (

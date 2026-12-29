@@ -9,10 +9,10 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.api_contracts.harness.arp.events import ArpEvent, TurnStarted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.log import logger
 from mmhr.agent_host.invocation.projected_turn import ProviderTurn
 from mmhr.agent_host.invocation.provider.records.work_steps import (

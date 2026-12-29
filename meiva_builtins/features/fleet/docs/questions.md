@@ -2,7 +2,7 @@
 
 Each question is its own row with its own ID; one `ask` call may carry several, and the user answers
 all open questions of an agent together. The shared contracts live in
-`base.api_contracts.harness.question` and `base.api_contracts.conversation.ask`.
+`base.api_contracts.harness.question` and `base.api_contracts.conversation.questions.ask`.
 
 ```python
 meiva.ui.ask([

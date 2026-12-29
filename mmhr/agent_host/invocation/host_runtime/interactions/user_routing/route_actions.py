@@ -14,8 +14,11 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.open_question import OpenQuestionsFeed, QuestionsChanged
+from base.api_contracts.conversation.questions.open_question import (
+    OpenQuestionsFeed,
+    QuestionsChanged,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.external.host_commands import HostCommands
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

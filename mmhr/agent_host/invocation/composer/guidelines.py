@@ -12,8 +12,8 @@ from base.agents.messages.reply_intent import (
 )
 from base.agents.prompt.profile import INPUT_PROFILES, UserToneVariant
 from base.agents.to_user.models import DOCUMENT_FILENAME
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.model_catalog import resolve_setting
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import AgentSlices
 
 _KEEP_IT_SIMPLE = (

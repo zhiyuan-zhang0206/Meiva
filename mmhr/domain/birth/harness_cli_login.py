@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from base.api_contracts.agent_contract import (
+from base.api_contracts.runtime.agent.agent_contract import (
     Harness,
 )
 from base.host.boundary.json_values import is_object_dict

@@ -7,7 +7,7 @@ from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.host.self_capability import canonical_agent_uuid
+from base.api_contracts.host.capabilities.agent.self_capability import canonical_agent_uuid
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.browser_http.external_mcp import EventHub, SubscriptionTarget
 

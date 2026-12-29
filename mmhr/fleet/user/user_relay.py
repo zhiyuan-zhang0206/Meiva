@@ -7,8 +7,8 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
+from base.api_contracts.host.agents.agent_roster import RosterAgent
+from base.api_contracts.host.capabilities.host_capability_wire import RESTART_REQUEST_LIMIT
 from mmhr.agent_host.invocation.host_runtime.host_local_api import (
     HostLocalAPI,
     LocalRosterSnapshot,

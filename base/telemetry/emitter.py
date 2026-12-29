@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import TypedDict, get_args
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Category, Level
+from base.api_contracts.runtime.agent.agent_contract import Category, Level
 from base.log import logger
 
 __all__ = [

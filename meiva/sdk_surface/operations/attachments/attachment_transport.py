@@ -12,7 +12,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.api_contracts.harness.arp.jsonl import ModelFacts
 from base.host.boundary.json_values import is_object_dict
 from base.host.env.agent_env import host_schedule_sdk_socket_from

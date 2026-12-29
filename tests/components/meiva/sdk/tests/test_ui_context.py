@@ -17,7 +17,7 @@ from uuid import NAMESPACE_URL, uuid5
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.operation_ids import ExecutionIdentity, OperationIds
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity, OperationIds
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva import ui
 from meiva.sdk_surface.context.process import process_context

@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
-from base.api_contracts.host.host_capability_wire import CreateSchedule
-from base.api_contracts.host.schedule_capability import (
+from base.api_contracts.host.capabilities.host_capability_wire import CreateSchedule
+from base.api_contracts.host.capabilities.schedule_capability import (
     AgentScheduleRow,
     Schedule,
     ScheduleTriggerKind,

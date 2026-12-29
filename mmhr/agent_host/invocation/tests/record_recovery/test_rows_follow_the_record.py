@@ -8,12 +8,12 @@ from sqlite3 import Connection
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,

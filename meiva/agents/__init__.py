@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID, uuid4
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery, parse_inbox_delivery
-from base.api_contracts.host.agent_roster import DEFAULT_DIRECTORY_LIMIT
-from base.api_contracts.host.agent_roster import AgentDirectoryRow as AgentRow
-from base.api_contracts.web.submissions import REQUIRED_LABEL_ADAPTER
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery, parse_inbox_delivery
+from base.api_contracts.host.agents.agent_roster import DEFAULT_DIRECTORY_LIMIT
+from base.api_contracts.host.agents.agent_roster import AgentDirectoryRow as AgentRow
+from base.api_contracts.host.transport.web.submissions import REQUIRED_LABEL_ADAPTER
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.context.validation import coerce_str, coerce_typed, peer_target
 from meiva.sdk_surface.operations.attachments import attachment_transport

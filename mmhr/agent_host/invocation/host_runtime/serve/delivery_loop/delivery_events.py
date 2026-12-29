@@ -6,8 +6,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
     AssistantText,
@@ -28,6 +27,7 @@ from base.api_contracts.harness.arp.events import (
     TurnFaulted,
     TurnStarted,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import Clock
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessConfigurationError

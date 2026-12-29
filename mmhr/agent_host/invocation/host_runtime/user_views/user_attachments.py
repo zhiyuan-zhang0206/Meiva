@@ -8,9 +8,12 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, JsonValue, TypeAdapter
 
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery, delivery_argument
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import HostChatQuote, host_chat_payload
+from base.api_contracts.conversation.inbox.inbox_delivery import (
+    StrictInboxDelivery,
+    delivery_argument,
+)
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import HostChatQuote, host_chat_payload
 from mmhr.agent_host.invocation.host_local import (
     HostLocalWrites,
 )

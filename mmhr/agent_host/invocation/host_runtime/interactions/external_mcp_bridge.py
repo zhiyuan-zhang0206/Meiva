@@ -17,9 +17,9 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
-from base.api_contracts.identity import try_parse_agent_alias
+from base.api_contracts.host.capabilities.agent.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.identity import try_parse_agent_alias
 from base.lm.pricing import PriceBook
 from base.lm.pricing.archive import load_price_book
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader

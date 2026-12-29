@@ -9,15 +9,15 @@ import httpx
 import pytest
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_EVENTS,
     BridgeBinding,
     BridgeEvents,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from meiva.support.packages.skills import MANIFEST_NAME
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

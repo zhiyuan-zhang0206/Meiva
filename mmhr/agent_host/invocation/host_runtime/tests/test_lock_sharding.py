@@ -17,9 +17,9 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.live_chat import SetChatVisibility
+from base.api_contracts.conversation.chat.live_chat import SetChatVisibility
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Deadline
 from base.db.sqlite.commit_signal import on_commit
 from base.db.sqlite.schema import SqliteWritePool

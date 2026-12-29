@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import base.paths
-from base.api_contracts.host.host_capability_wire import SearchMemory
+from base.api_contracts.host.capabilities.host_capability_wire import SearchMemory
 from base.host.env.agent_env import MEIVA_HOME_ENV
 from meiva.sdk_surface.context.process import process_context
 from meiva.sdk_surface.context.validation import coerce_str, coerce_typed

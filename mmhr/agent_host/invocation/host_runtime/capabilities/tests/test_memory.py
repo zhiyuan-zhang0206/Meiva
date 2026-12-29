@@ -9,7 +9,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from base.api_contracts.memory_search import MemoryContextBlock, memory_content_hash
+from base.api_contracts.host.capabilities.memory_search import (
+    MemoryContextBlock,
+    memory_content_hash,
+)
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.host_runtime.capabilities.memory import (

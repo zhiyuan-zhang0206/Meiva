@@ -22,7 +22,7 @@ from typing import cast
 import numpy as np
 import pytest
 
-from base.api_contracts.memory_search import ChunkHit
+from base.api_contracts.host.capabilities.memory_search import ChunkHit
 from base.daemon.health import Liveness
 from base.embeddings.vectors import EmbeddingAPIError
 from mmhr.derived.memory_indexer import config, daemon

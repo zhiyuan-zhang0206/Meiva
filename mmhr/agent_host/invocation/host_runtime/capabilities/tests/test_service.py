@@ -12,9 +12,9 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
-from base.api_contracts.host.host_capability_wire import MemorySearchRead, SearchMemory
+from base.api_contracts.host.agents.agent_roster import RosterAgent
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
+from base.api_contracts.host.capabilities.host_capability_wire import MemorySearchRead, SearchMemory
 from mmhr.agent_host.invocation.host_local import inbound_schedule_id
 from mmhr.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,
@@ -304,7 +304,7 @@ async def test_a_nesting_written_a_moment_ago_counts_without_a_restart(
 async def test_memory_search_excludes_paths_and_skips_when_unconfigured(
     tmp_path: Path,
 ) -> None:
-    from base.api_contracts.memory_search import memory_content_hash
+    from base.api_contracts.host.capabilities.memory_search import memory_content_hash
 
     root = tmp_path / "memory"
     root.mkdir()

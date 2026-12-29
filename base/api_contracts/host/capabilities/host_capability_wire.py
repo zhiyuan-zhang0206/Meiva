@@ -14,7 +14,11 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.host.schedule_capability import (
+from base.api_contracts.host.capabilities.memory_search import (
+    MEMORY_SEARCH_MAX_PATH_CHARS,
+    MemorySearchPurpose,
+)
+from base.api_contracts.host.capabilities.schedule_capability import (
     Schedule,
     ScheduleId,
     ScheduleOperation,
@@ -22,11 +26,7 @@ from base.api_contracts.host.schedule_capability import (
     ScheduleTimeout,
     ScheduleTriggerKind,
 )
-from base.api_contracts.memory_search import (
-    MEMORY_SEARCH_MAX_PATH_CHARS,
-    MemorySearchPurpose,
-)
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.runtime.events import AgentAlias
 
 # The most hits one memory search answers; `memory_recall_inject_max` is bounded by the same
 # number, so a recall request never outgrows it.

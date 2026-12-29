@@ -18,15 +18,14 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.conversation.quote import HostChatQuote
-from base.api_contracts.conversation.timeline_note_registry import (
+from base.api_contracts.conversation.inbox.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.inbox.quote import HostChatQuote
+from base.api_contracts.conversation.timeline.timeline_note_registry import (
     NoteTypeKey,
     StrictHarness,
 )
 from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
-from base.api_contracts.idempotency import BROWSER_SEND_ID_PATTERN
-from base.api_contracts.runtime_event import (
+from base.api_contracts.runtime.events import (
     MAX_SEQ,
     ConfirmedSeq,
     ImageDimensions,
@@ -34,6 +33,7 @@ from base.api_contracts.runtime_event import (
     Seq,
     TimelineUploadFile,
 )
+from base.api_contracts.runtime.execution.idempotency import BROWSER_SEND_ID_PATTERN
 
 DEFAULT_TIMELINE_PAGE_LIMIT: Final[int] = 128
 MAX_TIMELINE_PAGE_LIMIT: Final[int] = 256

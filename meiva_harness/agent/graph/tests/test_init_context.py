@@ -20,8 +20,8 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.runtime import Runtime
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.model.operations import ModelFacts
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_mapping, object_of
 from base.host.env.agent_slices import AgentSlices

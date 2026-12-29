@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from uuid import UUID
 
-from base.api_contracts.conversation.live_chat import LiveHostModel, LiveOperations, LiveUserAgent
+from base.api_contracts.conversation.chat.live_chat import (
+    LiveHostModel,
+    LiveOperations,
+    LiveUserAgent,
+)
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem
 

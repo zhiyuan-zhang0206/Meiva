@@ -4,8 +4,8 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
-from base.api_contracts.external_bridge.wire import BindingId, BridgeBinding, BridgeWire
-from base.api_contracts.web.submissions import RequiredLabel
+from base.api_contracts.host.transport.external_bridge import BindingId, BridgeBinding, BridgeWire
+from base.api_contracts.host.transport.web.submissions import RequiredLabel
 
 type BridgeProvider = Literal["claude_code", "codex", "antigravity"]
 type NativeSessionId = Annotated[

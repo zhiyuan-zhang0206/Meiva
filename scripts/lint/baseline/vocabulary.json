@@ -107,7 +107,7 @@
     "mmhr/host_root/config.py": 5
   },
   "node_id": {
-    "base/api_contracts/conversation/live_chat.py": 3,
+    "base/api_contracts/conversation/chat/live_chat.py": 3,
     "base/packages/docs/notes.py": 1,
     "mmhr/agent_host/invocation/host_runtime/host_local_api.py": 2,
     "mmhr/agent_host/invocation/host_runtime/user_views/agent_directory.py": 2,
@@ -198,7 +198,7 @@
   },
   "node_transaction": {},
   "node_send": {
-    "base/api_contracts/idempotency.py": 1,
+    "base/api_contracts/runtime/execution/idempotency.py": 1,
     "mmhr/cli/commands/agents/node_client.py": 1
   },
   "node_chat": {
@@ -228,13 +228,13 @@
   "machine": {
     "base/agents/prompt/note_text.py": 5,
     "base/agents/to_user/models.py": 5,
-    "base/api_contracts/agent_contract.py": 2,
-    "base/api_contracts/host/create_agent.py": 7,
-    "base/api_contracts/host/host_capability_wire.py": 1,
-    "base/api_contracts/host/peer_capability.py": 3,
-    "base/api_contracts/host/schedule_capability.py": 3,
-    "base/api_contracts/host/status.py": 1,
-    "base/api_contracts/machine_identity.py": 12,
+    "base/api_contracts/runtime/agent/agent_contract.py": 2,
+    "base/api_contracts/host/agents/create_agent.py": 7,
+    "base/api_contracts/host/capabilities/host_capability_wire.py": 1,
+    "base/api_contracts/host/capabilities/agent/peer_capability.py": 3,
+    "base/api_contracts/host/capabilities/schedule_capability.py": 3,
+    "base/api_contracts/host/transport/status.py": 1,
+    "base/api_contracts/runtime/machine_identity.py": 12,
     "base/cluster/configured_machine.py": 18,
     "base/daemon/health.py": 1,
     "base/host/env/agent_slices.py": 1,
@@ -401,7 +401,7 @@
     "scripts/rules/state/ambient_state/scan.py": 1
   },
   "machine_name": {
-    "base/api_contracts/machine_identity.py": 8,
+    "base/api_contracts/runtime/machine_identity.py": 8,
     "base/cluster/configured_machine.py": 4,
     "meiva/sdk_surface/lifecycle/members/call_counting.py": 1,
     "mmhr/cli/commands/extensions/mcp.py": 2,
@@ -415,7 +415,7 @@
     "scripts/content_lint/check_doc_references.py": 3
   },
   "meiva_machine": {
-    "base/api_contracts/machine_identity.py": 1,
+    "base/api_contracts/runtime/machine_identity.py": 1,
     "base/host/env/agent_env.py": 1,
     "base/packages/docs/notes.py": 4,
     "meiva/boot.py": 2,
@@ -423,7 +423,7 @@
     "mmhr/cli/commands/extensions/memory_setup.py": 1
   },
   "machine_schedule": {
-    "base/api_contracts/conversation/inbox_delivery.py": 1,
+    "base/api_contracts/conversation/inbox/inbox_delivery.py": 1,
     "mmhr/agent_host/invocation/agent_message_delivery.py": 3,
     "mmhr/agent_host/invocation/host_runtime/capabilities/schedule_engine.py": 1,
     "mmhr/agent_host/invocation/host_schedules/engine.py": 1,
@@ -431,7 +431,7 @@
     "mmhr/storage/schemas/inbox_migration.py": 1
   },
   "list_machines": {
-    "base/api_contracts/host/peer_capability.py": 1,
+    "base/api_contracts/host/capabilities/agent/peer_capability.py": 1,
     "mmhr/agent_host/invocation/host_runtime/capabilities/bindings.py": 2,
     "mmhr/agent_host/invocation/host_runtime/capabilities/handlers.py": 2,
     "mmhr/agent_host/invocation/host_runtime/capabilities/peer.py": 1,

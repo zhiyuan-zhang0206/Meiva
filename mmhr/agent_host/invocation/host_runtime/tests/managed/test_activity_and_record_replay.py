@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest
 
 from base.agents.messages.reply_intent import HIDE_FROM_USER, REPLY_INVISIBLE_RESEND
-from base.api_contracts.host.health import SideServiceHealth
+from base.api_contracts.host.transport.supervisor.health import SideServiceHealth
 from base.clock.tests.fakes import clock_at
 from base.daemon.side_services import SideServices
 from base.db.sqlite.schema import SchemaVersionError

@@ -13,13 +13,16 @@ from fastapi import FastAPI
 from pydantic import TypeAdapter
 
 from base.agents.to_user.steps.model import EMPTY_STEPS, AgentSteps, merge_step_timestamps
-from base.api_contracts.conversation.user_delivery import parse_set_steps
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.conversation.chat.user_delivery import parse_set_steps
+from base.api_contracts.host.agents.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
 )
-from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE, InboxMessageEvent
+from base.api_contracts.host.capabilities.agent.self_capability import (
+    INBOX_MESSAGE_EVENT_TYPE,
+    InboxMessageEvent,
+)
 from base.host.boundary.json_values import is_object_list
 from mmhr.browser_http.external_mcp import (
     AuthConfig,

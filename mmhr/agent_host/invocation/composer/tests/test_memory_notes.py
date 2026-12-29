@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from base.api_contracts.host.ancestor_wire import AncestorLayer
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults
 from meiva.support.context.tests.agents import agent_uuid

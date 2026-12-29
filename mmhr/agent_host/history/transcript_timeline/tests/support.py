@@ -9,7 +9,7 @@ from pathlib import Path
 from base.agents.messages.image_dimensions import ImageDimensions
 from base.agents.messages.inbound import InboundKind, payload_browser_send_id
 from base.agents.messages.inbound_images import inbound_upload_files
-from base.api_contracts.conversation.quote import payload_quote
+from base.api_contracts.conversation.inbox.quote import payload_quote
 from base.api_contracts.harness.values import NoteTag, TimelineItem
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.claude.delivery import key_uuid

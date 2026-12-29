@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BridgeBackgroundItem,
     BridgePayload,
     BridgeProjection,

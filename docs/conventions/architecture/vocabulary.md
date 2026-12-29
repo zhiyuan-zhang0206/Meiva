@@ -168,7 +168,7 @@ Invariants:
 - `unavailable` is distinct from `idle` (unobserved state never implies inactivity)
 
 One function decides it: `derive_liveness_graph`
-(`base/api_contracts/agent_liveness.py`). The sidebar roster and `get_status`
+(`base/api_contracts/runtime/agent/agent_liveness.py`). The sidebar roster and `get_status`
 (SDK, MCP, CLI) both reach it through `user_views/user_roster.py`, over the
 Agent's own turns and background work and its descendants on every Host. A
 caller reads this answer and does not derive one of its own. The answer states

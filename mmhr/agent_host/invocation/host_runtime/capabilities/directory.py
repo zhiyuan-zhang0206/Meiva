@@ -2,7 +2,7 @@ from collections.abc import Callable, Collection
 from datetime import UTC
 from uuid import UUID
 
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.host.agents.agent_roster import (
     DEFAULT_DIRECTORY_LIMIT,
     AgentDirectoryPage,
     AgentDirectoryQuery,

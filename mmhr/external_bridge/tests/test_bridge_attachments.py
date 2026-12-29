@@ -17,8 +17,10 @@ import httpx
 import pytest
 from PIL import Image
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.harness.arp.commands import MAX_IMAGE_BYTES
+from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_NOTICE_HEADER,
     BRIDGE_ATTACHMENT_READ,
@@ -30,8 +32,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeInboxItem,
     BridgePage,
 )
-from base.api_contracts.harness.arp.commands import MAX_IMAGE_BYTES
-from base.api_contracts.harness.values import AttachedRunStatus, AttachmentInfo
 from base.lm.harness.antigravity.rpc import (
     AntigravityMedia,
     AntigravityServer,

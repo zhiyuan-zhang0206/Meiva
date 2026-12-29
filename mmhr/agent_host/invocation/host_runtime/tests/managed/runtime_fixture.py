@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_sequence
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context

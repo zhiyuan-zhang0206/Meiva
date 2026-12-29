@@ -12,7 +12,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.runtime_event import UnavailableHosts
+from base.api_contracts.runtime.events import UnavailableHosts
 
 FLEET_ACTIVITY_PEER_PATH = "/peer/fleet-activity"
 FLEET_ACTIVITY_DEFAULT_LIMIT = 5_000

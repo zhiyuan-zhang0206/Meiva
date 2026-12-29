@@ -9,8 +9,8 @@ from pathlib import Path
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.conversation.live_chat import ConversationStreamUnavailableError
-from base.api_contracts.conversation.timeline_v4 import QuestionsStepsFrame, RunStateFrame
+from base.api_contracts.conversation.chat.live_chat import ConversationStreamUnavailableError
+from base.api_contracts.conversation.timeline.timeline_v4 import QuestionsStepsFrame, RunStateFrame
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.hosted.rows import Runner
 from mmhr.domain.inbox.host_write import (

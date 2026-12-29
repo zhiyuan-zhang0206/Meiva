@@ -7,7 +7,7 @@ from typing import Protocol
 
 import numpy as np
 
-from base.api_contracts.memory_search import memory_content_hash as content_hash
+from base.api_contracts.host.capabilities.memory_search import memory_content_hash as content_hash
 
 __all__ = ["BATCH_COMMIT_TIMEOUT_S", "MemorySearchBackend", "content_hash"]
 

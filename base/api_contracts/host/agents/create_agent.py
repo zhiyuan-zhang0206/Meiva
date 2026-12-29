@@ -6,9 +6,9 @@ from typing import Annotated, Literal
 
 from pydantic import UUID7, BaseModel, BeforeValidator, ConfigDict, Field
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
-from base.api_contracts.web.submissions import LabelText
+from base.api_contracts.host.transport.web.submissions import LabelText
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import AgentAlias, UnavailableHosts
 
 
 def _agent_harness(value: object) -> object:

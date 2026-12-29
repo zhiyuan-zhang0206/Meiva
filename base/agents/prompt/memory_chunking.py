@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from base.api_contracts.memory_search import KIND_BODY, KIND_DESC
+from base.api_contracts.host.capabilities.memory_search import KIND_BODY, KIND_DESC
 from base.packages.docs.notes import parse_note
 
 _CHUNK_MAX_CHARS = 600

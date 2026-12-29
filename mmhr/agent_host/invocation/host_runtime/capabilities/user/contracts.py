@@ -15,18 +15,18 @@ from uuid import UUID
 from pydantic import UUID7, Field, RootModel, model_validator
 
 from base.agents.to_user.models import WorkspaceDocumentKind
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import AnswerQuestions
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.conversation.live_chat import LiveTurnID
-from base.api_contracts.conversation.quote import HostChatQuote
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.chat.live_chat import LiveTurnID
+from base.api_contracts.conversation.inbox.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.inbox.quote import HostChatQuote
+from base.api_contracts.conversation.questions.ask import AnswerQuestions
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     DEFAULT_TIMELINE_PAGE_LIMIT,
     MAX_TIMELINE_PAGE_LIMIT,
 )
-from base.api_contracts.runtime_event import ConfirmedSeq, Seq
-from base.api_contracts.web.statistics import StatsWindowHours
-from base.api_contracts.web.submissions import LabelText
+from base.api_contracts.host.transport.web.statistics import StatsWindowHours
+from base.api_contracts.host.transport.web.submissions import LabelText
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import ConfirmedSeq, Seq
 from meiva.support.host_sdk import RestartLetter
 from mmhr.agent_host.invocation.host_runtime.user_views.user_attachments import (
     AttachmentSend,

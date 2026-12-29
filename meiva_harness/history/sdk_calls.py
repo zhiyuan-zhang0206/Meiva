@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from base.api_contracts.runtime_event import SdkCall
+from base.api_contracts.runtime.events import SdkCall
 from meiva_harness.messages.kwargs import MeivaMsgType, read_meiva_kwargs
 
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.api_contracts.agent_contract import (
+from base.api_contracts.runtime.agent.agent_contract import (
     HARNESS_ADAPTER_FACTS,
     Harness,
     harness_adapter_facts,

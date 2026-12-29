@@ -11,19 +11,23 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import delivery_argument
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.live_chat import LiveHostModel
-from base.api_contracts.conversation.quote import host_chat_payload
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.chat.live_chat import LiveHostModel
+from base.api_contracts.conversation.inbox.inbox_delivery import delivery_argument
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import host_chat_payload
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     RunStateFrame,
     TimelineItemV4,
     TimelinePageV4,
 )
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import RosterAgent, RosterPendingRuntime, read_roster_rows
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.host.agents.agent_roster import (
+    RosterAgent,
+    RosterPendingRuntime,
+    read_roster_rows,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.daemon.health import RouteHandler
 from meiva.support.host_sdk import ReadSelfTimeline
 from mmhr.agent_host.invocation.agent_message_delivery import AgentMessageDelivery

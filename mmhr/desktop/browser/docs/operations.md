@@ -157,7 +157,7 @@ No desktop sidecar presents a credential to the host.
 ## Cross-machine forwarding (`host` parameter)
 
 Both `browser-mcp` and `computer-mcp` advertise an optional `host` string
-argument on every tool (`base.api_contracts.host.desktop_mcp`). Omitting
+argument on every tool (`base.api_contracts.host.desktop.desktop_mcp`). Omitting
 `host`, or passing the local unit's `--machine-name`, strips `host` and
 executes locally with zero extra hops. Passing a remote machine name forwards
 the request through the local Host's owner-only (`0600`) desktop peer socket

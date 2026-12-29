@@ -11,16 +11,16 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.jsonl import ModelCatalogView, dump_frame
 from base.api_contracts.harness.model.model_catalog import ModelSpec, ModelTuning
-from base.api_contracts.host.create_agent import (
+from base.api_contracts.host.agents.create_agent import (
     CreateAgentHarnessOption,
     CreateAgentMachineOptions,
     CreateAgentModelOption,
     CreateAgentResult,
     CreateAgentSubmission,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_runtime.config import HostConfig
 from mmhr.agent_host.invocation.host_runtime.provider_settings import (
     CREATION_DISABLED,

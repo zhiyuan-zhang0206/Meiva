@@ -7,7 +7,7 @@ from pathlib import Path
 
 from langgraph.runtime import Runtime
 
-from base.api_contracts.operation_ids import ExecutionIdentity
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.clock.tests.fakes import system_clock
 from base.host.env.agent_slices import AgentSlices
 from base.host.env.tests.configuration import defaults, fixture_slices

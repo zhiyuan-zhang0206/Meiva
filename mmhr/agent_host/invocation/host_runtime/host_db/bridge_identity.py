@@ -10,7 +10,7 @@ from sqlite3 import Connection
 from typing import Literal
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
 from base.host.boundary.untyped import object_of, object_sequence
 from base.lm.harness.registry import FileSessionRegistry
 from base.paths import harness_sessions_dir

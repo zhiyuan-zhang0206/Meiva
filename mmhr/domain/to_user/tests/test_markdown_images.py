@@ -6,13 +6,13 @@ from pathlib import Path
 
 from PIL import Image
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemStatus,
     TimelineItemV4,
     TimelinePageV4,
 )
-from base.api_contracts.runtime_event import ImageDimensions
+from base.api_contracts.runtime.events import ImageDimensions
 from mmhr.domain.to_user.host_links import LinkedFilePolicy
 from mmhr.domain.to_user.markdown_images import (
     MarkdownImageCache,

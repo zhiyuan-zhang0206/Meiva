@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     MAX_ITEM_DELTA_BYTES,
     MAX_REPLAY_CHANGES,
     MAX_STREAM_BUFFER_BYTES,

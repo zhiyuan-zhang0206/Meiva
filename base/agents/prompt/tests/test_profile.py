@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from base.agents.prompt.profile import display_path
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 _HOME = Path("/home/someone")
 

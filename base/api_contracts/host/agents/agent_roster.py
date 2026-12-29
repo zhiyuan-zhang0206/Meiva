@@ -22,9 +22,9 @@ from pydantic import (
     ValidationError,
 )
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.identity import birth_time, parse_agent_uuid
-from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.identity import birth_time, parse_agent_uuid
+from base.api_contracts.runtime.events import AgentAlias, UnavailableHosts
 
 DEFAULT_DIRECTORY_LIMIT = 100
 type DirectorySearch = Annotated[str, Field(max_length=200)]

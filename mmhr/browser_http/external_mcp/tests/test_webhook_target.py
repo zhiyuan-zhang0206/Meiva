@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.api_contracts.host.capabilities.agent.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from mmhr.browser_http.external_mcp import (
     CallbackEndpointError,
     EventHub,

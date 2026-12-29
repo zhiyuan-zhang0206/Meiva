@@ -6,8 +6,8 @@ from pathlib import Path
 
 import httpx
 
-from base.api_contracts.host.host_capability_wire import MemoryHit
-from base.api_contracts.memory_search import MemoryContextBlock
+from base.api_contracts.host.capabilities.host_capability_wire import MemoryHit
+from base.api_contracts.host.capabilities.memory_search import MemoryContextBlock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from meiva.support.packages.skills.tests.homes import start_without_builtins

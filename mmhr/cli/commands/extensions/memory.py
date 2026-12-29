@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 
-from base.api_contracts.machine_identity import MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from mmhr.cli.commands.extensions.memory_setup import MemoryInitFacts, scaffold
 from mmhr.operations.toolchain.git.memory_repo import (
     MemoryBranchMismatch,

@@ -14,14 +14,14 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import AgentLivenessState
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import StrictInboxDelivery
 from base.api_contracts.harness.values import AgentRunStatus
-from base.api_contracts.host.agent_roster import AgentDirectoryRow
-from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import AgentAlias, UnavailableHosts
-from base.api_contracts.web.submissions import RequiredLabel as SpawnLabel
+from base.api_contracts.host.agents.agent_roster import AgentDirectoryRow
+from base.api_contracts.host.capabilities.agent.caller_identity import CallerAgent
+from base.api_contracts.host.transport.web.submissions import RequiredLabel as SpawnLabel
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
+from base.api_contracts.runtime.events import AgentAlias, UnavailableHosts
 
 
 def _clean_target(value: AgentAlias | str) -> AgentAlias | str:

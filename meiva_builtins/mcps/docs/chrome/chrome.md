@@ -6,7 +6,7 @@
 ## One Shared Chrome
 
 Every Agent of a fleet uses this one Chrome. It is what an Agent is told
-(`base/api_contracts/host/shared_chrome.py`): take the `chrome` tools when a browser is needed,
+(`base/api_contracts/host/desktop/shared_chrome.py`): take the `chrome` tools when a browser is needed,
 a headless browser only for isolated, signed-out or test pages, and never open another browser
 window or connect to a debugging port.
 

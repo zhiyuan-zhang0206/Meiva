@@ -9,9 +9,9 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.conversation.live_chat import SetChatVisibility
-from base.api_contracts.host.agent_roster import AgentDirectoryQuery, RosterAgent
-from base.api_contracts.identity import build_agent_uuid
+from base.api_contracts.conversation.chat.live_chat import SetChatVisibility
+from base.api_contracts.host.agents.agent_roster import AgentDirectoryQuery, RosterAgent
+from base.api_contracts.runtime.agent.identity import build_agent_uuid
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
 from mmhr.agent_host.invocation.projected_turn import (

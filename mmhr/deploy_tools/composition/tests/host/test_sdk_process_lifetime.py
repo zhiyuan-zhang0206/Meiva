@@ -13,13 +13,13 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import parse_ask_items
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.api_contracts.conversation.user_delivery import parse_set_steps
+from base.api_contracts.conversation.chat.user_delivery import parse_set_steps
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import parse_ask_items
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.host_capability_wire import CreateSchedule
+from base.api_contracts.host.capabilities.host_capability_wire import CreateSchedule
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.system_note import unwrap_system_note

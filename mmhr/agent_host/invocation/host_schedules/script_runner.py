@@ -14,7 +14,7 @@ import sys
 import types
 from pathlib import Path
 
-from base.api_contracts.host.schedule_capability import ScheduleRunResult
+from base.api_contracts.host.capabilities.schedule_capability import ScheduleRunResult
 from base.host.atomic_io import write_text_atomic
 from base.host.env.agent_env import SCHEDULE_RESULT_PATH_ENV
 

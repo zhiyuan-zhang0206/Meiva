@@ -12,8 +12,8 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import LiveHostModel
+from base.api_contracts.conversation.chat.live_chat import LiveHostModel
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.atomic_io import write_text_atomic
 from base.host.env.processes import ProcessHomes

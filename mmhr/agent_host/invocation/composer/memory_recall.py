@@ -5,8 +5,8 @@ from collections.abc import Mapping, Sequence
 from types import MappingProxyType
 
 from base.agents.prompt.recall.query import recall_query
-from base.api_contracts.host.host_capability_wire import MemoryHit
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.host_capability_wire import MemoryHit
+from base.api_contracts.host.capabilities.memory_search import (
     MEMORY_CONTEXT_MAX_BLOCKS,
     MEMORY_CONTEXT_MAX_SNIPPET_CHARS,
     MemoryContextBlock,

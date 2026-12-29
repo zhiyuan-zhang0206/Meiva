@@ -10,8 +10,8 @@ from pydantic import TypeAdapter
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
-from base.api_contracts.conversation.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,

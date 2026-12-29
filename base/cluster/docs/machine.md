@@ -2,7 +2,7 @@
 
 ## What it is
 
-A host is known by its name, resolved by `base.api_contracts.machine_identity`. Every host is a
+A host is known by its name, resolved by `base.api_contracts.runtime.machine_identity`. Every host is a
 peer: none carries a role.
 
 - **`MachineIdentityReader.name()`** — the stable identifier. Deliberately **not**
@@ -19,7 +19,7 @@ There is **no TTY prompt**: a missing value fails loud with `MachineNameMissing`
 `ConfiguredMachineIdentity(source)` wraps a composition root's `GeneralSettings` (any
 `MachineFields`) or a callable returning one and lazily reads name, reachable host, and
 description. Construction performs no reads; a callable source is consulted only at
-the first field read. The value module (`base.api_contracts.machine_identity`) is settings-free; the
+the first field read. The value module (`base.api_contracts.runtime.machine_identity`) is settings-free; the
 configured owner states the fields it reads as a Protocol, so importing a machine or pipeline type
 does not build the settings models.
 Each field has its own cache; reading the host does not require a machine

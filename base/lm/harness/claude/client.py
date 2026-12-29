@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator, Awaitable, Mapping, Sequence
 from pathlib import Path
 from typing import Protocol
 
-from base.api_contracts.host.status import subscription_account_key
+from base.api_contracts.host.transport.status import subscription_account_key
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 # meiva:note

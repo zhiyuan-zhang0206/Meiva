@@ -6,9 +6,9 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.host.ancestor_wire import AncestorLayer
-from base.api_contracts.host.host_capability_wire import MemoryHit
-from base.api_contracts.memory_search import MemoryContextBlock
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
+from base.api_contracts.host.capabilities.host_capability_wire import MemoryHit
+from base.api_contracts.host.capabilities.memory_search import MemoryContextBlock
 
 
 class RecallSearch(Protocol):

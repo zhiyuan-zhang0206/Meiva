@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.host.atomic_io import write_text_atomic
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of

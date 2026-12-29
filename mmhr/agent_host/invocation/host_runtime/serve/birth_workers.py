@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.db.sqlite.schema import SchemaVersionError
 from mmhr.agent_host.invocation.host_local import HostLocalWrites, NotStarted
 from mmhr.agent_host.invocation.host_runtime.serve.queue_workers import (

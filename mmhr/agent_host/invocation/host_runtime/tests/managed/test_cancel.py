@@ -3,7 +3,7 @@
 import asyncio
 from pathlib import Path
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.clock.tests.fakes import system_clock
 from mmhr.agent_host.invocation.directory_activity import read_last_activity
 from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService

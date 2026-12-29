@@ -5,14 +5,17 @@ from threading import Lock
 
 import httpx
 
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+)
+from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BridgePayload,
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness.claude.delivery import key_uuid
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import (

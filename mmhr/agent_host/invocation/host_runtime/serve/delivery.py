@@ -9,10 +9,10 @@ from dataclasses import replace
 from datetime import UTC
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import Clock
 from base.lm.harness.base_session import BaseHarnessSession
 from base.lm.harness.delivery import HarnessInput

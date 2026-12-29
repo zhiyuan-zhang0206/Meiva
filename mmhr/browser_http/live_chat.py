@@ -9,8 +9,8 @@ from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
-from base.api_contracts.conversation.live_chat import ConversationStreamUnavailableError
-from base.api_contracts.runtime_event import MAX_SEQ
+from base.api_contracts.conversation.chat.live_chat import ConversationStreamUnavailableError
+from base.api_contracts.runtime.events import MAX_SEQ
 from mmhr.domain.to_user.file_watch import WatchTarget, parse_watch
 
 type OpenConversationStream = Callable[

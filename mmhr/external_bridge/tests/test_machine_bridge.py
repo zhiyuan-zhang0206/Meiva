@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BridgeBinding,
 )
 from base.host.boundary.untyped import object_of

@@ -23,7 +23,7 @@ from uuid import UUID
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from base.api_contracts.operation_ids import ExecutionIdentity
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of

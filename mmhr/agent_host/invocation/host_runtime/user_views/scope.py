@@ -1,7 +1,7 @@
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
-from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.agents.agent_roster import RosterAgent
 from mmhr.browser_http.contracts.user_capability import UserAction
 
 type JSONAnswer = tuple[int, bytes, str]

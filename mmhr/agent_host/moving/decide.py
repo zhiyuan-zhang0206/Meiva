@@ -4,7 +4,7 @@ from collections.abc import Collection, Mapping
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.claude.transcript.window import project_record_path
 from mmhr.agent_host.invocation.host_runtime.config import AgentConfig
 from mmhr.agent_host.invocation.hosted.rows import Runner

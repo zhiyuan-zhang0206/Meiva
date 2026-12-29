@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
     BRIDGE_BINDINGS,

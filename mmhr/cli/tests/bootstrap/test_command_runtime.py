@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.machine_identity import MachineNameMissing
+from base.api_contracts.runtime.machine_identity import MachineNameMissing
 from base.cluster.configured_machine import ConfiguredMachineIdentity
 from mmhr.cli.database.host_node import HostNodeSource
 from mmhr.cli.database.runtime import CommandRuntime

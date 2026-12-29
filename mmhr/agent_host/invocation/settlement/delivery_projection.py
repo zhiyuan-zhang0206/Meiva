@@ -16,7 +16,7 @@ from pathlib import Path
 from sqlite3 import Connection
 
 from base.agents.messages.reply_intent import invalid_reply_text
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
 from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.api_contracts.harness.values import TimelineItem
 from base.log import logger

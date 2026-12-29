@@ -59,8 +59,8 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from langgraph.types import Command
 
-from base.api_contracts import ended_with
-from base.api_contracts.operation_ids import ExecutionIdentity
+from base.api_contracts.runtime.execution import ended_with
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.host.boundary.json_values import is_object_list
 from base.host.env.agent_slices import AgentSlices, child_settings
 from base.log import logger

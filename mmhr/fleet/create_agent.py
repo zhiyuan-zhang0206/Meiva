@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable
 
 from pydantic import BaseModel, ConfigDict
 
-from base.api_contracts.host.create_agent import (
+from base.api_contracts.host.agents.create_agent import (
     CreateAgentMachineOptions,
     CreateAgentResult,
     CreateAgentSubmission,

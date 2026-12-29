@@ -16,7 +16,7 @@ from contextlib import suppress
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,

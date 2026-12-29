@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.model.overlay_columns import InvalidConfigOverlay, split_overlay_columns
 
 

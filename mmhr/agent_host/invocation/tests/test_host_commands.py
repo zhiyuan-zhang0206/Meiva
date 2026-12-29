@@ -13,10 +13,10 @@ import pytest
 from PIL import Image
 
 from base.agents.messages.timestamp_policy import TimestampSource
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import AudioBlock, FileBlock, ImageBlock, VideoBlock
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.image_probe import verified_image_dimensions

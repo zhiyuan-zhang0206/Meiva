@@ -12,10 +12,11 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind
+from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_BINDINGS,
     BRIDGE_EVENTS,
@@ -30,7 +31,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import TimelineItem
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from base.lm.pricing.archive import load_price_book

@@ -6,7 +6,10 @@ from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+)
 from base.host.boundary.untyped import object_of
 from base.lm.harness.session.failure import (
     HarnessConfigurationError,

@@ -5,7 +5,7 @@ from functools import partial
 from pathlib import Path
 
 from base.agents.prompt.profile import display_path
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.composer.skills import (
     indexed_skills,
     offerable_skills,

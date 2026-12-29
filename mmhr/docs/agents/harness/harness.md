@@ -8,13 +8,13 @@ committing its row.
 
 ## The value set and where it lives
 
-`Harness` (`base/api_contracts/agent_contract.py`) is the source of truth for the
+`Harness` (`base/api_contracts/runtime/agent/agent_contract.py`) is the source of truth for the
 four legal values: `meiva` (the built-in runtime), `claude_code`, `codex` and
 `antigravity`. It is stored in the `harness` column of the host registry (`host_agent_registry`).
 
 ## Typed harness facts
 
-`base/api_contracts/agent_contract.py` owns the adapter facts.
+`base/api_contracts/runtime/agent/agent_contract.py` owns the adapter facts.
 `HarnessAdapterFacts` (`HARNESS_ADAPTER_FACTS`) names the adapter kind
 (`built_in` or `external_cli`) and whether a running process survives the
 replacement of its CLI files. The visibility of SDK attach

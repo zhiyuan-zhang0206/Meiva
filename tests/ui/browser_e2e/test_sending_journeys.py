@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from playwright.sync_api import Locator, expect
 
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.boundary.json_values import is_object_dict
 
 from .mock_state import IDLE_AGENT_ID, IDLE_TEXT

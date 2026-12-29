@@ -14,7 +14,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.self_capability import INBOX_MESSAGE_EVENT_TYPE
+from base.api_contracts.host.capabilities.agent.self_capability import INBOX_MESSAGE_EVENT_TYPE
 from base.db.sqlite.schema import SchemaVersionError
 from mmhr.browser_http.external_mcp import (
     CallbackEndpointError,

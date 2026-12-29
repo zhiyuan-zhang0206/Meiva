@@ -21,7 +21,7 @@ its identity. It does not start a provider CLI.
 
 Claude Code (`claude_code`), OpenAI Codex (`codex`), and Google Antigravity
 (`antigravity`) run as first-class Meiva agents alongside the built-in `meiva`
-runtime (`Harness` in `base/api_contracts/agent_contract.py`). Each harness
+runtime (`Harness` in `base/api_contracts/runtime/agent/agent_contract.py`). Each harness
 agent has its own `agent_id`, workspace, timeline, inbox, and full `meiva.*` SDK
 surface (run from its shell with `"$MEIVA_PYTHON"`).
 
@@ -183,7 +183,7 @@ require your own UUID.
   clients marked `wakeable` as `inbox.message_received`; the webhook `data` body carries `inbox_id`,
   `agent_uuid`, `agent_alias`, `from_principal`, `from_alias`, `content`,
   `created_at` and `delivery`, with its schema derived from the shared contract in
-  `base/api_contracts/host/self_capability.py`. There are no peer-status or timeline
+  `base/api_contracts/host/capabilities/agent/self_capability.py`. There are no peer-status or timeline
   events; watch a peer with `create_schedule` plus `get_status`.
 
 See [external-bridge](../external-bridge/SKILL.md) for the quickstart, workspace/memory/skills

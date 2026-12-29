@@ -10,7 +10,7 @@ import math
 from collections.abc import Sequence
 from pathlib import PurePosixPath
 
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     EXCLUDED_MEMORY_BASENAMES,
     MemoryContextBlock,
     RerankCandidate,

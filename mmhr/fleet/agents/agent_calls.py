@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from meiva.support.host_sdk import (
     AgentInterruptResult,
     AgentLastMessageRead,

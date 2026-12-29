@@ -6,7 +6,7 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.host.agent_roster import AgentRoster, RosterAgent
+from base.api_contracts.host.agents.agent_roster import AgentRoster, RosterAgent
 from mmhr.cli.commands.agents.node_client import (
     LabelOptions,
     ListOptions,

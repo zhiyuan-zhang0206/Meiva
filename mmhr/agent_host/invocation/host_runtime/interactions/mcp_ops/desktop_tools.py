@@ -8,8 +8,8 @@ from pathlib import Path
 
 from mcp import types
 
-from base.api_contracts.host.caller_identity import CALLER_IDENTITY_RECOVERY
-from base.api_contracts.host.desktop_mcp import DesktopMcpService
+from base.api_contracts.host.capabilities.agent.caller_identity import CALLER_IDENTITY_RECOVERY
+from base.api_contracts.host.desktop.desktop_mcp import DesktopMcpService
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from mmhr.browser_http.external_mcp import BRIDGED_DESKTOP_RULES
 from mmhr.browser_http.external_mcp.protocol import McpTool, McpToolContext

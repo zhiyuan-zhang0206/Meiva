@@ -18,8 +18,7 @@ import pytest
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.compose import note
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
@@ -39,7 +38,8 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import dump_event
 from base.api_contracts.harness.launch import HarnessLaunchSpec, dump_launch_spec
 from base.api_contracts.harness.values import NoteTag
-from base.api_contracts.host.ancestor_wire import AncestorLayer
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.host.env.process_lifecycle import WORKLOAD_NICE, ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
@@ -220,7 +220,7 @@ def _config(
 
 
 def _chat(writes: HostLocalWrites, text: str, delivery: object | None = None) -> int:
-    from base.api_contracts.conversation.inbox_delivery import InboxDelivery
+    from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 
     return writes.accept(
         InboundRequest(

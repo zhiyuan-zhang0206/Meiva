@@ -5,7 +5,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
-from base.api_contracts.agent_liveness import (
+from base.api_contracts.runtime.agent.agent_liveness import (
     DerivedLiveness,
     NodeActivityFacts,
     derive_liveness_graph,

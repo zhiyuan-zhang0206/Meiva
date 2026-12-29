@@ -16,7 +16,7 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import HarnessInput
 from base.api_contracts.harness.arp.events import TurnCompleted
 from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command, parse_event

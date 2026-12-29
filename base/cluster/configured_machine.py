@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Protocol
 
-from base.api_contracts.machine_identity import (
+from base.api_contracts.runtime.machine_identity import (
     Unset,
     validate_machine_name,
 )

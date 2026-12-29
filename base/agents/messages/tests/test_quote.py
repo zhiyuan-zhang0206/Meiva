@@ -6,7 +6,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.conversation.quote import (
+from base.api_contracts.conversation.inbox.quote import (
     HostFileQuote,
     HostMessageQuote,
     Quote,

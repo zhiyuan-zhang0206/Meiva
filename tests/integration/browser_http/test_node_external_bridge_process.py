@@ -15,9 +15,9 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.live_chat import AgentRoster
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
+from base.api_contracts.conversation.chat.live_chat import AgentRoster
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.transcript import app_record_root, record_paths
 from mmhr.agent_host.invocation.host_runtime.config import read_local_token

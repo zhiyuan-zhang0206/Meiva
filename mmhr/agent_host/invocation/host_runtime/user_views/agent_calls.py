@@ -5,13 +5,13 @@ from datetime import datetime
 from hashlib import sha256
 from uuid import UUID
 
-from base.api_contracts.agent_liveness import derive_state
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.values import (
     AgentRunStatus,
     AttachedRunStatus,
     agent_run_status_from_attached,
 )
+from base.api_contracts.runtime.agent.agent_liveness import derive_state
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_call_contracts import (

@@ -12,9 +12,9 @@ import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.host.status import HostUsageRequest
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.host.transport.status import HostUsageRequest
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.daemon.health import RouteHandler
 from base.native_process.loaded_commit import LoadedCommit
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader

@@ -8,8 +8,9 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.harness.values import AttachedRunStatus, TimelineItem
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_EVENTS,
     BRIDGE_HINTS,
@@ -26,7 +27,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgePull,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus, TimelineItem
 from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityServer
 from mmhr.external_bridge.core.antigravity_record import AntigravityRecord
 from mmhr.external_bridge.core.antigravity_session import AntigravitySession

@@ -16,7 +16,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host.desktop_mcp import DesktopForwardRequest, DesktopPeerReply
+from base.api_contracts.host.desktop.desktop_mcp import DesktopForwardRequest, DesktopPeerReply
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list

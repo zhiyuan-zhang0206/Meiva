@@ -10,7 +10,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from base.api_contracts.host.schedule_capability import ScheduleTimeout
+from base.api_contracts.host.capabilities.schedule_capability import ScheduleTimeout
 from base.clock.recurring import RecurringTrigger, RecurringTriggerKind
 from base.paths import repo_root
 

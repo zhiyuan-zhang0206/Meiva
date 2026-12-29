@@ -16,7 +16,7 @@ from uuid import UUID
 
 import httpx
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

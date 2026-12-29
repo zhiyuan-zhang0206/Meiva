@@ -13,7 +13,7 @@ from sqlite3 import Connection
 from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
-from base.api_contracts.web.submissions import LabelText
+from base.api_contracts.host.transport.web.submissions import LabelText
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.directory_activity import read_last_activity
 from mmhr.agent_host.invocation.host_local import (

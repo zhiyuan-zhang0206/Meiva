@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from base.api_contracts.identity import (
+from base.api_contracts.runtime.agent.identity import (
     InvalidAgentIdentityError,
     build_agent_uuid,
     parse_agent_uuid,

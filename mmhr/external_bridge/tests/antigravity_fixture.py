@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.external_bridge.wire import BridgePayload
+from base.api_contracts.host.transport.external_bridge import BridgePayload
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from mmhr.external_bridge.core.antigravity_record import (
     AntigravityRecord,

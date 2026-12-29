@@ -12,10 +12,10 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.user_delivery import StepItemIn
-from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.conversation.chat.user_delivery import StepItemIn
+from base.api_contracts.host.agents.agent_roster import RosterAgent
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.capabilities.tests.service_fixture import (

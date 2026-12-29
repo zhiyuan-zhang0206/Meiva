@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from base.agents.prompt.profile import display_path
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.packages.skills.tree import flatten, identifier
 from meiva.support.packages.skills import (
     MANIFEST_NAME,

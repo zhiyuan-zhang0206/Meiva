@@ -4,7 +4,7 @@ Part of [Harness turn](harness-turn.md).
 
 The built-in runtime owns its context window and turn loop in process, while an
 external harness CLI owns its own. `HarnessAdapterFacts` in
-`base/api_contracts/agent_contract.py` names the adapter kind (`built_in` or
+`base/api_contracts/runtime/agent/agent_contract.py` names the adapter kind (`built_in` or
 `external_cli`); admission and SDK help read that fact, not a
 capability table.
 

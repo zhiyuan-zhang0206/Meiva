@@ -2,7 +2,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Protocol
 
-from base.api_contracts.agent_contract import TurnFailureReport
+from base.api_contracts.runtime.agent.agent_contract import TurnFailureReport
 from base.native_process.background_work import BackgroundWork
 from base.native_process.runtime_incarnation import CheckpointSeal, StopReceipt, StopRequest
 from meiva.support.turn_resources import MeivaHarnessTurn

@@ -7,7 +7,7 @@ import io
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.sdk_surface.introspection.help import ModelHelpProfile, render
 from meiva.sdk_surface.introspection.render.hidden import hidden_self_members
 from meiva_harness.lm.catalog import ModelCatalog

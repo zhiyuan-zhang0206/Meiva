@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import UUID7, BaseModel, ConfigDict, Field, JsonValue, model_validator
 
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveNodeID as NodeID,
 )
 from mmhr.browser_http.contracts.user_capability import UserAction

@@ -14,9 +14,9 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of

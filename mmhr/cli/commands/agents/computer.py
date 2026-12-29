@@ -16,7 +16,7 @@ from uuid import UUID
 
 from pydantic import JsonValue, ValidationError
 
-from base.api_contracts.host.status import ComputerDaemonStatus, ComputerTargetRow
+from base.api_contracts.host.transport.status import ComputerDaemonStatus, ComputerTargetRow
 from base.paths import computer_mcp_socket
 from mmhr.cli.boundary.json_text import loads
 

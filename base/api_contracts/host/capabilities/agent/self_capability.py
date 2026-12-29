@@ -12,9 +12,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.conversation.ask import AskBatch, AskQuestion
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
-from base.api_contracts.conversation.user_delivery import (
+from base.api_contracts.conversation.chat.user_delivery import (
     MAX_AGENT_STEPS,
     StepGoal,
     StepItemIn,
@@ -22,6 +20,8 @@ from base.api_contracts.conversation.user_delivery import (
     reject_goal_when_clearing,
     validate_steps_goal,
 )
+from base.api_contracts.conversation.inbox.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.questions.ask import AskBatch, AskQuestion
 from base.api_contracts.harness.values import (
     ChoiceQuestion,
     NonBlank,
@@ -30,8 +30,8 @@ from base.api_contracts.harness.values import (
     QuestionType,
     TextQuestion,
 )
-from base.api_contracts.host.caller_identity import CallerAgent
-from base.api_contracts.runtime_event import MAX_SEQ, AgentAlias
+from base.api_contracts.host.capabilities.agent.caller_identity import CallerAgent
+from base.api_contracts.runtime.events import MAX_SEQ, AgentAlias
 
 
 class _Strict(BaseModel):

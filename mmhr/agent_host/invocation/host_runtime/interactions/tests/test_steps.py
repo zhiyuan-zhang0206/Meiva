@@ -7,7 +7,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.user_delivery import StepItemIn
+from base.api_contracts.conversation.chat.user_delivery import StepItemIn
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.steps import HostSteps
 from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import (

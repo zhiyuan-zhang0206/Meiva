@@ -13,10 +13,9 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemStatus,
     TimelineItemV4,
@@ -33,6 +32,7 @@ from base.api_contracts.harness.arp.jsonl import (
     TurnRef,
     input_uuid,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.delivery import HarnessInput
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context

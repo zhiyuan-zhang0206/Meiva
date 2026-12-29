@@ -12,8 +12,8 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeStatus
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import BridgeBinding, BridgeStatus
 from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from meiva.support.host_sdk import AgentStatusRead, ReadAgentStatus

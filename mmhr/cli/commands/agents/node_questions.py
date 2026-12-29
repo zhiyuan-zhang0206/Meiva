@@ -20,14 +20,14 @@ from uuid import UUID
 import httpx
 from pydantic import ValidationError
 
-from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.conversation.open_question import (
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.questions.open_question import (
     OpenQuestionsFeed,
     PendingQuestion,
     QuestionsChanged,
 )
 from base.api_contracts.harness.values import parse_question, question_instructions
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from mmhr.browser_http.contracts.receipts import QuestionAnswerReceipt
 
 _AGENTS = "/api/agents"

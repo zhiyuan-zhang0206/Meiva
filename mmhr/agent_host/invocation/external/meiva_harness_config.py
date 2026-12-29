@@ -10,8 +10,8 @@ from uuid import UUID
 
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.launch import HarnessLaunchSpec
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_env import ModelOverrides
 from base.host.env.agent_slices import (
     SETTING_DOMAINS,

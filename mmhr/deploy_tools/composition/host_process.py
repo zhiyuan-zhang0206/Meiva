@@ -8,9 +8,9 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.health import HOST_NAME
-from base.api_contracts.host.host_capability_wire import RESTART_REQUEST_LIMIT
+from base.api_contracts.host.capabilities.host_capability_wire import RESTART_REQUEST_LIMIT
+from base.api_contracts.host.transport.supervisor.health import HOST_NAME
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.daemon.health import start_health_server, stop_health_server
 from base.daemon.side_services import SideServices
 from base.host.env.port_table import FIXED_PORTS

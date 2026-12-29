@@ -10,10 +10,13 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemStatus
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+)
 from base.api_contracts.harness.arp.events import ArpEvent, TurnFaulted
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.untyped import object_sequence
 from base.lm.harness.cancel import CancelReport, unobserved_cancel

@@ -7,7 +7,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from base.api_contracts.harness.arp.events import RateLimitObserved
-from base.api_contracts.host.status import SubscriptionWindow
+from base.api_contracts.host.transport.status import SubscriptionWindow
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 

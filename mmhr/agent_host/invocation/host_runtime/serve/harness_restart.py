@@ -3,7 +3,7 @@
 from functools import partial
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 from ..capabilities.lifecycle_capability import LifecycleAccess
 from ..interactions.runtime_overrides import RuntimeHarnesses

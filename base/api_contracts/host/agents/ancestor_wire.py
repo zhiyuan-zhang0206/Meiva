@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from base.api_contracts.runtime_event import AgentAlias
+from base.api_contracts.runtime.events import AgentAlias
 
 ANCESTOR_MEMORY_PEER_PATH = "/host-local/ancestor-memory-peer"
 # The most layers one query asks for; a deeper chain is a corrupt record.

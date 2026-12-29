@@ -9,9 +9,9 @@ import pytest
 from fastapi import HTTPException
 from starlette.requests import Request
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.quote import HostFileQuote, HostMessageQuote
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import HostFileQuote, HostMessageQuote
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     RunStateFrame,
     TimelineItemKind,
     TimelineItemStatus,

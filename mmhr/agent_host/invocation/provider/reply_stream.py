@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
 
 _MAX_UNATTRIBUTED_BYTES = 64 << 10

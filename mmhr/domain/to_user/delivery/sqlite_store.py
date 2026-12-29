@@ -7,12 +7,12 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Final, Literal
 
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.chat.user_delivery import PublishMessage
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
     TimelineItemStatus,
     TimelineItemV4,
 )
-from base.api_contracts.conversation.user_delivery import PublishMessage
 from mmhr.domain.timeline.mapping import publication_item_write
 from mmhr.domain.timeline.v4_store import TimelineStoreV4
 

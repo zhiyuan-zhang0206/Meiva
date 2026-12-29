@@ -18,7 +18,7 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.env.tests.port_lease import lease_ports
 from mmhr.agent_host.invocation.host_runtime.config import (
     AgentConfig,

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import TypeGuard
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     MAX_TIMELINE_PAGE_LIMIT,
     TimelineBodyState,
     TimelineItemKind,
@@ -13,6 +12,7 @@ from base.api_contracts.conversation.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.domain.timeline.visibility import evaluate_assistant_visibility
 
 SELECT_COLUMNS = (

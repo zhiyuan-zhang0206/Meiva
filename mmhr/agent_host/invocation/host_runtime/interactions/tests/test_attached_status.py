@@ -5,7 +5,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BridgeBinding,
     BridgePayload,
     BridgeStatus,

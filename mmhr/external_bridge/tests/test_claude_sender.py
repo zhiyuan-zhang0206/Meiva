@@ -15,8 +15,9 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.harness.values import AttachmentInfo
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
     BRIDGE_EVENTS,
@@ -31,7 +32,6 @@ from base.api_contracts.external_bridge.wire import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachmentInfo
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.peer import PeerMessage

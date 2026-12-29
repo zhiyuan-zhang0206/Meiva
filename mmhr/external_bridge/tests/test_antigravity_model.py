@@ -7,13 +7,13 @@ from uuid import UUID
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_EVENTS,
     BridgeBinding,
     BridgeEvents,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from mmhr.external_bridge.core.antigravity_record import AntigravityRecord
 from mmhr.external_bridge.core.attached_sender import AttachedSender
 from mmhr.external_bridge.core.bridge_client import BridgeClient, BridgeHost

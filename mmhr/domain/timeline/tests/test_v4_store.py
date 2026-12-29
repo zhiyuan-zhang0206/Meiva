@@ -4,13 +4,13 @@ import sqlite3
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.domain.timeline.v4_store import (
     InvalidStatusTransitionError,
     ItemConflictError,

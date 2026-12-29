@@ -7,8 +7,8 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import LiveDescendant, WorkerObservation
+from base.api_contracts.conversation.chat.live_chat import LiveDescendant, WorkerObservation
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.hosted.rows import Hosted, RosterFlags, Runner
 
 

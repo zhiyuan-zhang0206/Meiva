@@ -12,13 +12,13 @@ from uuid import UUID
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_EVENTS,
     BridgeBinding,
     BridgeEvents,
     BridgeStatus,
 )
-from base.api_contracts.harness.values import AttachedRunStatus
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import AntigravityServer

@@ -17,27 +17,26 @@ from sqlite3 import Connection
 from typing import overload
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import AskBatch
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.questions.ask import AskBatch
 from base.api_contracts.harness.arp.jsonl import CallUsage
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.host.agents.agent_roster import (
     AgentDirectoryPage,
     AgentDirectoryQuery,
     AgentDirectoryRow,
     RosterAgent,
 )
-from base.api_contracts.host.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
-from base.api_contracts.host.peer_capability import (
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer, AncestorQuery, AncestorReply
+from base.api_contracts.host.capabilities.agent.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     InterruptAgentResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -57,7 +56,11 @@ from base.api_contracts.host.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
-from base.api_contracts.memory_search import MemoryContextBlock, MemorySearchPurpose
+from base.api_contracts.host.capabilities.memory_search import (
+    MemoryContextBlock,
+    MemorySearchPurpose,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.host_sdk import SpawnAgent
 from mmhr.agent_host.invocation.host_schedules import HostScheduleEngine
 from mmhr.agent_host.invocation.hosted.rows import RegisteredAgent, read_registered

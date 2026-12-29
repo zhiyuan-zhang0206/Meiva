@@ -20,10 +20,10 @@ from base.agents.messages.image_dimensions import (
 )
 from base.agents.messages.inbound_images import kwargs_upload_files
 from base.agents.messages.timestamp_policy import TimestampPolicy
-from base.api_contracts.conversation.quote import Quote
+from base.api_contracts.conversation.inbox.quote import Quote
 from base.api_contracts.harness.values import NoteTag
 from base.api_contracts.harness.values import TimelineItem as TimelineItem
-from base.api_contracts.runtime_event import SdkCall
+from base.api_contracts.runtime.events import SdkCall
 from base.host.boundary.json_values import is_object_dict
 from base.lm.prompt_tags import HARNESS_XML_TAGS
 from base.lm.system_note import unwrap_system_note

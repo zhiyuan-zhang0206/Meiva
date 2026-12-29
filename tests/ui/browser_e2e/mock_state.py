@@ -15,8 +15,7 @@ from uuid import UUID
 from pydantic import JsonValue
 
 from base.agents.messages.envelope import REPLY_SOURCE
-from base.api_contracts.conversation.ask import AnswerQuestions, QuestionResult
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     AdvanceChatSeen,
     ChatViewState,
     ChatViewWrite,
@@ -24,12 +23,16 @@ from base.api_contracts.conversation.live_chat import (
     MarkChatUnread,
     SetChatVisibility,
 )
-from base.api_contracts.conversation.open_question import PendingQuestion
-from base.api_contracts.conversation.timeline_v4 import QuestionsStepsFrame
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItem
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItem
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.questions.open_question import PendingQuestion
+from base.api_contracts.conversation.timeline.timeline_v4 import QuestionsStepsFrame
 from base.api_contracts.harness.values import QuestionSpec, answer_reply
-from base.api_contracts.host.create_agent import CreateAgentResult, CreateAgentSubmission
-from base.api_contracts.idempotency import BROWSER_SEND_PREFIX, USER_SEND_OPERATION_PREFIX
+from base.api_contracts.host.agents.create_agent import CreateAgentResult, CreateAgentSubmission
+from base.api_contracts.runtime.execution.idempotency import (
+    BROWSER_SEND_PREFIX,
+    USER_SEND_OPERATION_PREFIX,
+)
 from base.host.boundary.json_values import is_object_list
 
 from .attachment_store import AttachmentStore

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final
 from uuid import UUID
 
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     INBOX_MESSAGE_EVENT_NAMES,
     INBOX_MESSAGE_EVENT_TYPE,
     INBOX_MESSAGE_RECEIVED_EVENT_NAME,

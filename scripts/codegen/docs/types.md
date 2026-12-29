@@ -10,7 +10,7 @@ temporary directory and compares every artifact. No generated artifact is
 edited by hand.
 
 The Pydantic model stays at its domain owner: browser-only wire shapes live in
-`base/api_contracts/web/`, while live roster, timeline, status, schedule,
+`base/api_contracts/host/transport/web/`, while live roster, timeline, status, schedule,
 workspace, attachment, question and receipt models are imported from their
 existing owner modules into `scripts/codegen/openapi_schema.py`. `scripts/codegen/web_schemas`
 does not exist; do not recreate a second schema directory. The owner table is

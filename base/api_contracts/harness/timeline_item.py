@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from base.api_contracts.runtime_event import (
+from base.api_contracts.runtime.events import (
     ImageDimensions,
     Quote,
     SdkCall,

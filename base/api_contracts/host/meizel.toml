@@ -1,22 +1,8 @@
-exports = ["agent_roster.py", "ancestor_wire.py", "caller_identity.py", "create_agent.py", "desktop_mcp.py", "health.py", "host_capability_wire.py", "peer_capability.py", "root.py", "schedule_capability.py", "self_capability.py", "shared_chrome.py", "shared_computer.py", "status.py"]
+exports = ["agents", "capabilities", "desktop", "transport"]
 
 [uses]
-"host_capability_wire.py" = ["schedule_capability.py"]
-"peer_capability.py" = ["agent_roster.py", "caller_identity.py"]
-"schedule_capability.py" = ["caller_identity.py"]
-"self_capability.py" = ["caller_identity.py"]
+"agents" = ["transport"]
+"capabilities" = ["agents", "transport"]
 
 [purity]
-"agent_roster.py" = "strict"
-"ancestor_wire.py" = "strict"
-"caller_identity.py" = "strict"
-"create_agent.py" = "strict"
-"desktop_mcp.py" = "strict"
-"host_capability_wire.py" = "strict"
-"peer_capability.py" = "strict"
-"root.py" = "strict"
-"schedule_capability.py" = "strict"
-"self_capability.py" = "strict"
-"shared_chrome.py" = "strict"
-"shared_computer.py" = "strict"
-"status.py" = "strict"
+"." = "strict"

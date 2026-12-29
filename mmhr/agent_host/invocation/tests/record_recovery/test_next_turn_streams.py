@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.timeline_v4 import TimelineItemKind, TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.api_contracts.harness.values import TimelineItem
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
     LaneRecords,

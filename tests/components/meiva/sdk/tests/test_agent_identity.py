@@ -71,7 +71,7 @@ def test_compact_refuses_from_launched_script() -> None:
 
 
 def test_compact_refuses_on_an_external_harness() -> None:
-    from base.api_contracts.agent_contract import Harness
+    from base.api_contracts.runtime.agent.agent_contract import Harness
 
     pin_agent(1, owns_loop=True, harness=Harness.CLAUDE_CODE)
     with pytest.raises(

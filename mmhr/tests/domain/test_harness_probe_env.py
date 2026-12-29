@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
+from base.api_contracts.runtime.agent.agent_contract import Harness, ProbedHarnessModel
 from base.lm.harness.codex import CodexConfig
 from mmhr.domain.birth.harness import HarnessProbe, probe_local_harnesses
 from mmhr.domain.birth.harness_model_probe import probe_cli_models

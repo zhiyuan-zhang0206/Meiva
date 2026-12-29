@@ -9,8 +9,8 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.timeline_v4 import TimelineItemStatus
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import SessionClosed, TurnFaulted
 from base.clock.tests.fakes import system_clock

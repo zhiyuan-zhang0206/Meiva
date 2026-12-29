@@ -20,7 +20,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.options import options
 from base.lm.harness.antigravity.transcript.input_store import inputs_path
 from base.lm.harness.antigravity.transcript.snapshot import IncrementalTranscriptReader

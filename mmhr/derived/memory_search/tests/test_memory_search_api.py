@@ -604,7 +604,10 @@ def test_stage1_excludes_navigation_notes_and_given_paths(tmp_path: Path) -> Non
 def test_stage2_rerank_prompt_and_validation() -> None:
     from pydantic import ValidationError
 
-    from base.api_contracts.memory_search import MemoryContextBlock, RerankCandidate
+    from base.api_contracts.host.capabilities.memory_search import (
+        MemoryContextBlock,
+        RerankCandidate,
+    )
     from base.host.boundary.json_values import is_object_dict, is_object_list
     from mmhr.derived.memory_search.rerank import (
         DecisionRerankError,
@@ -654,7 +657,10 @@ def test_stage2_rerank_prompt_and_validation() -> None:
 
 
 def test_stage2_rerank_endpoint_ordering_auth_and_errors(tmp_path: Path) -> None:
-    from base.api_contracts.memory_search import MemoryContextBlock, RerankCandidate
+    from base.api_contracts.host.capabilities.memory_search import (
+        MemoryContextBlock,
+        RerankCandidate,
+    )
     from mmhr.derived.memory_search.decision_client import GeminiDecisionReranker
     from mmhr.derived.memory_search.rerank import (
         DECISIONS_ENDPOINT,

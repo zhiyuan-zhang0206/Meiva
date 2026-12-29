@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.create_agent import (
+from base.api_contracts.host.agents.create_agent import (
     CreateAgentHarnessOption,
     CreateAgentMachineRow,
     CreateAgentModelOption,
     CreateAgentOptionsSnapshot,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 from .mock_state import NODE_ID
 

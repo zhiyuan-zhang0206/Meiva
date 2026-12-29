@@ -12,8 +12,8 @@ from pathlib import Path
 import httpx
 from pydantic import BaseModel, ConfigDict
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.external_bridge.antigravity_cli import AntigravityEndpoint, run_antigravity
 from mmhr.external_bridge.claude_cli import ClaudeEndpoint, run_claude
 from mmhr.external_bridge.codex_cli import CodexEndpoint, run_codex

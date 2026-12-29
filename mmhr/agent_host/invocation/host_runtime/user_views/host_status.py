@@ -13,7 +13,7 @@ from typing import Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     SUBSCRIPTION_LOCAL_RETRY_DELAY,
     SUBSCRIPTION_MANUAL_REFRESH_COOLDOWN,
     SUBSCRIPTION_PROBE_REFRESH_AGE,

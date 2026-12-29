@@ -11,8 +11,8 @@ import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.daemon.http_transport import DaemonServer, start_daemon_http
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.agent_message_delivery import (

@@ -13,8 +13,8 @@ from sqlite3 import Connection
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import ActiveSchedule, LiveOperations
+from base.api_contracts.conversation.chat.live_chat import ActiveSchedule, LiveOperations
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.host.env.processes import ProcessHomes
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL

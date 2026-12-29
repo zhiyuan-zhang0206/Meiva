@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
-from base.api_contracts.host.root import (
+from base.api_contracts.host.transport.supervisor.root import (
     RootActivateRequest,
     RootLifecycleRequest,
     RootStatusReply,

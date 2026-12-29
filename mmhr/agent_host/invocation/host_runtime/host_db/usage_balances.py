@@ -8,7 +8,7 @@ from typing import TypeGuard
 
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.host.status import (
+from base.api_contracts.host.transport.status import (
     SubscriptionBalance,
     SubscriptionProvider,
     SubscriptionWindow,

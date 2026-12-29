@@ -6,13 +6,13 @@ import asyncio
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveDescendant,
     LiveHostModel,
     LiveOperations,
     LiveUserAgent,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import ContextUsage
 from base.lm.harness.session import BackgroundItem
 from mmhr.agent_host.invocation.host_runtime.user_views.agent_record import (

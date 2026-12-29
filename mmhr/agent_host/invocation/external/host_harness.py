@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 from base.agents.messages.timestamp_policy import TimestampSource
-from base.api_contracts.agent_contract import Harness, harness_adapter_facts
+from base.api_contracts.runtime.agent.agent_contract import Harness, harness_adapter_facts
 from base.clock import Clock
 from base.lm.harness import (
     ArpEvent,

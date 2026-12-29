@@ -10,9 +10,12 @@ from pathlib import Path
 from subprocess import SubprocessError
 
 from base.agents.model.model_id import normalize_model_id
-from base.api_contracts.agent_contract import Harness, ProbedHarnessModel
 from base.api_contracts.harness.arp.jsonl import ModelCatalogView, ModelsRequest
-from base.api_contracts.host.create_agent import CreateAgentHarnessOption, CreateAgentModelOption
+from base.api_contracts.host.agents.create_agent import (
+    CreateAgentHarnessOption,
+    CreateAgentModelOption,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness, ProbedHarnessModel
 from base.host.env.agent_slices import AgentSlices, agent_default_reader
 from base.host.env.processes import ProcessHomes, probe_environment
 from base.paths import workspaces_path

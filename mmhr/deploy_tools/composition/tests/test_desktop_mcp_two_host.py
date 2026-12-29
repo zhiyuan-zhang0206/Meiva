@@ -22,7 +22,10 @@ import httpx
 import pytest
 from mcp import ClientSession, types
 
-from base.api_contracts.host.desktop_mcp import DESKTOP_MCP_MAX_TRANSFER_BYTES, encode_file_payload
+from base.api_contracts.host.desktop.desktop_mcp import (
+    DESKTOP_MCP_MAX_TRANSFER_BYTES,
+    encode_file_payload,
+)
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of

@@ -5,9 +5,9 @@ from dataclasses import replace
 
 import pytest
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.identity import InvalidAgentIdentityError
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.identity import InvalidAgentIdentityError
 from mmhr.domain.inbox.host_write import (
     EmptyMessageError,
     InboundRequest,

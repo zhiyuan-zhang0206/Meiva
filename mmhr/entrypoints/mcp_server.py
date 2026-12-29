@@ -41,7 +41,7 @@ from loguru import logger
 from mcp import ClientSession
 from mcp.types import CallToolResult, ListToolsResult
 
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from base.daemon.shutdown import shutdown_event
 from base.host.boundary.fields import (
     typed_optional_object_field,

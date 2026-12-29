@@ -6,7 +6,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.external_bridge.wire import BridgePayload, BridgeProjection
+from base.api_contracts.host.transport.external_bridge import BridgePayload, BridgeProjection
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from mmhr.external_bridge.core.antigravity_record import (
     AntigravityRecord,

@@ -26,7 +26,7 @@ from uuid import UUID
 
 import psutil
 
-from base.api_contracts.operation_ids import ExecutionIdentity
+from base.api_contracts.runtime.execution.operation_ids import ExecutionIdentity
 from base.clock import Timers
 from base.log import logger
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL

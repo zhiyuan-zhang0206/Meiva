@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-from base.api_contracts.runtime_event import Quote as Quote
+from base.api_contracts.runtime.events import Quote as Quote
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 

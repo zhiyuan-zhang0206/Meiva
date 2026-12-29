@@ -12,13 +12,13 @@ from uuid import UUID
 import pytest
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.host.ancestor_wire import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.host.agents.ancestor_wire import (
     ANCESTOR_CHAIN_DEADLINE_S,
     ANCESTOR_LEVELS_MAX,
     AncestorLayer,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_sequence
 from base.host.env.agent_slices import AgentSlices
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites

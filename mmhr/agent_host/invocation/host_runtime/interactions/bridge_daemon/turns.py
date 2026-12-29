@@ -15,9 +15,9 @@ extends the closed turn's time span.
 from datetime import UTC, datetime
 from sqlite3 import Connection
 
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeProjection
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
 from base.api_contracts.harness.values import AttachedRunStatus
+from base.api_contracts.host.transport.external_bridge import BridgeBinding, BridgeProjection
 from mmhr.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     ProjectedTurnFailure,

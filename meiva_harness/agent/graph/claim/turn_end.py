@@ -27,7 +27,7 @@ from uuid import UUID
 
 from langgraph.types import Command
 
-from base.api_contracts.ended_with import NO_INPUT
+from base.api_contracts.runtime.execution.ended_with import NO_INPUT
 from base.log import logger
 from base.native_process.runtime_incarnation import MEIVA_HARNESS_CHECKPOINT_CHANNEL
 from meiva.support.context import MeivaContext

@@ -16,14 +16,14 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.agent_liveness import DerivedLiveness
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     LiveNodeID,
     LiveOperations,
     LiveUserAgent,
     WorkerObservation,
 )
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.runtime.agent.agent_liveness import DerivedLiveness
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from mmhr.agent_host.invocation.host_local import (
     HostLocalWrites,
 )

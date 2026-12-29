@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BRIDGE_ACK,
     BRIDGE_ATTACHMENT_READ,
     BRIDGE_BINDINGS,

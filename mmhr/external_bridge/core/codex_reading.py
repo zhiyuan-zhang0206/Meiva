@@ -6,7 +6,11 @@ the turn that the Host names.
 
 from dataclasses import dataclass, field
 
-from base.api_contracts.external_bridge.wire import BridgeItemRef, BridgePayload, BridgeProjection
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeItemRef,
+    BridgePayload,
+    BridgeProjection,
+)
 
 from .context_order import ContextOrder
 

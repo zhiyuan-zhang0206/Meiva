@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from fastapi import Response
 
-from base.api_contracts.host.agent_roster import RosterAgent
+from base.api_contracts.host.agents.agent_roster import RosterAgent
 from mmhr.agent_host.invocation.host_runtime.capabilities.bindings import OPERATIONS
 from mmhr.agent_host.invocation.host_runtime.capabilities.callers import (
     AgentCaller,

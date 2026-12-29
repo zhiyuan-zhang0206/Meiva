@@ -13,19 +13,19 @@ import httpx
 import pytest
 from pydantic import BaseModel, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemV4,
     TimelinePageV4,
 )
-from base.api_contracts.host.agent_roster import AgentRoster, RosterPendingRuntime
-from base.api_contracts.host.status import (
+from base.api_contracts.host.agents.agent_roster import AgentRoster, RosterPendingRuntime
+from base.api_contracts.host.transport.status import (
     SubscriptionBalance,
     SubscriptionWindow,
 )
-from base.api_contracts.idempotency import USER_SEND_OPERATION_PREFIX
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from base.clock import SYSTEM_TIMERS, Deadline
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict

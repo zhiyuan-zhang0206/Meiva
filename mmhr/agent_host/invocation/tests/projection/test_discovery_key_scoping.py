@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.lm.harness.antigravity.transcript.input_store import (
     BoundInput,
     input_row_digest,

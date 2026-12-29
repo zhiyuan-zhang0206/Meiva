@@ -13,7 +13,11 @@ from uuid import UUID
 import httpx
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.health import HOST_NAME, HostHealth, SideServiceHealth
+from base.api_contracts.host.transport.supervisor.health import (
+    HOST_NAME,
+    HostHealth,
+    SideServiceHealth,
+)
 from mmhr.deploy_tools.composition.tests.host.birth_fixture import fixture_registry
 from mmhr.deploy_tools.composition.tests.host.boot_fixture import (
     TOKEN,

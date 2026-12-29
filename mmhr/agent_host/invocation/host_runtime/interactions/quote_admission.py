@@ -8,8 +8,12 @@ from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from base.api_contracts.conversation.quote import HostChatQuote, HostFileQuote, HostMessageQuote
-from base.api_contracts.conversation.timeline_v4 import (
+from base.api_contracts.conversation.inbox.quote import (
+    HostChatQuote,
+    HostFileQuote,
+    HostMessageQuote,
+)
+from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
     TimelineItemKind,
     TimelineItemV4,

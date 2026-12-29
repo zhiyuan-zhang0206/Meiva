@@ -12,9 +12,8 @@ from typing import Protocol
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
-from base.api_contracts.host.peer_capability import (
+from base.api_contracts.host.agents.agent_roster import AgentDirectoryPage, AgentDirectoryQuery
+from base.api_contracts.host.capabilities.agent.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     GetLastMessageQuery,
@@ -28,16 +27,7 @@ from base.api_contracts.host.peer_capability import (
     SpawnAgentQuery,
     SpawnAgentResult,
 )
-from base.api_contracts.host.schedule_capability import (
-    CapabilityScheduleActionRow,
-    CapabilityScheduleRow,
-    CreateScheduleQuery,
-    GetScheduleQuery,
-    ListSchedulesQuery,
-    ManageScheduleQuery,
-    ScheduleListResult,
-)
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     AckInboxQuery,
     AskQuery,
     AskQuestionsResult,
@@ -55,12 +45,22 @@ from base.api_contracts.host.self_capability import (
     SetStepsQuery,
     StepsResult,
 )
-from base.api_contracts.memory_search import (
+from base.api_contracts.host.capabilities.memory_search import (
     MemoryReadQuery,
     MemoryReadResult,
     MemorySearchQuery,
     MemorySearchResult,
 )
+from base.api_contracts.host.capabilities.schedule_capability import (
+    CapabilityScheduleActionRow,
+    CapabilityScheduleRow,
+    CreateScheduleQuery,
+    GetScheduleQuery,
+    ListSchedulesQuery,
+    ManageScheduleQuery,
+    ScheduleListResult,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.host_sdk import SendDelivered
 from mmhr.browser_http.external_mcp.protocol import McpTool, McpToolContext
 

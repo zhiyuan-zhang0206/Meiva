@@ -22,7 +22,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.session.transcript.entries import (
     Anomaly,
     AnomalyKind,

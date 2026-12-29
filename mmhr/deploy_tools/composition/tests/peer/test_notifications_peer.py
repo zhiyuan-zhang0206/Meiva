@@ -14,10 +14,14 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch, AskQuestion
-from base.api_contracts.conversation.live_chat import AdvanceChatSeen, LiveOperations, LiveUserAgent
+from base.api_contracts.conversation.chat.live_chat import (
+    AdvanceChatSeen,
+    LiveOperations,
+    LiveUserAgent,
+)
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, AskBatch, AskQuestion
 from base.api_contracts.harness.values import QuestionType, TextQuestion
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.daemon.health import start_health_server, stop_health_server
 from base.native_process.loaded_commit import LoadedCommit
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader

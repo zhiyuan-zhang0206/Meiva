@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery, delivery_argument
-from base.api_contracts.conversation.inbox_kind import InboxKind
-from base.api_contracts.identity import parse_agent_uuid
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery, delivery_argument
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.identity import parse_agent_uuid
 from mmhr.domain.inbox.host_write import (
     DeliveryReceipt,
     InboundRequest,

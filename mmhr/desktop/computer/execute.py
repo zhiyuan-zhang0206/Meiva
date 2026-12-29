@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import NamedTuple
 from uuid import UUID
 
-from base.api_contracts.host.desktop_mcp import with_host_property
+from base.api_contracts.host.desktop.desktop_mcp import with_host_property
 from base.host.boundary.json_values import is_object_dict
 from mmhr.host.permissions_helper.client import BackgroundRefusedError
 

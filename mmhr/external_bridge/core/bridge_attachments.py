@@ -5,15 +5,15 @@ import base64
 from dataclasses import dataclass
 from pathlib import Path
 
-from base.api_contracts.external_bridge.wire import (
-    BridgeInboxItem,
-    format_staged_attachment_notice,
-)
 from base.api_contracts.harness.arp.commands import (
     IMAGE_MIME_TYPES,
     MAX_IMAGE_BYTES,
     MAX_INPUT_IMAGE_BYTES,
     ImageBlock,
+)
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeInboxItem,
+    format_staged_attachment_notice,
 )
 from base.host.boundary.image_probe import verified_image_dimensions
 

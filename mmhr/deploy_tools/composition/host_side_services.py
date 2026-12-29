@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from base.api_contracts.host.health import BesideCoreHealth, UnstartedAgent
+from base.api_contracts.host.transport.supervisor.health import BesideCoreHealth, UnstartedAgent
 from base.daemon.side_services import SideService, SideServices, always
 from base.paths import desktop_peer_socket
 from mmhr.agent_host.invocation.host_local import HostLocalWrites

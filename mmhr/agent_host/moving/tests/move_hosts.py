@@ -13,8 +13,8 @@ from threading import Lock
 from typing import cast
 from uuid import UUID, uuid4
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing.archive import load_price_book
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context

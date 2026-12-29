@@ -16,8 +16,8 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItemIn
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS
 from base.daemon.health import RouteHandler
 from base.db.sqlite.schema import ensure_database

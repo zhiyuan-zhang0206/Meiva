@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from base.api_contracts.machine_identity import MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from base.cluster.tests.machine_identity import as_machine as as_machine
 from mmhr.cli.database.runtime import CommandRuntime
 from mmhr.cli.database.tests.command_inputs import command_runtime as command_runtime

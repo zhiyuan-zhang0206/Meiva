@@ -8,8 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.registry import FileSessionRegistry

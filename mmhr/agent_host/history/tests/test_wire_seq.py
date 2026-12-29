@@ -1,7 +1,7 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from base.api_contracts.runtime_event import Seq
+from base.api_contracts.runtime.events import Seq
 
 
 @pytest.mark.parametrize("value", [1, True, "01", "-1", "1\n", "9223372036854775808"])

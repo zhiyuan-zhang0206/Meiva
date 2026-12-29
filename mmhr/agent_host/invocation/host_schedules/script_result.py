@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from base.api_contracts.host.schedule_capability import ScheduleRunResult
+from base.api_contracts.host.capabilities.schedule_capability import ScheduleRunResult
 
 from .plan import RunState
 

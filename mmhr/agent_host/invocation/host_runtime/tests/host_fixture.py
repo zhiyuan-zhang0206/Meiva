@@ -8,7 +8,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.clock import Clock
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing import PriceBook

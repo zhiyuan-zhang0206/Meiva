@@ -13,8 +13,8 @@ from pydantic import (
     TypeAdapter,
 )
 
-from base.api_contracts.conversation.ask import AnswerQuestions
-from base.api_contracts.conversation.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.inbox.inbox_delivery import StrictInboxDelivery
+from base.api_contracts.conversation.questions.ask import AnswerQuestions
 
 MAX_LABEL_LENGTH = 256
 

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from base.api_contracts.agent_contract import harness_billing_of_source
+from base.api_contracts.runtime.agent.agent_contract import harness_billing_of_source
 from base.lm.pricing import CostQuote, PriceBook, Unpriced, quote
 from base.lm.pricing.cache_writes import default_write_ttl
 from base.lm.usage.reading import NO_READING

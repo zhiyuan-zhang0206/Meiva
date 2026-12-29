@@ -17,14 +17,14 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from base.api_contracts.conversation.live_chat import SetChatVisibility
-from base.api_contracts.conversation.timeline_v4 import TimelinePageV4
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.conversation.chat.live_chat import SetChatVisibility
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
+from base.api_contracts.host.agents.agent_roster import (
     AgentRosterEnvelope,
     RosterPendingRuntime,
     read_roster_rows,
 )
-from base.api_contracts.web.submissions import LabelSubmission, NestSubmission
+from base.api_contracts.host.transport.web.submissions import LabelSubmission, NestSubmission
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
 from base.paths.host_home import host_home

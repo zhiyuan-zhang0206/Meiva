@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from base.api_contracts.host.self_capability import (
+from base.api_contracts.host.capabilities.agent.self_capability import (
     AckInboxQuery,
     AskQuery,
     DisplayToUserQuery,

@@ -13,8 +13,8 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from base.agents.prompt.profile import display_path
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.env.agent_slices import agent_default_reader
 from base.packages.composer_commands import CommandCatalog
 from base.packages.skills.tree import Skill

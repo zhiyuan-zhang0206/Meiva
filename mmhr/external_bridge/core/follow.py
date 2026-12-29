@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx
 
-from base.api_contracts.external_bridge.wire import BridgeBinding
+from base.api_contracts.host.transport.external_bridge import BridgeBinding
 
 _log = logging.getLogger(__name__)
 _POLL_S = 3.0

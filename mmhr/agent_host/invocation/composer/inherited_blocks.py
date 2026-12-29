@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from base.api_contracts.host.ancestor_wire import AncestorLayer
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
 from base.packages.text_budget import Unit, measure
 
 _FRONTMATTER_OPEN = "---\n"

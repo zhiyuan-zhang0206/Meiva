@@ -16,8 +16,8 @@ from uuid import UUID
 import httpx
 from pydantic import JsonValue, TypeAdapter
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.host.create_agent import CreateAgentOptionsSnapshot
+from base.api_contracts.host.agents.create_agent import CreateAgentOptionsSnapshot
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.host_runtime.config import read_local_token
 from mmhr.agent_host.invocation.host_runtime.host_db.tests.version_4 import (

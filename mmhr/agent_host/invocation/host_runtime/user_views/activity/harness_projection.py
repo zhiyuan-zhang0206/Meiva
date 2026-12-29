@@ -7,9 +7,9 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import derive_state
-from base.api_contracts.conversation.live_chat import ActiveSchedule, LiveDescendant, LiveShell
+from base.api_contracts.conversation.chat.live_chat import ActiveSchedule, LiveDescendant, LiveShell
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import derive_state
 from base.lm.harness.session import BackgroundItem, BackgroundKind
 from meiva.support.host_sdk import ShellSessionRow
 

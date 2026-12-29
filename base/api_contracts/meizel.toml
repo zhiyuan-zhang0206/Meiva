@@ -1,28 +1,10 @@
-exports = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py", "identity.py", "lifecycle_signals.py", "machine_identity.py", "memory_search.py", "operation_ids.py", "runtime_event.py", "runtime_locators.py", "web"]
+exports = ["conversation", "harness", "host", "runtime"]
 
 [uses]
-"conversation" = ["agent_contract.py", "agent_liveness.py", "harness", "idempotency.py", "runtime_event.py"]
-"external_bridge" = ["conversation", "harness", "runtime_event.py"]
-"harness" = ["agent_liveness.py", "runtime_event.py"]
-"host" = ["agent_contract.py", "agent_liveness.py", "conversation", "harness", "identity.py", "memory_search.py", "runtime_event.py", "web"]
-"tests" = ["agent_contract.py", "agent_liveness.py", "conversation", "ended_with.py", "external_bridge", "harness", "host", "idempotency.py"]
-"tests/test_ask.py" = ["conversation"]
-"web" = ["conversation"]
+"conversation" = ["harness", "runtime"]
+"harness" = ["runtime"]
+"host" = ["conversation", "harness", "runtime"]
+"tests" = ["conversation", "harness", "host", "runtime"]
 
 [purity]
-"agent_contract.py" = "strict"
-"ended_with.py" = "strict"
-"operation_ids.py" = "strict"
-"." = "ratchet"
-"__init__.py" = "strict"
-"agent_liveness.py" = "strict"
-"idempotency.py" = "strict"
-"identity.py" = "strict"
-"lifecycle_signals.py" = "strict"
-"machine_identity.py" = "strict"
-"memory_search.py" = "strict"
-"runtime_event.py" = "strict"
-"runtime_locators.py" = "strict"
-
-[debt.wide-exports]
-"meizel.toml#exports" = { count = 1, owner = "base/api_contracts", until = "waits for the remaining shared runtime contracts to be split by topic: several consumers still import those wire types directly" }
+"." = "strict"

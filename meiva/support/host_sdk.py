@@ -15,16 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import AgentLivenessState
-from base.api_contracts.conversation.ask import AskBatch
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery, StrictInboxDelivery
-from base.api_contracts.conversation.timeline_v4 import (
-    DEFAULT_TIMELINE_PAGE_LIMIT,
-    MAX_TIMELINE_PAGE_LIMIT,
-    TimelinePageV4,
-)
-from base.api_contracts.conversation.user_delivery import (
+from base.api_contracts.conversation.chat.user_delivery import (
     MAX_AGENT_STEPS,
     AgentStepsSnapshot,
     StepGoal,
@@ -32,9 +23,16 @@ from base.api_contracts.conversation.user_delivery import (
     reject_goal_when_clearing,
     validate_steps_goal,
 )
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery, StrictInboxDelivery
+from base.api_contracts.conversation.questions.ask import AskBatch
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    DEFAULT_TIMELINE_PAGE_LIMIT,
+    MAX_TIMELINE_PAGE_LIMIT,
+    TimelinePageV4,
+)
 from base.api_contracts.harness.arp.jsonl import CallUsage
 from base.api_contracts.harness.values import AgentRunStatus
-from base.api_contracts.host.agent_roster import (
+from base.api_contracts.host.agents.agent_roster import (
     DEFAULT_DIRECTORY_LIMIT,
     AgentDirectoryPage,
     AgentDirectoryRow,
@@ -42,7 +40,14 @@ from base.api_contracts.host.agent_roster import (
     DirectoryLimit,
     DirectorySearch,
 )
-from base.api_contracts.host.host_capability_wire import (
+from base.api_contracts.host.capabilities.agent.peer_capability import (
+    AgentMessageRow,
+    AgentStatusRow,
+    SpawnLabel,
+    SpawnModel,
+    SpawnPrompt,
+)
+from base.api_contracts.host.capabilities.host_capability_wire import (
     HOST_SDK_FRAME_LIMIT,
     HOST_SDK_READ_LIMIT,
     MAX_RESTART_LETTER_BYTES,
@@ -62,15 +67,10 @@ from base.api_contracts.host.host_capability_wire import (
     SearchMemory,
     SendFromSchedule,
 )
-from base.api_contracts.host.peer_capability import (
-    AgentMessageRow,
-    AgentStatusRow,
-    SpawnLabel,
-    SpawnModel,
-    SpawnPrompt,
-)
-from base.api_contracts.host.schedule_capability import Schedule, ScheduleOperation
-from base.api_contracts.runtime_event import AgentAlias, ConfirmedSeq, Seq, UnavailableHosts
+from base.api_contracts.host.capabilities.schedule_capability import Schedule, ScheduleOperation
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
+from base.api_contracts.runtime.events import AgentAlias, ConfirmedSeq, Seq, UnavailableHosts
 from base.host.env.agent_env import host_sdk_socket_from
 
 

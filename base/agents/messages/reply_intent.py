@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from base.api_contracts.conversation.user_delivery import UserDeliveryMode
+from base.api_contracts.conversation.chat.user_delivery import UserDeliveryMode
 
 DISPLAY_TO_USER = "MEIVA_DISPLAY_TO_USER"
 HIDE_FROM_USER = "MEIVA_HIDE_FROM_USER"

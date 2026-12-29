@@ -2,7 +2,11 @@
 
 from collections.abc import Sequence
 
-from base.api_contracts.external_bridge.wire import BridgeItemRef, BridgePayload, BridgeProjection
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeItemRef,
+    BridgePayload,
+    BridgeProjection,
+)
 
 
 def in_order(

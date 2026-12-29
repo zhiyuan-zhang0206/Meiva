@@ -21,14 +21,14 @@ from langchain_core.runnables import RunnableConfig
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
 from base.agents.prompt.profile import display_path
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.jsonl import (
     CompactFrame,
     MeivaPrompt,
 )
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
-from base.api_contracts.machine_identity import MachineFacts
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.machine_identity import MachineFacts
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping

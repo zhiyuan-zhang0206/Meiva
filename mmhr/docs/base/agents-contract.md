@@ -2,7 +2,7 @@
 
 ## What it is
 
-`base/api_contracts/agent_contract.py` holds the value types the agent processes and the Host share, with no implementation: the `Harness` values with their billing mode and adapter facts, what an availability probe can answer, and the event categories and levels.
+`base/api_contracts/runtime/agent/agent_contract.py` holds the value types the agent processes and the Host share, with no implementation: the `Harness` values with their billing mode and adapter facts, what an availability probe can answer, and the event categories and levels.
 
 ## Key dependencies
 

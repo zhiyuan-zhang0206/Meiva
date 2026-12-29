@@ -9,8 +9,8 @@ from functools import partial
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
-from base.api_contracts.conversation.timeline_v4 import TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
+from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
 from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from mmhr.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,

@@ -27,15 +27,15 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
-from base.api_contracts.host.desktop_mcp import (
+from base.api_contracts.host.desktop.desktop_mcp import (
     SNAPSHOT_TOOLS,
     DesktopCallerLookupReply,
     DesktopForwardRequest,
     validate_host_arg,
 )
-from base.api_contracts.host.status import ComputerDaemonStatus
-from base.api_contracts.identity import InvalidAgentIdentityError, parse_agent_uuid
-from base.api_contracts.machine_identity import MachineFacts, MachineNameMissing
+from base.api_contracts.host.transport.status import ComputerDaemonStatus
+from base.api_contracts.runtime.agent.identity import InvalidAgentIdentityError, parse_agent_uuid
+from base.api_contracts.runtime.machine_identity import MachineFacts, MachineNameMissing
 from base.clock import Clock, Timers
 from base.clock.system_zone import system_clock
 from base.daemon.shutdown import shutdown_event

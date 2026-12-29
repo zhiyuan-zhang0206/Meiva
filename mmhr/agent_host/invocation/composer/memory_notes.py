@@ -5,7 +5,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from uuid import UUID
 
-from base.api_contracts.host.ancestor_wire import AncestorLayer
+from base.api_contracts.host.agents.ancestor_wire import AncestorLayer
 from base.host.env.agent_slices import AgentSlices
 from base.log import logger
 from base.packages.text_budget import LengthBudget, Level, Unit, evaluate

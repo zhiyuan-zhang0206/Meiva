@@ -2,10 +2,10 @@ from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from base.api_contracts.agent_liveness import AgentLivenessState
-from base.api_contracts.conversation.live_chat import LiveTurnID
+from base.api_contracts.conversation.chat.live_chat import LiveTurnID
 from base.api_contracts.harness.values import AgentRunStatus
-from base.api_contracts.runtime_event import MAX_SEQ, UnavailableHosts
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState
+from base.api_contracts.runtime.events import MAX_SEQ, UnavailableHosts
 
 type Token = Annotated[str, Field(min_length=1, max_length=256, pattern=r"\S")]
 

@@ -6,7 +6,7 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.host.ancestor_wire import ANCESTOR_LEVELS_MAX
+from base.api_contracts.host.agents.ancestor_wire import ANCESTOR_LEVELS_MAX
 from mmhr.agent_host.invocation.host_runtime.capabilities.reads import (
     LocalChain,
     local_ancestor_chain,

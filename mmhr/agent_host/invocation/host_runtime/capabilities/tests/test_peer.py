@@ -8,18 +8,18 @@ from uuid import UUID
 
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.inbox_delivery import InboxDelivery
-from base.api_contracts.conversation.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.values import AttachedRunStatus
-from base.api_contracts.host.agent_roster import RosterAgent
-from base.api_contracts.host.peer_capability import (
+from base.api_contracts.host.agents.agent_roster import RosterAgent
+from base.api_contracts.host.capabilities.agent.peer_capability import (
     AgentMessageRow,
     AgentStatusRow,
     InterruptAgentResult,
     SpawnAgentQuery,
     SpawnAgentResult,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from meiva.support.host_sdk import InterruptAgent, SpawnAgent
 from mmhr.agent_host.invocation.agent_message_delivery import AgentHome
 from mmhr.agent_host.invocation.host_runtime.capabilities.peer import (

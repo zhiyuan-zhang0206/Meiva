@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from base.api_contracts.machine_identity import MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from mmhr.agent_host.daemon.schedules.builtin_schedules import load_manifest
 from mmhr.agent_host.daemon.schedules.inputs import ScheduleInputs
 from mmhr.host.env.harness.convergence import CommandResult

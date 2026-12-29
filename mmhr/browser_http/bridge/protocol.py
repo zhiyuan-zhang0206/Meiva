@@ -4,7 +4,7 @@ from collections.abc import Awaitable
 from typing import Protocol
 from uuid import UUID
 
-from base.api_contracts.external_bridge.wire import (
+from base.api_contracts.host.transport.external_bridge import (
     BridgeAck,
     BridgeAckResult,
     BridgeAttachmentRead,

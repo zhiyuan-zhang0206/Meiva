@@ -15,7 +15,7 @@ from base.telemetry.tests.capture.event_capture import EmittedEvents
 from base.telemetry.tests.capture.event_capture import emitted_events as emitted_events
 from mmhr.agent_host.daemon.schedules.builtin_schedules import load_manifest
 from mmhr.agent_host.daemon.schedules.inputs import ScheduleInputs
-from base.api_contracts.machine_identity import MachineIdentityReader
+from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from mmhr.host.env.harness.catalog import CLAUDE_REQUIRED_FLAGS
 from mmhr.host.env.harness.convergence import (
     CommandResult,

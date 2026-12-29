@@ -10,7 +10,6 @@ from datetime import datetime
 from functools import partial
 from uuid import UUID
 
-from base.api_contracts.agent_contract import Harness, is_built_in
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextUsage,
@@ -21,7 +20,8 @@ from base.api_contracts.harness.arp.events import (
     TurnFaulted,
     TurnOrigin,
 )
-from base.api_contracts.runtime_locators import RecordHarness
+from base.api_contracts.runtime.agent.agent_contract import Harness, is_built_in
+from base.api_contracts.runtime.agent.runtime_locators import RecordHarness
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.protocol import HarnessSession

@@ -13,17 +13,25 @@ from uuid import UUID
 import httpx
 import pytest
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.conversation.ask import AnswerQuestions, AskBatch
-from base.api_contracts.conversation.live_chat import (
+from base.api_contracts.conversation.chat.live_chat import (
     AdvanceChatSeen,
     ClearChatUnread,
     MarkChatUnread,
     SetChatVisibility,
 )
-from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeItemRef, BridgeProjection
+from base.api_contracts.conversation.questions.ask import AnswerQuestions, AskBatch
 from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.host.self_capability import AskQuery, CloseQuestionQuery, DisplayToUserQuery
+from base.api_contracts.host.capabilities.agent.self_capability import (
+    AskQuery,
+    CloseQuestionQuery,
+    DisplayToUserQuery,
+)
+from base.api_contracts.host.transport.external_bridge import (
+    BridgeBinding,
+    BridgeItemRef,
+    BridgeProjection,
+)
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import (

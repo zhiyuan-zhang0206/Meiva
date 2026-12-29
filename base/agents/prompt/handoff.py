@@ -6,9 +6,9 @@ from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.question_render import reinjection_text
 from base.agents.to_user.steps.model import AgentSteps
 from base.agents.to_user.steps.render import steps_context_text
-from base.api_contracts.agent_contract import Harness
 from base.api_contracts.harness.arp.jsonl import OpeningNote
 from base.api_contracts.harness.values import NoteTag, OpenQuestion
+from base.api_contracts.runtime.agent.agent_contract import Harness
 
 from .note import render_note
 

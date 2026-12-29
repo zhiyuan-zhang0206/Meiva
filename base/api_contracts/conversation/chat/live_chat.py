@@ -4,9 +4,9 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
-from base.api_contracts.agent_contract import Harness
-from base.api_contracts.agent_liveness import AgentLivenessState, derive_state
-from base.api_contracts.runtime_event import ConfirmedSeq, Seq, UnavailableHosts
+from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.agent.agent_liveness import AgentLivenessState, derive_state
+from base.api_contracts.runtime.events import ConfirmedSeq, Seq, UnavailableHosts
 
 type LiveTurnID = Annotated[str, Field(min_length=1, max_length=256, pattern=r"^[A-Za-z0-9_-]+$")]
 type LiveNodeID = Annotated[str, Field(min_length=1, max_length=128)]
