@@ -379,6 +379,12 @@ tooling = [
 [test-graph]
 native-markers = ["requires_host", "flaky", "native_permissions_helper"]
 
+# These variables can alter pytest selection or the process-wide leak guard.
+# The root pytest environment fixes TZ to UTC. Static pytest blocks external
+# networking, and the existing native markers already exclude their files.
+[test-cache]
+env = ["GITHUB_ACTIONS", "MEIVA_LEAK_GUARD", "PYTEST_ADDOPTS"]
+
 [typescript]
 inlined-env-roots = [
     "ui/web/src/",
