@@ -13,4 +13,3 @@ exports = ["cli.py", "pull_requests", "rust_bridge_parity_check.py", "scale_benc
 "rust_bridge_parity_check.py" = { kinds = ["argv", "environ", "random"], why = "CLI parity entrypoint parses target flags from argv[1:], allocates a temp Unix-socket directory, and passes the process environment to the stdio bridge child" }
 "scale_benchmark.py" = { kinds = ["clock", "environ", "pid", "platform", "random", "argv"], why = "scale benchmark CLI allocates an isolated TemporaryDirectory, records platform/pid RSS and monotonic timings for synthetic load curves, and reads argv[1:] in __main__" }
 "shard_counts.py" = { kinds = ["argv"], why = "the __main__ guard reads argv[1:] once and hands it to main" }
-"test_cache_shadow.py" = { kinds = ["argv"], why = "the CLI guard reads argv and passes it to main" }
