@@ -38,10 +38,11 @@ and canonical runs use the same test verdict.
 ## Static test cache shadow mode
 
 The optional shadow jobs measure which static test files could reuse a previous
-pass. Pytest executes the existing five shards in full, and JUnit remains the
-source of the required verdict. Read the **backend static test cache report
-(shadow)** job summary for the plan hit rate, false positives, unbounded inputs,
-and estimated testcase time saved. The time sums pytest testcase durations for
+pass. The planner runs in parallel with the five static pytest shards. The
+shards execute in full, and JUnit remains the source of the required verdict.
+The **backend static test cache report (shadow)** job waits for both and
+summarizes the plan hit rate, false positives, unbounded inputs, and estimated
+testcase time saved. The time sums pytest testcase durations for
 passing cache hits across the shards. Parallel execution makes it different from
 wall-clock savings.
 

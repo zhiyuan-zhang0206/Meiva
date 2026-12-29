@@ -672,9 +672,8 @@ jobs:
       run:
         shell: bash
     timeout-minutes: 25
-    needs: [classify, backend-static-cache-plan]
-    # The shadow plan may fail or time out. Only classify decides whether pytest runs.
-    if: ${{ !cancelled() && needs.classify.result == 'success' && needs.classify.outputs.backend == 'true' }}
+    needs: [classify]
+    if: ${{ needs.classify.outputs.backend == 'true' }}
     strategy:
       fail-fast: false
       matrix:

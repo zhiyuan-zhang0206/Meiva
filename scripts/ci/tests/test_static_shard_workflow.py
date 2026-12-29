@@ -127,10 +127,11 @@ def test_shadow_jobs_observe_static_pytest_without_owning_its_verdict() -> None:
     report = jobs["backend-static-cache-report"]
 
     assert plan["continue-on-error"] is True
-    assert "backend-static-cache-plan" in cast("list[str]", static["needs"])
-    admission = _string(static["if"], "static admission")
-    assert "needs.classify.result == 'success'" in admission
-    assert "needs.backend-static-cache-plan" not in admission
+    assert static["needs"] == ["classify"]
+    assert static["if"] == "${{ needs.classify.outputs.backend == 'true' }}"
+    assert {"backend-static-cache-plan", "backend-static-tests"} <= set(
+        cast("list[str]", report["needs"])
+    )
 
     pytest_step = _string(_step(static, "Run static pytest contracts")["run"], "static pytest")
     assert "--splits ${{ strategy.job-total }} --group ${{ matrix.group }}" in pytest_step
