@@ -25,6 +25,10 @@ const COLLAPSED_MIN_OFFSET_PX = BAR_HEIGHT_PX + BAR_STICKY_TOP_GAP_PX;
 // meiva:note
 // CSSOM reports whole-pixel heights even when the scroll offset is fractional at a device scale.
 const SCROLL_END_ROUNDING_PX = 1;
+// meiva:note
+// The integer heights can each round by half a CSS pixel. Snapping the two scroll range edges
+// to device pixels can add up to one more CSS pixel at device scales of 1 or higher.
+const CLAMP_ROUNDING_PX = 2;
 const TOUCH_UPWARD_INTENT_PX = 2;
 
 interface Args {
@@ -261,7 +265,7 @@ export function useViewportAnchor({
     if (last === null) return 0;
     const max = Math.max(0, vp.scrollHeight - vp.clientHeight);
     const top = vp.scrollTop;
-    const clamped = last > max + 0.5 && Math.abs(top - max) <= SCROLL_END_ROUNDING_PX;
+    const clamped = last > max + 0.5 && Math.abs(top - max) <= CLAMP_ROUNDING_PX;
     return clamped ? 0 : top - last;
   }, []);
 

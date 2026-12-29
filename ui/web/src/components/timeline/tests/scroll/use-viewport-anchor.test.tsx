@@ -141,6 +141,33 @@ describe.each<ViewAnchor>([TAIL, { kind: "bounded-tail", row: { itemId: "20", ra
   },
 );
 
+it("holds the tail when the browser clamp differs from the reported end by more than one CSS pixel", () => {
+  const dockOverlap = 43;
+  const view = harness(ids(1, 7), { "7": 89.5 }, {
+    viewportHeight: 240,
+    devicePixelRatio: 2.625,
+    overlay: dockOverlap,
+    onReaderInRunway: vi.fn(),
+  });
+  view.place(TAIL);
+
+  // With the original runway, the 1000.5px scroll content rounds up and the 350.49px
+  // viewport rounds down. The browser clamps to the device-pixel-aligned range.
+  view.setViewportHeight(350.49);
+  const viewport = view.viewport();
+  expect(viewport.scrollHeight).toBe(1001);
+  expect(viewport.clientHeight).toBe(350);
+  expect(651 - view.top()).toBeCloseTo(1.09524, 4);
+
+  view.resize();
+  view.echo();
+
+  expect(view.current()).toEqual(TAIL);
+  expect(view.atEnd()).toBe(true);
+  expect(view.rowNode("7")!.getBoundingClientRect().bottom)
+    .toBeLessThan(viewport.getBoundingClientRect().bottom - dockOverlap);
+});
+
 describe("the viewport anchor writer", () => {
   it("pins the tail to the natural end as content grows, from rows or from heights", () => {
     const view = harness(ids(1, 20));
