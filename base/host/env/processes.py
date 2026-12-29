@@ -27,6 +27,7 @@ from base.host.env.agent_env import (
     AGENT_ID_ENV,
     CHROME_MCP_SOCKET_ENV,
     COMPUTER_MCP_SOCKET_ENV,
+    EXTERNAL_TOOL_ENV,
     GATEWAY_URL_ENV,
     HOST_NAME_ENV,
     HOST_SCHEDULE_SDK_SOCKET_ENV,
@@ -216,6 +217,7 @@ _INTEGER_FACT = FactKind.INTEGER
 _PATH_FACT = FactKind.PATH
 _PATH_LIST_FACT = FactKind.PATH_LIST
 _TOOL_FACTS = (
+    LaunchFact(EXTERNAL_TOOL_ENV, required=False),
     LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
     LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(CHROME_MCP_SOCKET_ENV, _PATH_FACT, required=False),

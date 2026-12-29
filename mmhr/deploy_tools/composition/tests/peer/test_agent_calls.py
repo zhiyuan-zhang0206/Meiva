@@ -385,7 +385,7 @@ async def test_a_remote_spawn_is_checked_once_on_its_target_for_the_parents_harn
         sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
         request = SpawnAgent(label="Remote Worker", model="typo", machine="air")
         with (
-            sdk.register_harness_process(AGENT, mini.home, os.getpid()),
+            sdk.register_harness_process(AGENT, os.getpid()),
             pytest.raises(HostSDKError) as refused,
         ):
             _ = await asyncio.to_thread(HostSDKClient(sdk.path).spawn, request)
@@ -504,7 +504,7 @@ async def test_host_sdk_enforces_local_and_target_permits_and_unknown_machine(
         sdk_server.register_external_bridge(_sdk_bridge(mini))
         sdk = await stack.enter_async_context(serve_host_sdk(sdk_server, euid=os.geteuid()))
         client = HostSDKClient(sdk.path)
-        with sdk.register_harness_process(AGENT, mini.home, os.getpid()):
+        with sdk.register_harness_process(AGENT, os.getpid()):
             with pytest.raises(HostSDKError, match="Unknown target machine: 'no-such-machine'"):
                 _ = await asyncio.to_thread(
                     client.spawn,

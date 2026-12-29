@@ -118,12 +118,12 @@ class _Wake:
 class _FakeSDK:
     def __init__(self, home: Path) -> None:
         self.path = home / "run" / "host-sdk.sock"
-        self.registered: list[tuple[UUID, Path, int]] = []
+        self.registered: list[tuple[UUID, int]] = []
         self.active = False
 
     @contextmanager
-    def register_harness_process(self, agent: UUID, workspace: Path, pid: int):
-        self.registered.append((agent, workspace, pid))
+    def register_harness_process(self, agent: UUID, pid: int):
+        self.registered.append((agent, pid))
         self.active = True
         try:
             yield
@@ -468,7 +468,7 @@ async def test_resident_child_keeps_sdk_scope_and_projects_successive_batches(
     finally:
         await session.close()
     assert not sdk.active
-    _, _, pid = sdk.registered[0]
+    _, pid = sdk.registered[0]
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
     assert not list((home / "run" / "meiva_harness").glob("*"))
@@ -532,7 +532,7 @@ async def test_a_call_of_a_turn_cut_short_is_booked_once(tmp_path: Path, killed:
             start = await _wait_for(events, TurnStarted)
             live = (await _wait_for(events, ModelCallFinished)).call
             if killed:
-                ((_, _, pid),) = sdk.registered
+                ((_, pid),) = sdk.registered
                 os.kill(pid, signal.SIGKILL)
             else:
                 await session.interrupt(turn_id=start.turn_id)

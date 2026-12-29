@@ -18,7 +18,7 @@ __all__ = ["as_meiva_harness_host"]
 
 def as_meiva_harness_host(
     ctx: HarnessContext,
-    workspace: Path,
+    home: Path,
     *,
     questions: Sequence[OpenQuestion] = (),
 ) -> HarnessContext:
@@ -31,7 +31,8 @@ def as_meiva_harness_host(
 
     return replace(
         ctx,
-        identity=replace(ctx.identity or fixture_identity(1), workspace=workspace.absolute()),
+        identity=ctx.identity or fixture_identity(1, home=home),
+        meiva_home=home,
         claim_meiva_harness_inbox=claim,
         meiva_harness_host_prompt=MeivaHarnessHostPrompt(open_questions),
     )

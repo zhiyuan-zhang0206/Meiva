@@ -586,7 +586,7 @@ async def test_new_settings_that_were_saved_are_not_lost_by_a_move(
                 write_now()
                 return system_clock().now()
 
-            shells = HostShells(alpha.writes, alpha.home, ended_at)
+            shells = HostShells(alpha.writes, alpha.home, ended_at, meiva_home=alpha.home)
             shells.open()
             source = replace(source, shells=shells)
         move = source.move(AGENT, "beta", "why", target, lambda _: None)

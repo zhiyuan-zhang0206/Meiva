@@ -174,7 +174,13 @@ async def serve_host(
         delivery = AgentMessageDelivery(writes) if peer is None else peer.delivery
         watch = ConversationStreams()
         image_cache = MarkdownImageCache()
-        shells = HostShells(writes, home, process.clock.now, token_factory=process.read_nonce)
+        shells = HostShells(
+            writes,
+            home,
+            process.clock.now,
+            meiva_home=process.homes.meiva_home,
+            token_factory=process.read_nonce,
+        )
         lifecycle = LifecycleAccess(shells=shells)
         sdk = await _start_sdk(serving, process, writes, home, delivery)
         harness = open_runtime_harnesses(

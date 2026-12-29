@@ -18,7 +18,19 @@ def main() -> None:
     sys.path.insert(0, sys.argv[1])
     import meiva
 
-    meiva.help(_object_of(attrgetter(sys.argv[2]), meiva))
+    target = sys.argv[2]
+    if target == "paths":
+        from meiva.sdk_surface.context.process import process_context
+
+        assert process_context.ambient_context() is None
+        _ = sys.stdout.write(f"WORKSPACE {meiva.files.workspace()}\n")
+        _ = sys.stdout.write(f"PERSONAL {meiva.memory.PERSONAL_PATH}\n")
+        _ = sys.stdout.write(f"READ {meiva.files.read('sample.txt')}\n")
+        out, err, code = meiva.shell.run("pwd -P", timeout=5)
+        assert code == 0, err
+        _ = sys.stdout.write(f"SHELL {out.strip()}\n")
+        target = "skills"
+    meiva.help(_object_of(attrgetter(target), meiva))
     for call in (lambda: meiva.self.attach("x.png"), lambda: meiva.self.compact("summary")):
         try:
             call()

@@ -134,7 +134,6 @@ async def _serving(
                 host.service,
                 AgentCaller(
                     GRANDCHILD,
-                    workspace=tmp_path,
                     alias_for=ALIASES.get,
                 ),
                 request,
@@ -432,7 +431,7 @@ _CALL = CallUsage(
 
 async def test_a_call_reported_twice_is_booked_once_for_the_caller(tmp_path: Path) -> None:
     host = capability_host(tmp_path)
-    caller = AgentCaller(ROOT, workspace=tmp_path, alias_for=ALIASES.get)
+    caller = AgentCaller(ROOT, alias_for=ALIASES.get)
     for _ in range(2):
         answer = await sdk_routes.dispatch(host.service, caller, RecordModelCall(call=_CALL))
         assert answer == ModelCallRecorded()
@@ -451,7 +450,7 @@ async def test_self_rows_answer_an_agent_and_refuse_schedule_processes(
     async with _serving(tmp_path / "enabled-identity") as (path, _host):
         identity = await asyncio.to_thread(HostSDKClient(path).identity)
         assert str(identity.agent) == str(GRANDCHILD)
-        assert identity.workspace == tmp_path / "enabled-identity"
+        assert set(identity.model_dump()) == {"result", "agent", "alias"}
         assert identity.alias == 307
     host = capability_host(tmp_path / "schedule")
     caller = ScheduleProcessCaller()

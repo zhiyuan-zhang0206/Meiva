@@ -5,6 +5,9 @@ exports = ["agent_identity.py", "model", "process_context.py", "tests"]
 "agent_identity.py" = { mode = "off", why = "facade: it reads the bound context when the caller supplied none and hands the facts to `identity_plan.py`, then raises the refusals those plans return. No decision lives here -- the day one does, this sentence stops being true" }
 "model" = "strict"
 
+[roots]
+"agent_identity.py" = { kinds = ["environ", "home"], why = "SDK local path facade reads launch facts and Meiva home for external tools that bind no context" }
+
 [uses]
 "agent_identity.py" = ["model", "process_context.py"]
 "process_context.py" = ["model"]

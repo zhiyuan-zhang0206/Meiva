@@ -125,7 +125,7 @@ def launcher(sdk_environment: object) -> Iterator[HostSDKStub]:
 # meiva:note
 # `meiva.self.AGENT_ID` asks the host who the caller is; the launcher's alias is 42.
 def _identity() -> CallerIdentity:
-    return CallerIdentity(agent=_LAUNCHER_UUID, workspace=Path("/workspace"), alias=_LAUNCHER)
+    return CallerIdentity(agent=_LAUNCHER_UUID, alias=_LAUNCHER)
 
 
 def _accept(request: HostSDKRequest) -> HostSDKResult | HostSDKRefusal:

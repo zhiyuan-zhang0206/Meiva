@@ -12,7 +12,7 @@ from base.api_contracts.harness.values import OpenQuestion, QuestionType, TextQu
 from base.clock.tests.fakes import system_clock
 from base.host.env.tests.configuration import defaults, fixture_slices
 from base.packages.skills.indexing.tests.homes import start_without_builtins
-from base.tests.agent_identity import fixture_identity
+from base.tests.agent_identity import fixture_identity, fixture_workspace
 from base.tests.langgraph_views import command_update
 from meiva_harness.agent.graph._init_context import init_context_node
 from meiva_harness.agent.graph.hooks.framework import framework_hooks
@@ -32,10 +32,9 @@ def _install_skill(home: Path, name: str, description: str) -> None:
 async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
     tmp_path: Path,
 ) -> None:
-    workspace = tmp_path / "host-workspace"
-    workspace.mkdir()
     home = tmp_path / "node"
     home.mkdir()
+    workspace = fixture_workspace(7, home)
 
     _install_skill(home, "shared-skill", "Skill already indexed by the SDK.")
 
@@ -59,7 +58,7 @@ async def test_meiva_harness_host_establishes_and_rebuilds_the_standing_head(
     ctx = HarnessContext(
         meiva_home=home,
         user_home=tmp_path,
-        identity=replace(fixture_identity(7), workspace=workspace),
+        identity=fixture_identity(7, home=home),
         agent=fixture_slices(
             {"skills_to_inject_into_system_prompt": ["*"]}, default_reader=defaults()
         ),

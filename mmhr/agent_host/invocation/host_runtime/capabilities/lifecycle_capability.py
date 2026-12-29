@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -42,7 +41,6 @@ class ShellSessions(Protocol):
         request: AllocateShellSession,
         *,
         alias: int | None = None,
-        workspace: Path | None = None,
     ) -> ShellSessionAllocated: ...
 
     def renew(self, agent: UUID, request: RenewShellSession) -> ShellSessionRenewed: ...
@@ -108,7 +106,6 @@ class LifecycleCapability:
             caller.agent,
             request,
             alias=alias_for(caller.agent),
-            workspace=caller.workspace,
         )
 
     async def renew_shell(

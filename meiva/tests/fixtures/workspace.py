@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from base.tests.agent_identity import fixture_workspace
 from meiva.tests.fixtures.pin_agent import pin_agent
 
 
@@ -18,4 +19,4 @@ def workspace(unit_home: Path) -> Path:
     fix in tests/path_scoped/sdk_tests.py guards against).
     """
     pin_agent(1, meiva_home=unit_home)
-    return unit_home / "workspaces" / "1"
+    return fixture_workspace(1, unit_home)

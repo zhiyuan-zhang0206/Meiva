@@ -120,7 +120,7 @@ class HostHarnessAdapter:
         *,
         clock: Clock,
         input_context: InputContext,
-        register_tools: Callable[[UUID, HostHarnessConfig], HostToolLaunch] | None = None,
+        register_tools: Callable[[UUID], HostToolLaunch] | None = None,
         load_skills: SkillLoader | None = None,
         timestamps: TimestampSource | None = None,
         context_usage: ContextUsageStore | None = None,
@@ -171,7 +171,7 @@ class HostHarnessAdapter:
         resume = await asyncio.to_thread(self._resume_identity, agent, first, config, binding)
         fork_from = await self._prepare_fork(config, binding, resume, first)
         if self._register_tools is not None:
-            tools = await asyncio.to_thread(self._register_tools, agent, config)
+            tools = await asyncio.to_thread(self._register_tools, agent)
             config = replace(config, tools=tools)
         registration = ProcessSDKRegistration()
         breaks = not harness_adapter_facts(config.harness).survives_cli_replacement

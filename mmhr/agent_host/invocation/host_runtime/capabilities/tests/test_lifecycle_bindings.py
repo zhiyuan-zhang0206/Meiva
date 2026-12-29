@@ -47,7 +47,7 @@ from .service_fixture import ALIASES, GRANDCHILD, ROOT, capability_host
 
 class _FakeShells:
     def __init__(self) -> None:
-        self.allocated: list[tuple[UUID, object, int | None, Path | None]] = []
+        self.allocated: list[tuple[UUID, object, int | None]] = []
         self.completed: list[tuple[object, ...]] = []
         self.released: list[int] = []
         self._expires = datetime(2026, 12, 17, 12, 30, tzinfo=UTC)
@@ -58,9 +58,8 @@ class _FakeShells:
         request: AllocateShellSession,
         *,
         alias: int | None = None,
-        workspace: Path | None = None,
     ) -> ShellSessionAllocated:
-        self.allocated.append((agent, request, alias, workspace))
+        self.allocated.append((agent, request, alias))
         return ShellSessionAllocated(
             session_id=0,
             pty_name=f"pty-{request.label or 'shell'}",
@@ -99,7 +98,6 @@ class _FakeShells:
 def _agent_caller() -> AgentCaller:
     return AgentCaller(
         GRANDCHILD,
-        workspace=Path("/work"),
         alias_for=ALIASES.get,
     )
 
@@ -119,7 +117,7 @@ async def test_shell_rows_allocate_renew_list_release_and_complete(tmp_path: Pat
         expires_at=datetime(2026, 12, 17, 12, 30, tzinfo=UTC),
     )
     assert shells.allocated[0][0] == GRANDCHILD
-    assert shells.allocated[0][2:] == (ALIASES[GRANDCHILD], Path("/work"))
+    assert shells.allocated[0][2] == ALIASES[GRANDCHILD]
     assert await sdk_routes.dispatch(
         host.service, _agent_caller(), RenewShellSession(session_id=0, ttl_seconds=120)
     ) == ShellSessionRenewed(

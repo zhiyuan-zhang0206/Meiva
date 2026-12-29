@@ -460,11 +460,10 @@ async def identity_sdk(
     caller: AgentCaller,
     _request: IdentifyCaller,
 ) -> HostSDKResult | HostSDKRefusal:
-    if caller.workspace is None or caller.alias_for is None:
+    if caller.alias_for is None:
         raise RuntimeError("Caller identity is unavailable")
     return CallerIdentity(
         agent=caller.agent,
-        workspace=caller.workspace,
         alias=caller.alias_for(caller.agent),
     )
 

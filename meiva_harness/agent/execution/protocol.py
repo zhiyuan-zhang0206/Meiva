@@ -85,14 +85,12 @@ class IdentityDescription(BaseModel):
     agent_id: Annotated[UUID, Field(strict=False)] | None
     owns_loop: bool
     actor: str | None
-    workspace: Annotated[Path, Field(strict=False)] | None
 
     def identity(self) -> AgentIdentity:
         return AgentIdentity(
             agent_id=self.agent_id,
             owns_loop=self.owns_loop,
             actor=self.actor,
-            workspace=self.workspace,
         )
 
 
@@ -109,7 +107,6 @@ def describe_context(identity: AgentIdentity) -> dict[str, object]:
             agent_id=identity.agent_id,
             owns_loop=identity.owns_loop,
             actor=identity.actor,
-            workspace=identity.workspace,
         )
     ).model_dump(mode="json")
 

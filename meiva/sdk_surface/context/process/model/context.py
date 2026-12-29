@@ -15,6 +15,7 @@ from base.api_contracts.runtime.machine_identity import MachineIdentityReader
 from base.clock import Clock
 from base.clock.ids import new_uuid
 from base.host.boundary.untyped import object_mapping
+from base.paths import agent_workspace_path
 
 from .clients import ClientSet
 from .tally import SdkCallTally
@@ -85,11 +86,11 @@ class MeivaContext:
         return self.rng
 
     def agent_workspace(self) -> Path:
-        """The workspace the host registered for this run's agent."""
-        workspace = self.require_identity().workspace
-        if workspace is None:
-            raise RuntimeError("this MeivaContext carries no registered agent workspace")
-        return workspace
+        """The canonical workspace of this process's Agent."""
+        agent = self.require_identity().agent_id
+        if agent is None:
+            raise RuntimeError("this MeivaContext acts as no agent")
+        return agent_workspace_path(self.require_meiva_home(), agent)
 
     def sdk_operation_uid(self) -> str:
         if self.operation_ids is not None:

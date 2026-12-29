@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 from uuid import UUID
 
@@ -29,7 +28,6 @@ class CapabilityRouting:
 @dataclass(frozen=True, slots=True)
 class AgentCaller:
     agent: UUID
-    workspace: Path | None = None
     alias_for: Callable[[UUID], int | None] | None = None
 
 

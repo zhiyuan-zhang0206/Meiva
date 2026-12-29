@@ -5,6 +5,7 @@ from pathlib import Path
 
 import meiva
 from base.api_contracts.harness.arp.jsonl import SDKModelRequest, UnderstandRequest
+from base.tests.agent_ids import agent_uuid
 from meiva.sdk_surface.context.installation.state import Installation
 from meiva.sdk_surface.context.installation.tests.installation_holder import held_installation
 from meiva.sdk_surface.context.process import process_context
@@ -20,7 +21,6 @@ def test_understand_request_uses_the_bound_identitys_workspace(
     pin_agent(7, meiva_home=unit_home)
     bound = process_context.current_context()
     process_context.unbind_context()
-    identity = bound.require_identity()
     process_context.bind_context(replace(bound, meiva_home=context_home))
     assert context_home != unit_home
 
@@ -39,7 +39,6 @@ def test_understand_request_uses_the_bound_identitys_workspace(
 
     (request,) = requests
     assert isinstance(request, UnderstandRequest)
-    workspace = identity.workspace
-    assert workspace is not None
+    workspace = context_home / "workspaces" / str(agent_uuid(7))
     assert request.workspace == workspace
     assert request.output_directory == workspace / ".exec_output"

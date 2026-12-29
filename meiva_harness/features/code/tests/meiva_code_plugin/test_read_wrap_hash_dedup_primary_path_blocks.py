@@ -38,7 +38,7 @@ def _cwd_runtime(home: Path, agent_id: int = 11) -> Runtime[HarnessContext]:
     workspace.mkdir(parents=True, exist_ok=True)
     return Runtime(
         context=HarnessContext(
-            identity=AgentIdentity(uuid, owns_loop=True, workspace=workspace),
+            identity=AgentIdentity(uuid, owns_loop=True),
             meiva_home=home,
             user_home=Path.home(),
         )

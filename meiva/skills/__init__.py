@@ -9,7 +9,7 @@ from pathlib import Path
 
 from base.agents.prompt.profile import display_path
 from base.packages.skills.tree import Skill, Tree, flatten, identifier
-from meiva.sdk_surface.context.process import process_context
+from meiva.sdk_surface.context.process import agent_identity, process_context
 from meiva.sdk_surface.lifecycle import skill_sources
 from meiva.sdk_surface.operations.attachments import attachment_transport
 from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
@@ -78,8 +78,7 @@ from meiva.skills.skill_proxies import Namespace, SkillProxy, node_to_obj
 
 # meiva:note
 # The full namespace tree of this process's home and workspace: the bound context's, or, in a tool
-# process of an external harness (which binds none), the one its environment names (workspace from
-# the host SDK identity). That process does not know which harness started it, and Antigravity's
+# process of an external harness (which binds none), the one its environment names. That process does not know which harness started it, and Antigravity's
 # file tool refuses `~`, so it shows full paths.
 def _scan_tree() -> Tree:
     from base.packages.skills.indexing import scan_under
@@ -89,14 +88,14 @@ def _scan_tree() -> Tree:
         return scan_under(
             external_home,
             show=str,
-            workspace=attachment_transport.external_tool_workspace(),
+            workspace=agent_identity.local_workspace(),
             provider_roots=skill_sources.roots(),
         )
     context = process_context.current_context()
     return scan_under(
         context.require_meiva_home(),
         show=partial(display_path, home=context.require_user_home(), harness=context.harness),
-        workspace=None if context.identity is None else context.identity.workspace,
+        workspace=agent_identity.local_workspace(context),
         provider_roots=skill_sources.roots(),
     )
 

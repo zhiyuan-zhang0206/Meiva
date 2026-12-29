@@ -305,7 +305,7 @@ class HarnessRuntime:
                 read_field=self._slices.read,
             ),
             catalog=self._catalog,
-            identity=AgentIdentity(spec.agent, owns_loop=True, workspace=spec.workspace),
+            identity=AgentIdentity(spec.agent, owns_loop=True),
             meiva_home=spec.meiva_home,
             user_home=spec.user_home,
             rng=self._rng,

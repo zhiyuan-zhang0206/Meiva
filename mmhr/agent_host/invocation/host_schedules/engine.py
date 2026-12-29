@@ -476,9 +476,6 @@ class HostScheduleEngine:
         with self._lock:
             return self._scripts.running_slot(pid)
 
-    def workspace(self, owner: UUID) -> Path:
-        return self.launch.agent_workspace(owner)
-
     def log_file(self, scope: ScheduleScope, schedule_id: int) -> Path:
         return log_file_for(self.launch, self.databases, scope, schedule_id)
 

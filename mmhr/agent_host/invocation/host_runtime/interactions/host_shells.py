@@ -32,7 +32,7 @@ from base.daemon.pty.paths import service_socket_path
 from base.db.sqlite.schema import SchemaVersionError
 from base.db.sqlite.write import WriteConnectionRejectedError
 from base.host.boundary.untyped import object_of, object_sequence
-from base.paths import run_dir
+from base.paths import agent_workspace_path, run_dir
 from mmhr.agent_host.invocation.host_local import HostLocalWrites, VersionedValue
 from mmhr.domain.inbox import sqlite_store
 from mmhr.domain.inbox.host_write import (
@@ -268,11 +268,13 @@ class HostShells:
         home: Path,
         now: Callable[[], datetime],
         *,
+        meiva_home: Path,
         backend: PtySessionBackend | None = None,
         token_factory: Callable[[], str] | None = None,
     ) -> None:
         self._writes = writes
         self._home = home
+        self._meiva_home = meiva_home
         self._now = now
         self._db_path = home / "state" / "shells.sqlite3"
         self._closed_because: str | None = "their store is not open yet"
@@ -347,7 +349,6 @@ class HostShells:
         request: AllocateShellSession,
         *,
         alias: int | None = None,
-        workspace: Path | None = None,
     ) -> ShellSessionAllocated:
         self._writes.require_not_moving(agent)
         created = self._now().astimezone(UTC)
@@ -372,7 +373,8 @@ class HostShells:
             )
             pty_name = _pty_session_name(agent, alias, session_id, request.label)
             log_path = request.log_path
-            if log_path is None and request.is_background and workspace is not None:
+            if log_path is None and request.is_background:
+                workspace = agent_workspace_path(self._meiva_home, agent)
                 slug = request.label or "background"
                 log_path = str(workspace / ".shell_logs" / f"{session_id}_{slug}.log")
             _ = conn.execute(

@@ -23,10 +23,8 @@ from base.api_contracts.host.capabilities.host_capability_wire import (
     SearchMemory,
 )
 from base.api_contracts.host.capabilities.host_capability_wire.messages import (
-    CallerIdentity,
     HostSDKRefusal,
     HostSDKRequest,
-    IdentifyCaller,
 )
 from base.daemon.tests.host_sdk_stub import host_sdk_stub
 from base.paths import meiva_home
@@ -166,14 +164,12 @@ def _bare_child(environ: dict[str, str]) -> dict[str, dict[str, str]]:
 
 
 # meiva:note
-# The child binds no context; its environment carries only what a host gives a launched harness:
-# the SDK socket and `MEIVA_HOME`. The paths come from those two, and search reaches the host.
+# The external tool reads its local paths from launch facts. Only search reaches the Host.
 def test_a_bare_host_launched_process_reads_both_paths_and_searches(tmp_path: Path) -> None:
-    home, workspace = tmp_path / "home", tmp_path / "workspace"
+    home = tmp_path / "home"
+    workspace = home / "workspaces" / str(_AGENT)
 
-    def answer(request: HostSDKRequest) -> CallerIdentity | MemorySearchRead | HostSDKRefusal:
-        if isinstance(request, IdentifyCaller):
-            return CallerIdentity(agent=_AGENT, workspace=workspace)
+    def answer(request: HostSDKRequest) -> MemorySearchRead | HostSDKRefusal:
         if isinstance(request, SearchMemory):
             return MemorySearchRead(
                 hits=(
@@ -183,14 +179,23 @@ def test_a_bare_host_launched_process_reads_both_paths_and_searches(tmp_path: Pa
         return HostSDKRefusal(reason="invalid_request")
 
     with host_sdk_stub(answer) as stub:
-        outcomes = _bare_child({**stub.environ, "MEIVA_HOME": str(home)})
+        outcomes = _bare_child(
+            {
+                **stub.environ,
+                "MEIVA_HOME": str(home),
+                "MEIVA_AGENT_ID": str(_AGENT),
+                "MEIVA_EXTERNAL_TOOL": "1",
+            }
+        )
     pool = home / "vault" / "memory"
     assert outcomes == {
         "shared": {"value": str(pool)},
         "personal": {"value": str(workspace / "memory")},
         "search": {"value": str([str(pool / "notes" / "foo.md")])},
     }
-    assert [r.query for r in stub.requests if isinstance(r, SearchMemory)] == ["merge"]
+    assert len(stub.requests) == 1
+    [request] = stub.requests
+    assert isinstance(request, SearchMemory) and request.query == "merge"
 
 
 # meiva:note

@@ -149,7 +149,7 @@ def _setup_host(
         Lock(),
     )
     writes = HostLocalWrites(node, lambda _p, _a: False, _NoWake())
-    shells = HostShells(writes, home, clock)
+    shells = HostShells(writes, home, clock, meiva_home=home)
     shells.open()
 
     worker_identities = user_worker_identities(registry, agents, lambda _entry: "model-x")
@@ -423,7 +423,7 @@ async def test_versioned_caches_bypass_when_unheard_or_outside_state_dir(tmp_pat
 
     # A HostShells store outside host_db.parent must never cache against Changes.
     other_home = tmp_path.resolve() / "other-home"
-    other_shells = HostShells(writes, other_home, clock)
+    other_shells = HostShells(writes, other_home, clock, meiva_home=other_home)
     other_shells.open()
     with writes.changes.hear_commits(writes.node.host_db.parent):
         assert other_shells.active_counts((_ROOT,)) == {}

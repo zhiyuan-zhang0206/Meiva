@@ -117,6 +117,9 @@ def test_a_machine_schedule_binds_schedule_provenance_without_owning_the_loop(
         assert meiva.context.identity == AgentIdentity(
             agent_id=None, owns_loop=False, actor="schedule:41"
         )
+        assert meiva.files.workspace() == Path.home()
+        with pytest.raises(AttributeError, match="needs an established agent identity"):
+            _ = meiva.memory.PERSONAL_PATH
 
 
 def test_an_agent_only_launch_binds_the_shared_script_identity(tmp_path: Path) -> None:
@@ -131,6 +134,9 @@ def test_an_agent_only_launch_binds_the_shared_script_identity(tmp_path: Path) -
         assert meiva.context.identity == AgentIdentity(
             agent_id=agent_uuid(17), owns_loop=False, actor=None
         )
+        workspace = tmp_path / "home" / "workspaces" / str(agent_uuid(17))
+        assert meiva.files.workspace() == workspace
+        assert workspace / "memory" == meiva.memory.PERSONAL_PATH
 
 
 @pytest.mark.parametrize(
