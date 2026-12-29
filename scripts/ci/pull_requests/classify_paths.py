@@ -3,27 +3,37 @@
 from __future__ import annotations
 
 import sys
+import tomllib
 from pathlib import Path
 
+from base.host.boundary.json_values import is_object_dict, is_object_list
+from base.host.boundary.untyped import object_of
 from mmhr.operations.toolchain.git.repo_change import classify_change
 
-# Frontend files that backend tests read, so a change to one also runs the backend suite. A trailing
-# slash includes a directory and all its descendants. All other paths are exact.
-_BACKEND_UI_INPUTS = (
-    "ui/web/next.config.ts",
-    "ui/web/openapi.json",
-    "ui/web/package.json",
-    "ui/web/pnpm-lock.yaml",
-    "ui/web/pnpm-workspace.yaml",
-    "ui/web/src/app/live-conversation/fixtures/",
-    "ui/web/src/components/content/fixtures/",
-    "ui/web/src/lib/contracts/types-generated.ts",
-    "ui/web/src/lib/transport/host/",
-    "ui/web/tests/vitest.config.mts",
-    "ui/web/tests/vitest.flaky.config.mts",
-    "ui/web/tests/vitest.setup.ts",
-    "ui/web/tsconfig.json",
-)
+_REPO = Path(__file__).resolve().parents[3]
+
+
+def _backend_contract_inputs() -> list[str]:
+    """Read the frontend paths consumed across the Python runner boundary."""
+    document = object_of(tomllib.loads, (_REPO / "meizel.policy.toml").read_text(encoding="utf-8"))
+    if not is_object_dict(document) or not is_object_dict(graph := document.get("test-graph")):
+        raise ValueError("Expected [test-graph] in meizel.policy.toml")
+    edges = graph.get("contract-edges", [])
+    if not is_object_list(edges):
+        raise ValueError("Expected test graph contract edges")
+    paths: list[str] = []
+    for edge in edges:
+        if not is_object_dict(edge) or not is_object_list(inputs := edge.get("inputs")):
+            raise ValueError("Expected test graph contract input paths")
+        consumers = edge.get("consumers")
+        if not is_object_list(consumers):
+            raise ValueError("Expected test graph contract consumers")
+        if not any(isinstance(path, str) and not path.startswith("ui/web/") for path in consumers):
+            continue
+        paths.extend(
+            path for path in inputs if isinstance(path, str) and path.startswith("ui/web/")
+        )
+    return paths
 
 
 # The frontend and its shadow cache consume these CI entry points.
@@ -46,7 +56,7 @@ def classify(paths: list[str]) -> tuple[bool, bool]:
     frontend, backend = classify_change(runtime)
     read_by_backend = any(
         path.startswith(source) if source.endswith("/") else path == source
-        for source in _BACKEND_UI_INPUTS
+        for source in _backend_contract_inputs()
         for path in runtime
     )
     frontend_ci_changed = any(path in _FRONTEND_CI_INPUTS for path in runtime)

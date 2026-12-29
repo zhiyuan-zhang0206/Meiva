@@ -35,25 +35,27 @@ reports, missing or malformed evidence, optional empty buckets and retry reports
 and reproduces a crashed pytest and a zero-execution pytest. Forks, Dependabot
 and canonical runs use the same test verdict.
 
-## Test cache shadow mode
+## Test result cache
 
-The pytest and Vitest shadow plans run alongside the required test jobs. The
-required jobs continue to run their whole suites and validate their original
-JUnit reports. The shadow report jobs wait for their plans and runner
-artifacts, then summarize hit rate, proposed skips that failed, and estimated
-testcase time saved. Testcase time sums durations across workers.
+Pull requests can reuse verified file passes in the static pytest and primary
+Vitest lanes. Each runner checks the plan against its clean checkout and
+actual invocation before it takes a selection. A missing plan or a plan with
+no usable selection runs the full lane. If an intended active pytest shard
+cannot use its plan, that shard runs the complete lane so the gate has full
+coverage even when other shards received the plan.
 
-Each v2 plan uses the runner's collected inventory, dependency lock and runtime
-versions. Evidence from the test job binds its actual invocation, before and
-after source snapshots, exit code and unchanged JUnit bytes. The report checks
-the evidence in strict mode before recording or exporting passes. The Python
-report waits for five shards because pytest-split can spread one file over
-different shards. The Vitest report uses the main configuration's JUnit; the
-serial flaky suite retains its own gate.
+Active pytest assigns whole files to five deterministic groups. The required
+backend check needs a strict audit of every group's evidence or a passing
+complete fallback run. Vitest verifies active evidence inside the required
+frontend job. A group with an empty verified selection omits its test process
+and JUnit. The separate flaky Vitest gate still runs its own config.
 
-The Actions cache restores the current ref first and can fall back to main.
-The v2 namespace isolates these snapshots from v1. PR snapshots stay scoped to
-their merge ref.
+Scheduled and manually dispatched CI run the full suites and audit the
+proposed skips in shadow mode. The scheduled main run seeds the canonical
+cache. A failing cache hit raises a warning. Successful strict reports publish
+new test-file passes on the current ref. Pull requests can restore their own
+snapshot or fall back to main. The reported seconds are testcase durations
+observed in a shadow run.
 
 ## Executed-test counts
 
