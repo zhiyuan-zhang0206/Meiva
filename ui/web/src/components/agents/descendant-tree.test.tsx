@@ -14,7 +14,6 @@ const HELPER: DescendantNode = {
   harness: "claude_code",
   shellsCount: 2,
   schedulesCount: 1,
-  descendantsCount: 0,
   shells: [
     { task_id: "a", kind: "shell", source: "harness", status: "running", label: "npm run watch", started_at: null, inspectable: false },
     { task_id: "b", kind: "shell", source: "harness", status: "running", label: null, started_at: null, inspectable: false },
@@ -73,5 +72,37 @@ describe("DescendantTree hover card", () => {
     expect(card.getByText("1 active schedule")).toBeTruthy();
     expect(card.queryByText("npm run watch")).toBeNull();
     expect(card.queryByText("Check the build")).toBeNull();
+  });
+
+  it("omits the descendant badge on parent rows whose children are already listed", () => {
+    const parentAgent = "0190a000-0000-7000-8000-00000045a334" as AgentUuid;
+    const child: DescendantNode = {
+      ...HELPER,
+      key: "child-1",
+      label: "Child worker",
+      shellsCount: 0,
+      schedulesCount: 0,
+      shells: [],
+      schedules: [],
+      children: [],
+    };
+    const parent: DescendantNode = {
+      ...HELPER,
+      key: parentAgent,
+      agent: parentAgent,
+      label: "Parent worker",
+      shellsCount: 1,
+      schedulesCount: 1,
+      children: [child],
+    };
+    renderWithProviders(<DescendantTree nodes={[parent]} onInspect={vi.fn()} />, { wallNow: () => 0 });
+    const tree = within(screen.getByTestId("descendant-tree"));
+    expect(tree.getByText("Parent worker")).toBeTruthy();
+    expect(tree.getByText("Child worker")).toBeTruthy();
+    expect(tree.getByRole("button", { name: "1 running shell" })).toBeTruthy();
+    expect(tree.getByRole("button", { name: "1 active schedule" })).toBeTruthy();
+    expect(tree.queryByTestId("activity-count")).toBeNull();
+    expect(tree.queryByRole("button", { name: /active descendant/i })).toBeNull();
+    expect(tree.queryByText(/active descendant/i)).toBeNull();
   });
 });

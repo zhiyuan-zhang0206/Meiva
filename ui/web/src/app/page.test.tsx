@@ -363,7 +363,7 @@ it.each([false, true])("counts only unshown active descendants in the sidebar an
   expect(tree.queryByText(/Visible child/)).toBeNull();
   const workerRow = tree.getByText("#103 · Unshown Worker").closest("li")!;
   expect(within(workerRow).getByText("Harness helper")).toBeTruthy();
-  expect(within(workerRow).getByRole("button", { name: "1 active descendant" })).toBeTruthy();
+  expect(within(workerRow).queryByRole("button", { name: /active descendant/ })).toBeNull();
 });
 
 // meiva:note

@@ -26,7 +26,6 @@ export interface DescendantNode {
   /** What it started itself; the lists may be shorter than the counts. */
   readonly shellsCount: number;
   readonly schedulesCount: number;
-  readonly descendantsCount: number;
   /** Background work of its own that it cannot list. */
   readonly hasLiveBackground?: boolean;
   readonly shells: readonly LiveShell[];
@@ -75,7 +74,6 @@ export function descendantTree(
         lastActiveAt: item.last_active_at ?? item.started_at,
         shellsCount: item.active_shells_count,
         schedulesCount: item.active_schedules_count,
-        descendantsCount: children.reduce((count, child) => count + 1 + child.descendantsCount, 0),
         hasLiveBackground: item.has_live_background ?? undefined,
         shells: item.shells ?? [],
         schedules: item.active_schedules ?? [],

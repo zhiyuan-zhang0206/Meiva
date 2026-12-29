@@ -193,12 +193,14 @@ keeps its own fixed column. A row with none of the three renders no activity cel
 6px of leading padding (plus descendant indent) and 6px (`pr-1.5`) of trailing
 padding after the working slot. The attention mark (`AttentionMark`) is absolutely
 placed right of the ring, so it shifts nothing whether or not it shows.
-The `Bot` badge counts the active descendants in the Agent's own
+The `Bot` badge on a sidebar row counts the active descendants in the Agent's own
 [Descendants tree](../../../../../docs/conventions/architecture/vocabulary.md#domain-truth-vs-ui-visibility-projection).
 It appears from one onward as a corner badge inside its cell, backed by the row's
-background so the count never widens the cell. The composer dock shows the same
-count. Background Shells and Schedules cover what the row's Agent started
-itself. Their exact counts are available through button labels or screen-reader text.
+background so the count never widens the cell. The composer dock tab and panel
+header show the same total; rows inside the Descendants tree omit the `Bot` badge
+because their children are already expanded directly beneath them, keeping only
+Background Shells and Schedules icons for what each descendant started itself.
+Their exact counts are available through button labels or screen-reader text.
 The three icons have no hover previews, titles or status dots. Clicking one
 selects that Agent, closes the mobile drawer if open, and expands the matching
 composer dock tab, including after a manual collapse. Agent names keep their
