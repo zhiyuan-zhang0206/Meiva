@@ -19,6 +19,7 @@ permissions:
 env:
   # uv reads UV_FROZEN=1 as --frozen: CI never rewrites uv.lock; a stale lock fails the run.
   UV_FROZEN: "1"
+  STATIC_TEST_CACHE_KEY: static-test-cache-v1-${{ github.ref }}-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 concurrency:
   # PRs group by ref only, so a new push cancels the superseded run. Every
@@ -596,6 +597,71 @@ jobs:
           echo "Running basedpyright on ${#targets[@]} impacted module(s)."
           time uv run basedpyright --threads 2 "${targets[@]}"
 
+  backend-static-cache-plan:
+    name: backend static test cache plan (shadow)
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/zhiyuan-zhang0206/meiva-ci-runner@sha256:a17652b71203a57be18bd343938fc20d8227ccb40010aba8067a08b0e74b3029
+    defaults:
+      run:
+        shell: bash
+    timeout-minutes: 5
+    continue-on-error: true
+    needs: [classify]
+    if: needs.classify.outputs.backend == 'true'
+    outputs:
+      artifact-id: ${{ steps.snapshot.outputs.artifact-id }}
+    steps:
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Restore static test passes
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tmp/static-shadow/passes.jsonl
+          key: ${{ env.STATIC_TEST_CACHE_KEY }}
+          restore-keys: |
+            static-test-cache-v1-${{ github.ref }}-
+            static-test-cache-v1-refs/heads/main-
+
+      - name: Install the pinned meizel
+        id: meizel
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/meizel
+
+      - name: Plan the whole static lane
+        id: plan
+        if: steps.meizel.outcome == 'success'
+        continue-on-error: true
+        run: |
+          python_bin="$(python3 scripts/provision/project_python.py)"
+          mkdir -p tmp/static-shadow
+          if [[ -s tmp/static-shadow/passes.jsonl ]] &&
+            ! "$python_bin" -m meizel test-cache import tmp/static-shadow/passes.jsonl; then
+            echo "::warning::Could not import static test passes. Planning with an empty cache."
+            rm tmp/static-shadow/passes.jsonl
+          fi
+          # Distribution and JUnit settings belong to individual shards. The plan covers all cases.
+          "$python_bin" -m meizel test-cache plan --lane static \
+            --pytest-arg=--test-environment=static \
+            --pytest-arg=-W --pytest-arg=error::pytest.PytestUnhandledThreadExceptionWarning \
+            > tmp/static-shadow/plan.json
+
+      - name: Upload the static shadow snapshot
+        id: snapshot
+        if: steps.plan.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: static-test-cache-plan-${{ github.run_attempt }}
+          path: tmp/static-shadow/
+          if-no-files-found: error
+
   backend-static-tests:
     name: backend static tests (${{ matrix.group }})
     runs-on: ubuntu-24.04
@@ -727,6 +793,23 @@ jobs:
         run: |
           echo "::error::Could not publish the validated static shard pass after retrying."
           exit 1
+
+      - name: Name the failed static JUnit for shadow reporting
+        if: ${{ !cancelled() && failure() && steps.validate-static.outcome == 'failure' }}
+        continue-on-error: true
+        run: |
+          junit=tmp/junit-backend-static-${{ matrix.group }}.xml
+          if [[ -f "$junit" ]]; then cp "$junit" "tmp/failed-$STATIC_PASS.xml"; fi
+
+      - name: Upload failed static JUnit for shadow reporting
+        if: ${{ !cancelled() && failure() && steps.validate-static.outcome == 'failure' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-${{ env.STATIC_PASS }}
+          path: tmp/failed-${{ env.STATIC_PASS }}.xml
+          if-no-files-found: ignore
 
   # meiva:note
   # The whole tree on every change, whatever it touches: meizel judges Python, TypeScript and the
@@ -1303,6 +1386,65 @@ jobs:
               raise SystemExit(f"::error::Missing static shard passes for groups: {missing}")
           print(f"Verified {len(latest)} static shard passes")
           PY
+
+  backend-static-cache-report:
+    name: backend static test cache report (shadow)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    continue-on-error: true
+    needs: [classify, backend-static-cache-plan, backend-static-tests]
+    if: ${{ !cancelled() && needs.backend-static-cache-plan.outputs.artifact-id != '' }}
+    env:
+      STATIC_PASS_PREFIX: static-pass-${{ github.run_id }}-${{ needs.classify.outputs.classify_attempt }}-
+    steps:
+      - id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned meizel
+        id: meizel
+        if: steps.checkout.outcome == 'success'
+        continue-on-error: true
+        uses: ./.github/actions/meizel
+
+      - name: Download the static shadow snapshot
+        id: snapshot
+        if: steps.meizel.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.backend-static-cache-plan.outputs.artifact-id }}
+          path: tmp/static-shadow-input
+
+      - name: Download static JUnit reports
+        id: junit
+        if: steps.snapshot.outcome == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: '*${{ env.STATIC_PASS_PREFIX }}*'
+          path: tmp/static-shadow-reports
+          merge-multiple: true
+
+      - name: Report shadow results and refresh passes
+        id: report
+        if: steps.junit.outcome == 'success'
+        continue-on-error: true
+        env:
+          RECORD_RUN: ${{ needs.backend-static-tests.result == 'success' && format('{0}-{1}', github.run_id, github.run_attempt) || '' }}
+        run: >-
+          python3 -m scripts.ci.test_cache_shadow
+          --snapshot tmp/static-shadow-input --reports tmp/static-shadow-reports
+          --prefix "$STATIC_PASS_PREFIX" --shards 5 --summary "$GITHUB_STEP_SUMMARY"
+          --record-run "$RECORD_RUN" --export-cache tmp/static-shadow/passes.jsonl
+
+      - name: Save static test passes
+        if: ${{ steps.report.outcome == 'success' && hashFiles('tmp/static-shadow/passes.jsonl') != '' }}
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tmp/static-shadow/passes.jsonl
+          key: ${{ env.STATIC_TEST_CACHE_KEY }}
 
   backend-test-counts:
     name: backend test counts (all shards)

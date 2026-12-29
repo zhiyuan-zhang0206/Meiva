@@ -118,3 +118,36 @@ def test_partial_retry_takes_the_latest_receipt_of_each_shard(tmp_path: Path) ->
     ran = _verify(tmp_path, current=2)
     assert ran.returncode == 1, ran.stdout + ran.stderr
     assert not (tmp_path / "tmp/static-verified/junit-backend-static-1.xml").exists()
+
+
+def test_shadow_jobs_observe_static_pytest_without_owning_its_verdict() -> None:
+    jobs = _jobs(_load_workflow(_CI_WORKFLOW), "ci.yml")
+    plan = jobs["backend-static-cache-plan"]
+    static = jobs["backend-static-tests"]
+    report = jobs["backend-static-cache-report"]
+
+    assert plan["continue-on-error"] is True
+    assert static["needs"] == ["classify"]
+    assert static["if"] == "${{ needs.classify.outputs.backend == 'true' }}"
+    assert {"backend-static-cache-plan", "backend-static-tests"} <= set(
+        cast("list[str]", report["needs"])
+    )
+
+    pytest_step = _string(_step(static, "Run static pytest contracts")["run"], "static pytest")
+    assert "--splits ${{ strategy.job-total }} --group ${{ matrix.group }}" in pytest_step
+    assert "shadow" not in pytest_step
+    planned = _string(_step(plan, "Plan the whole static lane")["run"], "shadow plan")
+    for option in (
+        "--test-environment=static",
+        "error::pytest.PytestUnhandledThreadExceptionWarning",
+    ):
+        assert option in pytest_step
+        assert f"--pytest-arg={option}" in planned
+
+    assert report["continue-on-error"] is True
+    assert "backend-static-cache-report" not in cast("list[str]", jobs["pr-result"]["needs"])
+    assert "backend-static-cache-report" not in cast("list[str]", jobs["backend"]["needs"])
+    report_step = _string(
+        _step(report, "Report shadow results and refresh passes")["run"], "report"
+    )
+    assert f"--shards {len(_GROUPS)} " in report_step

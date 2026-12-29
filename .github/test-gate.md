@@ -35,6 +35,24 @@ reports, missing or malformed evidence, optional empty buckets and retry reports
 and reproduces a crashed pytest and a zero-execution pytest. Forks, Dependabot
 and canonical runs use the same test verdict.
 
+## Static test cache shadow mode
+
+The optional shadow jobs measure which static test files could reuse a previous
+pass. The planner runs in parallel with the five static pytest shards. The
+shards execute in full, and JUnit remains the source of the required verdict.
+The **backend static test cache report (shadow)** job waits for both and
+summarizes the plan hit rate, false positives, unbounded inputs, and estimated
+testcase time saved. The time sums pytest testcase durations for
+passing cache hits across the shards. Parallel execution makes it different from
+wall-clock savings.
+
+The report compares the whole-lane plan with the latest JUnit for each shard.
+A failure in any shard makes a planned hit a false positive and raises a warning.
+The pass snapshot advances only when the static matrix passes and has all five
+validated reports, since pytest-split can spread one file across multiple shards.
+A run restores its ref's cache first and can fall back to the cache from `main`.
+PR snapshots stay scoped to their merge ref.
+
 ## Executed-test counts
 
 The same step counts the tests from the JUnit report pytest already wrote

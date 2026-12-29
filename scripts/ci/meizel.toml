@@ -1,10 +1,10 @@
-exports = ["cli.py", "pull_requests", "rust_bridge_parity_check.py", "scale_benchmark.py", "scale_benchmark_report.py", "shard_counts.py", "tests"]
+exports = ["cli.py", "pull_requests", "rust_bridge_parity_check.py", "scale_benchmark.py", "scale_benchmark_report.py", "shard_counts.py", "test_cache_shadow.py", "tests"]
 
 [uses]
 "cli.py" = ["pull_requests"]
 "pull_requests" = ["collection_tracebacks.py"]
 "scale_benchmark.py" = ["scale_benchmark_report.py"]
-"tests" = ["collection_tracebacks.py", "dependency_audit.py", "host_marks_census.py", "pull_requests", "rust_bridge_parity_check.py", "scale_benchmark.py"]
+"tests" = ["collection_tracebacks.py", "dependency_audit.py", "host_marks_census.py", "pull_requests", "rust_bridge_parity_check.py", "scale_benchmark.py", "test_cache_shadow.py"]
 
 [roots]
 "cli.py" = { kinds = ["clock", "environ", "platform", "argv"], why = "pull-request tools entry: its __main__ block builds the process clock from SYSTEM_TIMERS and the host of this process with Host.system(), handing it the process environment, once before calling main(); the __main__ guard reads argv[1:] once and hands it to main" }
