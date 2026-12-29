@@ -26,6 +26,16 @@ _BACKEND_UI_INPUTS = (
 )
 
 
+# The frontend and its shadow cache consume these CI entry points.
+_FRONTEND_CI_INPUTS = (
+    ".github/actions/meizel/action.yml",
+    ".github/workflows/ci.yml",
+    "scripts/ci/pull_requests/classify_paths.py",
+    "scripts/ci/test_cache_evidence.py",
+    "scripts/ci/test_cache_shadow.py",
+)
+
+
 def classify(paths: list[str]) -> tuple[bool, bool]:
     """Return whether frontend work and backend work apply."""
     runtime = [
@@ -39,7 +49,8 @@ def classify(paths: list[str]) -> tuple[bool, bool]:
         for source in _BACKEND_UI_INPUTS
         for path in runtime
     )
-    return frontend, backend or read_by_backend
+    frontend_ci_changed = any(path in _FRONTEND_CI_INPUTS for path in runtime)
+    return frontend or frontend_ci_changed, backend or read_by_backend
 
 
 # Rust runtime crates and the CI wiring that gates them.

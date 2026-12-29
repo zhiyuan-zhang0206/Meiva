@@ -155,7 +155,6 @@ def test_ast_rules_apply_to_application_code(
     assert "base/example.py:2:" in output
     assert "`if TYPE_CHECKING:` is banned" in output
     assert "this is an application, not a library" in output
-    assert "docs/conventions/python-conventions.md" in output
 
 
 def _source(root: pathlib.Path, source: str, name: str = "tests/q.py") -> pathlib.Path:

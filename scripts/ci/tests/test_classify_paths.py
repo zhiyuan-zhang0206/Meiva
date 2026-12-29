@@ -12,10 +12,15 @@ from scripts.ci.pull_requests.classify_paths import classify, classify_rust
         ("ui/web/openapi.json", (True, True)),
         ("tests/integration/browser_http/fixtures/page.md", (False, True)),
         ("meiva/shell/background.py", (False, True)),
-        (".github/workflows/ci.yml", (False, True)),
+        (".github/workflows/ci.yml", (True, True)),
+        (".github/actions/meizel/action.yml", (True, True)),
+        ("scripts/ci/test_cache_evidence.py", (True, True)),
+        ("scripts/ci/test_cache_shadow.py", (True, True)),
+        ("scripts/ci/pull_requests/classify_paths.py", (True, True)),
+        ("scripts/ci/shard_counts.py", (False, True)),
     ],
 )
-def test_only_documents_and_frontend_changes_skip_the_backend(
+def test_classify_selects_the_suites_that_consume_each_path(
     path: str, expected: tuple[bool, bool]
 ) -> None:
     assert classify([path]) == expected
