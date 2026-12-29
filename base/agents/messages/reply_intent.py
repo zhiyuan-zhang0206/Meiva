@@ -114,12 +114,13 @@ def evaluate_assistant_payload_visibility(
 ) -> AssistantVisibility:
     """Classify a raw `assistant_message` payload without mutating stored text.
 
-    External Bridge rows (`reply_mode == "bridge"`) bypass prefix filtering completely.
+    External Bridge rows honor an explicit marker and default to visible for plain text.
     Managed native-session unmatched rows (`source == "native"` without explicit mode or
     visibility policy) remain private. All other modes reuse `resolve_agent_reply`.
     """
     if reply_mode == "bridge":
-        return AssistantVisibility(display_text=payload, user_facing=True)
+        display_text, visible = parse_reply_visibility(payload) or (payload, True)
+        return AssistantVisibility(display_text=display_text, user_facing=visible)
     if source == "native" and reply_mode is None and not explicit_visibility:
         return AssistantVisibility(display_text=payload, user_facing=False)
     if reply_mode == "naive":

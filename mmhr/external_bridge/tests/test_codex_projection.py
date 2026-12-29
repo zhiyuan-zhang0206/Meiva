@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path
 
@@ -100,8 +101,36 @@ def test_reasoning_streams_and_finalizes_with_authoritative_timing() -> None:
     assert final.ended_at == "2023-11-14T22:13:25+00:00"
 
 
-def _projections(payloads: list[object]) -> list[BridgeProjection]:
+def _projections(payloads: Sequence[object]) -> list[BridgeProjection]:
     return [p for p in payloads if isinstance(p, BridgeProjection)]
+
+
+def test_assistant_text_is_projected_only_when_the_item_completes() -> None:
+    thread_id = "thread-proj"
+    reading = CodexReading(thread_id)
+    item = {"type": "agentMessage", "id": "msg-1", "text": "MEIVA_"}
+    project_frame(
+        reading,
+        ("item/started", {"turnId": "t1", "item": item}),
+        thread_id=thread_id,
+    )
+    project_frame(
+        reading,
+        ("item/agentMessage/delta", {"turnId": "t1", "itemId": "msg-1", "delta": "MEIVA_H"}),
+        thread_id=thread_id,
+    )
+    assert _projections(reading.unsent) == []
+
+    text = "MEIVA_HIDE_FROM_USER\nBridge work log"
+    project_frame(
+        reading,
+        ("item/completed", {"turnId": "t1", "item": item | {"text": text}}),
+        thread_id=thread_id,
+    )
+    (projection,) = _projections(reading.unsent)
+    assert projection.item.reply_mode == "bridge"
+    assert projection.item.payload == text
+    assert projection.item.activity_pending is None
 
 
 def _sample_tools_turn(image_path: str) -> DesktopTurn:

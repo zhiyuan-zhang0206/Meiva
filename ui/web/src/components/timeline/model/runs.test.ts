@@ -50,7 +50,7 @@ describe("classifyItem", () => {
   it("agent_chat and human inbound are primary; non-user-facing agent_chat is secondary", () => {
     expect(classifyItem(item("assistant_message"))).toBe("primary");
     expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "naive", payload: "hello" }))).toBe("primary");
-    expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "bridge", payload: "MEIVA_HIDE_FROM_USER\nverbatim" }))).toBe("primary");
+    expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "bridge", payload: "MEIVA_HIDE_FROM_USER\ninternal" }))).toBe("secondary");
     expect(classifyItem(item("assistant_message", null, undefined, { reply_mode: "prefix", payload: "internal" }))).toBe("secondary");
     expect(classifyItem(item("user_message", "user"))).toBe("primary");
   });

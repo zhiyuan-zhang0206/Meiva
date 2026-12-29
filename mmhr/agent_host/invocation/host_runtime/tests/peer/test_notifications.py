@@ -21,6 +21,8 @@ from base.api_contracts.conversation.live_chat import (
     MarkChatUnread,
     SetChatVisibility,
 )
+from base.api_contracts.external_bridge.wire import BridgeBinding, BridgeItemRef, BridgeProjection
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.host.self_capability import AskQuery, CloseQuestionQuery, DisplayToUserQuery
 from base.host.boundary.untyped import object_of
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
@@ -35,6 +37,7 @@ from mmhr.agent_host.invocation.host_runtime.capabilities.self_capability import
     SelfAccess,
     SelfCapability,
 )
+from mmhr.agent_host.invocation.host_runtime.interactions.bridge_daemon.events import apply_events
 from mmhr.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -362,6 +365,53 @@ async def test_host_route_serves_unread_from_a_real_inline_publication_and_advan
         ),
     )
     assert await _snapshot(world) == NotificationSnapshot(unavailable_hosts=(), notifications=())
+
+
+async def test_bridge_hidden_reply_does_not_replace_or_create_an_unread_notification(
+    tmp_path: Path,
+) -> None:
+    world = _World(tmp_path, {AGENT: _AgentSpec(label="Builder")})
+    binding = BridgeBinding(
+        agent_uuid=AGENT, binding_id="a" * 32, provider="codex", native_session_id="session-1"
+    )
+    visible = BridgeProjection(
+        provider_turn_id="turn-1",
+        provider_item_id="visible",
+        follows=None,
+        item=TimelineItem(
+            item_id="visible",
+            kind="assistant_message",
+            payload="MEIVA_DISPLAY_TO_USER\nBridge answer",
+        ),
+    )
+    hidden = BridgeProjection(
+        provider_turn_id="turn-1",
+        provider_item_id="hidden",
+        follows=BridgeItemRef(provider_turn_id="turn-1", provider_item_id="visible"),
+        item=TimelineItem(
+            item_id="hidden",
+            kind="assistant_message",
+            payload="MEIVA_HIDE_FROM_USER\nBridge work log",
+        ),
+    )
+    with world.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_events(conn, binding, [visible])
+    visible_seq = _latest_publication_seq(world, AGENT)
+    (notification,) = (await _snapshot(world)).notifications
+    assert notification.body == "Bridge answer"
+
+    with world.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        apply_events(conn, binding, [hidden])
+    assert (await _snapshot(world)).notifications == (notification,)
+    projection = ProjectionReader(world.writes)
+    assert await projection.read_latest_reply(AGENT) == "Bridge answer"
+    assert await projection.read_latest_output(AGENT) == "Bridge work log"
+
+    _chat_view(
+        world, AGENT, AdvanceChatSeen(action="advance_chat_seen", up_to_seq=str(visible_seq))
+    )
+    assert _attention(world, AGENT) == (False, False)
+    assert (await _snapshot(world)).notifications == ()
 
 
 async def test_manual_unread_alone_creates_and_clears_no_notification(tmp_path: Path) -> None:

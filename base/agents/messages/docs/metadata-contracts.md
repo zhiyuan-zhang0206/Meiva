@@ -51,7 +51,10 @@ The hosted external harnesses receive visibility instructions in their prompt an
 finalized reply.
 
 `meiva_explicit_visibility` marks new checkpoint output. Meiva Harness chat SSE carries the corresponding `explicit_visibility` field.
-Timeline v5 (`agent.db` `user_version = 5`) stores the raw, unmutated `assistant_message` payload alongside objective provenance in `meta_json` (`reply_mode`: `"naive" | "prefix" | "bridge"`, `non_human_wake`, `explicit_visibility`), with no persisted `user_facing` column. Both Python (`base.agents.messages.reply_intent.evaluate_assistant_payload_visibility`, wrapped by `mmhr/domain/timeline/visibility.py`) and TypeScript (`ui/web/src/components/timeline/model/visibility.ts`) classify visibility and strip prefixes exclusively at read time; External Bridge rows (`reply_mode = "bridge"`) bypass prefix filtering completely. Historical output without the marker retains
+Timeline v5 stores raw assistant text and its provenance so the Host and browser can apply
+the same visibility protocol at read time. The External Bridge accepts explicit visibility
+markers and keeps unmarked replies visible for sessions that do not use the protocol.
+Historical output without the marker retains
 its wake-based projection. A fresh background wake includes a concise silent `Non-human wake.` reminder; the visibility rule remains resident in the system prompt rather than repeating on each inbound message, and wake source no longer decides new text visibility.
 The frontend generates the marker constants from
 `base/agents/messages/reply_intent.py`.
