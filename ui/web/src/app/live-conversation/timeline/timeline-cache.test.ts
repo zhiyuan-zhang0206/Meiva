@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 
 import { createTimelineState, orderedTimelineItems } from "./timeline";
+import { latestSuggestions, tailSeq, toBackendTimelineItem } from "./timeline-view-model";
 import {
   applyLiveFrame,
   CACHED_CONVERSATIONS_MAX,
@@ -129,5 +130,41 @@ describe("retainTimeline", () => {
     expect(queryClient.getQueryData(timelineQueryKey("a0"))).toBeDefined();
     expect(queryClient.getQueryData(timelineQueryKey("extra"))).toBeDefined();
     expect(queryClient.getQueryCache().findAll({ queryKey: ["live-timeline"] })).toHaveLength(CACHED_CONVERSATIONS_MAX);
+  });
+});
+
+
+describe("turn previews", () => {
+  const running = { type: "run_state", active_turn_id: "turn-1", run_status: "running" } as const;
+  const preview = item(60, { item_id: "preview:turn-1:reply", turn_id: "turn-1", status: "streaming" });
+
+  it("discards only that turn's preview when it closes, keeping committed history", () => {
+    const initial = applyLiveFrame(cached([item(1)]), running);
+    const drafting = applyLiveFrame(initial, { type: "item_upsert", rev: preview.rev, item: preview });
+    const working = item(61, { item_id: "preview:turn-1:reasoning", turn_id: "turn-1" });
+    const alongside = applyLiveFrame(drafting, { type: "item_upsert", rev: working.rev, item: working });
+    const stop = { ...preview, status: "interrupted", body_state: "unavailable", payload: "" } as const;
+    const closed = applyLiveFrame(alongside, { type: "item_upsert", rev: stop.rev, item: stop });
+    const recorded = item(2);
+    const finalized = applyLiveFrame(closed, { type: "item_upsert", rev: recorded.rev, item: recorded });
+    expect(ids(finalized)).toEqual(["i1", "i2"]);
+  });
+
+  it("clears an ended preview if it lost its closing frame while disconnected", () => {
+    const held = cached([item(1), preview]);
+    const resynced = reconcileTail(held, held, page([item(1), item(2)]), 0);
+    expect(ids(resynced)).toEqual(["i1", "i2"]);
+    const caughtUp = applyLiveFrame(held, { type: "run_state", active_turn_id: null, run_status: "idle" });
+    expect(ids(caughtUp)).toEqual(["i1"]);
+  });
+
+  it("keeps preview text out of quote actions, suggestions, and seen positions", () => {
+    const held = cached([item(1, { meta: { suggestions: ["From the record"] } }), preview]);
+    const ordered = orderedTimelineItems(held.itemsById);
+    expect(tailSeq(ordered)).toBe("1");
+    expect(latestSuggestions(ordered)).toEqual(["From the record"]);
+    const latest = ordered[1];
+    const agent = "0190a000-0000-7000-8000-00000045a121";
+    expect(toBackendTimelineItem(latest, agent).runtimeQuoteEligible).toBe(false);
   });
 });

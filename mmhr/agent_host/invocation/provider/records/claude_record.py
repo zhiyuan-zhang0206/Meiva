@@ -304,10 +304,10 @@ def _claude_turn_view(context: ClaudeRecordContext, turn: LedgerTurn) -> _Claude
 
 
 def _claude_reply_blocks(
-    context: ClaudeRecordContext, turn: LedgerTurn, view: _ClaudeTurnView
+    context: ClaudeRecordContext, turn: LedgerTurn, view: _ClaudeTurnView, rows: Sequence[RecordRow]
 ) -> tuple[str, ...]:
     return _reply_blocks(
-        context.rows.read(view.span),
+        rows,
         session_id=context.session_id,
         origin="harness" if turn.origin is TurnOrigin.HARNESS else "input",
         turn_id=claude_turn_identity(context.session_id, turn),
@@ -319,30 +319,32 @@ def read_claude_turn_reply_blocks(
     context: ClaudeRecordContext, provider_turn_id: str
 ) -> tuple[str, ...]:
     turn = claude_turn_for_identity(context, provider_turn_id)
-    return _claude_reply_blocks(context, turn, _claude_turn_view(context, turn))
+    view = _claude_turn_view(context, turn)
+    return _claude_reply_blocks(context, turn, view, context.rows.read(view.span))
 
 
 def read_claude_turn_reply(context: ClaudeRecordContext, provider_turn_id: str) -> str:
     return "\n".join(read_claude_turn_reply_blocks(context, provider_turn_id))
 
 
-def read_claude_turn_reply_with_work(
+def read_claude_turn_reply_with_work[T](
     context: ClaudeRecordContext,
     provider_turn_id: str,
     input_key: str | None,
     *,
-    project_reply: Callable[[tuple[str, ...]], str | None],
-) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+    project_reply: Callable[[tuple[str, ...]], T],
+) -> tuple[T, tuple[TimelineItem, ...]] | None:
     turn = claude_turn_for_identity(context, provider_turn_id)
     if input_key is not None and input_key not in turn.inputs:
         return None
     view = _claude_turn_view(context, turn)
-    return project_reply(_claude_reply_blocks(context, turn, view)), project_work_record(
+    rows = context.rows.read(view.span)
+    return project_reply(_claude_reply_blocks(context, turn, view, rows)), project_work_record(
         "claude_code",
         None if turn.origin is TurnOrigin.HARNESS else turn.inputs[0],
         tuple(
             row
-            for row in context.rows.read(view.span)
+            for row in rows
             if row.fields.get("sessionId") == context.session_id
             and row.fields.get("isSidechain") is False
         ),

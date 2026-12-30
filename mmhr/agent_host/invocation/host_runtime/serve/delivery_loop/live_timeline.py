@@ -3,16 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Generator, Sequence
+from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from itertools import takewhile
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind, TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineBodyState,
+    TimelineItemKind,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
 from base.api_contracts.harness.arp.events import ArpEvent, TurnStarted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.api_contracts.runtime.events import MAX_SEQ
+from base.lm.harness.session.transcript.call_order import (
+    PlacedOutput,
+    call_of_output,
+    call_place,
+)
 from base.log import logger
 from mmhr.agent_host.invocation.projected_turn import ProviderTurn
 from mmhr.agent_host.invocation.provider.records.work_steps import (
@@ -20,8 +32,16 @@ from mmhr.agent_host.invocation.provider.records.work_steps import (
     appended_text,
 )
 from mmhr.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
+from mmhr.domain.timeline.mapping import (
+    PREVIEW_ITEM_PREFIX,
+    normalize_utc_iso,
+    timeline_item_write_from_item,
+)
+from mmhr.domain.timeline.v4_store import timeline_wire_item
 
 from .lane_records import LaneRecords
+
+_PREVIEW_SEQ_START = MAX_SEQ - (1 << 32)
 
 
 @dataclass(slots=True)
@@ -35,9 +55,12 @@ class TurnView:
     steps: ProviderWorkSteps
     drafts: ProviderReplyDrafts
     items: dict[str, TimelineItem] = field(default_factory=dict)
-    # The `rev` of each row that text is appended to, or None for one that nobody can watch: the
-    # timeline refused it, or it is final. Its whole text is saved when it is complete.
-    stream_revs: dict[str, str | None] = field(default_factory=dict)
+    previews: dict[str, TimelineItemV4] = field(default_factory=dict)
+    revision: int = 0
+    finished: bool = False
+
+    def preview_id(self, item_id: str) -> str:
+        return f"{PREVIEW_ITEM_PREFIX}{self.selection}:{item_id}"
 
 
 @contextmanager
@@ -102,6 +125,8 @@ class LiveTimeline:
     async def observe(
         self, agent: UUID, view: TurnView, event: ArpEvent, keys: Collection[str]
     ) -> None:
+        if view.finished or self.publish_item is None:
+            return
         with _only_shown(agent):
             await view.drafts.observe(event, view.turn.turn_id, admitted=True)
             await view.steps.observe(
@@ -113,9 +138,25 @@ class LiveTimeline:
             )
 
     async def finish(self, agent: UUID, view: TurnView) -> None:
-        """Save the open text of a turn, which lives only in memory, before its record is read."""
-        with _only_shown(agent):
-            await view.steps.finish()
+        """Discard the turn's overlay before its record is shown."""
+        if view.finished:
+            return
+        view.finished = True
+        last = next(iter(view.previews.values()), None)
+        view.previews.clear()
+        view.items.clear()
+        if last is not None:
+            with _only_shown(agent):
+                self._publish(
+                    agent,
+                    last.model_copy(
+                        update={
+                            "status": TimelineItemStatus.INTERRUPTED,
+                            "payload": "",
+                            "body_state": TimelineBodyState.UNAVAILABLE,
+                        }
+                    ),
+                )
 
     async def close_left_open(self, agent: UUID, running_turn: str | None) -> None:
         """Close the steps of a turn that ended, or was killed, before they did.
@@ -125,11 +166,6 @@ class LiveTimeline:
             for item in await self.records.close_steps(agent, running_turn):
                 await self._publish_enriched(agent, item)
 
-    async def mark_delivered(self, agent: UUID, inbox_ids: Sequence[int]) -> None:
-        with _only_shown(agent):
-            for item in await self.records.mark_delivered(agent, inbox_ids):
-                self._publish(agent, item)
-
     def _publish(self, agent: UUID, item: TimelineItemV4) -> None:
         if self.publish_item is None:
             self.changed(agent)
@@ -137,50 +173,85 @@ class LiveTimeline:
             self.publish_item(agent, item)
 
     async def _publish_draft(self, agent: UUID, view: TurnView, item_id: str, text: str) -> None:
-        if not text or self.publish_delta is None or self.publish_item is None:
+        if not text or self.publish_delta is None:
             return
-        if item_id not in view.stream_revs:
-            stored = await self.records.open_reply(
-                agent,
-                item_id,
-                turn_id=view.selection,
-                provider_turn=view.provider_turn,
-                harness=view.harness,
+        opened = view.previews.get(item_id)
+        if opened is None:
+            at = normalize_utc_iso(self.now())
+            opened = self._preview(
+                view,
+                TimelineItem(
+                    item_id=item_id,
+                    kind="assistant_message",
+                    payload="",
+                    activity_pending=True,
+                    created_at=at,
+                    started_at=at,
+                    reply_mode="naive",
+                ),
             )
-            view.stream_revs[item_id] = None if stored is None else stored.rev
-            if stored is not None:
-                self.publish_item(agent, stored)
-        rev = view.stream_revs[item_id]
-        if rev is not None:
-            self.publish_delta(agent, item_id, rev, text)
+            self._publish(agent, opened)
+        if opened.status is TimelineItemStatus.STREAMING:
+            self.publish_delta(agent, opened.item_id, opened.rev, text)
+
+    def _preview(self, view: TurnView, item: TimelineItem) -> TimelineItemV4:
+        before = view.previews.get(item.item_id)
+        status = (
+            TimelineItemStatus.STREAMING if item.activity_pending else TimelineItemStatus.COMPLETED
+        )
+        parent = call_of_output(item.item_id)
+        write = timeline_item_write_from_item(
+            item,
+            item_id=view.preview_id(item.item_id),
+            turn_id=view.selection,
+            parent_item_id=None if parent is None else view.preview_id(parent),
+            status=status,
+            harness=view.harness,
+            session_id=view.provider_turn.session_id,
+            provider_turn_id=view.provider_turn.provider_turn_id,
+        )
+        view.revision += 1
+        # Preview sequence orders the overlay after history. Neither it nor the block-local
+        # revision is a timeline cursor.
+        seq = str(_PREVIEW_SEQ_START + len(view.previews)) if before is None else before.seq
+        preview = timeline_wire_item(write, seq=seq, rev=str(view.revision))
+        view.previews[item.item_id] = preview
+        return preview
+
+    def _place_call(self, agent: UUID, view: TurnView, item_id: str) -> TimelineItemV4:
+        call = view.previews[item_id]
+        ordered = sorted(view.previews.items(), key=lambda entry: int(entry[1].seq), reverse=True)
+        outputs = list(
+            takewhile(lambda entry: entry[1].kind is TimelineItemKind.TOOL_CALL_OUTPUT, ordered[1:])
+        )
+        beside = view.steps.calls_beside(item_id)
+        place = call_place(
+            (
+                PlacedOutput(item_id, running=row.status is TimelineItemStatus.STREAMING)
+                for item_id, row in outputs
+            ),
+            beside,
+        )
+        for output_id, output in outputs:
+            if place is None:
+                break
+            moved = output.model_copy(update={"seq": str(int(output.seq) + 1)})
+            view.previews[output_id] = moved
+            self._publish(agent, moved)
+            if output_id == place:
+                call = call.model_copy(update={"seq": output.seq})
+                view.previews[item_id] = call
+                break
+        return call
 
     async def _publish_step(self, agent: UUID, view: TurnView, item: TimelineItem) -> None:
         previous, view.items[item.item_id] = view.items.get(item.item_id), item
-        if self.publish_item is None:
-            self.changed(agent)
-            return
         appended = appended_text(previous, item)
-        if appended is not None and item.item_id in view.stream_revs:
-            rev = view.stream_revs[item.item_id]
-            if rev is not None and self.publish_delta is not None:
-                self.publish_delta(agent, item.item_id, rev, appended)
+        opened = view.previews.get(item.item_id)
+        if appended is not None and opened is not None and self.publish_delta is not None:
+            self.publish_delta(agent, opened.item_id, opened.rev, appended)
             return
-        saved = await self.records.save_step(
-            agent,
-            item,
-            turn_id=view.selection,
-            provider_turn=view.provider_turn,
-            harness=view.harness,
-            beside=view.steps.calls_beside(item.item_id),
-        )
-        stored = saved[-1] if saved else None
-        for moved in saved[:-1]:
-            if view.stream_revs.get(moved.item_id) is not None:
-                view.stream_revs[moved.item_id] = moved.rev
-            await self._publish_enriched(agent, moved)
-        if item.activity_pending:
-            view.stream_revs[item.item_id] = None if stored is None else stored.rev
-        else:
-            _ = view.stream_revs.pop(item.item_id, None)
-        if stored is not None:
-            await self._publish_enriched(agent, stored)
+        preview = self._preview(view, item)
+        if opened is None and preview.kind is TimelineItemKind.TOOL_CALL:
+            preview = self._place_call(agent, view, item.item_id)
+        await self._publish_enriched(agent, preview)

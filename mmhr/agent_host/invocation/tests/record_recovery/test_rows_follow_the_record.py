@@ -209,7 +209,6 @@ async def test_the_waiting_input_of_the_next_turn_holds_no_place(tmp_path: Path)
         _project(conn, "t0", 0, "before")
         record_open_turn(conn, OpenTurn("antigravity", "session", "t2", at, at, (inbox_id,)))
         _project(conn, "t1", 2, *_PARTS)
-    _ = await LaneRecords(writes, record_time).mark_delivered(AGENT, [inbox_id])
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         _project(conn, "t2", 4, "later", key=key)
         assert _shown(conn) == ["before", *_PARTS, "queued", "later"]

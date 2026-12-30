@@ -13,7 +13,6 @@ from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextUsage,
     TurnCompleted,
-    TurnOrigin,
     TurnStarted,
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
@@ -154,7 +153,7 @@ class ExternalHarnessAdapter(HarnessAdapterPort):
         identity = adapter.session_identity(session)
         scan = await adapter.scan(agent, identity, writer_alive=writer_alive, analyses=analyses)
         await self._book_recorded_calls(agent, Harness(session.harness), (identity,))
-        return _live_origin(scan, started)
+        return scan
 
     @override
     def startup_scan(
@@ -293,18 +292,3 @@ class ExternalHarnessAdapter(HarnessAdapterPort):
         if profile is None:
             raise ValueError(f"The {turn.result.harness} record of the Agent is not configured")
         return external_evidence(profile, turn, None, analyses=analyses, input_keys=input_keys)
-
-
-def _live_origin(scan: RecordScan, started: TurnStarted | None) -> RecordScan:
-    if started is None or started.origin is not TurnOrigin.HARNESS:
-        return scan
-    native = started.provider_turn_id
-    if native is None:
-        return scan
-    turns = tuple(
-        replace(turn, origin="harness")
-        if turn.result.harness == "codex" and turn.result.provider_turn_id == native
-        else turn
-        for turn in scan.turns
-    )
-    return replace(scan, turns=turns)

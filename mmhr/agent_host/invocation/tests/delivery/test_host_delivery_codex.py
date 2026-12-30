@@ -26,15 +26,21 @@ from mmhr.agent_host.invocation.composer.tests.recall_fixture import (
     write_skill,
 )
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from mmhr.agent_host.invocation.external.host_projection import (
+    ExternalRecordSource,
+    scan_external_record,
+)
 from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import (
     HostLocalWrites,
 )
 from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.startup import record_observations
 from mmhr.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
-from mmhr.agent_host.invocation.projected_turn import ProjectedTurnStatus
+from mmhr.agent_host.invocation.projected_turn import ProjectedTurnStatus, TurnObservation
 from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
+from mmhr.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from mmhr.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
     read_delivery_batches,
@@ -42,6 +48,7 @@ from mmhr.agent_host.invocation.settlement.delivery_store import (
 from mmhr.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
     read_projected_turn_inputs,
+    record_input_keys,
 )
 from mmhr.agent_host.invocation.tests.delivery_fixture import (
     WAIT_S,
@@ -51,6 +58,7 @@ from mmhr.agent_host.invocation.tests.delivery_fixture import (
     wait_turn,
 )
 from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
 from mmhr.storage.schemas.agent import AGENT_DB
 
 _THREAD = str(UUID(int=7))
@@ -551,3 +559,91 @@ async def test_codex_rejected_flush_returns_the_steer_row_to_the_next_turn(
         wake.set()
         delivery.wake_all()
         await asyncio.wait_for(worker, WAIT_S)
+
+
+async def test_codex_early_steer_uses_rollout_origin_on_hot_and_cold_paths(tmp_path: Path) -> None:
+    root = tmp_path.resolve()
+    wake, stop = asyncio.Event(), asyncio.Event()
+    writes = delivery_writes(root, wake)
+    server = _RolloutAppServer(root / ".codex", _THREAD)
+    clock = system_clock()
+    _reader, delivery = _codex_delivery(root, writes, clock, server)
+    first = accept(writes, "Open the resident session", InboxDelivery.QUEUE)
+    worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        previous, _, _ = await server.wait_turn(1)
+        server.complete_turn(previous, "Ready")
+        _ = await wait_turn(writes, first)
+        turn_id = str(UUID(int=30))
+        server._append(
+            _row(
+                "event_msg",
+                type="task_started",
+                root_turn_id=turn_id,
+                turn_id=turn_id,
+                turn_attribution={
+                    "turn_id": turn_id,
+                    "root_turn_id": turn_id,
+                    "parent_turn_id": None,
+                    "turn_trigger": None,
+                },
+            )
+        )
+        server.emit(
+            "turn/started",
+            {
+                "threadId": _THREAD,
+                "turn": {"id": turn_id, "status": "inProgress", "items": []},
+            },
+        )
+        await wait_for(
+            lambda: delivery.running_turn_id(AGENT) is not None, "Native start was not read"
+        )
+        assert not delivery.running_inputs(AGENT)
+        steered = accept(writes, "Steer before any recorded model work", InboxDelivery.STEER)
+        await wait_for(lambda: len(server.steered) == 1, "Codex did not receive the steer")
+        ((key, block),) = server.steered
+        server.steered.clear()
+        server.inputs[turn_id] = (key, "")
+        server.input_blocks[turn_id] = [block]
+        server.complete_turn(turn_id, "Recorded answer")
+        hot = await wait_turn(writes, steered)
+        with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+            keys = record_input_keys(conn)
+        cold = scan_external_record(
+            ExternalRecordSource("codex", root / ".codex", root / "work"),
+            _THREAD,
+            keys,
+            now=clock.now(),
+            writer_alive=False,
+        )
+        assert not cold.gaps
+        [recorded] = [turn for turn in cold.turns if turn.result.provider_turn_id == turn_id]
+        assert hot.origin == recorded.origin == "input"
+        assert hot.turn_key == recorded.turn_key
+        await _assert_old_origin_converges(writes, clock, root, steered, recorded)
+    finally:
+        stop.set()
+        wake.set()
+        delivery.wake_all()
+        await asyncio.wait_for(worker, WAIT_S)
+
+
+async def _assert_old_origin_converges(
+    writes: HostLocalWrites, clock: Clock, root: Path, inbox_id: int, record: TurnObservation
+) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        original = TimelineStoreV4().read_page(conn, limit=10)
+        _ = conn.execute(
+            "UPDATE host_projected_turns SET origin = 'harness' WHERE turn_key = ?",
+            (record.turn_key,),
+        )
+    profile = RecordProfile("codex", provider_home=root / ".codex", workspace=root / "work")
+    corrected = await record_observations(
+        writes, clock, lambda _agent, _harness: profile, AGENT, (record,), ()
+    )
+    assert not corrected.gaps
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+        assert turn is not None and turn.origin == record.origin
+        assert TimelineStoreV4().read_page(conn, limit=10) == original

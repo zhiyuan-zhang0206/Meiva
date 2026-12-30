@@ -22,7 +22,6 @@ from meiva_harness.tests.fake_model import (
     COMPACT_SUMMARY,
     COMPACTED_AWAY,
     KILLED_MARK,
-    KILLED_STEP,
     PARALLEL_GO,
     PARALLEL_STEPS,
 )
@@ -104,6 +103,7 @@ class _OpenPage:
     def __init__(self, base: str) -> None:
         self._base = base
         self.rows: dict[str, dict[str, JsonValue]] = {}
+        self.previews: dict[str, dict[str, JsonValue]] = {}
         self.rev = 0
         self.runs: list[tuple[JsonValue, bool]] = []
 
@@ -113,10 +113,33 @@ class _OpenPage:
             run = (frame["run_status"], frame["active_turn_id"] is not None)
             if self.runs[-1:] != [run]:
                 self.runs.append(run)
+            self.previews = {
+                key: row
+                for key, row in self.previews.items()
+                if row["turn_id"] == frame["active_turn_id"]
+            }
         elif frame["type"] == "item_upsert":
-            row = _OBJECT.validate_python(frame["item"])
-            self.rows[str(row["item_id"])] = row
+            self._upsert(_OBJECT.validate_python(frame["item"]))
+
+    def _upsert(self, row: dict[str, JsonValue]) -> None:
+        item_id = str(row["item_id"])
+        if not item_id.startswith("preview:"):
+            self.rows[item_id] = row
             self.rev = max(self.rev, int(str(row["rev"])))
+        elif row["body_state"] == "unavailable":
+            self.previews = {
+                key: item
+                for key, item in self.previews.items()
+                if item["turn_id"] != row["turn_id"]
+            }
+        else:
+            self.previews[item_id] = row
+
+    def tool_previews(self) -> list[dict[str, JsonValue]]:
+        return sorted(
+            [row for row in self.previews.values() if str(row["kind"]).startswith("tool_call")],
+            key=lambda row: int(str(row["seq"])),
+        )
 
     async def _read_stream(self, client: httpx.AsyncClient) -> None:
         async with client.stream("GET", f"{self._base}/stream?after_rev={self.rev}") as stream:
@@ -135,9 +158,15 @@ class _OpenPage:
     def matches(self, response: httpx.Response) -> bool:
         """Whether the page shows what a page opened now would. The end of a turn reaches it after
         the rows of the turn."""
+        if not response.is_success:
+            return False
         shown = sorted(self.rows.values(), key=lambda row: int(str(row["seq"])))
         status = _OBJECT.validate_json(response.content)["run_status"]
-        return shown == _rows(response) and [run for run, _ in self.runs[-1:]] == [status]
+        return (
+            shown == _rows(response)
+            and [run for run, _ in self.runs[-1:]] == [status]
+            and (status == "running" or not self.previews)
+        )
 
     @asynccontextmanager
     async def open(self, client: httpx.AsyncClient) -> AsyncGenerator[None]:
@@ -180,13 +209,6 @@ def _span(row: dict[str, JsonValue]) -> tuple[datetime, datetime]:
     return datetime.fromisoformat(str(row["started_at"])), datetime.fromisoformat(
         str(row["ended_at"])
     )
-
-
-def _assert_cut_off_step(rows: list[dict[str, JsonValue]]) -> None:
-    assert not [row for row in rows if row["status"] == "streaming"]
-    call, run = [row for row in rows if str(row["kind"]).startswith("tool_call")]
-    assert (call["payload"], call["status"]) == (KILLED_STEP, "completed")
-    assert (run["payload"], run["ended_at"]) == ("", None)
 
 
 def _assert_final_steps(rows: list[dict[str, JsonValue]]) -> None:
@@ -321,7 +343,9 @@ def _running(processes: list[psutil.Process]) -> list[psutil.Process]:
     return [process for process in processes if process.is_running()]
 
 
-async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_path: Path) -> None:
+async def test_a_preview_cut_off_by_a_kill_is_discarded_when_the_host_returns(
+    tmp_path: Path,
+) -> None:
     home = tmp_path.resolve()
     port, browser_port = lease_fixture_ports(2)
     config = _configure_meiva(home, port, "meiva_harness.tests.fake_model:make_killed_step_model")
@@ -350,30 +374,44 @@ async def test_a_step_that_a_kill_cut_off_is_closed_when_the_host_returns(tmp_pa
             _ = await get_when(
                 client,
                 timeline,
-                lambda page: run_statuses(page) == ["streaming"] and any(home.rglob(KILLED_MARK)),
+                lambda reply: (
+                    reply.is_success
+                    and any(row["status"] == "streaming" for row in page.tool_previews())
+                    and any(home.rglob(KILLED_MARK))
+                ),
             )
             assert page.runs[-1] == ("running", True)
+            assert run_statuses(await client.get(timeline)) == []
+            preview_ids = frozenset(page.previews)
             harness = _suspend_children(host.pid)
             host.kill()
             _ = await host.wait()
             assert _running(harness) == harness != []
             shown, ran = len(page.runs), len(_harness_commands(home))
         async with serve_fixture(home, "host-again.log", start):
-            closed = await get_when(
-                client, timeline, lambda page: run_statuses(page) == ["interrupted"]
+            _ = await get_when(
+                client,
+                timeline,
+                lambda reply: (
+                    _harness_commands(home)[ran : ran + 1] == ["--records"] and page.matches(reply)
+                ),
             )
-            _ = await get_when(client, timeline, page.matches)
             assert _running(harness) == []
-            assert _harness_commands(home)[ran] == "--records"
             # The note about the stop may already have started the next turn.
             assert page.runs[shown] == ("idle", False)
-            _assert_cut_off_step(_rows(closed))
+            _assert_cleared_preview(page, preview_ids)
             sent = await client.post(
                 f"{base}/inbox", json={"operation_key": user_key("Go on"), "content": "Go on"}
             )
             assert sent.status_code == 200, sent.text
             after = await get_when(client, timeline, partial(_projected, replies=1))
-            assert run_statuses(after) == ["interrupted", "completed"]
+            assert run_statuses(after) == ["completed"]
+
+
+def _assert_cleared_preview(page: _OpenPage, preview_ids: frozenset[str]) -> None:
+    assert preview_ids.isdisjoint(page.previews)
+    tool_rows = [row for row in page.rows.values() if str(row["kind"]).startswith("tool_call")]
+    assert all(row["status"] != "interrupted" for row in tool_rows)
 
 
 def _agent_db(home: Path) -> Path:
@@ -610,6 +648,7 @@ async def test_running_outputs_follow_all_calls_of_their_message_and_stay_there(
         rows = _rows(response) if response.status_code == 200 else []
         return [row for row in rows if str(row["kind"]).startswith("tool_call")]
 
+    viewer = _OpenPage(base)
     async with (
         serve_fixture(
             home, "host.log", partial(start_host, home, config, browser_port=browser_port)
@@ -617,23 +656,31 @@ async def test_running_outputs_follow_all_calls_of_their_message_and_stay_there(
         httpx.AsyncClient(
             trust_env=False, timeout=10, headers={"Authorization": f"Bearer {HOST_TOKEN}"}
         ) as client,
+        viewer.open(client),
     ):
         _ = await get_when(client, timeline, lambda response: response.status_code == 200)
         sent = await client.post(
             f"{base}/inbox", json={"operation_key": user_key("Work"), "content": "Work"}
         )
         assert sent.status_code == 200, sent.text
-        running = steps(await get_when(client, timeline, lambda page: len(steps(page)) == 4))
+        running_page = await get_when(
+            client, timeline, lambda reply: reply.is_success and len(viewer.tool_previews()) == 4
+        )
+        assert not steps(running_page)
+        running = viewer.tool_previews()
         one, two = PARALLEL_STEPS
         assert [row["payload"] for row in running] == [one, two, "", ""]
         assert [row["status"] for row in running] == ["completed"] * 2 + ["streaming"] * 2
         assert running[2]["started_at"] == running[0]["ended_at"]
         _ = (agent_workspace_path(home, AGENT) / PARALLEL_GO).write_text("")
         final = steps(await get_when(client, timeline, partial(_projected, replies=1)))
-    assert [row["item_id"] for row in final] == [row["item_id"] for row in running]
+    assert all(
+        str(preview["item_id"]).endswith(f":{row['item_id']}")
+        for preview, row in zip(running, final, strict=True)
+    )
     assert "one done" in str(final[2]["payload"]) and "two done" in str(final[3]["payload"])
     calls = [row["item_id"] for row in final[:2]]
-    assert [row["parent_item_id"] for row in running[2:]] == calls
+    assert [row["parent_item_id"] for row in running[2:]] == [row["item_id"] for row in running[:2]]
     assert [row["parent_item_id"] for row in final[2:]] == calls
     assert all(row["status"] == "completed" for row in final)
 

@@ -25,6 +25,7 @@ from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemStatus,
     TimelineItemV4,
 )
+from mmhr.domain.timeline.mapping import PREVIEW_ITEM_PREFIX
 from mmhr.domain.timeline.v4_store import TimelineChangesResult
 
 # Each says how something is now, so only the latest of its type counts.
@@ -50,7 +51,8 @@ _DEFAULT_FLUSH_SECONDS = 0.05
 
 
 def _encode_upsert(frame: ItemUpsertFrame) -> bytes:
-    return f"id: {frame.rev}\nevent: item_upsert\ndata: {frame.model_dump_json()}\n\n".encode()
+    cursor = "" if frame.item.item_id.startswith(PREVIEW_ITEM_PREFIX) else f"id: {frame.rev}\n"
+    return f"{cursor}event: item_upsert\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
 def _encode_delta(frame: ItemDeltaFrame) -> bytes:
@@ -111,7 +113,8 @@ class _StreamBuffer:
                 ),
             }
         )
-        return ItemUpsertFrame(rev=item.rev, item=item, delta_seq=self.delta_seq)
+        delta_seq = self.delta_seq if item.status is TimelineItemStatus.STREAMING else None
+        return ItemUpsertFrame(rev=item.rev, item=item, delta_seq=delta_seq)
 
 
 @dataclass(slots=True)
@@ -209,37 +212,57 @@ class ConversationStreams:
             return []
         return [buf.snapshot_frame() for buf in buffers.values()]
 
+    def _discard_preview(self, agent: UUID, turn: str | None) -> None:
+        buffers = self._buffers.get(agent, {})
+        for item_id, buffer in tuple(buffers.items()):
+            if item_id.startswith(PREVIEW_ITEM_PREFIX) and buffer.item.turn_id == turn:
+                del buffers[item_id]
+        if not buffers:
+            _ = self._buffers.pop(agent, None)
+
+    def _remember_upsert(
+        self, agent: UUID, item: TimelineItemV4, *, preview: bool
+    ) -> ItemUpsertFrame:
+        streaming = item.status is TimelineItemStatus.STREAMING
+        if not streaming and not preview:
+            buffers = self._buffers.get(agent)
+            if buffers is not None:
+                _ = buffers.pop(item.item_id, None)
+                if not buffers:
+                    _ = self._buffers.pop(agent, None)
+            return ItemUpsertFrame(rev=item.rev, item=item)
+        buffers = self._buffers.setdefault(agent, {})
+        existing = buffers.get(item.item_id)
+        if existing is not None and existing.base_rev == item.rev:
+            existing.item = item
+            return existing.snapshot_frame()
+        buffered, truncated = _truncate_utf8(item.payload, MAX_STREAM_BUFFER_BYTES)
+        current = buffers[item.item_id] = _StreamBuffer(
+            item=item,
+            base_rev=item.rev,
+            buffered=buffered,
+            truncated=truncated or item.body_state is TimelineBodyState.TRUNCATED,
+        )
+        return current.snapshot_frame()
+
     def publish_upsert(self, agent: UUID, item: TimelineItemV4) -> None:
-        self._update_head(agent, item.seq, item.rev)
-        buffers = self._buffers.get(agent)
-        delta_seq: int | None = None
-        if item.status is TimelineItemStatus.STREAMING:
-            if buffers is None:
-                buffers = self._buffers[agent] = {}
-            existing = buffers.get(item.item_id)
-            if existing is not None and existing.base_rev == item.rev:
-                existing.item = item
-                existing.buffered = item.payload
-                delta_seq = existing.delta_seq
-            else:
-                buffered, truncated = _truncate_utf8(item.payload, MAX_STREAM_BUFFER_BYTES)
-                buffers[item.item_id] = _StreamBuffer(
-                    item=item,
-                    base_rev=item.rev,
-                    buffered=buffered,
-                    truncated=truncated or item.body_state is TimelineBodyState.TRUNCATED,
-                )
-                delta_seq = 0
-        elif buffers is not None:
-            _ = buffers.pop(item.item_id, None)
-            if not buffers:
-                _ = self._buffers.pop(agent, None)
-        frame = ItemUpsertFrame(rev=item.rev, item=item, delta_seq=delta_seq)
+        preview = item.item_id.startswith(PREVIEW_ITEM_PREFIX)
+        if preview and item.body_state is TimelineBodyState.UNAVAILABLE:
+            self._discard_preview(agent, item.turn_id)
+            frame = ItemUpsertFrame(rev=item.rev, item=item)
+        else:
+            frame = self._remember_upsert(agent, item, preview=preview)
+        if not preview:
+            self._update_head(agent, item.seq, item.rev)
         queued = _QueuedFrame(
-            kind="upsert", data=_encode_upsert(frame), item_id=item.item_id, rev=int(item.rev)
+            kind="upsert",
+            data=_encode_upsert(frame),
+            item_id=item.item_id,
+            rev=None if preview else int(item.rev),
         )
         for subscriber in self._subscribers.get(agent, ()):
-            subscriber.last_head_seq, subscriber.last_head_rev = self._heads[agent]
+            if not preview:
+                subscriber.last_head_seq, subscriber.last_head_rev = self._heads[agent]
             subscriber.dirty_items.discard(item.item_id)
             subscriber.enqueue(queued)
 
@@ -254,6 +277,7 @@ class ConversationStreams:
             buf is None
             or buf.base_rev != base_rev
             or buf.truncated
+            or buf.item.status is not TimelineItemStatus.STREAMING
             or buf.item.kind not in STREAMABLE_TIMELINE_KINDS
         ):
             return
@@ -346,9 +370,6 @@ class ConversationStreams:
             subscribers.discard(subscriber)
             if not subscribers:
                 _ = self._subscribers.pop(agent, None)
-                handle = self._flush_handles.pop(agent, None)
-                if handle is not None:
-                    handle.cancel()
             await frames.aclose()
             if following is not None:
                 await following
@@ -388,12 +409,12 @@ class ConversationStreams:
             for item in items
             if int(item.rev) not in subscriber.sent
         ]
-        replayed = {item.item_id for item in items}
-        frames.extend(_encode_upsert(buf) for buf in buffers if buf.item.item_id not in replayed)
         subscriber.cursor = changes.head_rev
         subscriber.sent.clear()
         frames.extend(_encode_state(it) for it in replay.state if it not in subscriber.state)
         subscriber.state = replay.state
+        replayed = {item.item_id for item in items}
+        frames.extend(_encode_upsert(buf) for buf in buffers if buf.item.item_id not in replayed)
         return frames
 
     def _dirty_frames(self, agent: UUID, subscriber: _Subscriber) -> list[bytes]:

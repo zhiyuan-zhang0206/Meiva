@@ -3,22 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import datetime
 from sqlite3 import Connection
 from uuid import UUID
 
-from base.api_contracts.conversation.timeline.timeline_v4 import (
-    TimelineItemKind,
-    TimelineItemMeta,
-    TimelineItemStatus,
-    TimelineItemV4,
-)
-from base.api_contracts.harness.values import TimelineItem
-from base.api_contracts.runtime.agent.agent_contract import Harness
-from base.lm.harness.session.transcript.call_order import call_of_output
+from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
 from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
@@ -51,11 +43,7 @@ from mmhr.agent_host.invocation.settlement.settled_input import (
 )
 from mmhr.agent_host.invocation.settlement.stop_note import settle_stop
 from mmhr.agent_host.invocation.settlement.timeline_display import (
-    NotShown,
-    has_final_row,
-    show,
     show_notice,
-    show_step,
 )
 from mmhr.domain.inbox.host_write import InboundRequest
 from mmhr.domain.inbox.sqlite_store import (
@@ -66,9 +54,8 @@ from mmhr.domain.inbox.sqlite_store import (
 from mmhr.domain.timeline.mapping import (
     normalize_utc_iso,
     publication_item_write,
-    timeline_item_write_from_item,
 )
-from mmhr.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
 
 _PAGE = 128
 
@@ -198,21 +185,6 @@ class LaneRecords:
 
         return await self._write_own(agent, record) or False
 
-    async def mark_delivered(
-        self, agent: UUID, inbox_ids: Sequence[int]
-    ) -> tuple[TimelineItemV4, ...]:
-        ids, at = tuple(dict.fromkeys(inbox_ids)), normalize_utc_iso(self.now().isoformat())
-
-        def mark(conn: Connection) -> tuple[TimelineItemV4, ...]:
-            store = TimelineStoreV4()
-            marked = (
-                store.mark_inbox_completed(conn, inbox_id, ended_at=at, promote_to_tail=True)
-                for inbox_id in ids
-            )
-            return tuple(item for item in marked if item is not None)
-
-        return (await self._write_own(agent, mark) or ()) if ids else ()
-
     async def open_turn(self, agent: UUID, turn: OpenTurn) -> None:
         await self._write(agent, lambda conn: self._record_open(conn, agent, turn))
 
@@ -312,73 +284,6 @@ class LaneRecords:
             return tuple(TimelineStoreV4().interrupt_streaming(conn, running_turn=running_turn))
 
         return await self._write_own(agent, close) or ()
-
-    async def save_step(
-        self,
-        agent: UUID,
-        item: TimelineItem,
-        *,
-        turn_id: str,
-        provider_turn: ProviderTurn,
-        harness: Harness,
-        beside: Collection[str] = (),
-    ) -> tuple[TimelineItemV4, ...]:
-        """Save one step of a turn, and return the rows that changed, its own last. There is none
-        when it is final or refused. `beside` are the other calls of the same model message."""
-        status = (
-            TimelineItemStatus.STREAMING if item.activity_pending else TimelineItemStatus.COMPLETED
-        )
-
-        row = timeline_item_write_from_item(
-            item,
-            item_id=item.item_id,
-            turn_id=turn_id,
-            parent_item_id=call_of_output(item.item_id),
-            status=status,
-            harness=harness,
-            session_id=provider_turn.session_id,
-            provider_turn_id=provider_turn.provider_turn_id,
-        )
-        return await self._write(agent, lambda conn: show_step(conn, row, beside=beside))
-
-    async def open_reply(
-        self,
-        agent: UUID,
-        item_id: str,
-        *,
-        turn_id: str,
-        provider_turn: ProviderTurn,
-        harness: Harness,
-    ) -> TimelineItemV4 | None:
-        """The empty row that a streamed reply grows in; None when the text cannot be watched.
-
-        It opens with the first text for the user, and its `started_at` says when that was."""
-        at = self.now().astimezone(UTC).isoformat()
-        row = TimelineItemWrite(
-            item_id=item_id,
-            turn_id=turn_id,
-            kind=TimelineItemKind.ASSISTANT_MESSAGE,
-            status=TimelineItemStatus.STREAMING,
-            show_timestamp=True,
-            payload="",
-            created_at=at,
-            started_at=at,
-            meta=TimelineItemMeta(
-                harness=harness,
-                session_id=provider_turn.session_id,
-                provider_turn_id=provider_turn.provider_turn_id,
-                reply_mode="naive",
-            ),
-        )
-
-        def save(conn: Connection) -> TimelineItemV4 | None:
-            if has_final_row(conn, item_id):
-                return None
-            # An empty row has nothing to keep. The text has its own row when it is complete.
-            shown = show(conn, f"item {item_id}", lambda: TimelineStoreV4().upsert_item(conn, row))
-            return None if isinstance(shown, NotShown) else shown
-
-        return await self._write(agent, save)
 
     async def check_host_runner(self, agent: UUID) -> None:
         def check() -> None:

@@ -46,6 +46,8 @@ from mmhr.agent_host.invocation.tests.record_recovery.claude_record_fixture impo
     from_user,
     record_host,
     record_time,
+    seed_legacy_pickup,
+    seed_legacy_step,
 )
 from mmhr.domain.peer_contract.tests.ids import AGENT
 from mmhr.domain.timeline.v4_store import TimelineStoreV4
@@ -166,7 +168,7 @@ class _History:
         opened = OpenTurn("antigravity", turn.session, turn.name, turn.at(0), turn.at(0), inputs)
         await self.lane.open_turn(AGENT, opened)
         self.read_records()
-        _ = await self.lane.mark_delivered(AGENT, inputs)
+        seed_legacy_pickup(self.writes, inputs)
         for step in turn.steps:
             self.read_records()
             if self.random.random() < 0.5:
@@ -177,13 +179,17 @@ class _History:
 
     async def show_live(self, turn: _Turn, step: str) -> None:
         names = ProviderTurn(turn.session, turn.name)
-        _ = await self.lane.open_reply(
-            AGENT, step, turn_id="live", provider_turn=names, harness=Harness.ANTIGRAVITY
+        _ = seed_legacy_step(
+            self.writes,
+            TimelineItem(item_id=step, kind="assistant_message", payload="", activity_pending=True),
+            turn_id="live",
+            provider_turn=names,
+            harness=Harness.ANTIGRAVITY,
         )
         self.read_records(0.5)
         item = TimelineItem(item_id=step, kind="assistant_message", payload=step)
-        _ = await self.lane.save_step(
-            AGENT, item, turn_id="live", provider_turn=names, harness=Harness.ANTIGRAVITY
+        _ = seed_legacy_step(
+            self.writes, item, turn_id="live", provider_turn=names, harness=Harness.ANTIGRAVITY
         )
 
     def catch_up(self, turns: list[_Turn]) -> list[str]:

@@ -58,12 +58,17 @@ def invalid_reply_text(text: str) -> bool:
     return bool(text.strip()) and parse_reply_visibility(text) is None
 
 
+def is_reply_marker_fragment(text: str) -> bool:
+    """Whether the text seen so far can still become an initial visibility marker."""
+    trimmed = text.lstrip()
+    return DISPLAY_TO_USER.startswith(trimmed) or HIDE_FROM_USER.startswith(trimmed)
+
+
 def _resolve_prefix_reply(text: str) -> tuple[str, bool] | None:
     parsed = parse_reply_visibility(text)
     if parsed is not None:
         return parsed
-    trimmed = text.lstrip()
-    if DISPLAY_TO_USER.startswith(trimmed) or HIDE_FROM_USER.startswith(trimmed):
+    if is_reply_marker_fragment(text):
         return "", False
     return None
 

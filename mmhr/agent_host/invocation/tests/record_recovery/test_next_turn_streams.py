@@ -1,4 +1,4 @@
-"""A turn ended and the next one already streams when the record of the first is projected.
+"""Recover timelines with persisted preview rows written by earlier Hosts.
 
 Whoever watches the stream appends to the revision they have, so the projection moves no such row.
 """
@@ -32,6 +32,8 @@ from mmhr.agent_host.invocation.tests.record_recovery.claude_record_fixture impo
     record_path,
     record_time,
     recover,
+    seed_legacy_pickup,
+    seed_legacy_step,
     write_turn,
 )
 from mmhr.domain.peer_contract.tests.ids import AGENT
@@ -75,12 +77,12 @@ async def _two_turns(
     )
     first_id, first = accept_batch(writes, from_user("First"))
     lane = LaneRecords(writes, record_time)
-    _ = await lane.mark_delivered(AGENT, [first_id])
+    seed_legacy_pickup(writes, [first_id])
     for row in await _record_rows(home.parent / "scratch"):
         if row.kind in live:
             step = TimelineItem(item_id=row.item_id, kind=row.kind.value, payload=row.payload)
-            _ = await lane.save_step(
-                AGENT,
+            _ = seed_legacy_step(
+                writes,
                 step,
                 turn_id="first",
                 provider_turn=ProviderTurn("session", "first"),
@@ -88,7 +90,7 @@ async def _two_turns(
             )
     write_turn(record_path(config), first, "First")
     second_id, second = accept_batch(writes, from_user("Second"))
-    _ = await lane.mark_delivered(AGENT, [second_id])
+    seed_legacy_pickup(writes, [second_id])
     at = (record_time() + timedelta(minutes=1)).isoformat()
     await lane.open_turn(AGENT, OpenTurn("claude_code", "session", "second", at, at, (second_id,)))
     return writes, config, lane, second
@@ -110,9 +112,9 @@ async def test_a_step_that_was_not_shown_live_does_not_move_the_stream(
 ) -> None:
     [shown] = {_REPLY, _THOUGHT} - {lacking}
     writes, config, lane, second = await _two_turns(tmp_path.resolve() / "host", {shown})
-    draft = await lane.open_reply(
-        AGENT,
-        "draft",
+    draft = seed_legacy_step(
+        writes,
+        TimelineItem(item_id="draft", kind="assistant_message", payload="", activity_pending=True),
         turn_id="second",
         provider_turn=ProviderTurn("session", "second"),
         harness=Harness.CLAUDE_CODE,
@@ -141,10 +143,10 @@ async def test_a_step_that_was_not_shown_live_does_not_move_the_stream(
 async def test_a_turn_that_was_shown_live_is_published_while_the_next_one_streams(
     tmp_path: Path,
 ) -> None:
-    writes, config, lane, _ = await _two_turns(tmp_path.resolve() / "host", {_REPLY, _THOUGHT})
-    draft = await lane.open_reply(
-        AGENT,
-        "draft",
+    writes, config, _, _ = await _two_turns(tmp_path.resolve() / "host", {_REPLY, _THOUGHT})
+    draft = seed_legacy_step(
+        writes,
+        TimelineItem(item_id="draft", kind="assistant_message", payload="", activity_pending=True),
         turn_id="second",
         provider_turn=ProviderTurn("session", "second"),
         harness=Harness.CLAUDE_CODE,
@@ -159,12 +161,12 @@ async def test_a_turn_that_was_shown_live_is_published_while_the_next_one_stream
 async def test_a_step_goes_before_the_next_turn_while_nothing_streams(
     tmp_path: Path, lacking: TimelineItemKind
 ) -> None:
-    writes, config, lane, _ = await _two_turns(
+    writes, config, _, _ = await _two_turns(
         tmp_path.resolve() / "host", {_REPLY, _THOUGHT} - {lacking}
     )
     step = TimelineItem(item_id="next", kind="tool_call", payload="ls")
-    _ = await lane.save_step(
-        AGENT,
+    _ = seed_legacy_step(
+        writes,
         step,
         turn_id="second",
         provider_turn=ProviderTurn("session", "second"),

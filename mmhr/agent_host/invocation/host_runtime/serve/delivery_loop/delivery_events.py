@@ -161,12 +161,6 @@ class SessionEvents:
             state.attribute(event.key, active)
         if isinstance(event, _PROGRESS):
             await self._records.open_turn(agent, self._open_turn(state, session, active))
-        if isinstance(event, InputInContext):
-            if (offered := state.offered.get(event.key)) is not None:
-                await self._timeline.mark_delivered(
-                    agent, tuple(fact.receipt.inbox_id for fact in offered.members)
-                )
-            self.notify_timeline(agent)
         return active
 
     async def _observe_turn_end(

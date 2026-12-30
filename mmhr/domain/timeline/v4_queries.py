@@ -29,6 +29,26 @@ _ASSISTANT_SCAN_BATCH = 64
 _AFTER_ALL = 2**63 - 1
 
 
+# Older delivery lanes persisted steps under their 32-hex running selection. The record
+# projection gives each committed step its durable turn key. Match the original live
+# selection and provider provenance together so attached sessions and Host notices keep
+# their own row identities.
+_RECORD_ITEM = """(
+    status <> 'streaming'
+    AND (turn_id IS NULL OR length(turn_id) <> 32 OR turn_id GLOB '*[^0-9a-f]*'
+         OR json_extract(meta_json, '$.provider_turn_id') IS NULL)
+)"""
+
+
+def read_record_item(conn: sqlite3.Connection, item_id: str) -> TimelineItemV4 | None:
+    """Read a settled source for a quote, excluding rows left by the old managed preview."""
+    return read_item_where(
+        conn,
+        f"SELECT {SELECT_COLUMNS} FROM timeline_items WHERE item_id = ? AND {_RECORD_ITEM}",  # noqa: S608
+        item_id,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class TimelinePageResult:
     """Internal cursor-sliced page result returned by `TimelineStoreV4.read_page`."""
@@ -212,7 +232,7 @@ def latest_assistant_message(
             conn.execute(
                 f"SELECT {SELECT_COLUMNS} FROM timeline_items "  # noqa: S608
                 "WHERE kind = 'assistant_message' AND seq < ? "
-                "AND (? OR payload <> '' OR body_state = 'unavailable') "
+                f"AND {_RECORD_ITEM} AND (? OR payload <> '' OR body_state = 'unavailable') "
                 "ORDER BY seq DESC LIMIT ?",
                 (before_seq, user_facing_only, _ASSISTANT_SCAN_BATCH),
             ).fetchall()
@@ -251,7 +271,8 @@ def latest_assistant_message_seq(conn: sqlite3.Connection, *, user_facing_only: 
         return 0 if item is None else int(item.seq)
     row = object_of(
         conn.execute(
-            "SELECT COALESCE(MAX(seq), 0) FROM timeline_items WHERE kind = 'assistant_message'"
+            "SELECT COALESCE(MAX(seq), 0) FROM timeline_items WHERE kind = 'assistant_message' "  # noqa: S608
+            f"AND {_RECORD_ITEM}"
         ).fetchone
     )
     match row:

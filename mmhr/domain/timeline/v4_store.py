@@ -44,6 +44,7 @@ from mmhr.domain.timeline.v4_queries import (
     read_changes_since,
     read_item_where,
     read_page,
+    read_record_item,
     recent_conversation,
 )
 
@@ -128,11 +129,10 @@ def _next_rev(conn: sqlite3.Connection) -> int:
             raise RuntimeError("Invalid timeline_meta.rev row")
 
 
-def _validate_write(item: TimelineItemWrite) -> str:
-    meta_json = item.meta.model_dump_json()
-    _ = TimelineItemV4(
-        seq="1",
-        rev="1",
+def timeline_wire_item(item: TimelineItemWrite, *, seq: str, rev: str) -> TimelineItemV4:
+    return TimelineItemV4(
+        seq=seq,
+        rev=rev,
         item_id=item.item_id,
         turn_id=item.turn_id,
         parent_item_id=item.parent_item_id,
@@ -150,9 +150,13 @@ def _validate_write(item: TimelineItemWrite) -> str:
         inbox_id=item.inbox_id,
         meta=item.meta,
     )
+
+
+def _validate_write(item: TimelineItemWrite) -> str:
+    _ = timeline_wire_item(item, seq="1", rev="1")
     if item.source_key is not None and item.source_key == "":
         raise ValueError("source_key must be non-empty when set")
-    return meta_json
+    return item.meta.model_dump_json()
 
 
 def _item_matches_write(
@@ -214,6 +218,9 @@ class TimelineStoreV4:
             f"SELECT {SELECT_COLUMNS} FROM timeline_items WHERE item_id = ?",  # noqa: S608
             item_id,
         )
+
+    def get_record_item(self, conn: sqlite3.Connection, item_id: str) -> TimelineItemV4 | None:
+        return read_record_item(conn, item_id)
 
     def make_room(self, conn: sqlite3.Connection, before_seq: int, places: int) -> int:
         """Leave `places` free places before the row at `before_seq`, and return its new place.

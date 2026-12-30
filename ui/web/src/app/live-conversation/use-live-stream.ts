@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { LiveChatClient, LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
 import type { WatchedFile } from "@/lib/context/watched-files";
+import { isTimelinePreview } from "./timeline/timeline-view-model";
 import { usePageVisible } from "@/lib/transport/page-visible";
 import type { PageHandle } from "@/lib/transport/transport";
 
@@ -85,7 +86,7 @@ export function useLiveStream(
             if (file) callbacks.current.onFileChanged(file);
             return;
           }
-          if (frame.type === "item_upsert") {
+          if (frame.type === "item_upsert" && !isTimelinePreview(frame.item)) {
             const current = lastRevRef.current;
             if (current === undefined || BigInt(frame.item.rev) > BigInt(current)) {
               lastRevRef.current = frame.item.rev;

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -15,9 +16,28 @@ from langchain_core.messages import AIMessageChunk, BaseMessage
 from langchain_core.outputs import ChatResult
 
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
+from base.api_contracts.conversation.inbox.quote import HostMessageQuote
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    ItemDeltaFrame,
+    ItemUpsertFrame,
+    TimelineBodyState,
+    TimelineItemKind,
+    TimelineItemMeta,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
 from base.api_contracts.harness.arp.commands import HarnessInput
-from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
+from base.api_contracts.harness.arp.events import (
+    ArpEvent,
+    TextBlockCompleted,
+    TextDelta,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
@@ -45,14 +65,21 @@ from mmhr.agent_host.invocation.external.host_projection_reads import (
     ProjectionReader,
 )
 from mmhr.agent_host.invocation.host_local import HostLocalNode, HostLocalWrites
+from mmhr.agent_host.invocation.host_runtime.interactions.quote_admission import valid_host_quote
 from mmhr.agent_host.invocation.host_runtime.notifications.snapshot import (
     HostNotifications,
 )
+from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import LaneRecords
+from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.live_timeline import LiveTimeline
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.startup import (
     record_observations,
 )
+from mmhr.agent_host.invocation.host_runtime.user_views.live_chat import (
+    ConversationReplay,
+    ConversationStreams,
+)
 from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
-from mmhr.agent_host.invocation.projected_turn import observe_meiva_turn
+from mmhr.agent_host.invocation.projected_turn import ProviderTurn, observe_meiva_turn
 from mmhr.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     TurnEvidencePlan,
@@ -72,7 +99,11 @@ from mmhr.domain.inbox.host_write import (
     OriginPrincipal,
 )
 from mmhr.domain.peer_contract.tests.ids import CLUSTER
-from mmhr.domain.to_user.delivery.sqlite_store import append_inline_publication
+from mmhr.domain.timeline.v4_store import TimelineItemWrite, TimelineStoreV4
+from mmhr.domain.to_user.delivery.sqlite_store import (
+    append_inline_publication,
+    latest_publication_seq,
+)
 
 _USER = OriginPrincipal("user:fixture")
 _AGENT = UUID("0190a000-0000-7000-8000-000000000101")
@@ -522,3 +553,161 @@ async def test_preview_reports_a_publication_when_its_record_is_missing(tmp_path
     )
     (unread,) = (await _snapshot(missing_writes, missing_projection)).notifications
     assert unread.body is None
+
+
+async def _authorize() -> None:
+    pass
+
+
+async def _quote_reply(writes: HostLocalWrites, item_id: str) -> bool:
+    return await valid_host_quote(
+        writes,
+        _USER,
+        _AGENT,
+        HostMessageQuote(source_item_id=item_id, text="selected text", role="assistant"),
+    )
+
+
+async def test_preview_is_droppable_and_only_the_record_changes_attention(tmp_path: Path) -> None:
+    snapshots: list[tuple[TimelineItemV4, ...]] = []
+    for path in ("connected", "lost_preview", "cold"):
+        snapshots.append(await _preview_then_record(tmp_path / path, path))
+    assert snapshots[0] == snapshots[1] == snapshots[2]
+
+
+async def _preview_then_record(root: Path, scenario: str) -> tuple[TimelineItemV4, ...]:
+    writes = _writes(root)
+    key = _receipt(writes, "preview-test").inbox_operation_id
+    stream = ConversationStreams(flush_interval_s=0)
+    store = TimelineStoreV4()
+    reader = ProjectionReader(writes, now=_fixed_now)
+    home = root / "provider-home"
+    profile = RecordProfile("claude_code", provider_home=home, workspace=root)
+    source = ExternalRecordSource("claude_code", home, root)
+    with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+        head = store.head_cursor(conn)[1]
+
+    async def replay(after: int) -> ConversationReplay:
+        with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+            return ConversationReplay(store.read_changes_since(conn, after), ())
+
+    async with stream.subscribe(_AGENT, _authorize, after_rev=head, read_replay=replay) as frames:
+        if scenario != "cold":
+            await _observe_unrecorded_reply(
+                writes, stream, frames, key, head, connected=scenario == "connected"
+            )
+
+        _claude_record(home, root, "recorded reply", key=key)
+        scan = scan_external_record(
+            source, _CLAUDE_SESSION, (key,), now=_NOW, writer_alive=scenario == "connected"
+        )
+        commit = await record_observations(
+            writes, clock_at(_NOW), lambda _agent, _harness: profile, _AGENT, scan.turns, scan.gaps
+        )
+        assert len(commit.turns) == 1 and not commit.gaps
+        stream.changed(_AGENT)
+        if scenario == "connected":
+            for kind in ("user_message", "assistant_message"):
+                raw = await asyncio.wait_for(anext(frames), 1)
+                assert raw.startswith(b"id: ")
+                assert (
+                    ItemUpsertFrame.model_validate_json(raw.split(b"data: ", 1)[1]).item.kind
+                    == kind
+                )
+        assert await reader.read_latest_reply(_AGENT) == "recorded reply"
+        [unread] = (await _snapshot(writes, reader)).notifications
+        assert unread.body == "recorded reply"
+
+    with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+        user, answer = store.read_page(conn, limit=10).items
+        assert user.kind is TimelineItemKind.USER_MESSAGE
+        assert user.turn_id == answer.turn_id and user.ended_at == answer.created_at
+        assert latest_publication_seq(conn) == int(answer.seq)
+    assert await _quote_reply(writes, answer.item_id)
+    # The three test inbox deliveries happen at different wall-clock times.
+    return user.model_copy(update={"created_at": None}), answer
+
+
+async def _observe_unrecorded_reply(
+    writes: HostLocalWrites,
+    stream: ConversationStreams,
+    frames: AsyncIterator[bytes],
+    key: str,
+    head: int,
+    *,
+    connected: bool,
+) -> None:
+    live = LiveTimeline(
+        LaneRecords(writes, _fixed_now),
+        _fixed_now,
+        stream.publish_upsert,
+        stream.publish_delta,
+        stream.changed,
+    )
+    reader = ProjectionReader(writes, now=_fixed_now)
+    turn_id = key_uuid(key)
+    view = live.begin(
+        _AGENT,
+        TurnStarted(turn_id, TurnOrigin.INPUT, (key,), 1),
+        "running",
+        ProviderTurn(_CLAUDE_SESSION, turn_id),
+        Harness.CLAUDE_CODE,
+    )
+    await live.observe(_AGENT, view, TextDelta(turn_id, "MEIVA_DIS", "reply"), (key,))
+    await live.observe(_AGENT, view, TextDelta(turn_id, "PLAY_TO_USER\ntemporary", "reply"), (key,))
+    raw = await asyncio.wait_for(anext(frames), 1)
+    assert raw.startswith(b"event: item_upsert\n")
+    draft = ItemUpsertFrame.model_validate_json(raw.split(b"data: ", 1)[1]).item
+    raw = await asyncio.wait_for(anext(frames), 1)
+    delta = ItemDeltaFrame.model_validate_json(raw.split(b"data: ", 1)[1])
+    assert delta.delta == "temporary" and delta.item_id == draft.item_id
+    await live.observe(_AGENT, view, TextBlockCompleted(turn_id, "reply", "reply"), (key,))
+    await live.observe(_AGENT, view, ToolUse(turn_id, "call", "Bash", {"command": "ls"}), (key,))
+    if connected:
+        for kind in ("assistant_message", "tool_call", "tool_call_output"):
+            raw = await asyncio.wait_for(anext(frames), 1)
+            preview = ItemUpsertFrame.model_validate_json(raw.split(b"data: ", 1)[1])
+            assert preview.item.kind == kind
+    await _assert_record_has_no_preview(writes, reader, draft.item_id, head)
+    if connected:
+        await live.finish(_AGENT, view)
+        raw = await asyncio.wait_for(anext(frames), 1)
+        closed = ItemUpsertFrame.model_validate_json(raw.split(b"data: ", 1)[1])
+        assert closed.item.turn_id == draft.turn_id
+        assert closed.item.body_state is TimelineBodyState.UNAVAILABLE
+
+
+async def _assert_record_has_no_preview(
+    writes: HostLocalWrites, reader: ProjectionReader, item_id: str, head: int
+) -> None:
+    store = TimelineStoreV4()
+    assert not await _quote_reply(writes, item_id)
+    assert await reader.read_latest_reply(_AGENT) is None
+    assert await reader.read_latest_output(_AGENT) is None
+    assert not (await _snapshot(writes, reader)).notifications
+    with writes.local_turn_transaction(_AGENT, write=False) as (conn, _):
+        assert store.head_cursor(conn)[1] == head
+        assert latest_publication_seq(conn) == 0
+        assert not store.read_changes_since(conn, head).items
+
+
+async def test_leftover_sqlite_preview_is_not_attention_or_quote_evidence(tmp_path: Path) -> None:
+    writes = _writes(tmp_path)
+    reader = ProjectionReader(writes, now=_fixed_now)
+    with writes.local_turn_transaction(_AGENT, write=True) as (conn, _):
+        _ = TimelineStoreV4().append_item(
+            conn,
+            TimelineItemWrite(
+                item_id="old-preview",
+                turn_id=UUID(int=1).hex,
+                kind=TimelineItemKind.ASSISTANT_MESSAGE,
+                status=TimelineItemStatus.COMPLETED,
+                payload="MEIVA_DISPLAY_TO_USER\nuncommitted",
+                meta=TimelineItemMeta(provider_turn_id="native-turn", reply_mode="prefix"),
+            ),
+        )
+        assert latest_publication_seq(conn) == 0
+    assert await reader.read_latest_reply(_AGENT) is None
+    assert await reader.read_latest_output(_AGENT) is None
+    assert not (await _snapshot(writes, reader)).notifications
+    assert not await _quote_reply(writes, "old-preview")

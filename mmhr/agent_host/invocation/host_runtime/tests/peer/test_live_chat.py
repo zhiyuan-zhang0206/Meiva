@@ -273,3 +273,59 @@ def test_an_attached_turn_has_a_start_before_its_bridge_records_one() -> None:
     assert start(running=True, recorded="00:00") == "00:00"
     assert start(running=False) is None
     assert start(running=True) == "00:09"
+
+
+async def test_preview_reconnect_recovers_activity_without_advancing_the_record_cursor() -> None:
+    streams = ConversationStreams(flush_interval_s=0)
+    reply = _item(99, 55, "preview:turn-1:reply").model_copy(update={"turn_id": "turn-1"})
+    step = _item(
+        100,
+        56,
+        "preview:turn-1:step",
+        kind=TimelineItemKind.REASONING,
+        status=TimelineItemStatus.COMPLETED,
+        payload="worked",
+    ).model_copy(update={"turn_id": "turn-1"})
+
+    async def authorize() -> None:
+        return
+
+    read_cursors: list[int] = []
+
+    async def replay(after_rev: int) -> ConversationReplay:
+        read_cursors.append(after_rev)
+        if len(read_cursors) > 1:
+            return _replay(1, _item(1, 1, "committed", status=TimelineItemStatus.COMPLETED))
+        return _replay(0, run=_RUNNING)
+
+    streams.publish_upsert(_AGENT, reply)
+    streams.publish_delta(_AGENT, reply.item_id, reply.rev, "typing")
+    streams.publish_upsert(_AGENT, step)
+    async with streams.subscribe(_AGENT, authorize, after_rev=0, read_replay=replay) as frames:
+        assert b"event: run_state" in await asyncio.wait_for(anext(frames), 1)
+        for text in (b"typing", b"worked"):
+            raw = await asyncio.wait_for(anext(frames), 1)
+            assert raw.startswith(b"event: item_upsert\n") and text in raw
+        streams.publish_upsert(
+            _AGENT,
+            reply.model_copy(
+                update={
+                    "status": TimelineItemStatus.INTERRUPTED,
+                    "body_state": TimelineBodyState.UNAVAILABLE,
+                }
+            ),
+        )
+        assert b'"body_state":"unavailable"' in await asyncio.wait_for(anext(frames), 1)
+        streams.changed(_AGENT)
+        assert b"id: 1\nevent: item_upsert\n" in await asyncio.wait_for(anext(frames), 1)
+        assert b"event: run_state" in await asyncio.wait_for(anext(frames), 1)
+    assert read_cursors == [0, 0]
+
+    async def idle(after_rev: int) -> ConversationReplay:
+        assert after_rev == 1
+        return _replay(1)
+
+    async with streams.subscribe(_AGENT, authorize, after_rev=1, read_replay=idle) as frames:
+        assert b"event: run_state" in await asyncio.wait_for(anext(frames), 1)
+        with pytest.raises(TimeoutError):
+            _ = await asyncio.wait_for(anext(frames), 0.02)

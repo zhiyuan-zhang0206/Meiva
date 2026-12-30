@@ -85,12 +85,14 @@ async def valid_host_quote(
 
         def check_file_source() -> bool:
             with writes.local_turn_transaction(agent, write=False) as (conn, _):
-                return _is_admissible_file_source(_STORE.get_item(conn, source_item_id))
+                return _is_admissible_file_source(_STORE.get_record_item(conn, source_item_id))
 
         return await asyncio.to_thread(check_file_source)
 
     def check() -> bool:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
-            return _is_admissible_message_quote(_STORE.get_item(conn, quote.source_item_id), quote)
+            return _is_admissible_message_quote(
+                _STORE.get_record_item(conn, quote.source_item_id), quote
+            )
 
     return await asyncio.to_thread(check)

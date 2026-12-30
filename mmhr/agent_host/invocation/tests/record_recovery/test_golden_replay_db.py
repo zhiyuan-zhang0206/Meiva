@@ -3,7 +3,7 @@
 Reuses the repository's sanitized `(stream.jsonl, record.jsonl)` golden fixtures offline (no
 external CLI binaries):
 1. Seeds an inbound user message in `host_inbox` and a pending `timeline_items` row.
-2. Runs live stream events through `ProviderWorkSteps` and persists them via `show_step` into a
+2. Seeds legacy preview rows from live stream events through `ProviderWorkSteps` into a
    real file-backed SQLite `agent.db` (`AGENT_DB.ddl`).
 3. Runs `scan_external_record` -> `external_evidence` -> `write_projection` against the matching
    `record.jsonl` and verifies zero duplicate items, zero `projection_gap` rows, expected
@@ -81,7 +81,6 @@ from mmhr.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_inputs,
     record_input_keys,
 )
-from mmhr.agent_host.invocation.settlement.timeline_display import show_step
 from mmhr.agent_host.invocation.settlement.turn_rows import record_projection_gap
 from mmhr.domain.inbox.host_write import (
     InboundRequest,
@@ -155,7 +154,7 @@ def _upsert_live_events(
     async def publish(item: TimelineItem) -> None:
         nonlocal published
         published += 1
-        _ = show_step(
+        _ = TimelineStoreV4().upsert_item(
             conn,
             timeline_item_write_from_item(
                 item,
