@@ -357,8 +357,7 @@ class AgySession(SessionOperations):
             self._background.clear_wait()
             if self._transport is not None:
                 self._replay_idle()
-            draining = bool(self._projection and self._projection.has_undrained_native)
-            if not self._background.blocks_prompt(draining_echo=draining):
+            if self._background.reply_deadline() is None:
                 break
             await self._background.wait()
             if self._transport_failed:
@@ -379,13 +378,7 @@ class AgySession(SessionOperations):
     async def _begin(self, ticket: ActiveTurn) -> None:
         transport = None
         try:
-            await self._await_background_reply()
-            if self._transport and self._projection and self._projection.has_undrained_native:
-                self._retire_transport(self._transport)
-            transport = self._transport
-            if transport is None:
-                await self._await_retirement()
-                transport = await self._open_transport(self._session_id)
+            transport = await self._prepare_prompt_transport()
             pid = transport.pid
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
             transcript = await asyncio.to_thread(self.transcript)
@@ -418,6 +411,20 @@ class AgySession(SessionOperations):
                     self._fail_turn(ticket, exc)
         finally:
             ticket.interrupt_ready.set()
+
+    async def _prepare_prompt_transport(self) -> AgyTransport:
+        await self._await_background_reply()
+        if (
+            self._transport is not None
+            and self._projection is not None
+            and self._projection.has_undrained_native
+            and not self._background.has_pending_schedules()
+        ):
+            self._retire_transport(self._transport)
+        if self._transport is not None:
+            return self._transport
+        await self._await_retirement()
+        return await self._open_transport(self._session_id)
 
     def _send_prompt(
         self,

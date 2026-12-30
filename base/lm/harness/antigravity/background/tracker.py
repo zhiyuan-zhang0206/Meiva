@@ -87,8 +87,8 @@ class BackgroundTracker:
     def open_timer_task_ids(self) -> frozenset[str]:
         return self._state.schedules.open_timer_task_ids
 
-    def blocks_prompt(self, *, draining_echo: bool) -> bool:
-        return self._state.schedules.blocks_prompt(self._now(), draining_echo=draining_echo)
+    def has_pending_schedules(self) -> bool:
+        return bool(self._state.schedules.pending_at(self._now()))
 
     def reply_deadline(self) -> float | None:
         return self._state.schedules.reply_deadline(self._now())

@@ -223,10 +223,11 @@ within the generation. The projector tracks the ACP echoes of delivered
 native output and matches them during idle replay. Echo matching in idle
 ignores whitespace differences and consumes identical native text in transcript
 order. A partial native echo can survive a fully attributed foreground
-settlement. Before writing the next prompt, an undrained native echo requires
-the idle peer to retire and the same conversation to load in a new process
-generation. Pending tracked background work can still drain the echo or
-complete on the old peer. Every resumed generation projects the first prompt
+settlement. Before writing the next prompt, the adapter retires a peer with
+an undrained native echo when it has no pending schedules. A pending schedule
+keeps its owning peer alive. The next prompt uses the existing projection to
+attribute output against the transcript and keep late echoes on their native
+turn. Every resumed generation projects the first prompt
 against its own transcript markers and planner steps. agy can emit history
 after the setup responses, even after the first prompt is written.
 Idle replay keeps each completed native span while its child descriptor is
@@ -323,8 +324,9 @@ timer notices stay provisional across steer markers so planner rows on
 either side can be assigned by the whole-span receipt check and transcript
 evidence. A successful
 schedule tool result can also represent an early provider cancellation. When
-a silence deadline passes without further progress or a verified reply, the adapter removes expired
-timers from keepalive and logs `agy_acp_timer_reply_expired`. It lets the
+a silence deadline passes without further progress or a verified reply, the transcript
+watcher removes expired timers from keepalive and wakes any waiting input even
+when the peer has sent no ACP frames. The adapter logs `agy_acp_timer_reply_expired` and lets the
 active prompt and its steers settle. Once idle, it detaches and closes the
 old ACP process without emitting a session failure or delivering a wake.
 Any other pending work on that process is recorded as lost through the

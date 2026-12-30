@@ -378,11 +378,6 @@ class Schedules:
             return self
         return replace(self, background_timers=background_timers, replies=replies)
 
-    def blocks_prompt(self, now: float, *, draining_echo: bool) -> bool:
-        return self.reply_deadline(now) is not None or (
-            draining_echo and bool(self.pending_at(now))
-        )
-
     def expire_replies(self, now: float) -> tuple[Schedules, int]:
         expired = tuple(
             timer
