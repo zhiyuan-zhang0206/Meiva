@@ -127,12 +127,8 @@ def _last_tool_call(conn: Connection, turn: OpenTurn) -> str | None:
         turn.started_at
     ):
         return None
-    # The timeline leaves out the name `execute_code`; for the Meiva Harness it names the SDK
-    # method the code called instead.
-    tool = source if source and turn.harness != "meiva" else "execute_code"
-    call = (
-        f"Your last recorded tool call was {tool}, started at {_shown_time(at)}:\n\n{_cut(payload)}"
-    )
+    name = f" was {source}" if source else ""
+    call = f"Your last recorded tool call{name}, started at {_shown_time(at)}:\n\n{_cut(payload)}"
     if result is None:
         return (
             f"{call}\n\nNo result was recorded. It may have done all, part or none of its work. "

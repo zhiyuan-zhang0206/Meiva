@@ -155,6 +155,9 @@ class _Driver:
         del agent
         await session.close(reason=reason)
 
+    async def shutdown_session(self, session: HarnessSession, *, turn_id: str) -> bool:
+        return False
+
     async def kill_harness(self, agent: UUID) -> None:
         del agent
 

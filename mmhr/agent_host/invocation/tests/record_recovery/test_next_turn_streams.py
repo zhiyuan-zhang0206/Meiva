@@ -11,6 +11,8 @@ import pytest
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind, TimelineItemV4
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime.agent.agent_contract import Harness
+from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.paths import harness_sessions_dir
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
     LaneRecords,
@@ -20,6 +22,7 @@ from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.settlement.open_turn import OpenTurn
 from mmhr.agent_host.invocation.settlement.projection_store import unpublished_turns
 from mmhr.agent_host.invocation.tests.record_recovery.claude_record_fixture import (
+    SESSION,
     QueuedLane,
     accept_batch,
     from_user,
@@ -63,9 +66,13 @@ def _published(writes: HostLocalWrites) -> bool:
 async def _two_turns(
     home: Path, live: set[TimelineItemKind]
 ) -> tuple[HostLocalWrites, HostHarnessConfig, LaneRecords, str]:
-    """The first turn has ended with these `live` rows, and the second has read its input, whose key comes last."""
+    """The first turn has ended with these live rows, and the second input was offered."""
     home.mkdir()
     writes, config = record_host(home, QueuedLane()), record_config(home)
+    opened = (record_time() - timedelta(seconds=1)).isoformat()
+    FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
+        SessionRecord(AGENT.int, SESSION, str(config.workspace), "", opened, opened, "claude_code")
+    )
     first_id, first = accept_batch(writes, from_user("First"))
     lane = LaneRecords(writes, record_time)
     _ = await lane.mark_delivered(AGENT, [first_id])

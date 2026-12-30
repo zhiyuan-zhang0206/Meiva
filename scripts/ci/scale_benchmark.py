@@ -420,6 +420,10 @@ class _BenchmarkDriver:
         del agent
         await session.close(reason=reason)
 
+    async def shutdown_session(self, session: HarnessSession, *, turn_id: str) -> bool:
+        _ = await session.interrupt(turn_id=turn_id)
+        return True
+
     async def kill_harness(self, agent: UUID) -> None:
         del agent
 

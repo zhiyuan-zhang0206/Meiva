@@ -18,7 +18,7 @@ from base.api_contracts.harness import ForkThreadRequest
 from base.api_contracts.host.transport.web.submissions import MAX_LABEL_LENGTH
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.registry import FileSessionRegistry
-from base.paths import agent_workspace_path, harness_root, harness_sessions_dir
+from base.paths import agent_workspace_path, harness_sessions_dir
 from mmhr.agent_host.invocation.external.host_harness import (
     remove_claude_fork_stage,
     stage_claude_fork_transcript,
@@ -27,7 +27,10 @@ from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     external_record_signature,
 )
-from mmhr.agent_host.invocation.external.meiva_harness_records import fork_thread
+from mmhr.agent_host.invocation.external.meiva_harness_records import (
+    checkpoint_database,
+    fork_thread,
+)
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.hosted.rows import Runner
 from mmhr.agent_host.invocation.settlement.open_turn import read_open_turn
@@ -142,11 +145,11 @@ def _fork_note(
 
 
 def _unlink_meiva_db(meiva_home: Path, agent: UUID) -> None:
-    agent_dir = harness_root(meiva_home) / "state" / "agents" / str(agent)
-    for name in ("meiva_harness.db", "meiva_harness.db-wal", "meiva_harness.db-shm"):
-        (agent_dir / name).unlink(missing_ok=True)
+    database = checkpoint_database(meiva_home, agent)
+    for suffix in ("", "-wal", "-shm"):
+        database.with_name(database.name + suffix).unlink(missing_ok=True)
     with suppress(OSError):
-        agent_dir.rmdir()
+        database.parent.rmdir()
 
 
 class HostForkService:

@@ -34,11 +34,12 @@ def _text(error: Exception) -> str:
         )
     if isinstance(error, HarnessStillRunningError):
         pids = ", ".join(str(pid) for pid in error.pids)
-        what = (
+        return (
             f"The Agent's old harness process is still running (PID {pids}) and could not be "
-            "stopped. Two processes must not write to one session, so it was not resumed."
+            "stopped. The host keeps checking for it to exit. Queued messages wait until the "
+            "session can be recovered."
         )
-    elif isinstance(error, HarnessStartError):
+    if isinstance(error, HarnessStartError):
         code = "" if error.exit_code is None else f" (exit code {error.exit_code})"
         what = f"The Agent's harness ({error.harness}) could not start{code}."
     else:

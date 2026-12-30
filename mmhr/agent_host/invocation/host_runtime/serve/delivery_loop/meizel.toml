@@ -1,7 +1,8 @@
-exports = ["delivery_driver.py", "delivery_events.py", "delivery_session.py", "lane_records.py", "live_timeline.py", "startup.py"]
+exports = ["delivery_driver.py", "delivery_events.py", "delivery_session.py", "external_adapter.py", "lane_records.py", "live_timeline.py", "meiva_adapter.py", "startup.py"]
 
 [uses]
 "delivery_driver.py" = ["delivery_session.py", "startup.py"]
+"meiva_adapter.py" = ["startup.py"]
 "delivery_events.py" = ["delivery_session.py", "lane_records.py", "live_timeline.py"]
 "delivery_session.py" = ["lane_records.py", "live_timeline.py"]
 "live_timeline.py" = ["lane_records.py"]

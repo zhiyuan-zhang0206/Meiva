@@ -67,7 +67,7 @@ from mmhr.domain.upload_delivery.host_attachments import (
     inbound_attachments,
 )
 
-from .meiva_harness_records import read_call_page, read_records
+from .meiva_harness_records import checkpoint_database, read_call_page, read_records
 
 
 class HarnessProcessSDK(Protocol):
@@ -143,6 +143,8 @@ class MeivaHarnessSessions:
         observations: dict[str, TurnObservation] = {}
         gaps: list[ProjectionGap] = []
         unfinished: list[str] = []
+        absent: set[str] = set()
+        database = checkpoint_database(config.meiva_home, agent)
         now = self._clock.now()
         for start in range(0, len(keys), RECORD_BATCH_LIMIT):
             batch_keys = tuple(keys[start : start + RECORD_BATCH_LIMIT])
@@ -183,8 +185,16 @@ class MeivaHarnessSessions:
                 observations[observation.turn_key] = observation
             if not writer_alive:
                 unfinished.extend(batch.consumed_without_final)
+                # The wire uses the same missing keys for a missing DB and a negative lookup.
+                if database.is_file():
+                    absent.update(batch.missing_input_keys)
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")
-        return RecordScan(tuple(turns), tuple(gaps), unfinished=tuple(unfinished))
+        return RecordScan(
+            tuple(turns),
+            tuple(gaps),
+            unfinished=tuple(unfinished),
+            verified_absent=frozenset(absent),
+        )
 
     def read_call_page(self, agent: UUID, after_seq: int) -> RecordBatch | None:
         """Read usage evidence independently of the agent's inputs and committed turns."""

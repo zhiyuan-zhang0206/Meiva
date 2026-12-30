@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -55,6 +55,7 @@ from mmhr.agent_host.invocation.provider.records.codex_record import (
     scan_codex_record,
 )
 from mmhr.agent_host.invocation.provider.records.record_analysis import (
+    RecordAnalysis,
     RecordAnalysisBatch,
 )
 from mmhr.agent_host.invocation.settlement.delivery_store import (
@@ -134,7 +135,7 @@ def scan_external_record(
         return _scan_batch(source, session_id, input_keys, now, analyses, writer_alive=writer_alive)
     match source.harness:
         case "claude_code":
-            _, scan = scan_claude_record(
+            context, scan = scan_claude_record(
                 source.provider_home,
                 _claude_workspace(source),
                 session_id,
@@ -143,7 +144,7 @@ def scan_external_record(
                 writer_alive=writer_alive,
             )
         case "codex":
-            _, scan = scan_codex_record(
+            context, scan = scan_codex_record(
                 source.provider_home,
                 session_id,
                 tuple(dict.fromkeys(input_keys)),
@@ -151,7 +152,7 @@ def scan_external_record(
                 writer_alive=writer_alive,
             )
         case "antigravity":
-            _, scan = scan_agy_record(
+            context, scan = scan_agy_record(
                 source.provider_home,
                 session_id,
                 tuple(dict.fromkeys(input_keys)),
@@ -159,7 +160,7 @@ def scan_external_record(
                 writer_alive=writer_alive,
                 live_stop_reasons=live_stop_reasons,
             )
-    return scan
+    return _with_absence(scan, context, input_keys, writer_alive=writer_alive)
 
 
 def _scan_batch(
@@ -193,13 +194,33 @@ def _scan_batch(
         return RecordScan(gaps=(gap,))
     match context:
         case ClaudeRecordContext():
-            return scan_claude_context(context, now=now, writer_alive=writer_alive)
+            scan = scan_claude_context(context, now=now, writer_alive=writer_alive)
         case CodexRecordAnalysis():
-            return scan_codex_context(context, now=now, writer_alive=writer_alive)
+            scan = scan_codex_context(context, now=now, writer_alive=writer_alive)
         case AgyRecordAnalysis():
-            return scan_agy_context(context, now=now, writer_alive=writer_alive)
+            scan = scan_agy_context(context, now=now, writer_alive=writer_alive)
         case None:
+            # A missing record provides no verified absence for any input.
             return RecordScan()
+    return _with_absence(scan, context, input_keys, writer_alive=writer_alive)
+
+
+def _with_absence(
+    scan: RecordScan,
+    context: RecordAnalysis | None,
+    input_keys: Sequence[str],
+    *,
+    writer_alive: bool,
+) -> RecordScan:
+    if writer_alive or context is None or not context.complete:
+        return scan
+    observed = context.ledger.consumed
+    if isinstance(context, AgyRecordAnalysis):
+        if context.journal.error is not None:
+            return scan
+        # A sent input can have reached the CLI without a recorded native row binding yet.
+        observed |= context.journal.offered_keys | context.journal.refs_by_key.keys()
+    return replace(scan, verified_absent=frozenset(input_keys) - observed)
 
 
 def _is_uuid(value: str) -> bool:
@@ -358,20 +379,34 @@ def startup_external_scan(
     analyses: RecordAnalysisBatch,
     agent: UUID | None = None,
     scoped_keys: Collection[str] | None = None,
+    bound_sessions: Collection[str] = (),
 ) -> RecordScan:
     """Scan the Agent's known sessions and discover first sends in existing provider records."""
     scoped = frozenset(keys if scoped_keys is None else scoped_keys)
     known = dict.fromkeys(known_sessions)
     discovered = discover_external_sessions(source, scoped_keys=scoped, agent=agent)
-    sessions = dict.fromkeys((*known, *discovered))
+    sessions = dict.fromkeys((*bound_sessions, *known, *discovered))
     turns: list[TurnObservation] = []
     gaps: list[ProjectionGap] = []
+    absent: set[str] = set()
     for session_id in sessions:
         scan = scan_external_record(source, session_id, keys, now=now, analyses=analyses)
-        if session_id in known or any(scoped.intersection(turn.input_keys) for turn in scan.turns):
+        if session_id in bound_sessions:
+            absent.update(scan.verified_absent)
+        if (
+            session_id in bound_sessions
+            or session_id in known
+            or any(scoped.intersection(turn.input_keys) for turn in scan.turns)
+        ):
             turns.extend(scan.turns)
-            gaps.extend(scan.gaps)
-    return RecordScan(tuple(turns), tuple(gaps))
+            # A global gap in another record does not describe inputs sent to the bound writer.
+            gaps.extend(
+                replace(gap, input_keys=())
+                if gap.input_keys is None and session_id not in bound_sessions
+                else gap
+                for gap in scan.gaps
+            )
+    return RecordScan(tuple(turns), tuple(gaps), verified_absent=frozenset(absent))
 
 
 def verify_external_turn(

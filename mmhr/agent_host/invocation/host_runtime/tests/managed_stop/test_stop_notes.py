@@ -504,8 +504,7 @@ async def test_the_next_host_tells_an_agent_its_turn_was_killed(
     [note] = stop_notes(writes)
     assert f"inbox #{inbox_id}" in note
     assert "without a clean stop" in note and "2026-12-20 08:30:00 UTC" in note
-    tool = "execute_code" if harness == "meiva" else "Bash"
-    assert f"tool call was {tool}, " in note and "git push origin main" in note
+    assert "tool call was Bash, " in note and "git push origin main" in note
     assert "No result was recorded" in note
     assert open_turn(writes) is None
 
@@ -588,7 +587,8 @@ async def test_an_input_the_harness_never_read_is_offered_again_without_a_note(
 ) -> None:
     writes = fixture_host(tmp_path)
     inbox_id = killed_during_a_turn(writes, "codex")
-    await start_next_host(writes, tmp_path, "codex", RecordScan())
+    key = combined_input_key(AGENT, [inbox_id])
+    await start_next_host(writes, tmp_path, "codex", RecordScan(verified_absent=frozenset({key})))
     assert stop_notes(writes) == [] and not_rerun(writes) == []
     assert open_turn(writes) is None
     assert await waiting_inputs(writes) == [inbox_id]

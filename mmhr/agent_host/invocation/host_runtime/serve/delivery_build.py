@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
-from functools import partial
 from pathlib import Path
 from uuid import UUID
 
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
 from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
+from mmhr.agent_host.invocation.external.harness_adapter import HarnessAdapterPort
 from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from mmhr.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
@@ -37,8 +37,8 @@ from mmhr.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
 from mmhr.agent_host.invocation.hosted_memory import HostedMemory
+from mmhr.agent_host.invocation.provider.records.record_analysis import RecordReadings
 from mmhr.agent_host.invocation.roster_changes import WatchedDict
-from mmhr.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from mmhr.domain.to_user.markdown_images import (
     MarkdownImageCache,
@@ -50,35 +50,35 @@ from ...settlement.projection_store import latest_projected_turn
 from ..birth import fresh_agent
 from .delivery import DeliveryService
 from .delivery_loop.delivery_driver import HostDrivers
+from .delivery_loop.external_adapter import ExternalHarnessAdapter
+from .delivery_loop.meiva_adapter import MeivaHarnessAdapter
 from .host_process import HostProcess
 
 
-def _profile(
-    config_for: Callable[[UUID], MeivaHarnessConfig | None],
+def build_host_drivers(
+    writes: HostLocalWrites,
     harness: RuntimeHarnesses,
-    agent: UUID,
-    harness_name: str,
-) -> RecordProfile | None:
-    if harness_name == "meiva":
-        config = config_for(agent)
-        if config is None:
-            return None
-        return RecordProfile(
-            "meiva",
-            meiva_thread_id=config.thread_id,
-            fallback_model=config.model,
-        )
-    profile = harness.settings.get(agent)
-    if profile is None:
-        return None
-    provider_home = profile.record_provider_home(harness_name)
-    if provider_home is None:
-        return None
-    return RecordProfile(
-        harness_name,  # pyright: ignore[reportArgumentType]
-        provider_home=provider_home,
-        workspace=profile.workspace,
-        fallback_model=profile.model,
+    meiva: MeivaHarnessSessions,
+    recorded_calls: RecordedCallBooks,
+) -> HostDrivers:
+    readings = RecordReadings()
+    external = ExternalHarnessAdapter(harness, writes, recorded_calls, readings)
+    native = MeivaHarnessAdapter(
+        meiva, writes, harness.initial.context_usage_store, harness.initial.input_context
+    )
+    adapters: dict[Harness, HarnessAdapterPort] = {
+        Harness.MEIVA: native,
+        Harness.CLAUDE_CODE: external,
+        Harness.CODEX: external,
+        Harness.ANTIGRAVITY: external,
+    }
+    return HostDrivers(
+        writes,
+        harness.clock,
+        harness.active_harness,
+        harness.active_handoff,
+        adapters,
+        readings.load,
     )
 
 
@@ -167,12 +167,11 @@ def host_delivery(
         )
         return PreviousTurn(turn.result, text)
 
-    drivers = HostDrivers(
+    drivers = build_host_drivers(
         writes,
         harness,
         driver,
         RecordedCallBooks(writes, usage.usage_ledger.prices),
-        partial(_profile, meiva_config, harness),
     )
     service = DeliveryService(
         writes,

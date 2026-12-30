@@ -76,7 +76,7 @@ class _Lane:
         self.delivery = DeliveryService(
             self.writes,
             clock,
-            external_driver(self.writes, clock, adapter, config),
+            external_driver(self.writes, clock, adapter, config)[0],
             mint_selection=lambda: UUID(int=123).hex,
             sender_lookup=lambda _agent: lambda _uuid: (None, None),
         )

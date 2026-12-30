@@ -191,6 +191,7 @@ class AgyRecordAnalysis:
     turns_by_id: Mapping[str, AgyLedgerTurn]
     journal: _InputJournal
     live_stop_reasons: Mapping[str, AgyTerminalReason]
+    complete: bool
 
     def provider_status(self, turn: AgyLedgerTurn) -> HostProviderStatus | None:
         turn_id = _provider_turn_id(turn)
@@ -222,6 +223,7 @@ def _provider_turn_id(turn: AgyLedgerTurn) -> str:
 class _InputJournal:
     sent_by_key: Mapping[str, SentInput]
     refs_by_key: Mapping[str, list[BoundInput]]
+    offered_keys: frozenset[str]
     error: OSError | AgyHostRecordError | None
 
 
@@ -242,7 +244,16 @@ def _read_input_journal(path: Path) -> tuple[Ledger, _InputJournal]:
     refs: dict[str, list[BoundInput]] = {}
     for item in ledger.bound_entries():
         refs.setdefault(item.key, []).append(item)
-    return ledger, _InputJournal(sent, refs, journal_error)
+    return ledger, _InputJournal(sent, refs, frozenset(counts), journal_error)
+
+
+def _read_record_rows(path: Path) -> tuple[tuple[FileRow, ...], bool]:
+    block = RecordFile(path).rows_after(0)
+    raw_rows = block.rows
+    size = sum(row.end - row.offset for row in raw_rows)
+    stat = path.stat()
+    complete = 0 < size == block.end == stat.st_size and block.file_id == (stat.st_dev, stat.st_ino)
+    return raw_rows, complete
 
 
 def analyze_agy_record(
@@ -257,7 +268,7 @@ def analyze_agy_record(
         return None
     if path.resolve(strict=True) != path:
         raise AgyHostRecordError("Antigravity record is not at its canonical provider path")
-    raw_rows = RecordFile(path).rows_after(0).rows
+    raw_rows, complete = _read_record_rows(path)
     input_ledger, journal = _read_input_journal(inputs_path(path))
     bound = resolve_inputs(((row.offset, row.row) for row in raw_rows), input_ledger)
     rows = tuple(
@@ -283,6 +294,7 @@ def analyze_agy_record(
         {_provider_turn_id(turn): turn for turn in reversed(ledger_turns)},
         journal,
         {} if live_stop_reasons is None else dict(live_stop_reasons),
+        complete,
     )
 
 

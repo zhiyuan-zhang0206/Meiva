@@ -12,13 +12,12 @@ from uuid import UUID
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.commands import SteerCommand
-from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import Clock
 from base.lm.harness.base_session import BaseHarnessSession
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session import BackgroundItem, InputsNotWrittenError
-from base.lm.harness.session.failure import HarnessConfigurationError
+from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStillRunningError
 from base.log import logger
 from mmhr.agent_host.invocation.completion import to_its_end
 from mmhr.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -136,7 +135,12 @@ class DeliveryService(SessionEvents):
         it offers nothing, and its next wake tries again."""
         if state.settled:
             return
-        state.undecided.update(await self._driver.startup(agent))
+        try:
+            state.undecided.update(await self._driver.startup(agent))
+        except HarnessStillRunningError as error:
+            if state.retries == MAX_STOP_NOTES_IN_A_ROW:
+                await self._note_refusal(agent, error)
+            raise
         await self.close_left_open(agent)
         state.settled = state.unshown = True
 
@@ -321,7 +325,13 @@ class DeliveryService(SessionEvents):
         await self._interrupt(agent, state, session, active)
 
     async def _interrupt(
-        self, agent: UUID, state: AgentLane, session: HarnessSession, active: LiveTurn
+        self,
+        agent: UUID,
+        state: AgentLane,
+        session: HarnessSession,
+        active: LiveTurn,
+        *,
+        shutdown: bool = False,
     ) -> None:
         seconds = self._policy.interrupt_seconds
         if state.kill_at is not None:
@@ -329,8 +339,16 @@ class DeliveryService(SessionEvents):
         try:
             if state.active is active:
                 async with asyncio.timeout(seconds):
-                    _ = await session.interrupt(turn_id=active.turn.turn_id)
-                    _ = await active.finished.wait()
+                    turn_id = active.turn.turn_id
+                    if shutdown:
+                        wait_for_turn = await self._driver.shutdown_session(
+                            session, turn_id=turn_id
+                        )
+                    else:
+                        _ = await session.interrupt(turn_id=turn_id)
+                        wait_for_turn = True
+                    if wait_for_turn:
+                        _ = await active.finished.wait()
         except (TimeoutError, RuntimeError, OSError):
             if state.session is session and state.active is active:
                 await self._close_or_leave(agent, state, reason="interrupt drain timed out")
@@ -766,6 +784,4 @@ class DeliveryService(SessionEvents):
         if interrupt is not None and not interrupt.done():
             _ = await asyncio.wait({interrupt})
         elif state.session is not None and state.active is not None:
-            session = state.session
-            if session.harness != Harness.MEIVA.value:
-                await self._interrupt(agent, state, session, state.active)
+            await self._interrupt(agent, state, state.session, state.active, shutdown=True)

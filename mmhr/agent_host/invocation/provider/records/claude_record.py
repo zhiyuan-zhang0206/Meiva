@@ -130,6 +130,7 @@ class ClaudeRecordContext:
     last_blocks: Mapping[str, _Closing]
     failures: Mapping[str, str]
     failures_by_offset: Mapping[int, str]
+    complete: bool
 
 
 class ClaudeRecordReader:
@@ -139,6 +140,7 @@ class ClaudeRecordReader:
         self._session = session_id
         self._turns = TurnReading(keys, key_uuid)
         self._state = ParseState()
+        self._decodable = True
         self._current: str | None = None
         self._openings: dict[str, _Opening] = {}
         self._closings: dict[int, _Closing] = {}
@@ -151,7 +153,9 @@ class ClaudeRecordReader:
 
     def take(self, start: int, data: bytes) -> None:
         entries: list[AnyEntry] = []
-        for row in decoded_rows(start, data):
+        rows = decoded_rows(start, data)
+        self._decodable &= len(rows) == data.count(b"\n")
+        for row in rows:
             self._state, parsed = parse_row(self._state, row.row, line=row.offset)
             entries.extend(parsed)
             for entry in parsed:
@@ -193,7 +197,7 @@ class ClaudeRecordReader:
         if main and message is not None:
             self._last_blocks[message] = closing
 
-    def context(self, rows: SpanRows) -> ClaudeRecordContext:
+    def context(self, rows: SpanRows, *, complete: bool = False) -> ClaudeRecordContext:
         ledger = self._turns.ledger()
         return ClaudeRecordContext(
             self._session,
@@ -209,6 +213,7 @@ class ClaudeRecordReader:
             dict(self._last_blocks),
             dict(self._failures),
             dict(self._failures_by_offset),
+            complete and self._decodable,
         )
 
 
@@ -236,7 +241,8 @@ def follow_claude_record(
             held, path, handle, keys, lambda: ClaudeRecordReader(session_id, keys)
         )
     rows = SpanRows(file_span(path, reading.mark.info), _record_rows)
-    return reading.reader.context(rows), reading
+    complete = 0 < reading.mark.end == reading.mark.info.st_size
+    return reading.reader.context(rows, complete=complete), reading
 
 
 def load_claude_context(

@@ -216,7 +216,7 @@ def stop_old_harnesses(agents: Iterable[UUID], stop: Callable[[UUID], None]) -> 
         try:
             stop(agent)
         except HarnessStillRunningError as exc:
-            # Opening the session tries again, and says on the timeline why it cannot.
+            # The lane must reap again before recovery or opening a session.
             _log.error("Agent %s: %s", agent, exc)
         except (Exception, SchemaVersionError) as exc:
             return f"its harness process could not be reaped: {exc}"
