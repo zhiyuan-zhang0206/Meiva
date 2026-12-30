@@ -520,7 +520,7 @@ async def _exercise_live_chat(
             _assert_scoped_preview(local_steps)
             _assert_scoped_preview(remote_steps)
             before = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
-            assert {item["kind"] for item in before} == {"user_message"}
+            assert [item["kind"] for item in before] == ["user_message"]
             await _assert_queued_live_head(client, ingress, host, local_lines, remote_lines)
         (workspace_dir,) = (target / ".claude" / "projects").iterdir()
         (workspace_dir / "release-stream-fixture").touch()
