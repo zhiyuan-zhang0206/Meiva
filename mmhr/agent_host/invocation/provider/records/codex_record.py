@@ -246,7 +246,7 @@ class CodexRecordReader:
             return turn
         return replace(turn, origin=TurnOrigin.HARNESS)
 
-    def analysis(self, rows: SpanRows, *, complete: bool) -> CodexRecordAnalysis:
+    def analysis(self, rows: SpanRows, *, complete: bool = False) -> CodexRecordAnalysis:
         if not self._header_end:
             raise CodexHostRecordError("Codex rollout has no session header")
         ledger = self._turns.ledger()
