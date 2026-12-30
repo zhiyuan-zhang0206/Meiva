@@ -110,6 +110,49 @@ it("reads the attachment staging receipt through the uploader", async () => {
   await expect(stage(invalid)).rejects.toThrow();
 });
 
+it.each([
+  ["empty", 0, "Could not read the file. Try selecting it again."],
+  ["truncated", 1, "Could not read the full file. Try selecting it again."],
+  ["longer", 3, "Could not read the full file. Try selecting it again."],
+] as const)("rejects a nonempty file with a %s buffer read before posting", async (_case, readSize, message) => {
+  class MisreadFile extends File {
+    override arrayBuffer() { return Promise.resolve(new ArrayBuffer(readSize)); }
+  }
+  const request = vi.fn();
+  const file = new MisreadFile(["ab"], "notes.txt");
+  await expect(stageHostAttachment(request, crypto.subtle, file, vi.fn(), signal)).rejects.toThrow(message);
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("rejects a receipt that has fewer bytes than the final part", async () => {
+  const file = new File(["ab"], "notes.txt");
+  const progress = vi.fn();
+  await expect(stageHostAttachment(
+    () => Promise.resolve({ received: 1 }), crypto.subtle, file, progress, signal,
+  )).rejects.toThrow("Invalid attachment receipt.");
+  expect(progress).not.toHaveBeenCalled();
+});
+
+it("uses the supplied attachment ID and generates distinct UUIDv4s for standalone uploads", async () => {
+  const file = new File(["ab"], "notes.txt");
+  const explicit = "0190a000-0000-4000-9000-00000000f019";
+  const request = vi.fn<(id: string, body: unknown, signal: AbortSignal) => Promise<unknown>>()
+    .mockResolvedValue({ received: 2 });
+  const stage = (id?: string) => stageHostAttachment(request, crypto.subtle, file, vi.fn(), signal, id);
+  const supplied = await stage(explicit);
+  const first = await stage();
+  const second = await stage();
+  const uuid4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  expect(supplied.file_id).toBe(explicit);
+  expect(first.file_id).toMatch(uuid4);
+  expect(second.file_id).toMatch(uuid4);
+  expect(new Set([supplied.file_id, first.file_id, second.file_id]).size).toBe(3);
+  expect(request.mock.calls.map(([id]) => id)).toEqual([explicit, first.file_id, second.file_id]);
+  for (const [, body] of request.mock.calls) {
+    expect(body).toMatchObject({ name: "notes.txt", size: 2, offset: 0, data: "YWI=" });
+  }
+});
+
 it("validates file and message quotes through isChatQuote", () => {
   const id = "0190a000-0000-7000-8000-000000000305";
   expect(isChatQuote({

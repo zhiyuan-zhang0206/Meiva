@@ -1,6 +1,7 @@
 import { ATTACHMENT_PART_BYTES } from "@/lib/contracts/constants-generated";
 import type { WorkspaceDirListing, WorkspaceFileResponse } from "@/lib/contracts/types";
 
+import { newOperationKey } from "../operation-key";
 import { HOST_FILE_LIMIT } from "./wire/inbox-wire";
 import {
   validateAttachmentStaged,
@@ -27,7 +28,7 @@ export interface HostWorkspace {
 }
 
 export interface HostAttachmentUpload {
-  stage(file: File, progress: (pct: number) => void, signal: AbortSignal): Promise<{
+  stage(file: File, progress: (pct: number) => void, signal: AbortSignal, attachmentId?: string): Promise<{
     file_id: string; name: string; size: number; content_type: string;
   }>;
   discard(id: string): Promise<void>;
@@ -39,12 +40,6 @@ function hex(bytes: Uint8Array): string {
 
 async function fileDigest(subtle: Pick<SubtleCrypto, "digest">, data: BufferSource): Promise<string> {
   return hex(new Uint8Array(await subtle.digest("SHA-256", data)));
-}
-
-function uploadId(digest: string): string {
-  const variant = ((Number.parseInt(digest.charAt(16), 16) & 3) | 8).toString(16);
-  return [digest.slice(0, 8), digest.slice(8, 12), `4${digest.slice(13, 16)}`,
-    `${variant}${digest.slice(17, 20)}`, digest.slice(20, 32)].join("-");
 }
 
 function base64(data: Uint8Array): string {
@@ -59,26 +54,34 @@ export async function stageHostAttachment(
   file: File,
   progress: (pct: number) => void,
   signal: AbortSignal,
+  attachmentId?: string,
 ) {
-  if (file.size === 0 || file.size > HOST_FILE_LIMIT) throw new Error("Attachments must be between 1 byte and 50 MiB.");
+  const sizeError = "Attachments must be between 1 byte and 50 MiB.";
+  if (file.size > HOST_FILE_LIMIT) throw new Error(sizeError);
   const data = new Uint8Array(await file.arrayBuffer());
   signal.throwIfAborted();
+  if (data.length === 0 && file.size > 0) throw new Error("Could not read the file. Try selecting it again.");
+  if (data.length === 0 || data.length > HOST_FILE_LIMIT) throw new Error(sizeError);
+  if (file.size > 0 && data.length !== file.size) {
+    throw new Error("Could not read the full file. Try selecting it again.");
+  }
+  const size = data.length;
   const sha256 = await fileDigest(digest, data);
-  const identity = await fileDigest(digest, new TextEncoder().encode(JSON.stringify([file.name, file.size, sha256])));
-  const id = uploadId(identity);
+  const id = attachmentId ?? newOperationKey();
   let offset = 0;
-  while (offset < data.length) {
-    const end = Math.min(offset + ATTACHMENT_PART_BYTES, data.length);
+  while (offset < size) {
+    const end = Math.min(offset + ATTACHMENT_PART_BYTES, size);
     const result = await requestPart(id, {
-      name: file.name, size: file.size, sha256, offset, data: base64(data.subarray(offset, end)),
+      name: file.name, size, sha256, offset, data: base64(data.subarray(offset, end)),
     }, signal);
-    if (!validateAttachmentStaged(result) || result.received < end || result.received > file.size) {
+    if (!validateAttachmentStaged(result) || result.received < end || result.received > size) {
       throw new Error("Invalid attachment receipt.");
     }
     offset = result.received;
-    progress(Math.round(100 * offset / file.size));
+    progress(Math.round(100 * offset / size));
   }
-  return { file_id: id, name: file.name, size: file.size, content_type: file.type || "application/octet-stream" };
+  if (offset !== size) throw new Error("Incomplete attachment upload.");
+  return { file_id: id, name: file.name, size, content_type: file.type || "application/octet-stream" };
 }
 
 function workspaceRoot(value: WorkspaceFileResponse["root"]): boolean {

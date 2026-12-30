@@ -27,6 +27,8 @@ from mmhr.domain.upload_delivery.host_attachments import (
     READ_BYTES,
     AttachmentConflictError,
     AttachmentPart,
+    AttachmentUnavailableError,
+    UnavailableAttachment,
     discard_attachment,
     read_stored,
     stage_attachment,
@@ -55,7 +57,9 @@ def _stage(writes: HostLocalWrites, data: bytes = _DATA) -> None:
             _ = stage_attachment(conn, part)
 
 
-async def _send(writes: HostLocalWrites, workspace: Path) -> AttachedReceipt:
+async def _send(
+    writes: HostLocalWrites, workspace: Path, ids: tuple[UUID, ...] = (_FILE,)
+) -> AttachedReceipt:
     async def no_quote(_quote: object) -> bool:
         return False
 
@@ -65,7 +69,7 @@ async def _send(writes: HostLocalWrites, workspace: Path) -> AttachedReceipt:
         "mode": "send",
         "content": "Read it",
         "operation_key": "send",
-        "attachment_ids": [str(_FILE)],
+        "attachment_ids": [str(file_id) for file_id in ids],
     }
     sent = await sender.apply(json.dumps(body).encode(), check_quote=no_quote)
     assert isinstance(sent, AttachedReceipt)
@@ -133,6 +137,34 @@ def test_a_resumed_upload_continues_although_it_cuts_the_file_elsewhere(tmp_path
     with pytest.raises(AttachmentConflictError, match="differs"):
         _ = stage(b"x" * CHUNK_BYTES)
     assert stage(_DATA[:CHUNK_BYTES]) == CHUNK_BYTES
+
+
+async def test_send_reports_every_missing_or_incomplete_attachment(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    missing = UUID("0190a000-0000-4000-9000-00000000f008")
+    part = AttachmentPart(
+        agent=AGENT,
+        id=_FILE,
+        mode="stage",
+        name="notes.txt",
+        sha256=sha256(b"abc").hexdigest(),
+        size=3,
+        offset=0,
+        data=base64.b64encode(b"a").decode(),
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        assert stage_attachment(conn, part) == 1
+
+    with pytest.raises(AttachmentUnavailableError, match="Attachment is unavailable") as error:
+        _ = await _send(writes, tmp_path, (missing, _FILE))
+
+    assert isinstance(error.value, LookupError)
+    assert error.value.items == (
+        UnavailableAttachment(missing, "missing"),
+        UnavailableAttachment(_FILE, "incomplete", received=1, size=3),
+    )
+    assert _accepted(writes) == (0, 0)
+    assert not (tmp_path / "uploads").exists()
 
 
 async def test_no_file_is_written_while_other_database_reads_wait(tmp_path: Path) -> None:

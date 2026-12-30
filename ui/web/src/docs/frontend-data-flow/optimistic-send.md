@@ -49,6 +49,9 @@ If any file fails to upload, nothing is posted: the message goes back to the com
 `didn't upload` error naming the file. Files that did upload stay uploaded, and the failed one has
 its retry button.
 
+If the Host reports an unavailable attachment during send, the text and files return to the
+composer. The returned files need to be retried or removed before Send is enabled again.
+
 A file goes up in parts of 256 KiB (`CHUNK_BYTES`, generated for the browser as
 `ATTACHMENT_PART_BYTES`), one after another, and a part is some 350 KB on the wire. The bounds that
 follow from it:

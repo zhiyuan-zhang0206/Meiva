@@ -11,7 +11,7 @@ const address: AgentUuid = "00000000-0000-7000-8000-000000000007";
 const otherAddress: AgentUuid = "00000000-0000-7000-8000-000000000009";
 
 interface Staged { file_id: string; name: string; size: number; content_type: string }
-type Stage = (file: File, progress: (pct: number) => void, signal: AbortSignal) => Promise<Staged>;
+type Stage = (file: File, progress: (pct: number) => void, signal: AbortSignal, id?: string) => Promise<Staged>;
 
 const hostUploads = {
   stage: vi.fn<Stage>(),
@@ -153,6 +153,9 @@ describe("Composer staged attachments", () => {
     fireEvent.click(retryBtn);
     await waitFor(() => expect(hostUploads.stage).toHaveBeenCalledTimes(2));
     expect(hostUploads.stage.mock.calls[1][0]).toBe(hostUploads.stage.mock.calls[0][0]);
+    const uploadId = hostUploads.stage.mock.calls[0][3];
+    expect(typeof uploadId).toBe("string");
+    expect(hostUploads.stage.mock.calls[1][3]).toBe(uploadId);
     await waitFor(() => expect(sendBtn.disabled).toBe(false));
   });
 

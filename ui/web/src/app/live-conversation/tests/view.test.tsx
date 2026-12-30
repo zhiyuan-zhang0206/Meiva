@@ -14,7 +14,7 @@ import { useLocalSends } from "@/lib/state/local-sends";
 import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
 import { noAgentList } from "@/lib/transport/host/tests/agent-list";
-import { createLiveChatClient, type LiveChatFrame } from "@/lib/transport/host/live";
+import { createLiveChatClient, type HostAttachmentUpload, type LiveChatFrame } from "@/lib/transport/host/live";
 import type { LiveChatAgent, TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 import { FakePage } from "@/lib/transport/tests/fake-page";
 import { PageProvider, WallClockProvider } from "@/lib/transport/transport-context";
@@ -858,10 +858,16 @@ describe("useLiveConversation optimistic question submission", () => {
   });
 
   // The composer on a page whose uploads finish only when the test says so.
-  async function uploading() {
+  async function uploading(sendWhileUploading = true) {
     const host = sendingHost({});
     const upload = deferred<{ file_id: string; name: string; size: number; content_type: string }>();
-    const hostUploads = { stage: () => upload.promise, discard: () => Promise.resolve() };
+    const hostUploads = {
+      stage: vi.fn<HostAttachmentUpload["stage"]>().mockReturnValueOnce(upload.promise)
+        .mockImplementation((file, _progress, _signal, id) => id
+          ? Promise.resolve({ file_id: id, name: file.name, size: file.size, content_type: file.type })
+          : Promise.reject(new Error("No upload ID"))),
+      discard: () => Promise.resolve(),
+    };
     const diagnostics = { warn: () => undefined, error: () => undefined };
     function Page() {
       const conv = useLiveConversation(row, host.client);
@@ -893,12 +899,12 @@ describe("useLiveConversation optimistic question submission", () => {
     fireEvent.drop(screen.getByTestId("composer"), {
       dataTransfer: { files: [new File(["x"], "notes.txt", { type: "text/plain" })], types: ["Files"] },
     });
-    send();
+    if (sendWhileUploading) send();
     const finish = () => act(async () => {
       upload.resolve({ file_id: "file-1", name: "notes.txt", size: 1, content_type: "text/plain" });
       await upload.promise;
     });
-    return { ...host, ...view, upload, input, write, send, finish };
+    return { ...host, ...view, hostUploads, upload, input, write, send, finish };
   }
 
   it("sends a message once its upload ends, ahead of one sent after it, though the reader left", async () => {
@@ -928,6 +934,62 @@ describe("useLiveConversation optimistic question submission", () => {
     expect(screen.getByRole("alert").textContent).toContain("notes.txt");
     expect(listed(container)).toEqual([]);
     expect(posted).toEqual([]);
+  });
+
+  it.each([
+    { host: "a current", code: "attachment_unavailable", sendWhileUploading: false },
+    { host: "an older", code: undefined, sendWhileUploading: true },
+  ])("returns rejected attachments to the composer and resends after retry on $host host", async ({
+    code, sendWhileUploading,
+  }) => {
+    const { container, input, send, finish, posted, hostUploads, receipt } = await uploading(sendWhileUploading);
+    await finish();
+    if (!sendWhileUploading) send();
+    await waitFor(() => expect(posted).toHaveLength(1));
+    const first = posted[0].body as { operation_key: string; attachment_ids: string[] };
+    expect(first.attachment_ids).toEqual(["file-1"]);
+
+    await act(async () => {
+      posted[0].answer.reject(new ApiError(404, "refused", { code, detail: "attachment is unavailable" }));
+      await posted[0].answer.promise.catch(() => undefined);
+    });
+
+    const retry = await screen.findByRole("button", { name: "Retry notes.txt" });
+    const card = screen.getByTestId("composer-attachment-card");
+    expect(card.getAttribute("data-status")).toBe("error");
+    expect(retry.getAttribute("title")).toContain("Retry to re-upload.");
+    expect(input().value).toBe("look");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "An attachment is no longer available on the server. Retry or remove it. The message is back in the box.",
+    );
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Send message" }).disabled).toBe(true);
+    send();
+    expect(posted).toHaveLength(1);
+
+    fireEvent.click(retry);
+    await waitFor(() => expect(card.getAttribute("data-status")).toBe("ready"));
+    const retryId = hostUploads.stage.mock.lastCall?.[3];
+    expect(typeof retryId).toBe("string");
+    expect(retryId).not.toBe(hostUploads.stage.mock.calls[0][3]);
+    send();
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1].body).toMatchObject({
+      operation_key: first.operation_key, attachment_ids: [retryId], content: "look",
+    });
+    await act(async () => {
+      posted[1].answer.resolve({
+        ...receipt("retry"),
+        operation_key: first.operation_key,
+        attachment_payload: JSON.stringify({
+          attachments: [{ id: retryId, name: "notes.txt", size: 1, content_type: "text/plain" }],
+        }),
+      });
+      await posted[1].answer.promise;
+    });
+    expect(input().value).toBe("");
+    expect(screen.queryByTestId("composer-attachment-card")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(listed(container)).toEqual([expect.stringContaining("look")]);
   });
 });
 

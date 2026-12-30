@@ -31,8 +31,10 @@ from mmhr.domain.upload_delivery.host_attachments import (
     AttachmentPart,
     AttachmentRequest,
     AttachmentStaged,
+    AttachmentUnavailableError,
     AttachmentWindow,
     StoredFile,
+    UnavailableAttachment,
     attachment_info,
     claim_chat_attachments,
     copy_to_workspace,
@@ -152,7 +154,16 @@ class UserAttachments:
         with self.writes.local_turn_transaction(self.agent, write=False) as (conn, hosted):
             if self.workspace is None and hosted.runner is not Runner.BRIDGE:
                 raise OSError("workspace is unavailable")
-            return tuple(stored_file(conn, file_id) for file_id in ids)
+            files: list[StoredFile] = []
+            unavailable: list[UnavailableAttachment] = []
+            for file_id in ids:
+                try:
+                    files.append(stored_file(conn, file_id))
+                except AttachmentUnavailableError as error:
+                    unavailable.extend(error.items)
+            if unavailable:
+                raise AttachmentUnavailableError(tuple(unavailable))
+            return tuple(files)
 
     def _read(self, file: StoredFile, offset: int) -> bytes:
         with self.writes.local_turn_transaction(self.agent, write=False) as (conn, _):

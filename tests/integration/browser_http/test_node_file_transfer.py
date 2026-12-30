@@ -149,6 +149,46 @@ async def _exercise_workspace(client: httpx.AsyncClient, directory: Path) -> Non
     assert changed.status_code == 200 and changed.content == data + b"x"
 
 
+async def _exercise_unavailable_attachments(client: httpx.AsyncClient, host_log: Path) -> None:
+    incomplete = UUID("0190a000-0000-4000-9000-00000000f019")
+    stage = await client.post(
+        f"{_AGENT}/attachments/{incomplete}/parts",
+        json={
+            "name": "private-file-name.txt",
+            "sha256": sha256(b"private file").hexdigest(),
+            "size": 12,
+            "offset": 0,
+            "data": base64.b64encode(b"private").decode(),
+        },
+    )
+    assert stage.status_code == 200, stage.text
+    reply = await client.post(
+        f"{_AGENT}/inbox",
+        json={
+            "operation_key": user_key("with-file"),
+            "content": "private message text",
+            "attachment_ids": [str(_FILE), str(incomplete)],
+        },
+    )
+    assert reply.status_code == 404, reply.text
+    rejection = _Rejection.model_validate_json(reply.content)
+    assert rejection.code == "attachment_unavailable"
+    assert rejection.error == "attachment is unavailable"
+    warnings = [
+        line
+        for line in host_log.read_text(encoding="utf-8").splitlines()
+        if "Attachment unavailable: agent=" in line
+    ]
+    assert len(warnings) == 1
+    warning = warnings[0]
+    assert f"agent={AGENT}" in warning
+    assert f"{_FILE}:missing" in warning
+    assert f"{incomplete}:incomplete(7/12)" in warning
+    assert "private-file-name.txt" not in warning
+    assert "private message text" not in warning
+    assert "cHJpdmF0ZQ==" not in warning
+
+
 async def _exercise_message(
     client: httpx.AsyncClient, workspace: Path, *, quote: HostChatQuote | None
 ) -> None:
@@ -219,6 +259,7 @@ def _turn_pair(items: list[_Item], inbox_id: int) -> tuple[_Item, _Item] | None:
 
 class _Rejection(BaseModel):
     code: str
+    error: str | None = None
 
 
 async def _check_agent_reply(
@@ -355,6 +396,8 @@ async def test_files_and_chat_attachments_follow_the_host_over_real_http(
                 role="assistant",
                 text="Earlier report.",
             )
+        if not with_quote:
+            await _exercise_unavailable_attachments(client, mini / "logs" / "host.jsonl")
         await _exercise_message(client, agent_workspace_path(mini, AGENT), quote=quote)
         await _exercise_image_and_resume(client, mini, quote=quote)
 

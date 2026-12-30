@@ -34,6 +34,7 @@ from mmhr.domain.to_user.host_workspace import (
     read_host_workspace,
     watched_path,
 )
+from mmhr.domain.upload_delivery.host_attachments import AttachmentUnavailableError
 
 from ..capabilities.user.contracts import (
     JSONAnswer,
@@ -140,8 +141,20 @@ class UserFiles:
                     code="quote_unavailable", error="The quoted message is unavailable"
                 ).wire(),
             )
-        except LookupError:
-            return user_json(404, BrowserError(error="attachment is unavailable").wire())
+        except AttachmentUnavailableError as error:
+            unavailable = ", ".join(
+                f"{item.file_id}:missing"
+                if item.reason == "missing"
+                else f"{item.file_id}:incomplete({item.received}/{item.size})"
+                for item in error.items
+            )
+            _log.warning("Attachment unavailable: agent=%s unavailable=%s", self.agent, unavailable)
+            return user_json(
+                404,
+                BrowserError(
+                    code="attachment_unavailable", error="attachment is unavailable"
+                ).wire(),
+            )
         except OSError as error:
             return _file_failure(error)
         if isinstance(result, AttachedReceipt):

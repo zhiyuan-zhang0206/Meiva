@@ -81,6 +81,20 @@ class AttachmentConflictError(ValueError):
     pass
 
 
+@dataclass(frozen=True, slots=True)
+class UnavailableAttachment:
+    file_id: UUID
+    reason: Literal["missing", "incomplete"]
+    received: int | None = None
+    size: int | None = None
+
+
+class AttachmentUnavailableError(LookupError):
+    def __init__(self, items: tuple[UnavailableAttachment, ...]) -> None:
+        super().__init__("Attachment is unavailable")
+        self.items = items
+
+
 type _FileRow = tuple[int, str, str, int, int, int]
 _ROW: TypeAdapter[_FileRow | None] = TypeAdapter(_FileRow | None)
 
@@ -159,8 +173,13 @@ def stage_attachment(conn: Connection, part: AttachmentPart) -> int:
 
 def _ready(conn: Connection, file_id: UUID) -> _FileRow:
     row = _stored(conn, file_id)
-    if row is None or row[3] != row[4]:
-        raise LookupError("Attachment is unavailable")
+    if row is None:
+        raise AttachmentUnavailableError((UnavailableAttachment(file_id, "missing"),))
+    size, received = row[3:5]
+    if received != size:
+        raise AttachmentUnavailableError(
+            (UnavailableAttachment(file_id, "incomplete", received=received, size=size),)
+        )
     return row
 
 
