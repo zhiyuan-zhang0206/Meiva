@@ -27,7 +27,7 @@ LOGS = ".gemini/antigravity-cli/brain/conv-acp/.system_generated/logs"
 async def test_equal_text_after_resume_does_not_confirm_unbound_input_on_acp_result_only(
     tmp_path: Path,
 ) -> None:
-    harness = await start(tmp_path, resume="conv-acp", reply_seconds=0.1)
+    harness = await start(tmp_path, resume="conv-acp")
     try:
         record = harness.home / LOGS / "transcript_full.jsonl"
         record.parent.mkdir(parents=True, exist_ok=True)

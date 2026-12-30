@@ -53,7 +53,7 @@ against a programmable Fake LLM API server.
   5,000+ row fixture.
 - `transcript_stress.py`: Replays synthetic or external datasets through Meiva's production readers
   (`ClaudeRecordReader`, `CodexRecordReader`, `AntigravityRecord`, `IncrementalTranscriptReader`,
-  `DescendantTranscriptTracker`, `SubagentRecords`, `EntryParser` + `Projector`, and real SQLite
+  `SubagentRecords`, `EntryParser` + `Projector`, and real SQLite
   `agent.db` via `TimelineStoreV4`). Validates `projection_gap == 0`, O(delta) incremental tailing,
   idempotent re-reads, and emits sanitized Markdown/JSON scorecards without printing raw transcript
   content.

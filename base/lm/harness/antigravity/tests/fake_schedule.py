@@ -56,16 +56,57 @@ class HeldScheduleState:
             if 0 <= step < len(self.rows):
                 self.rows[step] = {**self.rows[step], "status": status}
 
+    def _timer_fields(self, status: object) -> dict[str, object]:
+        fired = status == "DONE"
+        payload = {
+            "@type": "type.googleapis.com/exa.cortex.core.tools.Schedule",
+            "mode": "timer",
+            **({"outcome": "fired"} if fired else {"fireTime": "2026-12-30T06:00:00Z"}),
+        }
+        return {
+            "taskDetails": {
+                "id": self.timer_task_id,
+                "title": "held timer",
+                "movedToBackgroundAt": STAMP,
+            },
+            "metadata": {"toolCall": {"id": self.timer_tool_id, "name": "schedule"}},
+            "generic": {"result": {"payload": payload}},
+        }
+
+    def _steps(self) -> list[dict[str, object]]:
+        steps = [_trajectory_step(row) for row in self.rows]
+        if self.timer_step is not None:
+            steps[self.timer_step].update(
+                self._timer_fields(self.rows[self.timer_step].get("status"))
+            )
+        return steps
+
     def trajectory_bytes(self) -> bytes:
         with self.lock:
-            steps = [_trajectory_step(row) for row in self.rows]
+            steps = self._steps()
             status = "CASCADE_RUN_STATUS_RUNNING" if self.running else "CASCADE_RUN_STATUS_IDLE"
-            payload: dict[str, object] = {
+            payload = {
                 "status": status,
                 "numTotalSteps": len(steps),
                 "trajectory": {"steps": steps},
             }
         return json.dumps(payload).encode()
+
+    def summaries_bytes(self) -> bytes:
+        with self.lock:
+            summary: dict[str, object] = {
+                "status": "CASCADE_RUN_STATUS_RUNNING"
+                if self.running
+                else "CASCADE_RUN_STATUS_IDLE",
+                "stepCount": len(self.rows),
+            }
+            if self.timer_active:
+                summary.update({"backgroundTaskCount": 1, "notFullyIdle": True})
+        return json.dumps({"trajectorySummaries": {SID: summary}}).encode()
+
+    def steps_bytes(self, offset: int) -> bytes:
+        with self.lock:
+            return json.dumps({"steps": self._steps()[offset:]}).encode()
 
     def _supersede_open(self) -> None:
         with self.lock:
@@ -115,7 +156,7 @@ class HeldScheduleState:
             status="in_progress",
             rawInput=params,
         )
-        step = self._append_running_timer(params)
+        step = self._append_running_timer(params, with_banner="structured-only" not in command)
         if "gap" in command:
             with self.lock:
                 self.rows.append(
@@ -221,14 +262,19 @@ class HeldScheduleState:
 
         after_release(Path("finish-slow-cmd"), finish_cmd)
 
-    def _append_running_timer(self, params: dict[str, object]) -> int:
+    def _append_running_timer(self, params: dict[str, object], *, with_banner: bool = True) -> int:
         step = len(self.rows)
         task_id = f"{SID}/task-{step}"
         content = (
-            f"Created At: {STAMP}\n"
-            f"Tool is running as a background task with task id: {task_id}\n"
-            f"Task Description: Timer: {params['DurationSeconds']}s, Prompt: {params['Prompt']}\n"
+            (
+                f"Created At: {STAMP}\n"
+                f"Tool is running as a background task with task id: {task_id}\n"
+                f"Task Description: Timer: {params['DurationSeconds']}s, Prompt: {params['Prompt']}\n"
+            )
+            if with_banner
+            else "Timer running"
         )
+
         return self.append_row(
             {"type": "GENERIC", "source": "MODEL", "status": "RUNNING", "content": content}
         )

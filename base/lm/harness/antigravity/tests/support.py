@@ -31,7 +31,7 @@ from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.antigravity.turns.foreground import PromptTurn
 from base.lm.harness.base_session import ActiveTurn, SessionAuthority, SessionBinding
 from base.lm.harness.registry import SessionRegistry
-from base.lm.harness.session import SessionClock
+from base.lm.harness.session import BackgroundItem, SessionClock
 from base.lm.harness.session.transcript.record_file import RecordFile
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
@@ -161,6 +161,16 @@ class Harness:
             while not (self.cwd / name).exists():
                 await asyncio.sleep(0.005)
 
+    async def wait_for_work(
+        self, predicate: Callable[[tuple[BackgroundItem, ...]], bool]
+    ) -> tuple[BackgroundItem, ...]:
+        async with asyncio.timeout(5):
+            while True:
+                items = self.session.background_work().items
+                if predicate(items):
+                    return items
+                await asyncio.sleep(0.01)
+
     async def stop(self) -> None:
         await self.session.close(reason="test done")
         await asyncio.wait_for(self._drain, timeout=10)
@@ -177,7 +187,6 @@ def make_session(
     extra_args: tuple[str, ...] = (),
     cancel_seconds: float = 1.0,
     write_seconds: float = 1.0,
-    reply_seconds: float = 30.0,
     clock: SessionClock | None = None,
     compact_boundary_seconds: float = 0.2,
     agent_id: int | None = None,
@@ -197,7 +206,7 @@ def make_session(
         cancel_settle_seconds=cancel_seconds,
         compact_boundary_seconds=compact_boundary_seconds,
         prompt_write_seconds=write_seconds,
-        background_reply_seconds=reply_seconds,
+        background_rpc_refresh_seconds=0.05,
     )
 
     def transport_factory() -> AgyTransport:
@@ -266,7 +275,6 @@ async def start(
     extra_args: tuple[str, ...] = (),
     cancel_seconds: float = 1.0,
     write_seconds: float = 1.0,
-    reply_seconds: float = 30.0,
     clock: SessionClock | None = None,
     compact_boundary_seconds: float = 0.2,
     agent_id: int | None = None,
@@ -289,7 +297,6 @@ async def start(
         extra_args=extra_args,
         cancel_seconds=cancel_seconds,
         write_seconds=write_seconds,
-        reply_seconds=reply_seconds,
         clock=clock,
         compact_boundary_seconds=compact_boundary_seconds,
         agent_id=agent_id,

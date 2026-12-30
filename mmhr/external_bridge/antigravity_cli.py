@@ -80,17 +80,15 @@ async def run_antigravity(
                 app,
                 connect,
                 server=await wait_for_antigravity_server(connect),
-                record_root=record.parents[3],
-                clock=endpoint.clock,
+                app_data_dir=record.parents[4],
             )
             await AttachedSender(
                 bridge,
                 state_dir / "uploads",
-                AntigravityRecord(record, session_id=session_id, clock=endpoint.clock),
+                AntigravityRecord(record, session_id=session_id),
                 session.send,
                 session.observe,
-                active_subagents=lambda: session.last_subagents,
+                background_work=lambda: session.background_items,
                 live_planner_step=lambda: session.last_planner_step_index,
-                clock=endpoint.clock,
                 send_media=session.send,
             ).run()

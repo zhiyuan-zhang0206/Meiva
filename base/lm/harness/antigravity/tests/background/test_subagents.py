@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.events import (
-    AssistantText,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -22,12 +21,6 @@ from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
-from base.lm.harness.antigravity.background import (
-    BackgroundState,
-    BackgroundSubagents,
-    Schedules,
-)
-from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.rpc import extract_subagents_from_summaries
 from base.lm.harness.antigravity.subagents import (
     Child,
@@ -41,9 +34,7 @@ from base.lm.harness.antigravity.tests.support import (
     write_summaries,
 )
 from base.lm.harness.antigravity.trajectory import (
-    DescendantSnapshot,
     descendant_cascade_ids,
-    direct_child_descendants,
 )
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundItem, BackgroundKind
@@ -234,74 +225,6 @@ async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spa
         assert opened == []
 
 
-@pytest.mark.parametrize(
-    "evidence", ["descriptor", "parent_result", "prior_turn_result", "notice_completion"]
-)
-async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late(
-    tmp_path: Path,
-    evidence: str,
-) -> None:
-    harness = await start(tmp_path)
-    session = harness.session
-    child = _record(harness.home, CHILD)
-    child_rows = _fixture_rows(CONVERSATION, "child_rows")
-    parent_rows = _fixture_rows(CONVERSATION, "parent_rows")
-    _write_record(child, child_rows)
-    parent = _record(harness.home, "conv-acp")
-    planner, result = parent_rows[1:3]
-    notice = parent_rows[4]
-    unfinished = {**result, "status": "RUNNING"}
-    running_notice = {**notice, "status": "RUNNING"}
-    if evidence == "prior_turn_result":
-        _write_record(parent, [planner, unfinished])
-    elif evidence == "notice_completion":
-        _write_record(parent, [planner, result])
-    try:
-        await session.deliver([HarnessInput.of("wait", "reactive")])
-        reply = await harness.wait_for_type(AssistantText)
-        turn, transport = session._prompt_turn, session._transport
-        assert turn is not None and transport is not None
-        session._background.observe_tool(
-            ToolUse(
-                reply.turn_id,
-                "timer",
-                "schedule",
-                {"DurationSeconds": 120, "TimerCondition": "any"},
-            )
-        )
-        session._background.observe_tool(
-            ToolResult(
-                reply.turn_id,
-                "timer",
-                False,
-                "Tool is running as a background task with task id: conv-acp/task-10",
-            )
-        )
-        assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
-        added = [json.dumps(running_notice if evidence == "notice_completion" else notice)]
-        if evidence == "parent_result":
-            added[:0] = [json.dumps(planner), json.dumps(unfinished)]
-        expected = len(session.transcript().rows) - turn.transcript_offset + len(added)
-        with _open_spy(child) as opened:
-            with parent.open("a") as handle:
-                _ = handle.write("\n".join(added) + "\n")
-            _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected)
-            assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
-
-            _finish_attribution(parent, evidence, (running_notice, notice), (unfinished, result))
-            _ = await harness.wait_for(lambda _: not session._background.open_timer_task_ids)
-
-            with parent.open("a") as handle:
-                _ = handle.write('{"type":"CHECKPOINT","status":"DONE"}\n')
-            _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected + 1)
-            assert opened == []
-            if evidence in {"prior_turn_result", "notice_completion"}:
-                assert turn.transcript_offset >= 2
-                assert CHILD not in turn.announced_spawns
-    finally:
-        await harness.stop()
-
-
 def _finish_attribution(
     parent: Path,
     evidence: str,
@@ -318,73 +241,6 @@ def _finish_attribution(
         old, new = notice_update if evidence == "notice_completion" else result_update
         updated = parent.read_text().replace(json.dumps(old), json.dumps(new), 1)
         _ = parent.write_text(updated)
-
-
-def test_direct_child_descendants_rolls_up_active_subtree_and_skips_killed() -> None:
-    summaries: dict[str, object] = {
-        "child-a": trajectory_summary("parent", running=False),
-        "child-b": trajectory_summary("parent", running=True),
-        "child-killed": trajectory_summary("parent", killed=True, running=True),
-        "gc-1": trajectory_summary("child-a", running=True),
-        "gc-2": {
-            "status": "CASCADE_RUN_STATUS_WAITING_FOR_DEPENDENTS",
-            "killed": False,
-            "trajectoryMetadata": {"parentConversationId": "child-a"},
-        },
-        "gc-idle": trajectory_summary("child-a", running=False),
-        "ggc-1": trajectory_summary("gc-idle", running=True),
-        "gc-killed": trajectory_summary("child-a", killed=True, running=True),
-        "ggc-under-killed": trajectory_summary("gc-killed", running=True),
-        "gc-under-killed-direct": trajectory_summary("child-killed", running=True),
-        "gc-b-idle": trajectory_summary("child-b", running=False),
-    }
-    snap = direct_child_descendants(summaries, "parent")
-    # gc-idle is transitively active via ggc-1, so child-a has 4 active descendants:
-    # gc-1, gc-2 (WAITING_FOR_DEPENDENTS), gc-idle, and ggc-1.
-    assert snap.active_descendants == {"child-a": 4, "child-b": 0}
-    assert snap.active_direct == frozenset({"child-b"})
-
-
-def test_subagent_descendants_prevent_premature_clear_and_reconcile_lifecycle() -> None:
-    now = 1_794_329_400.0
-    spawn_json = json.dumps({"conversationId": CHILD, "subagentDescriptor": {"role": "Lead"}})
-    work = BackgroundSubagents(silence_seconds=300.0)
-    work = work.observe_tool(ToolUse("t1", "s1", "invoke_subagent", {"Role": "Lead"}), now=now)
-    work = work.observe_tool(
-        ToolResult(
-            "t1", "s1", is_error=False, content=f"Created the following subagent:\n{spawn_json}"
-        ),
-        now=now,
-    )
-
-    work = work.reconcile_descendants({CHILD: 2}, (), now=now + 5)
-    item = work.pending_at(now + 5)[0]
-    assert item.kind is BackgroundKind.AGENT
-    assert item.item_id == CHILD
-    assert work.entries[0].below_count == 2
-
-    work = work.observe_notice(CHILD, now=now + 10)
-    assert [one.parent_id for one in work.pending_at(now + 10)] == [None, CHILD]
-    assert work.entries[0].below_count == 2
-
-    work = work.reconcile_descendants({CHILD: 0}, {CHILD}, now=now + 20)
-    assert work.pending_at(now + 20)
-    assert work.entries[0].below_count == 0
-
-    work = work.reconcile_descendants({CHILD: 0}, (), now=now + 25)
-    assert not work.pending_at(now + 25)
-
-    work = work.reconcile_descendants({CHILD: 1}, (), now=now + 30)
-    assert work.pending_at(now + 30)[0].item_id == CHILD
-    assert work.entries[0].below_count == 1
-
-    work = work.observe_tool(
-        ToolUse("t2", "k1", "manage_subagents", {"Action": "kill", "ConversationIds": [CHILD]}),
-        now=now + 35,
-    )
-    work = work.observe_tool(ToolResult("t2", "k1", is_error=False, content="Killed"), now=now + 35)
-    work = work.reconcile_descendants({CHILD: 3}, {CHILD}, now=now + 40)
-    assert not work.pending_at(now + 40)
 
 
 async def _wait_for_background(
@@ -410,6 +266,7 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
     write_summaries(
         tmp_path,
         {
+            "conv-acp": {"status": "CASCADE_RUN_STATUS_IDLE"},
             CHILD: trajectory_summary("conv-acp", running=True),
             "gc-1": trajectory_summary(CHILD, running=True),
             "gc-2": trajectory_summary(CHILD, running=True),
@@ -438,6 +295,7 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
             write_summaries(
                 tmp_path,
                 {
+                    "conv-acp": {"status": "CASCADE_RUN_STATUS_IDLE"},
                     CHILD: trajectory_summary("conv-acp", running=False),
                     "gc-1": trajectory_summary(CHILD, running=True),
                     "gc-2": trajectory_summary(CHILD, running=True),
@@ -455,6 +313,7 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
             write_summaries(
                 tmp_path,
                 {
+                    "conv-acp": {"status": "CASCADE_RUN_STATUS_IDLE"},
                     CHILD: trajectory_summary("conv-acp", running=False),
                     "gc-1": trajectory_summary(CHILD, running=False),
                     "gc-2": trajectory_summary(CHILD, running=False),
@@ -528,114 +387,3 @@ def test_extract_subagents_distinguishes_direct_axes() -> None:
         cid: (sub.parent_id, sub.working, sub.has_live_schedule, sub.has_live_background)
         for cid, sub in subs.items()
     } == expected
-
-
-def test_background_subagents_reconcile_snapshot_flags() -> None:
-    now = 1_794_329_400.0
-    summaries: dict[str, object] = {
-        "c-run": trajectory_summary("parent", running=True),
-        "c-sched": trajectory_summary("parent", running=False),
-        "c-bg": trajectory_summary("parent", running=False),
-        "c-parent": trajectory_summary("parent", running=False),
-        "gc-live": trajectory_summary("c-parent", running=True),
-    }
-    snap = direct_child_descendants(
-        summaries,
-        "parent",
-        extra_schedules={"c-sched"},
-        extra_backgrounds={"c-bg"},
-    )
-    work = BackgroundSubagents(silence_seconds=300.0).reconcile_descendants(snap, now=now)
-    by_id = {item.item_id: item for item in work.pending_at(now)}
-    assert {(key, item.parent_id, item.working) for key, item in by_id.items()} == {
-        ("c-run", None, True),
-        ("c-sched", None, False),
-        ("waiting:c-sched", "c-sched", False),
-        ("c-bg", None, False),
-        ("waiting:c-bg", "c-bg", False),
-        ("c-parent", None, False),
-        ("gc-live", "c-parent", True),
-    }
-
-
-async def test_tracker_keeps_refreshing_after_children_clear_and_catches_spontaneous_wake() -> None:
-    from base.clock import Clock, ClockConfig
-
-    timers = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
-    tasks: list[asyncio.Task[None]] = []
-    fetches = 0
-    snapshot = DescendantSnapshot(active_descendants={}, active_direct=frozenset())
-
-    async def fake_fetch(_force_fresh: bool) -> DescendantSnapshot:
-        nonlocal fetches
-        fetches += 1
-        return snapshot
-
-    tracker = BackgroundTracker(
-        BackgroundState.configured(subagent_silence_seconds=300.0),
-        clock=clock,
-        child_label=lambda cid: f"Role-{cid}",
-        spawn=lambda coro: (t := asyncio.create_task(coro), tasks.append(t), t)[2],
-        fetch_descendants=fake_fetch,
-        descendant_refresh_interval=5.0,
-    )
-
-    _ = tracker.tick(foreground_active=False)
-    _ = await asyncio.gather(*tasks)
-    tasks.clear()
-    assert fetches == 1
-    assert tracker.pending() == ()
-
-    # After interval passes with zero tracked children, tracker keeps polling and picks up
-    # a spontaneously woken descendant with accurate direct liveness flags.
-    snapshot = DescendantSnapshot(
-        active_descendants={"woken": 0},
-        active_direct=frozenset({"woken"}),
-        schedule_direct=frozenset({"woken"}),
-    )
-    timers.advance(10.0)
-    _ = tracker.tick(foreground_active=False)
-    _ = await asyncio.gather(*tasks)
-    tasks.clear()
-    assert fetches == 2
-    item, waiting = tracker.pending()
-    assert item.item_id == "woken"
-    assert item.working is False
-    assert waiting.parent_id == "woken"
-
-
-def test_schedules_kill_removes_detached_timer_and_reply_finished_clears_armed_timer() -> None:
-    sched = Schedules()
-    sched = sched.observe_tool(
-        ToolUse("t1", "u1", "schedule", {"DurationSeconds": 120, "Prompt": "wake me"}),
-        now=100.0,
-        mono=100.0,
-    )
-    sched = sched.observe_tool(
-        ToolResult(
-            "t1",
-            "u1",
-            is_error=False,
-            content="Tool is running as a background task with task id: conv/task-1",
-        ),
-        now=101.0,
-        mono=101.0,
-    )
-    assert sched.timers
-    armed_cleared = sched.reply_finished("conv/task-1", "wake me", now=102.0)
-    assert not armed_cleared.timers
-
-    detached = sched.finish_turn("t1", now=102.0, monotonic_now=102.0, cancelled=False)
-    assert len(detached.pending_at(103.0)) == 1
-    killed = detached.observe_tool(
-        ToolUse("t2", "k1", "manage_task", {"Action": "kill", "TaskId": "conv/task-1"}),
-        now=104.0,
-        mono=104.0,
-    )
-    killed = killed.observe_tool(
-        ToolResult("t2", "k1", is_error=False, content='Task "conv/task-1" cancelled.'),
-        now=104.0,
-        mono=104.0,
-    )
-    assert not killed.pending_at(105.0)

@@ -66,6 +66,17 @@ def _trajectory_payload(target: str, held_schedule: HeldScheduleState | None) ->
     )
 
 
+def _summaries_payload(held_schedule: HeldScheduleState | None) -> bytes:
+    fixture = Path("trajectories.json")
+    if fixture.exists():
+        return fixture.read_bytes()
+    if held_schedule is not None:
+        return held_schedule.summaries_bytes()
+    return json.dumps(
+        {"trajectorySummaries": {SID: {"status": "CASCADE_RUN_STATUS_IDLE"}}}
+    ).encode()
+
+
 def _make_rpc_handler(held_schedule: HeldScheduleState | None) -> type[BaseHTTPRequestHandler]:
     class LocalRPC(BaseHTTPRequestHandler):
         def do_POST(self) -> None:
@@ -75,10 +86,7 @@ def _make_rpc_handler(held_schedule: HeldScheduleState | None) -> type[BaseHTTPR
                 self.send_error(403)
                 return
             if self.path.endswith("/GetAllCascadeTrajectories"):
-                fixture = Path("trajectories.json")
-                payload = (
-                    fixture.read_bytes() if fixture.exists() else b'{"trajectorySummaries":{}}'
-                )
+                payload = _summaries_payload(held_schedule)
             elif self.path.endswith("/GetCascadeTrajectory"):
                 request = object_of(
                     json.loads, self.rfile.read(int(self.headers["Content-Length"]))
@@ -102,7 +110,12 @@ def _make_rpc_handler(held_schedule: HeldScheduleState | None) -> type[BaseHTTPR
                 request = object_of(
                     json.loads, self.rfile.read(int(self.headers["Content-Length"]))
                 )
-                payload = steps_after(request)
+                offset = request.get("stepOffset") if is_object_dict(request) else None
+                payload = (
+                    held_schedule.steps_bytes(offset)
+                    if held_schedule is not None and type(offset) is int
+                    else steps_after(request)
+                )
             else:
                 payload = b"{}"
             self.send_response(200)

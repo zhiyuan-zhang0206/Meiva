@@ -30,11 +30,12 @@ from base.lm.harness.antigravity.rpc import (
     LIVE_SUBMIT_TIMEOUT_SECONDS,
     AntigravityServer,
     find_process_rpc_server,
-    read_descendant_snapshot,
     read_trajectory,
     read_trajectory_steps,
+    read_trajectory_summaries,
 )
-from base.lm.harness.antigravity.trajectory import DescendantSnapshot, Trajectory
+from base.lm.harness.antigravity.task_snapshot import TASK_SNAPSHOT_MAX_BYTES, read_background_work
+from base.lm.harness.antigravity.trajectory import Trajectory
 from base.lm.harness.antigravity.wire.acp import PromptCapabilities, prompt_blocks
 from base.lm.harness.cancel import CancelReport, Sweep, observed_cancel
 from base.lm.harness.delivery import HarnessInput
@@ -52,6 +53,7 @@ from base.lm.harness.session.acp.transport import (
 from base.lm.harness.session.failure import HarnessConfigurationError
 from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.log import logger
+from base.native_process.background_work import BackgroundItem
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
 CANCEL_POLL_SECONDS = 0.02
@@ -145,8 +147,6 @@ class AgyTransport:
         self._spawn_ms = 0.0
         self._rpc_server: AntigravityServer | None = None
         self._rpc_client: httpx.AsyncClient | None = None
-        self._descendant_cache: tuple[str, float, DescendantSnapshot] | None = None
-        self._descendant_lock = asyncio.Lock()
 
     @classmethod
     def create(
@@ -480,33 +480,17 @@ class AgyTransport:
             return None
         return steps[-1].error or "Antigravity ended the turn with an error and gave no reason."
 
-    def _cached_descendant(self, target: str, max_age: float) -> DescendantSnapshot | None:
-        if max_age <= 0.0 or self._descendant_cache is None:
-            return None
-        cached_parent, cached_at, cached_snap = self._descendant_cache
-        if cached_parent == target and (self._clock.monotonic() - cached_at) < max_age:
-            return cached_snap
-        return None
-
-    async def descendant_snapshot(
-        self, *, conversation_id: str | None = None, max_age: float = 0.0
-    ) -> DescendantSnapshot:
-        target = conversation_id or self.conversation_id
-        if target and (cached := self._cached_descendant(target, max_age)) is not None:
-            return cached
-        async with self._descendant_lock:
-            target = conversation_id or self.conversation_id
-            if target and (cached := self._cached_descendant(target, max_age)) is not None:
-                return cached
-            server, resolved = await self._rpc_target(conversation_id)
-            snap = await read_descendant_snapshot(
-                server,
-                resolved,
-                timeout=self._config.descendant_rpc_timeout_seconds,
-                client=self._http_client(),
+    async def background_work(self) -> tuple[BackgroundItem, ...]:
+        server, parent = await self._rpc_target(None)
+        client = self._http_client()
+        timeout = self._config.background_rpc_timeout_seconds
+        async with asyncio.timeout(timeout):
+            summaries = await read_trajectory_summaries(
+                server, timeout=timeout, client=client, max_bytes=TASK_SNAPSHOT_MAX_BYTES
             )
-            self._descendant_cache = (resolved, self._clock.monotonic(), snap)
-            return snap
+            return await read_background_work(
+                server, parent, summaries, timeout=timeout, client=client
+            )
 
     async def _rpc_target(self, conversation_id: str | None) -> tuple[AntigravityServer, str]:
         pid = self.pid
@@ -546,7 +530,6 @@ class AgyTransport:
                 if client is not None:
                     await client.aclose()
                 self._rpc_server = None
-                self._descendant_cache = None
 
     def events(self) -> AsyncIterator[dict[str, object]]:
         return self.acp.events()

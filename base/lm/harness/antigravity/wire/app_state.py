@@ -4,7 +4,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from base.host.boundary.json_values import is_object_dict
-from base.native_process.background_work import BackgroundItem
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +33,6 @@ class AgySubagentInfo:
     has_live_schedule: bool = False
     has_live_background: bool = False
     parent_id: str | None = None
-    work: tuple[BackgroundItem, ...] = ()  # what this sub-agent itself started
 
 
 def non_empty_str(value: object) -> str | None:

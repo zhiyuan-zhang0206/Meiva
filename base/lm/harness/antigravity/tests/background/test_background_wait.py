@@ -21,52 +21,6 @@ from base.lm.harness.antigravity.tests.support import (
 from base.lm.harness.delivery import HarnessInput, ImageBlock
 
 
-async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_path: Path) -> None:
-    harness = await start(tmp_path)
-    session = harness.session
-    try:
-        await session.deliver([HarnessInput.of("wait", "reactive")])
-        reply = await harness.wait_for_type(AssistantText)
-        turn = session._prompt_turn
-        assert turn is not None
-        rows = session.transcript().rows
-        session._observe_parent_activity(turn, rows)
-        session._background.observe_tool(
-            ToolUse(
-                reply.turn_id,
-                "timer",
-                "schedule",
-                {"DurationSeconds": 120, "TimerCondition": "any"},
-            )
-        )
-        session._background.observe_tool(
-            ToolResult(
-                reply.turn_id,
-                "timer",
-                is_error=False,
-                content="Tool is running as a background task with task id: conv-acp/task-10",
-            )
-        )
-        assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
-
-        notice = {
-            "status": "DONE",
-            "content": (
-                "[Message] timestamp=2026-11-29T17:00:00Z sender=conv-acp/task-10 "
-                "priority=MESSAGE_PRIORITY_HIGH content=timer prompt"
-            ),
-        }
-        rows.append({**notice, "type": "USER_INPUT"})
-        session._observe_parent_activity(turn, rows)
-        assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
-
-        rows.append({**notice, "type": "SYSTEM_MESSAGE"})
-        session._observe_parent_activity(turn, rows)
-        assert not session._background.open_timer_task_ids
-    finally:
-        await harness.stop()
-
-
 async def test_truncated_trajectory_response_leaves_acp_usable(tmp_path: Path) -> None:
     async with trajectory_http_stub(truncated=True) as rpc:
         harness = await start(tmp_path, rpc_address=rpc.address)
@@ -76,7 +30,8 @@ async def test_truncated_trajectory_response_leaves_acp_usable(tmp_path: Path) -
             assert transport is not None
             with pytest.raises(RuntimeError):
                 await transport.trajectory()
-            assert rpc.requests == 1
+            assert rpc.requests >= 1
+            assert session.background_work().items[0].item_id == "unverified"
             assert transport.alive and not transport.stdout_ended
             await session.deliver([HarnessInput.of("prompt", "reactive")])
             reply = await harness.wait_for_type(AssistantText)

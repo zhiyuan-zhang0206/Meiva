@@ -15,7 +15,6 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.mapping import (
-    BackgroundNotice,
     OutputProjection,
     PlannerRow,
     has_planner_tokens,
@@ -170,18 +169,11 @@ class PromptTurn:
     ticket: ActiveTurn
     transcript_offset: int
     parent_signature: tuple[int, ...] | None = None
-    parent_rows_seen: int = 0
-    unfinished_parent_notices: set[int] = field(default_factory=set)
-    pending_parent_notices: dict[int, BackgroundNotice] = field(default_factory=dict)
     announced_spawns: set[str] = field(default_factory=set[str])
-    announced_commands: set[str] = field(default_factory=set[str])
-    completed_commands: set[str] = field(default_factory=set[str])
-    announced_schedules: set[str] = field(default_factory=set[str])
     stop_reason: str | None = None
     keys: list[str] = field(default_factory=list[str])
     output_after_input_keys: set[str] = field(default_factory=set[str])
     requests: dict[int, str] = field(default_factory=dict[int, str])
-    prior_timers: dict[str, frozenset[str]] = field(default_factory=dict)
     latest: int = 0
     accepted_input_watermark: int = 0
     reports: dict[int, PromptUsage] = field(default_factory=dict[int, PromptUsage])

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from base.api_contracts.runtime.agent.agent_liveness import (
@@ -11,16 +11,21 @@ from base.api_contracts.runtime.agent.agent_liveness import (
     derive_liveness_graph,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.native_process.background_work import BackgroundItem, BackgroundKind, describe
+from base.lm.harness.antigravity.trajectory_fields import (
+    AgentMessage,
+    ScheduleResult,
+    StepToolCall,
+    TaskDetails,
+    cascade_parent,
+    invoked_subagents,
+    object_field,
+)
+from base.lm.harness.antigravity.wire.app_state import non_empty_str
 
 
 # meiva:note
-# What `GetCascadeTrajectory` says about a conversation, decoded and checked. The method is not a
-# public interface (agy 1.5.5): its answer is `{trajectory: {steps: [...]}, status, numTotalSteps}` with
-# `status` one of `CASCADE_RUN_STATUS_RUNNING` / `CASCADE_RUN_STATUS_IDLE`. Agy 1.5.9 can report top-level
-# IDLE while a child step remains live, so both levels are preserved and IDLE is never treated as an
-# outer-turn terminal signal. A reply of any other shape is an `AgyInterfaceError`; an unknown status
-# is an `UnknownRunStatusError` so status readers can fail fast only on that enum.
+# Top-level IDLE can coexist with live steps, including a timed schedule that keeps the
+# ACP prompt open. The snapshot keeps both levels for callers deciding whether work is done.
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 class AgyInterfaceError(RuntimeError):
     pass
@@ -32,6 +37,7 @@ class UnknownRunStatusError(AgyInterfaceError):
 
 class RunStatus(StrEnum):
     RUNNING = "running"
+    CANCELING = "canceling"
     IDLE = "idle"
 
     @classmethod
@@ -52,6 +58,7 @@ class RunStatus(StrEnum):
 
 _STATUS = {
     "CASCADE_RUN_STATUS_RUNNING": RunStatus.RUNNING,
+    "CASCADE_RUN_STATUS_CANCELING": RunStatus.CANCELING,
     "CASCADE_RUN_STATUS_IDLE": RunStatus.IDLE,
 }
 
@@ -65,6 +72,8 @@ _RUNNING_SUMMARY_STATUSES = frozenset(
     {
         "CASCADE_RUN_STATUS_RUNNING",
         "RUNNING",
+        "CASCADE_RUN_STATUS_CANCELING",
+        "CANCELING",
     }
 )
 _WAITING_SUMMARY_STATUSES = frozenset(
@@ -76,62 +85,37 @@ _WAITING_SUMMARY_STATUSES = frozenset(
 
 
 @dataclass(frozen=True, slots=True)
-class DescendantSnapshot:
-    active_descendants: Mapping[str, int]
-    active_direct: frozenset[str]
-    working_direct: frozenset[str] = frozenset()
-    schedule_direct: frozenset[str] = frozenset()
-    background_direct: frozenset[str] = frozenset()
-    # The items of everything below each direct child.
-    below: Mapping[str, tuple[BackgroundItem, ...]] = field(
-        default_factory=dict[str, tuple[BackgroundItem, ...]]
-    )
-
-    @staticmethod
-    def parent_of(summary: object) -> str | None:
-        if not is_object_dict(summary) or summary.get("killed") is not False:
-            return None
-        metadata = summary.get("trajectoryMetadata")
-        owner = metadata.get("parentConversationId") if is_object_dict(metadata) else None
-        return owner if isinstance(owner, str) and owner else None
-
-    @staticmethod
-    def waiting_item(cascade_id: str) -> BackgroundItem:
-        """A sub-agent that waits on work the CLI does not itemise."""
-        return BackgroundItem(
-            BackgroundKind.TURN,
-            "waiting for dependent work",
-            item_id=f"waiting:{cascade_id}",
-            parent_id=cascade_id,
-        )
-
-    @staticmethod
-    def liveness_graph(
-        summaries: Mapping[str, object],
-        parent: str,
-        *,
-        extra_working: Collection[str] = (),
-        extra_schedules: Collection[str] = (),
-        extra_backgrounds: Collection[str] = (),
-    ) -> dict[str, DerivedLiveness]:
-        """Compute recursive liveness across all non-killed descendants below ``parent``."""
-        _, _, derived = _solve_descendant_liveness(
-            summaries,
-            parent,
-            extra_working=extra_working,
-            extra_schedules=extra_schedules,
-            extra_backgrounds=extra_backgrounds,
-        )
-        return derived
-
-
-@dataclass(frozen=True, slots=True)
 class TrajectoryStep:
     index: int
     kind: str
     status: str
     client_message_id: str | None
     error: str | None = None
+    task: TaskDetails | None = None
+    tool_call: StepToolCall | None = None
+    schedule: ScheduleResult | None = None
+    command_line: str | None = None
+    exit_code: int | None = None
+    subagent_ids: tuple[str, ...] = ()
+    agent_message: AgentMessage | None = None
+
+    @property
+    def backgrounded(self) -> bool:
+        return self.task is not None and (
+            self.task.moved_to_background_at is not None or self.schedule is not None
+        )
+
+    @property
+    def armed_timer(self) -> bool:
+        schedule = self.schedule
+        return (
+            live_step_status(self.status)
+            and self.task is not None
+            and schedule is not None
+            and schedule.mode == "timer"
+            and schedule.fire_time is not None
+            and schedule.outcome is None
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,7 +125,7 @@ class Trajectory:
     steps: tuple[TrajectoryStep, ...]
 
     def is_live(self) -> bool:
-        return self.status is RunStatus.RUNNING or self.has_live_steps()
+        return self.status is not RunStatus.IDLE or self.has_live_steps()
 
     def has_live_steps(self) -> bool:
         return any(live_step_status(step.status) for step in self.steps)
@@ -164,7 +148,7 @@ def _normalized_summary_status(summary: object) -> str:
 def _children_index(summaries: Mapping[str, object]) -> dict[str, list[str]]:
     children: dict[str, list[str]] = defaultdict(list)
     for candidate, summary in summaries.items():
-        if candidate and (owner := DescendantSnapshot.parent_of(summary)) is not None:
+        if candidate and (owner := cascade_parent(summary)) is not None:
             children[owner].append(candidate)
     return children
 
@@ -190,20 +174,15 @@ def descendant_cascade_ids(summaries: Mapping[str, object], parent: str) -> tupl
     return _descendant_ids_from_children(_children_index(summaries), parent)
 
 
-def _solve_descendant_liveness(
+def descendant_liveness(
     summaries: Mapping[str, object],
     parent: str,
     *,
     extra_working: Collection[str] = (),
     extra_schedules: Collection[str] = (),
     extra_backgrounds: Collection[str] = (),
-) -> tuple[
-    tuple[str, ...],
-    dict[str, NodeActivityFacts[str]],
-    dict[str, DerivedLiveness],
-]:
+) -> dict[str, DerivedLiveness]:
     children = _children_index(summaries)
-    direct = tuple(dict.fromkeys(cid for cid in children.get(parent, ()) if cid != parent))
     descendants = _descendant_ids_from_children(children, parent)
     descendant_set = set(descendants)
     working_set = set(extra_working)
@@ -234,68 +213,7 @@ def _solve_descendant_liveness(
         for cid in waiting_fallback:
             nodes[cid] = replace(nodes[cid], background=True)
         derived = derive_liveness_graph(nodes)
-    return direct, nodes, derived
-
-
-def direct_child_descendants(
-    summaries: Mapping[str, object],
-    parent: str,
-    *,
-    extra_working: Collection[str] = (),
-    extra_schedules: Collection[str] = (),
-    extra_backgrounds: Collection[str] = (),
-) -> DescendantSnapshot:
-    direct, nodes, derived = _solve_descendant_liveness(
-        summaries,
-        parent,
-        extra_working=extra_working,
-        extra_schedules=extra_schedules,
-        extra_backgrounds=extra_backgrounds,
-    )
-    counts = {cid: derived[cid].active_descendants_count for cid in direct}
-    working_direct = frozenset(cid for cid in direct if derived[cid].working)
-    schedule_direct = frozenset(cid for cid in direct if nodes[cid].schedules)
-    background_direct = frozenset(
-        cid for cid in direct if nodes[cid].shells or nodes[cid].background
-    )
-    active_direct = working_direct | schedule_direct | background_direct
-    return DescendantSnapshot(
-        active_descendants=counts,
-        active_direct=active_direct,
-        working_direct=working_direct,
-        schedule_direct=schedule_direct,
-        background_direct=background_direct,
-        below={cid: _items_below(summaries, cid, nodes, derived) for cid in direct},
-    )
-
-
-def _items_below(
-    summaries: Mapping[str, object],
-    root: str,
-    nodes: Mapping[str, NodeActivityFacts[str]],
-    derived: Mapping[str, DerivedLiveness],
-) -> tuple[BackgroundItem, ...]:
-    """The active sub-agents below `root`, parents first, with what each is waiting on."""
-    items: list[BackgroundItem] = []
-    for cid in descendant_cascade_ids(summaries, root):
-        if not derived[cid].active:
-            continue
-        summary = summaries.get(cid)
-        label = summary.get("summary") if is_object_dict(summary) else None
-        working = derived[cid].working
-        items.append(
-            BackgroundItem(
-                BackgroundKind.AGENT,
-                describe(label if isinstance(label, str) and label else "sub-agent"),
-                item_id=cid,
-                working=working,
-                parent_id=DescendantSnapshot.parent_of(summary),
-            )
-        )
-        node = nodes[cid]
-        if not working and (node.shells or node.schedules or node.background):
-            items.append(DescendantSnapshot.waiting_item(cid))
-    return tuple(items)
+    return derived
 
 
 def live_step_status(status: object) -> bool:
@@ -346,10 +264,21 @@ def _step(index: int, entry: object) -> TrajectoryStep:
     status = entry.get("status")
     user_input = entry.get("userInput")
     client_id = user_input.get("clientMessageId") if is_object_dict(user_input) else None
+    generic = object_field(entry, "generic")
+    command = object_field(entry, "runCommand")
+    exit_code = command.get("exitCode")
     return TrajectoryStep(
         index=index,
         kind=kind if isinstance(kind, str) else "",
         status=status if isinstance(status, str) else "",
         client_message_id=client_id if isinstance(client_id, str) and client_id else None,
         error=_step_error(entry),
+        task=TaskDetails.from_step(entry),
+        tool_call=StepToolCall.from_step(entry),
+        schedule=ScheduleResult.from_generic(generic),
+        command_line=non_empty_str(command.get("commandLine"))
+        or non_empty_str(object_field(generic, "args").get("CommandLine")),
+        exit_code=exit_code if type(exit_code) is int else None,
+        subagent_ids=invoked_subagents(entry),
+        agent_message=AgentMessage.from_step(entry),
     )

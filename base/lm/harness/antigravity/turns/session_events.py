@@ -6,11 +6,10 @@ from functools import partial
 
 from base.api_contracts.harness.arp.events import (
     ContextUsage,
-    HarnessCause,
     ToolUse,
 )
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.background.tracker import BackgroundTracker
+from base.lm.harness.antigravity.background import SCHEDULE_TOOL
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.mapping import (
     NativeReply,
@@ -39,13 +38,12 @@ from base.log import logger
 class SessionEvents(BaseHarnessSession[AntigravityConfig]):
     _transport: AgyTransport | None
     _transport_failed: bool
-    _recycle_when_idle: bool
     _prompt_turn: PromptTurn | None
     _projection: OutputProjection | None
     _tools: ToolUpdates
     _idle_replies: IdleReplies
     _subagents: SubagentReader
-    _background: BackgroundTracker
+    _invalidate_work: Callable[[], None]
     _retire_transport: Callable[[AgyTransport, BaseException | None], None]
     transcript: Callable[[], TranscriptSnapshot]
     _handle_compact_result: Callable[[int, dict[str, object]], bool]
@@ -99,7 +97,6 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
                 transcript = self.transcript()
                 self._observe_compaction(transcript)
                 if turn is None:
-                    self._background.note_reply_progress()
                     self._replay_idle()
                 elif (projection := self._projection) is not None:
                     allow_unbound = turn.accepts_unbound_output
@@ -109,19 +106,13 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             case _:
                 pass
 
-    def _note_idle_progress(self, turn: PromptTurn | None) -> None:
-        if turn is None:
-            self._background.note_reply_progress()
-
     def _queue_output(self, update: dict[str, object]) -> None:
         kind = update.get("sessionUpdate")
         turn, projection = self._prompt_turn, self._projection
         tool_id = update.get("toolCallId")
         if isinstance(tool_id, str) and tool_id in self._tools:
-            self._note_idle_progress(turn)
             self._tool_update(turn, update)
         elif turn is None:
-            self._background.note_reply_progress()
             self._idle_replies.note_frame(update)
         else:
             if (
@@ -196,22 +187,9 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
         for event in (begun, text, completed):
             self._emit(event)
         self.on_change()
-        self._background.observe_notice(
-            reply.notice.sender,
-            reply.notice.prompt,
-            row_index=reply.notice_row,
-            timer_prompt=reply.timer_prompt,
-        )
-        for index, extra in enumerate(reply.extra_notices):
-            row_index = (
-                reply.extra_notice_rows[index] if index < len(reply.extra_notice_rows) else None
-            )
-            self._background.observe_notice(
-                extra.sender,
-                extra.prompt,
-                row_index=row_index,
-                timer_prompt=extra.prompt if extra.cause is HarnessCause.SCHEDULED_WAKE else None,
-            )
+
+    def _schedule_is_open(self) -> bool:
+        return any(call.use.name == SCHEDULE_TOOL for call in self._tools.calls.values())
 
     def _tool_update(
         self,
@@ -221,12 +199,17 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
         input_key: str | None = None,
     ) -> None:
         turn_id = turn.ticket.turn_id if turn else None
+        tool_id = update.get("toolCallId")
+        prior = self._tools.calls.get(tool_id) if isinstance(tool_id, str) else None
         for event in self._tools.update(update, turn_id, block=block, input_key=input_key):
+            if (isinstance(event, ToolUse) and event.name == SCHEDULE_TOOL) or (
+                prior is not None and prior.use.name == SCHEDULE_TOOL
+            ):
+                self._invalidate_work()
             if isinstance(event, ToolUse) and turn is not None:
                 self._flush_text(turn)
             self._emit(event)
             self.on_change()
-            self._background.observe_tool(event)
 
     def _flush_text(self, turn: PromptTurn) -> None:
         for event in turn.flush_text():
@@ -308,10 +291,6 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
         ):
             self._apply(self._ledger.in_context(key, turn.ticket.turn_id))
             self.on_change()
-            self._background.on_input(
-                turn.ticket.turn_id,
-                prior_timers=turn.prior_timers.pop(key, frozenset[str]()),
-            )
 
     def _finish_turn(self, turn: PromptTurn, reason: str, transcript: TranscriptSnapshot) -> None:
         ticket, rows = turn.ticket, transcript.rows
@@ -329,19 +308,14 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             for result in self._tools.cancel(ticket.turn_id):
                 self._emit(result)
                 self.on_change()
-                self._background.observe_tool(result)
         self._emit(completion)
         self.on_change()
-        self._background.finish_turn(ticket.turn_id, cancelled=turn.interrupted)
         self._prompt_turn = None
         self._idle_replies = IdleReplies(len(rows), self.config.max_buffered_events)
         if self._projection is not None:
             turn.close_projection(self._projection, rows)
-        elif self._background.has_detached:
-            self._projection = OutputProjection(len(rows), fences_replay=True)
         self._complete(ticket)
         turn.finished.set()
-        self._recycle_idle_peer()
 
     def _fail_stopped(self, turn: PromptTurn, error: str) -> None:
         # The fault goes before the losses: the host offers a lost input again unless its turn failed.
@@ -359,9 +333,3 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             if self._projection is not None:
                 # agy also streams an error as reply text; the next turn must not take it.
                 turn.close_projection(self._projection, rows)
-        self._recycle_idle_peer()
-
-    def _recycle_idle_peer(self) -> None:
-        transport = self._transport
-        if self._recycle_when_idle and self._prompt_turn is None and transport is not None:
-            self._retire_transport(transport, None)
