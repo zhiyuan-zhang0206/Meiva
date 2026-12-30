@@ -3,7 +3,10 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from base.agents.messages.reply_intent import DISPLAY_TO_USER
+from base.agents.messages.reply_intent import (
+    is_reply_marker_fragment,
+    parse_reply_visibility,
+)
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
 
@@ -24,15 +27,18 @@ class _Block:
         if self.prefix is None:
             return text if self.visible else ""
         pending = self.prefix + text
-        header, separator, body = pending.lstrip().partition("\n")
-        if separator:
+        parsed = parse_reply_visibility(pending)
+        if parsed is not None and parsed[0]:
+            body, self.visible = parsed
             self.prefix = None
-            self.visible = header.rstrip() == DISPLAY_TO_USER
             return body if self.visible else ""
-        if len(pending) <= 1_024 and DISPLAY_TO_USER.startswith(header.rstrip()):
-            self.prefix = pending
-        else:
-            self.prefix = None
+        # Keep an incomplete marker/separator until the first body text makes the prefix
+        # unambiguous. In particular, a CR may still be followed by an LF in the next delta.
+        self.prefix = (
+            pending
+            if len(pending) <= 1_024 and (parsed is not None or is_reply_marker_fragment(pending))
+            else None
+        )
         return ""
 
 

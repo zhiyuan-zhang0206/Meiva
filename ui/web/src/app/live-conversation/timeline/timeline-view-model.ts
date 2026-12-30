@@ -32,6 +32,10 @@ function hostQuote(item: TimelineItemV4Wire, agent: AgentUuid): HostQuote | unde
   };
 }
 
+export function isTimelinePreview(item: Pick<TimelineItemV4Wire, "item_id">): boolean {
+  return item.item_id.startsWith("preview:");
+}
+
 export function toBackendTimelineItem(
   local: LocalTimelineItem,
   agent: AgentUuid,
@@ -84,7 +88,7 @@ export function toBackendTimelineItem(
     partial: streaming ? true : undefined,
     interrupted: item.status === "interrupted" ? true : undefined,
     runtimeSeq: item.seq,
-    runtimeQuoteEligible: item.body_state !== "unavailable",
+    runtimeQuoteEligible: !isTimelinePreview(item) && item.body_state !== "unavailable",
   };
 }
 
@@ -103,7 +107,7 @@ function isVisibleAssistant(item: TimelineItemV4Wire): boolean {
 export function latestSuggestions(items: readonly LocalTimelineItem[]): string[] {
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i].item;
-    if (isVisibleAssistant(item)) {
+    if (!isTimelinePreview(item) && isVisibleAssistant(item)) {
       return item.meta?.suggestions ? [...item.meta.suggestions] : [];
     }
   }
@@ -112,7 +116,7 @@ export function latestSuggestions(items: readonly LocalTimelineItem[]): string[]
 
 /** The newest loaded timeline position, of any kind: reading the tail sees everything up to it. */
 export function tailSeq(items: readonly LocalTimelineItem[]): string | null {
-  return items.at(-1)?.item.seq ?? null;
+  return items.findLast(({ item }) => !isTimelinePreview(item))?.item.seq ?? null;
 }
 
 /** Whether a message waits for a turn that has yet to take it. */

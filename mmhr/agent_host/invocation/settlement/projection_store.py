@@ -139,7 +139,7 @@ def _replace_interrupted(
 def _accept_closed(
     conn: Connection, stored: ProjectedTurn, existing: ProjectedTurn
 ) -> ProjectedTurn:
-    comparable_existing = replace(existing, reply_item_id=None)
+    comparable_existing = replace(existing, reply_item_id=None, origin=stored.origin)
     comparable_stored = replace(stored, reply_item_id=None)
     if (
         existing.failure_reason is ProjectedTurnFailure.PROVIDER_FAILED
@@ -149,18 +149,23 @@ def _accept_closed(
         # Historical provider_failed rows written before non-empty failure details keep
         # matching when rescanned, without rewriting the immutable closed row.
         comparable_stored = replace(comparable_stored, failure_detail=None)
-        if comparable_existing == comparable_stored:
-            return existing
     if comparable_existing != comparable_stored:
         raise ValueError("A projected turn is immutable")
     if stored.reply_item_id not in (None, existing.reply_item_id):
         raise ValueError("A projected turn's reply item is immutable")
+    if existing.origin != stored.origin:
+        _ = conn.execute(
+            "UPDATE host_projected_turns SET origin = ? WHERE turn_key = ?",
+            (stored.origin, stored.turn_key),
+        )
     if existing.reply_item_id is None and stored.reply_item_id is not None:
         _ = conn.execute(
             "UPDATE host_projected_turns SET reply_item_id = ? WHERE turn_key = ?",
             (stored.reply_item_id, stored.turn_key),
         )
-    return replace(stored, reply_item_id=existing.reply_item_id or stored.reply_item_id)
+    return replace(
+        existing, origin=stored.origin, reply_item_id=existing.reply_item_id or stored.reply_item_id
+    )
 
 
 def write_projected_turn(

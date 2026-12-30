@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from sqlite3 import Connection
@@ -56,6 +56,7 @@ from mmhr.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_inputs,
     record_input_keys,
     unpublished_turns,
+    write_projected_turn,
 )
 from mmhr.agent_host.invocation.settlement.settled_input import (
     settled_inputs_shown_as_waiting,
@@ -129,7 +130,10 @@ def _closed_owner(conn: Connection, inbox_id: int) -> bool:
 
 
 def _already_projected(
-    conn: Connection, observation: TurnObservation, inbox_ids: tuple[int, ...]
+    conn: Connection,
+    observation: TurnObservation,
+    inbox_ids: tuple[int, ...],
+    previous: ProjectedTurn | None,
 ) -> bool:
     """A closed projected turn owns its inputs: a record turn is already projected when its
     canonical turn is closed, or when every input it names already belongs to a closed turn.
@@ -139,7 +143,6 @@ def _already_projected(
     An interrupted turn can still change, for example when its session goes on with it. It is
     already projected as long as the record says the same about it: every read of the record
     brings it again, and writing it again would move all the rows after it."""
-    previous = read_projected_turn(conn, observation.turn_key)
     if previous is None:
         return bool(inbox_ids) and all(_closed_owner(conn, inbox_id) for inbox_id in inbox_ids)
     if previous.status is ProjectedTurnStatus.INTERRUPTED:
@@ -147,14 +150,20 @@ def _already_projected(
         return previous == settled and inbox_ids == read_projected_turn_inputs(
             conn, previous.turn_key
         )
-    if observation.status is not ProjectedTurnStatus.INTERRUPTED and (
+    if observation.status is ProjectedTurnStatus.INTERRUPTED:
+        return True
+    members = read_projected_turn_inputs(conn, previous.turn_key)
+    if (
         previous.status != observation.status
         or previous.result != observation.result
-        or (previous.origin != observation.origin and observation.result.harness != "codex")
-        or not set(inbox_ids) <= set(read_projected_turn_inputs(conn, previous.turn_key))
+        or not set(inbox_ids) <= set(members)
     ):
         raise ValueError("Closed record contradicts its canonical turn projection")
-    return True
+    if previous.origin == observation.origin:
+        return True
+    if inbox_ids != members:
+        raise ValueError("Record origin correction requires the same ordered inputs")
+    return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,11 +182,19 @@ def _settle_observation(
 ) -> _SettledObservation | None:
     with writes.local_turn_transaction(agent, write=True) as (conn, hosted):
         members = resolve_members(conn, observation)
-        if _already_projected(conn, observation, members):
+        previous = read_projected_turn(conn, observation.turn_key)
+        if _already_projected(conn, observation, members, previous):
+            return None
+        require_host_runner(hosted)
+        if previous is not None and previous.status is not ProjectedTurnStatus.INTERRUPTED:
+            # A verified reread can correct provenance on an old projection. The closed result,
+            # ordered members, and publication stay attached to the same turn.
+            _ = write_projected_turn(
+                conn, replace(previous, origin=observation.origin), inbox_ids=members
+            )
             return None
         if observation.status is ProjectedTurnStatus.COMPLETED:
             _check_committed_inputs(observation, delivered_members(conn, observation))
-        require_host_runner(hosted)
         stored, _ = settle_projection(conn, observation, members=members)
     return _SettledObservation(observation, members, stored, profile)
 
@@ -421,7 +438,8 @@ def _new_turns(
     def is_new(conn: Connection, observation: TurnObservation) -> bool:
         try:
             members = resolve_members(conn, observation)
-            return not _already_projected(conn, observation, members)
+            previous = read_projected_turn(conn, observation.turn_key)
+            return not _already_projected(conn, observation, members, previous)
         except (RuntimeError, ValueError):
             return True  # Its own commit meets the same error and records it as a gap.
 

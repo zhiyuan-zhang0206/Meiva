@@ -20,7 +20,7 @@ from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemSta
 from base.api_contracts.harness.arp.jsonl import CommittedTurn
 from base.api_contracts.harness.values import TimelineItem
 from base.log import logger
-from mmhr.agent_host.invocation.host_local import public_reply, public_reply_blocks
+from mmhr.agent_host.invocation.host_local import public_reply_blocks
 from mmhr.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurn,
@@ -33,18 +33,17 @@ from mmhr.agent_host.invocation.projected_turn import (
     provider_failure_detail,
 )
 from mmhr.agent_host.invocation.provider.records.agy_record import (
+    AgyRecordAnalysis,
     read_agy_turn_reply_blocks,
     read_agy_turn_reply_with_work,
 )
 from mmhr.agent_host.invocation.provider.records.claude_record import (
     ClaudeRecordContext,
     count_rewritten_notes,
-    read_claude_turn_reply_blocks,
     read_claude_turn_reply_with_work,
 )
 from mmhr.agent_host.invocation.provider.records.codex_record import (
     CodexRecordAnalysis,
-    read_codex_turn_reply,
     read_codex_turn_reply_with_work,
 )
 from mmhr.agent_host.invocation.provider.records.record_analysis import (
@@ -124,7 +123,6 @@ class TurnEvidencePlan:
     missing: bool = False
 
 
-# A turn that did not complete keeps the steps that were shown live.
 NO_EVIDENCE = TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix")
 
 
@@ -141,9 +139,6 @@ def external_evidence(
     if home is None:
         raise ValueError(f"{profile.harness} record source is unavailable")
 
-    def project(text: str) -> str | None:
-        return public_reply(text, "prefix")
-
     analysis = analyses.get(
         (profile.harness, home, profile.workspace, result.session_id), input_keys
     )
@@ -157,32 +152,8 @@ def external_evidence(
                 else "Antigravity record is missing"
             )
         )
-    if isinstance(analysis, ClaudeRecordContext):
-        context = analysis
-        raw = read_claude_turn_reply_blocks(context, result.provider_turn_id)
-        replay = read_claude_turn_reply_with_work(
-            context,
-            result.provider_turn_id,
-            input_key,
-            project_reply=lambda blocks: public_reply_blocks(blocks, "prefix"),
-        )
-    elif isinstance(analysis, CodexRecordAnalysis):
-        raw = (read_codex_turn_reply(analysis, result.provider_turn_id),)
-        replay = read_codex_turn_reply_with_work(
-            analysis, result.provider_turn_id, input_key, public_text=project
-        )
-    else:
-        agy = analysis
-        raw = read_agy_turn_reply_blocks(agy, result.provider_turn_id)
-        replay = read_agy_turn_reply_with_work(
-            agy,
-            result.provider_turn_id,
-            input_key,
-            project_reply=lambda blocks: public_reply_blocks(blocks, "prefix"),
-        )
-    if replay is None:
-        raise ValueError("Projected turn no longer contains the observed input")
-    reply, work = replay
+    raw, work = _read_external_turn(analysis, result.provider_turn_id, input_key)
+    reply = public_reply_blocks(raw, "prefix")
     reply_mode, stored_reply = _select_stored_reply(raw, reply)
     # A turn that the provider ended with an error could not reply.
     fault = None if result.provider_status is not None else _reply_fault(raw, reply, work)
@@ -192,6 +163,28 @@ def external_evidence(
         else 0
     )
     return TurnEvidencePlan(work, reply is not None, reply_mode, stored_reply, fault, notes)
+
+
+def _read_external_turn(
+    analysis: ClaudeRecordContext | CodexRecordAnalysis | AgyRecordAnalysis,
+    turn_id: str,
+    input_key: str | None,
+) -> tuple[tuple[str, ...], tuple[TimelineItem, ...]]:
+    if isinstance(analysis, ClaudeRecordContext):
+        replay = read_claude_turn_reply_with_work(analysis, turn_id, input_key, project_reply=tuple)
+    elif isinstance(analysis, CodexRecordAnalysis):
+        replay = read_codex_turn_reply_with_work(
+            analysis, turn_id, input_key, public_text=lambda text: (text,)
+        )
+    else:
+        raw = read_agy_turn_reply_blocks(analysis, turn_id)
+        agy = read_agy_turn_reply_with_work(
+            analysis, turn_id, input_key, project_reply=lambda _blocks: None
+        )
+        replay = None if agy is None else (raw, agy[1])
+    if replay is None:
+        raise ValueError("Projected turn no longer contains the observed input")
+    return replay
 
 
 def _reply_fault(

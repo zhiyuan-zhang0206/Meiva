@@ -1,7 +1,8 @@
 # Reconciling a harness CLI's stream with its record
 
-The external-harness streaming overlay shows `TextDelta` / `ReasoningDelta` text as temporary `live.*` items and retires them when the CLI's own record
-holds the same block. This note says which keys tie the two together and how far the record lags the stream.
+Managed harness previews use `TextDelta` / `ReasoningDelta` text while the turn is active.
+The CLI's own record decides the committed timeline. These observations describe
+the provider's block identities and how far the record can lag the stream.
 
 The behavior was observed with Claude Code 2.1.322 (SDK 0.2.168, `include_partial_messages`, adaptive summarized thinking, as in
 `claude/options.py`), codex-cli 0.166.0 app-server and agy 1.5.16 acp; what is marked Claude Code 2.1.355 was observed
@@ -55,8 +56,6 @@ timing below, and they cannot show that a newer CLI changed its format.
 - Codex: no `item/completed`; `turn/completed` has `status: "interrupted"` and `items: []`; the rollout has only `turn_aborted`. The partial
   text never reaches the record.
 - agy: `session/cancel` ends the prompt with `stopReason: "cancelled"`; the transcript holds only the `USER_INPUT` row.
-- A turn-end retirement must read the record once before it retires: Claude's partial row lands within milliseconds of the stream
-  end, so retiring first would blank the text and then bring it back.
 
 ## Not covered
 

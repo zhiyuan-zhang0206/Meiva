@@ -7,7 +7,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
-from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
 from typing import BinaryIO, Literal, NamedTuple
@@ -99,34 +98,33 @@ def open_rollout(path: Path) -> Generator[tuple[BinaryIO, os.stat_result]]:
             raise CodexHostRecordError("Codex rollout changed while reading")
 
 
-def read_session_header(stream: BinaryIO, session_id: str) -> bytes:
-    data = stream.readline(MAX_BLOCK_BYTES + 1)
-    if len(data) > MAX_BLOCK_BYTES:
+def _verify_session_header(row: RecordRow, session_id: str) -> None:
+    if row.end > MAX_BLOCK_BYTES:
         raise CodexHostRecordError("Codex rollout header exceeds its read budget")
-    row = read_rollout_rows(data)[0].fields
-    payload = row.get("payload")
+    payload = row.fields.get("payload")
     if (
-        row.get("type") != "session_meta"
+        row.fields.get("type") != "session_meta"
         or not is_object_dict(payload)
         or payload.get("id") != session_id
     ):
         raise CodexHostRecordError("Codex rollout header names a different session")
-    return data
 
 
-def stopped_payload(row: RecordRow, turn_id: str) -> Mapping[str, object] | None:
+def _event_payload(row: RecordRow) -> Mapping[str, object] | None:
+    if row.fields.get("type") != "event_msg":
+        return None
     payload = row.fields.get("payload")
-    if (
-        row.fields.get("type") == "event_msg"
-        and is_object_dict(payload)
-        and payload.get("type") == "task_complete"
-        and payload.get("turn_id") == payload.get("root_turn_id") == turn_id
-    ):
-        return payload
-    return None
+    return payload if is_object_dict(payload) else None
 
 
-def read_rollout_rows(data: bytes, *, start: int = 0) -> tuple[RecordRow, ...]:
+def _is_parent_stop(event: Mapping[str, object], turn_id: str) -> bool:
+    return (
+        event.get("type") == "task_complete"
+        and event.get("turn_id") == event.get("root_turn_id") == turn_id
+    )
+
+
+def _decode_rollout_rows(start: int, data: bytes) -> tuple[RecordRow, ...]:
     rows = jsonl_rows(data)
     if isinstance(rows, Indeterminate) or not rows:
         raise CodexHostRecordError("Codex rollout has no complete record")
@@ -192,22 +190,25 @@ class CodexRecordReader:
         return self._turns.extend(keys)
 
     def take(self, start: int, data: bytes) -> None:
+        rows = _decode_rollout_rows(start, data)
         if start == 0:
-            self._header_end = len(read_session_header(BytesIO(data), self._session))
+            _verify_session_header(rows[0], self._session)
+            self._header_end = rows[0].end
         entries: list[AnyEntry] = []
-        for row in read_rollout_rows(data, start=start):
+        for row in rows:
             entries.extend(self._rollout.read({**row.fields, "ordinal": row.offset}))
-            self._note_bind(row)
-            self._note_turn(row)
+            event = _event_payload(row)
+            if event is not None:
+                self._note_bind(row, event)
+                self._note_turn(row, event)
         for entry in entries:
             self._note_entry(entry)
         self._turns.take(entries)
 
-    def _note_bind(self, row: RecordRow) -> None:
-        observed = _user_item_event(row)
-        if observed is None or not isinstance(key := observed[1].get("client_id"), str):
+    def _note_bind(self, row: RecordRow, event: Mapping[str, object]) -> None:
+        item = _user_item(event)
+        if item is None or not isinstance(key := item.get("client_id"), str):
             return
-        event, item = observed
         self._binds.setdefault(key, []).append(
             _Bind(
                 row.offset,
@@ -218,14 +219,14 @@ class CodexRecordReader:
             )
         )
 
-    def _note_turn(self, row: RecordRow) -> None:
-        causal = _codex_causal(row)
+    def _note_turn(self, row: RecordRow, event: Mapping[str, object]) -> None:
+        causal = _codex_causal(event)
         if causal is None:
             return
-        payload, kind, turn = causal
-        if kind == "task_started" and _parent_start(payload, turn):
+        kind, turn = causal
+        if kind == "task_started" and _parent_start(event, turn):
             _ = self._starts.setdefault(turn, Span(row.offset, row.end))
-        if kind == "task_complete" and stopped_payload(row, turn) is not None:
+        if _is_parent_stop(event, turn):
             self._stops.setdefault(turn, []).append(Span(row.offset, row.end))
         _index_time(self._timestamps, turn, kind, row.fields)
 
@@ -240,7 +241,11 @@ class CodexRecordReader:
             self._failures[entry.turn] = entry.message
 
     def _origin(self, turn: LedgerTurn) -> LedgerTurn:
-        """A model span already active when its first host input arrives kept its own origin."""
+        """Classify the first recorded cause: model work or a matched input.
+
+        A start by itself does not name the cause. An input ahead of the first recorded work
+        represents the first known cause even if the live session had already opened the turn.
+        """
         work, taken = self._first_work.get(turn.turn), self._first_input.get(turn.turn)
         if work is None or (taken is not None and taken <= work):
             return turn
@@ -270,10 +275,6 @@ class CodexRecordReader:
 type CodexReading = FollowedRecord[CodexRecordReader]
 
 
-def _span_rows(start: int, data: bytes) -> tuple[RecordRow, ...]:
-    return read_rollout_rows(data, start=start)
-
-
 def _read_archive(path: Path, session_id: str, keys: tuple[str, ...]) -> CodexRecordAnalysis:
     """A compressed rollout is not written to again, so its reading is not kept."""
     try:
@@ -291,7 +292,7 @@ def _read_archive(path: Path, session_id: str, keys: tuple[str, ...]) -> CodexRe
     reader = CodexRecordReader(session_id, keys)
     reader.take(0, data)
     return reader.analysis(
-        SpanRows(lambda span: data[span.offset : span.end], _span_rows), complete=True
+        SpanRows(lambda span: data[span.offset : span.end], _decode_rollout_rows), complete=True
     )
 
 
@@ -313,7 +314,7 @@ def follow_codex_record(
         reading = follow_record(
             held, plain, stream, keys, lambda: CodexRecordReader(session_id, keys)
         )
-    rows = SpanRows(file_span(plain, reading.mark.info), _span_rows)
+    rows = SpanRows(file_span(plain, reading.mark.info), _decode_rollout_rows)
     complete = reading.mark.end == reading.mark.info.st_size
     return reading.reader.analysis(rows, complete=complete), reading
 
@@ -352,19 +353,14 @@ def _parent_start(event: Mapping[str, object], turn: str) -> bool:
     )
 
 
-def _user_item_event(
-    row: RecordRow,
-) -> tuple[Mapping[str, object], Mapping[str, object]] | None:
-    event = row.fields.get("payload")
-    if row.fields.get("type") != "event_msg" or not is_object_dict(event):
-        return None
+def _user_item(event: Mapping[str, object]) -> Mapping[str, object] | None:
     item = event.get("item")
     if (
         event.get("type") == "item_completed"
         and is_object_dict(item)
         and item.get("type") == "UserMessage"
     ):
-        return event, item
+        return item
     return None
 
 
@@ -376,22 +372,20 @@ def _input_offset(binds: Sequence[_Bind], turn_id: str) -> int | None:
     return binds[0].offset if binds else None
 
 
-def _codex_causal(row: RecordRow) -> tuple[Mapping[str, object], str, str] | None:
-    fields = row.fields
-    payload = fields.get("payload")
-    if (
-        fields.get("type") != "event_msg"
-        or not is_object_dict(payload)
-        or payload.get("type")
-        not in ("task_started", "task_complete", "turn_aborted", "item_completed")
+def _codex_causal(event: Mapping[str, object]) -> tuple[str, str] | None:
+    kind = event.get("type")
+    if not isinstance(kind, str) or kind not in (
+        "task_started",
+        "task_complete",
+        "turn_aborted",
+        "item_completed",
     ):
         return None
-    turn = payload.get("turn_id") or payload.get("root_turn_id")
-    root = payload.get("root_turn_id")
+    turn = event.get("turn_id") or event.get("root_turn_id")
+    root = event.get("root_turn_id")
     if not isinstance(turn, str) or not turn or (isinstance(root, str) and root != turn):
         return None
-    kind = payload.get("type")
-    return payload, kind if isinstance(kind, str) else "", turn
+    return kind, turn
 
 
 def _index_time(
@@ -404,23 +398,23 @@ def _index_time(
         times[1] = fields.get("timestamp")
 
 
-def _validate_span_row(
-    row: RecordRow, start: Span, *, session_id: str, provider_turn_id: str
+def _validate_turn_event(
+    event: Mapping[str, object], offset: int, turn_id: str, claim: _TurnClaim
 ) -> None:
-    payload = row.fields.get("payload")
-    if is_object_dict(payload) and payload.get("thread_id", session_id) != session_id:
-        raise CodexHostRecordError("Codex turn span contains a different thread")
-    causal = _codex_causal(row)
-    if causal is None:
-        return
-    event, kind, turn_id = causal
-    if turn_id == provider_turn_id:
-        if kind == "task_started" and row.offset != start.offset:
-            raise CodexHostRecordError("Codex rollout has more than one start for the same turn ID")
-        return
-    attribution = event.get("turn_attribution")
-    if not is_object_dict(attribution) or attribution.get("parent_turn_id") != provider_turn_id:
-        raise CodexHostRecordError("Codex turn span crosses a different parent turn")
+    causal = _codex_causal(event)
+    if causal is not None:
+        kind, observed = causal
+        if observed == turn_id:
+            if kind == "task_started" and offset != claim.span.offset:
+                raise CodexHostRecordError(
+                    "Codex rollout has more than one start for the same turn ID"
+                )
+        else:
+            attribution = event.get("turn_attribution")
+            if not is_object_dict(attribution) or attribution.get("parent_turn_id") != turn_id:
+                raise CodexHostRecordError("Codex turn span crosses a different parent turn")
+    if claim.origin is TurnOrigin.INPUT:
+        _validate_owned_item(event, claim.inputs)
 
 
 def _codex_completed_turn(
@@ -451,12 +445,7 @@ def _check_turn_rows(analysis: CodexRecordAnalysis, turn_id: str, claim: _TurnCl
     if known is None or known[0] != claim:
         rows, error = analysis.rows.read(claim.span), None
         try:
-            for row in rows:
-                _validate_span_row(
-                    row, claim.span, session_id=analysis.session_id, provider_turn_id=turn_id
-                )
-            if claim.origin is TurnOrigin.INPUT:
-                _validate_owned_items(rows, claim.inputs)
+            _validate_span(rows, analysis.session_id, turn_id, claim)
         except CodexHostRecordError as found:
             error = str(found)
         known = analysis.checked[turn_id] = (claim, error)
@@ -464,17 +453,28 @@ def _check_turn_rows(analysis: CodexRecordAnalysis, turn_id: str, claim: _TurnCl
         raise CodexHostRecordError(known[1])
 
 
-def _validate_owned_items(rows: Sequence[RecordRow], keys: tuple[str, ...]) -> None:
-    if not keys:
+def _validate_span(
+    rows: Sequence[RecordRow], session_id: str, turn_id: str, claim: _TurnClaim
+) -> None:
+    if claim.origin is TurnOrigin.INPUT and not claim.inputs:
         raise CodexHostRecordError("Codex input-origin turn has no submitted item")
     for row in rows:
-        observed = _user_item_event(row)
-        if observed is None:
+        fields = row.fields
+        payload = fields.get("payload")
+        if not is_object_dict(payload):
             continue
-        _, item = observed
-        key = item.get("client_id")
-        if key in keys or (isinstance(key, str) and is_context_window_key(key, keys[0])):
-            continue
+        if payload.get("thread_id", session_id) != session_id:
+            raise CodexHostRecordError("Codex turn span contains a different thread")
+        if fields.get("type") == "event_msg":
+            _validate_turn_event(payload, row.offset, turn_id, claim)
+
+
+def _validate_owned_item(event: Mapping[str, object], keys: tuple[str, ...]) -> None:
+    item = _user_item(event)
+    if item is None:
+        return
+    key = item.get("client_id")
+    if key not in keys and not (isinstance(key, str) and is_context_window_key(key, keys[0])):
         raise CodexHostRecordError("Codex turn has an unknown submitted user item")
 
 
@@ -490,8 +490,8 @@ def _validate_input_items(
 
 
 def _codex_reply_text(stop: RecordRow, turn_id: str) -> str:
-    payload = stopped_payload(stop, turn_id)
-    if payload is None:
+    payload = _event_payload(stop)
+    if payload is None or not _is_parent_stop(payload, turn_id):
         raise CodexHostRecordError("Codex rollout has an unexpected closing row")
     reply = payload.get("last_agent_message")
     if reply is None:
@@ -506,13 +506,13 @@ def read_codex_turn_reply(analysis: CodexRecordAnalysis, provider_turn_id: str) 
     return _codex_reply_text(analysis.rows.read(claim.span)[-1], provider_turn_id)
 
 
-def read_codex_turn_reply_with_work(
+def read_codex_turn_reply_with_work[T](
     analysis: CodexRecordAnalysis,
     provider_turn_id: str,
     input_key: str | None,
     *,
-    public_text: Callable[[str], str | None],
-) -> tuple[str | None, tuple[TimelineItem, ...]] | None:
+    public_text: Callable[[str], T],
+) -> tuple[T, tuple[TimelineItem, ...]] | None:
     turn = analysis.turns_by_id.get(provider_turn_id)
     if turn is None or (input_key is not None and input_key not in turn.inputs):
         return None

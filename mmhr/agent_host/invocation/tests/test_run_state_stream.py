@@ -142,7 +142,7 @@ async def _until(frames: AsyncIterator[bytes], *runs: RunStateFrame) -> int:
             if raw.startswith(b":"):
                 continue
             frame = _FRAME.validate_json(raw.split(b"data: ", 1)[1])
-            if isinstance(frame, ItemUpsertFrame):
+            if isinstance(frame, ItemUpsertFrame) and raw.startswith(b"id: "):
                 rev = max(rev, int(frame.rev))
             if isinstance(frame, RunStateFrame):
                 run = frame.model_copy(update={"turn_started_at": None})
@@ -166,15 +166,15 @@ async def test_a_page_is_told_when_a_turn_starts_and_however_it_ends(
     async with host.serve(), host.conversation.open_local(AGENT, after_rev=0) as frames:
         _ = await _until(frames, _IDLE)
         _ = accept(host.writes, "go", InboxDelivery.STEER)
-        _ = await _until(frames, _running(_FIRST))
+        seen = await _until(frames, _running(_FIRST))
         await host.session.confirm_in_context(_TURN, host.session.delivered_keys)
         await host.end_turn(ending)
         if ending == "exited":
             # The Host resumes the work at once, so the page may see only the turn that does.
             _ = await _until(frames, _IDLE, _running(_SECOND))
             return
-        rev = await _until(frames, _IDLE)
-        # Every row the turn wrote reached the page too, not only those written while it ran.
+        rev = max(seen, await _until(frames, _IDLE))
+        # State frames can change without writing any timeline row.
         await wait_for(lambda: host.head_rev() == rev, "The page misses rows of the turn")
 
 

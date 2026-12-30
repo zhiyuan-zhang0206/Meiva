@@ -16,6 +16,7 @@ import {
   mergeTimelinePage,
   type TimelineStateMap,
 } from "./timeline";
+import { isTimelinePreview } from "./timeline-view-model";
 
 export interface CachedTimeline {
   readonly itemsById: TimelineStateMap;
@@ -65,7 +66,7 @@ function supersedes(page: TimelinePageV4, cached: CachedTimeline, atRequest: Cac
   if (BigInt(page.head_rev) < BigInt(cached.headRev)) return true;
   if (page.next_before_seq == null || page.items.length === 0) return false;
   const oldest = BigInt(page.items[0].seq);
-  return !Array.from(atRequest.itemsById.values()).some(({ item }) => BigInt(item.seq) >= oldest);
+  return !Array.from(atRequest.itemsById.values()).some(({ item }) => !isTimelinePreview(item) && BigInt(item.seq) >= oldest);
 }
 
 function runStateOf(
@@ -90,7 +91,10 @@ export function reconcileTail(
   }
   return {
     ...tail,
-    itemsById: mergeTimelinePage(cached.itemsById, page),
+    itemsById: withoutPreviews(
+      mergeTimelinePage(cached.itemsById, page),
+      (item) => item.turn_id !== tail.run.activeTurnId,
+    ),
     // Older pages already read stay loaded, so their cursor stands.
     nextBeforeSeq: page.next_before_seq == null ? null : cached.nextBeforeSeq,
   };
@@ -115,6 +119,30 @@ export function applyLiveFrame(
   if (frame.type === "item_delta") {
     return { ...cached, itemsById: applyItemDelta(cached.itemsById, frame) };
   }
-  if (frame.type === "run_state") return { ...cached, run: runStateOf(frame) };
+  if (frame.type === "run_state") {
+    const run = runStateOf(frame);
+    return {
+      ...cached,
+      run,
+      itemsById: withoutPreviews(cached.itemsById, (item) => item.turn_id !== run.activeTurnId),
+    };
+  }
+  if (isTimelinePreview(frame.item) && frame.item.body_state === "unavailable") {
+    return {
+      ...cached,
+      itemsById: withoutPreviews(cached.itemsById, (item) => item.turn_id === frame.item.turn_id),
+    };
+  }
   return { ...cached, itemsById: applyItemUpsert(cached.itemsById, frame) };
+}
+
+function withoutPreviews(
+  items: TimelineStateMap,
+  discard: (item: TimelinePageV4["items"][number]) => boolean,
+): TimelineStateMap {
+  const obsolete = [...items].filter(([, { item }]) => isTimelinePreview(item) && discard(item));
+  if (obsolete.length === 0) return items;
+  const retained = new Map(items);
+  for (const [id] of obsolete) retained.delete(id);
+  return retained;
 }

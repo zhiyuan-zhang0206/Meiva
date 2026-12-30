@@ -7,7 +7,7 @@ exports = ["index.tsx"]
 "questions-steps.ts" = []
 "tests" = ["index.tsx", "optimistic-label.ts", "optimistic-view.ts", "read-state.ts", "use-live-stream.ts", "view.tsx", "workspace-tabs.ts"]
 "view.tsx" = ["questions-steps.ts", "timeline", "use-live-stream.ts"]
-"use-live-stream.ts" = []
+"use-live-stream.ts" = ["timeline"]
 
 [purity]
 "optimistic-label.ts" = "strict"

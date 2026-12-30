@@ -134,3 +134,19 @@ it("does not open a stream before afterRev is loaded", () => {
   renderHook(() => useLiveStream(row, client, page, undefined, () => undefined, () => undefined));
   expect(streamSpy).not.toHaveBeenCalled();
 });
+
+
+it("ignores a preview revision when reconnecting from an empty timeline", () => {
+  const page = new FakePage();
+  const { client, streams } = openStreams();
+  const onFrame = vi.fn();
+  renderHook(() => useLiveStream(row, client, page, "0", onFrame, () => undefined));
+  const committed = upsert("9");
+  if (committed.type !== "item_upsert") throw new Error("Expected an upsert");
+  const preview = { ...committed, item: { ...committed.item, item_id: "preview:turn-1:answer" } };
+  act(() => streams[0].emit(preview));
+  expect(onFrame).toHaveBeenCalledWith(preview);
+  act(() => page.show(false));
+  act(() => page.show(true));
+  expect(streams[1].url).toContain("after_rev=0");
+});

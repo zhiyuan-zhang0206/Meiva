@@ -9,9 +9,8 @@ to show follows from the records.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from datetime import datetime
 from sqlite3 import Connection
 from typing import Final
 
@@ -19,13 +18,8 @@ from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemKind,
     TimelineItemMeta,
     TimelineItemStatus,
-    TimelineItemV4,
 )
-from base.host.boundary.untyped import object_of, object_sequence
-from base.lm.harness.session.transcript.call_order import (
-    PlacedOutput,
-    call_place,
-)
+from base.host.boundary.untyped import object_sequence
 from base.log import logger
 from mmhr.agent_host.invocation.projected_turn import ProviderTurn
 from mmhr.agent_host.invocation.settlement.projection_store import (
@@ -121,62 +115,6 @@ def close_open_rows(conn: Connection) -> None:
     _ = show(
         conn, "that steps are over", lambda: _STORE.interrupt_streaming(conn, running_turn=None)
     )
-
-
-def _last_outputs(conn: Connection, call: TimelineItemWrite) -> Iterator[PlacedOutput]:
-    """The outputs of the turn of `call` that stand last, the last one first. An input that waits
-    has no place yet."""
-    # The store holds every time in UTC with its offset.
-    made = call.ended_at or call.started_at
-    found = conn.execute(
-        "SELECT item_id, kind, turn_id, status, ended_at FROM timeline_items "
-        "WHERE status <> 'pending' ORDER BY seq DESC"
-    )
-    while (row := object_of(found.fetchone)) is not None:
-        match row:
-            case (
-                str() as item_id,
-                TimelineItemKind.TOOL_CALL_OUTPUT.value,
-                (str() | None) as turn,
-                str() as status,
-                (str() | None) as ended_at,
-            ) if turn == call.turn_id:
-                running = status == TimelineItemStatus.STREAMING.value or (
-                    ended_at is not None
-                    and made is not None
-                    and datetime.fromisoformat(ended_at) > datetime.fromisoformat(made)
-                )
-                yield PlacedOutput(item_id, running)
-            case _:
-                return
-
-
-def show_step(
-    conn: Connection, item: TimelineItemWrite, *, beside: Collection[str] = ()
-) -> tuple[TimelineItemV4, ...]:
-    """Write a step of the running turn, and return the rows that changed, its own last.
-
-    A new call stands with the calls `beside` it, those of the same model message, so the outputs
-    behind it move down by one place. Nothing is written when the row is already final, or when the
-    timeline refuses it: the record shows it when the turn has completed."""
-
-    def write() -> tuple[TimelineItemV4, ...]:
-        if has_final_row(conn, item.item_id):
-            return ()
-        new_call = (
-            item.kind is TimelineItemKind.TOOL_CALL and _STORE.get_item(conn, item.item_id) is None
-        )
-        place = call_place(_last_outputs(conn, item), beside) if new_call else None
-        output = None if place is None else _STORE.get_item(conn, place)
-        if output is None:
-            return (_STORE.upsert_item(conn, item),)
-        _, seen = _STORE.head_cursor(conn)
-        before = _STORE.make_room(conn, int(output.seq), 1)
-        moved = _STORE.read_changes_since(conn, seen).items
-        return (*moved, _STORE.upsert_item(conn, item, before_seq=before))
-
-    shown = show(conn, f"item {item.item_id}", write)
-    return () if isinstance(shown, NotShown) else shown
 
 
 def show_notice(conn: Connection, item: TimelineItemWrite) -> bool:

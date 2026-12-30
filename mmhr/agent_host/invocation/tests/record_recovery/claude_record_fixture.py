@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -11,7 +12,12 @@ from uuid import UUID, uuid5
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemKind
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineItemKind,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.claude.delivery import key_uuid
@@ -28,6 +34,7 @@ from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_driver
 )
 from mmhr.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
 from mmhr.agent_host.invocation.hosted.tests.hosting_fixture import record_hosted
+from mmhr.agent_host.invocation.projected_turn import ProviderTurn
 from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
 from mmhr.agent_host.invocation.settlement.delivery_store import (
@@ -44,6 +51,7 @@ from mmhr.domain.peer_contract.tests.ids import (
     CLUSTER,
     OTHER_AGENT,
 )
+from mmhr.domain.timeline.mapping import timeline_item_write_from_item
 from mmhr.domain.timeline.v4_store import TimelineStoreV4
 from mmhr.domain.to_user.delivery.read_state import (
     read_state,
@@ -248,3 +256,39 @@ def said(writes: HostLocalWrites, *, unread: bool = False) -> list[str]:
         for row in rows
         if row.kind in kinds and int(row.seq) > seen
     ]
+
+
+def seed_legacy_step(
+    writes: HostLocalWrites,
+    item: TimelineItem,
+    *,
+    turn_id: str,
+    provider_turn: ProviderTurn,
+    harness: Harness,
+) -> TimelineItemV4:
+    """Seed the archived SQLite shape that predates the SSE-only preview."""
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        return TimelineStoreV4().upsert_item(
+            conn,
+            timeline_item_write_from_item(
+                item,
+                item_id=item.item_id,
+                turn_id=turn_id,
+                status=(
+                    TimelineItemStatus.STREAMING
+                    if item.activity_pending
+                    else TimelineItemStatus.COMPLETED
+                ),
+                harness=harness,
+                session_id=provider_turn.session_id,
+                provider_turn_id=provider_turn.provider_turn_id,
+            ),
+        )
+
+
+def seed_legacy_pickup(writes: HostLocalWrites, inbox_ids: Sequence[int]) -> None:
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        for inbox_id in inbox_ids:
+            _ = TimelineStoreV4().mark_inbox_completed(
+                conn, inbox_id, ended_at=record_time().isoformat(), promote_to_tail=True
+            )

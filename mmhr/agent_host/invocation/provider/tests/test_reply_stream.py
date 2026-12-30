@@ -1,3 +1,6 @@
+import pytest
+
+from base.agents.messages.reply_intent import parse_reply_visibility
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import TextDelta
 from mmhr.agent_host.invocation.provider.reply_stream import ProviderReplyDrafts
@@ -51,3 +54,33 @@ async def test_antigravity_flushes_bounded_early_text_only_after_same_block_proo
     await drafts.observe(TextDelta("turn", "on it", "progress", proof), "turn", admitted=True)
     await drafts.observe(TextDelta("turn", " now.", "progress", proof), "turn", admitted=True)
     assert received == [("progress", "Working on it"), ("progress", " now.")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "  \nMEIVA_DISPLAY_TO_USER \r\n  indent",
+        "MEIVA_DISPLAY_TO_USER    legacy inline",
+        "MEIVA_DISPLAY_TO_USER你好",
+        "MEIVA_DISPLAY_TO_USER_suffix remains a legacy body",
+        "MEIVA_HIDE_FROM_USER\nprivate",
+        "MEIVA_DISPLAY_TO_USER",
+        "MEIVA_DISPLAY",
+        "**MEIVA_DISPLAY_TO_USER**\nprivate",
+        "regular text\nMEIVA_DISPLAY_TO_USER\nstill private",
+    ],
+)
+async def test_reply_visibility_is_the_same_at_every_delta_boundary(text: str) -> None:
+    parsed = parse_reply_visibility(text)
+    expected = "" if parsed is None or not parsed[1] else parsed[0]
+    received: list[str] = []
+
+    async def publish(_block: str, delta: str) -> None:
+        received.append(delta)
+
+    for boundary in range(len(text) + 1):
+        received.clear()
+        drafts = ProviderReplyDrafts(Harness.MEIVA, publish)
+        for chunk in (text[:boundary], text[boundary:]):
+            await drafts.observe(TextDelta("turn", chunk, "block"), "turn", admitted=True)
+        assert "".join(received) == expected

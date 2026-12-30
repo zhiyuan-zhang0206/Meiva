@@ -19,28 +19,20 @@ wall-clock ts when the timestamp policy is on and carries the producing run as
 
 Code items come from the normalized tool_calls view — one provider-agnostic rule (anthropic tool_use content blocks; gemini / openai tool_calls-only shapes). block_idx = <distinct text/thinking block indices> + <ordinal in tool_calls>: a set, so a signature-only thinking block sharing a sibling's index does not inflate the offset. The streaming side computes the same offset (meiva_harness/agent/graph/_callbacks.py); SSE ids equal committed snapshot ids.
 
-## Meiva Harness steps: one row from two reports
+## Managed harness previews and recorded history
 
-A Meiva Harness turn reaches the host twice: as live ARP events, and as the committed record when
-the turn ends. Both take their item ids from `meiva_harness/history/live_items.py`: a block is
-named by its message id, kind and ordinal within that kind, a call by its message id and call id.
-The record therefore completes the rows the events wrote (body, times, status) and adds none.
-System notes have no draft form, so the harness sends each one before the model call that first
-reads it (`TimelineItemAdded`); they keep their place before the reply. What stands before a turn's
-first input belongs to that turn only when no reply or other turn's input precedes it.
+The Host shows streamed replies and work in an in-memory overlay. Reconnects can
+recover its current snapshot while the turn is active. The overlay is expendable:
+a dropped preview or a Host restart leaves the recorded conversation intact.
+The Host settles input ownership and materializes the conversation from provider
+records, so the same records determine history after a live turn or a cold scan.
+An interrupted preview disappears if the provider never recorded the text.
 
-## Streamed text: saved when its block opens and when it closes
-
-For managed harness turns, reasoning and hidden text are written to `agent.db` twice: a `streaming` row
-with the first piece, and the `completed` row with the whole text. The pieces between go only to
-connected viewers (`item_delta`); a viewer that connects late gets the text so far from the Host's
-memory. A block the harness never closes is saved as received when a later step starts, the turn
-ends or the session closes. If the Host process itself dies, the row keeps only the first piece,
-unless the harness recorded the text.
-
-The rows of a turn stand in the order of its record. When the turn ends, a step that had no live
-row is put before the next step that has one; the rows behind it move down by one place and open
-pages receive them again.
+The overlay shares Timeline v4 upsert and delta frames so clients can render both
+using their normal timeline renderer. A preview item has its own identity and
+orders after history while active. Its sequence and revision are local to the
+overlay. The browser excludes those values from read watermarks and reconnect
+cursors, and dismisses the overlay when the turn ends.
 
 ## Tool calls and outputs: the order of the model's context
 
@@ -50,9 +42,8 @@ opens when its call is made, because it shows how long the tool runs.
 
 `base/lm/harness/session/transcript/call_order.py` holds the one rule. A new call goes before the outputs that stand
 last if their calls belong to the same model message, or if they still ran when the call was made.
-The host applies it when it writes a live step (`show_step`; the outputs move down by one place, and
-open pages receive them again) and when it reads a record, so a row keeps its place when the turn
-ends. How each harness shows which calls belong together:
+The Host applies it in the live overlay and again when it projects the provider record.
+How each harness shows which calls belong together:
 
 | Harness | Live | Record |
 |---|---|---|

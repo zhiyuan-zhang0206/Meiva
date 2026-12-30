@@ -1,9 +1,9 @@
-"""Streamed reasoning and hidden text reach viewers as deltas and agent.db once per block."""
+"""Live viewers see steps and text before records commit the conversation."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,7 +14,11 @@ import pytest
 
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
-from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemStatus, TimelineItemV4
+from base.api_contracts.conversation.timeline.timeline_v4 import (
+    TimelineBodyState,
+    TimelineItemStatus,
+    TimelineItemV4,
+)
 from base.api_contracts.harness.arp.events import ArpEvent, TimelineItemAdded, TurnFaulted
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.api_contracts.runtime.agent.agent_contract import Harness
@@ -84,6 +88,7 @@ class _Viewer:
         self.shown: dict[str, str] = {}
         self.held: tuple[TimelineItemV4, ...] = ()
         self.received: dict[str, TimelineItemV4] = {}
+        self.discarded = False
         self.delivery = DeliveryService(
             self.writes,
             system_clock(),
@@ -94,6 +99,12 @@ class _Viewer:
         )
 
     def _upsert(self, _agent: UUID, item: TimelineItemV4) -> None:
+        if item.body_state is TimelineBodyState.UNAVAILABLE:
+            self.discarded = True
+            self.received = {
+                key: row for key, row in self.received.items() if row.turn_id != item.turn_id
+            }
+            return
         self.received[item.item_id] = item
         if item.kind in ("reasoning", "assistant_message"):
             self.saved.setdefault(item.kind.value, []).append(item.status)
@@ -104,20 +115,22 @@ class _Viewer:
         open_id, open_rev, kind = self._open
         assert (item_id, rev) == (open_id, open_rev)
         self.shown[kind] += text
+        row = self.received[item_id]
+        self.received[item_id] = row.model_copy(update={"payload": row.payload + text})
+
+    def preview(self) -> list[TimelineItemV4]:
+        return sorted(self.received.values(), key=lambda row: int(row.seq))
+
+    def preview_text(self, *kinds: str) -> list[str]:
+        return [item.payload for item in self.preview() if item.kind in kinds]
 
     def page(self) -> tuple[TimelineItemV4, ...]:
         path = self.writes.node.agent_state_dir / str(AGENT) / "agent.db"
         with AGENT_DB.read(path, timeout_s=2) as conn:
             return tuple(TimelineStoreV4().read_page(conn, limit=50).items)
 
-    def stored(self) -> dict[str, tuple[TimelineItemStatus, str]]:
-        return {item.kind.value: (item.status, item.payload) for item in self.page()}
-
     def rows(self, *kinds: str) -> list[str]:
         return [item.payload for item in self.page() if item.kind in kinds]
-
-    def places(self) -> list[tuple[str, str]]:
-        return [(item.item_id, item.seq) for item in self.page()]
 
     def pushed(self) -> list[TimelineItemV4]:
         """The rows an open page has after its stream sent what changed since `held`."""
@@ -128,9 +141,6 @@ class _Viewer:
             changes = TimelineStoreV4().read_changes_since(conn, after)
         rows |= {item.item_id: item for item in changes.items}
         return sorted(rows.values(), key=lambda item: int(item.seq))
-
-    def spans(self, kind: str) -> list[tuple[str | None, str | None]]:
-        return [(item.started_at, item.ended_at) for item in self.page() if item.kind == kind]
 
     async def send(self, *events: ArpEvent) -> None:
         for event in events:
@@ -161,7 +171,7 @@ def _hidden() -> list[ArpEvent]:
     ]
 
 
-async def test_a_streamed_block_is_saved_when_it_opens_and_when_it_closes(tmp_path: Path) -> None:
+async def test_completed_blocks_remain_preview_until_the_record(tmp_path: Path) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
         await viewer.send(*_thinking())
@@ -173,13 +183,14 @@ async def test_a_streamed_block_is_saved_when_it_opens_and_when_it_closes(tmp_pa
         )
         assert viewer.saved["assistant_message"] == [_STREAMING]
         await viewer.send(TextBlockCompleted(_TURN, "note", "reply"))
-        await wait_for(lambda: len(viewer.saved["assistant_message"]) == 2, "Text not saved")
+        await wait_for(lambda: len(viewer.saved["assistant_message"]) == 2, "Text not shown")
+        assert not viewer.rows("reasoning", "assistant_message")
     assert viewer.saved == {
         "reasoning": [_STREAMING, _COMPLETED],
         "assistant_message": [_STREAMING, _COMPLETED],
     }
-    assert viewer.stored()["reasoning"] == (_COMPLETED, _THOUGHT)
-    assert viewer.stored()["assistant_message"] == (_COMPLETED, _HIDDEN)
+    assert viewer.discarded
+    assert not viewer.rows("reasoning", "assistant_message")
 
 
 def _fault(session: GapSession) -> None:
@@ -191,7 +202,7 @@ def _next_step(session: GapSession) -> None:
 
 
 @pytest.mark.parametrize("end", [_fault, GapSession.push_eof, _next_step])
-async def test_text_whose_block_never_closed_is_saved_as_received(
+async def test_text_whose_block_never_closed_stays_transient(
     tmp_path: Path, end: Callable[[GapSession], None]
 ) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
@@ -200,12 +211,15 @@ async def test_text_whose_block_never_closed_is_saved_as_received(
         await wait_for(
             lambda: viewer.shown.get("assistant_message") == _HIDDEN, "Hidden text not shown"
         )
-        assert viewer.stored()["assistant_message"][0] is _STREAMING
         end(viewer.session)
         await wait_for(
-            lambda: viewer.stored()["assistant_message"] == (_COMPLETED, _HIDDEN),
-            "The unfinished text was not saved",
+            lambda: (
+                viewer.discarded
+                or viewer.saved.get("assistant_message") == [_STREAMING, _COMPLETED]
+            ),
+            "The unfinished preview was not closed",
         )
+        assert not viewer.rows("assistant_message")
 
 
 @pytest.mark.parametrize("end", [_fault, GapSession.push_eof])
@@ -215,14 +229,14 @@ async def test_a_run_without_a_result_is_closed_when_its_turn_ends(
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
         _next_step(viewer.session)
-        await wait_for(lambda: "tool_call_output" in viewer.stored(), "The run was not saved")
-        assert viewer.stored()["tool_call_output"][0] is _STREAMING
-        end(viewer.session)
         await wait_for(
-            lambda: viewer.stored()["tool_call_output"][0] is TimelineItemStatus.INTERRUPTED,
-            "The run was left open",
+            lambda: bool(viewer.preview_text("tool_call_output")), "The run was not shown"
         )
-        assert viewer.stored()["tool_call"][0] is _COMPLETED
+        [output] = [row for row in viewer.preview() if row.kind == "tool_call_output"]
+        assert output.status is _STREAMING
+        end(viewer.session)
+        await wait_for(lambda: viewer.discarded, "The preview was left open")
+        assert not viewer.rows("tool_call", "tool_call_output")
 
 
 _AT = datetime(2026, 12, 23, tzinfo=UTC)
@@ -264,24 +278,26 @@ def _project(viewer: _Viewer, turn: str, *steps: TimelineItem, reply: str) -> No
         )
 
 
-async def test_a_reply_keeps_the_time_its_first_text_appeared(tmp_path: Path) -> None:
+async def test_a_reply_keeps_its_record_time_after_a_preview(tmp_path: Path) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.MEIVA)
     async with viewer.turn():
         await viewer.send(TextDelta(_TURN, "MEIVA_DISPLAY_TO_USER\nfinal", block="answer"))
-        await wait_for(lambda: bool(viewer.spans("assistant_message")), "The reply did not open")
-        ((began, _),) = viewer.spans("assistant_message")
-        assert began is not None
+        await wait_for(
+            lambda: viewer.shown.get("assistant_message") == "final", "The reply did not open"
+        )
+        [preview] = viewer.preview()
+        assert preview.started_at is not None and preview.status is _STREAMING
         await viewer.send(
             TextDelta(_TURN, " reply", block="answer"),
             TextBlockCompleted(_TURN, "answer", "reply"),
         )
         await wait_for(
-            lambda: viewer.stored()["assistant_message"][0] is _COMPLETED, "The reply was not saved"
+            lambda: viewer.saved["assistant_message"][-1] is _COMPLETED, "The text did not close"
         )
-        assert viewer.spans("assistant_message") == [(began, None)]
+        assert not viewer.rows("assistant_message")
         _project(viewer, "one", reply="MEIVA_DISPLAY_TO_USER\nfinal reply")
         (row,) = (item for item in viewer.page() if item.kind == "assistant_message")
-        assert (row.created_at, row.started_at) == (_AT.isoformat(), began)
+        assert (row.created_at, row.started_at) == (_AT.isoformat(), None)
 
 
 async def test_a_step_shown_live_after_its_final_row_adds_no_second_row(tmp_path: Path) -> None:
@@ -296,7 +312,7 @@ async def test_a_step_shown_live_after_its_final_row_adds_no_second_row(tmp_path
             TextBlockCompleted(_TURN, "answer", "reply"),
             ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
         )
-        await wait_for(lambda: "tool_call" in viewer.stored(), "The events were not read")
+        await wait_for(lambda: bool(viewer.preview_text("tool_call")), "The events were not read")
         assert viewer.rows("reasoning", "assistant_message") == ["final thought", "final reply"]
 
 
@@ -394,24 +410,17 @@ async def test_outputs_stand_after_all_calls_of_their_message_live_and_in_the_fi
 ) -> None:
     viewer = _Viewer(tmp_path.resolve(), Harness.CLAUDE_CODE)
 
-    def received() -> list[str]:
-        """What an open page shows, which got only the rows that were sent to it."""
-        rows = sorted(viewer.received.values(), key=lambda item: int(item.seq))
-        return [item.payload for item in rows if item.kind in _TOOL_KINDS]
-
     async with viewer.turn():
         await viewer.send(*_ROUNDS[harness])
-        await wait_for(lambda: "b2 done" in received(), "The calls were not shown")
-        assert viewer.rows(*_TOOL_KINDS) == received() == _EXPECTED
-        _assert_outputs_name_their_calls(viewer)
-        live, measured = viewer.places(), viewer.spans("tool_call")
+        await wait_for(
+            lambda: "b2 done" in viewer.preview_text(*_TOOL_KINDS), "The calls were not shown"
+        )
+        assert viewer.preview_text(*_TOOL_KINDS) == _EXPECTED
+        _assert_outputs_name_their_calls(viewer.preview())
+        assert not viewer.rows(*_TOOL_KINDS)
         _project(viewer, "parallel", *_rounds_record(), reply="done")
-        assert viewer.places()[: len(live)] == live
         assert viewer.rows(*_TOOL_KINDS) == _EXPECTED
-        _assert_outputs_name_their_calls(viewer)
-        # What the record does not say does not erase what was measured.
-        assert None not in [end for _, end in measured]
-        assert viewer.spans("tool_call") == measured
+        _assert_outputs_name_their_calls(viewer.page())
 
 
 async def test_outputs_stand_after_all_calls_of_their_message_when_only_the_record_shows_them(
@@ -421,12 +430,12 @@ async def test_outputs_stand_after_all_calls_of_their_message_when_only_the_reco
     async with viewer.turn():
         _project(viewer, "parallel", *_rounds_record(), reply="done")
         assert viewer.rows(*_TOOL_KINDS) == _EXPECTED
-        _assert_outputs_name_their_calls(viewer)
+        _assert_outputs_name_their_calls(viewer.page())
 
 
-def _assert_outputs_name_their_calls(viewer: _Viewer) -> None:
-    calls = {item.item_id: item.payload for item in viewer.page() if item.kind == "tool_call"}
-    outputs = [item for item in viewer.page() if item.kind == "tool_call_output"]
+def _assert_outputs_name_their_calls(rows: Sequence[TimelineItemV4]) -> None:
+    calls = {item.item_id: item.payload for item in rows if item.kind == "tool_call"}
+    outputs = [item for item in rows if item.kind == "tool_call_output"]
     assert len(outputs) == len(calls) == 5
     for output in outputs:
         assert output.payload == f"{calls[output.parent_item_id or '']} done"
@@ -439,18 +448,20 @@ async def test_a_running_output_makes_way_for_the_next_call_and_for_nothing_else
     kinds = ("reasoning", "tool_call", "tool_call_output")
     async with viewer.turn():
         await viewer.send(_use("one"), _use("two"))
-        await wait_for(lambda: len(viewer.rows(*kinds)) == 4, "The calls were not saved")
-        assert viewer.rows(*kinds) == ["one", "two", "", ""]
-        assert [item.status for item in viewer.page() if item.kind == "tool_call_output"] == [
+        await wait_for(lambda: len(viewer.preview_text(*kinds)) == 4, "The calls were not shown")
+        assert viewer.preview_text(*kinds) == ["one", "two", "", ""]
+        assert [item.status for item in viewer.preview() if item.kind == "tool_call_output"] == [
             _STREAMING,
             _STREAMING,
         ]
         await viewer.send(ReasoningText(_TURN, "hm", block="thought"), _use("three"))
-        await wait_for(lambda: "three" in viewer.rows(*kinds), "The call was not saved")
-        assert viewer.rows(*kinds)[:6] == ["one", "two", "", "", "hm", "three"]
+        await wait_for(lambda: "three" in viewer.preview_text(*kinds), "The call was not shown")
+        assert viewer.preview_text(*kinds)[:6] == ["one", "two", "", "", "hm", "three"]
         await viewer.send(_done("two"), _done("one"))
-        await wait_for(lambda: "one done" in viewer.rows(*kinds), "The output was not saved")
-        assert viewer.rows(*kinds)[:4] == ["one", "two", "one done", "two done"]
+        await wait_for(
+            lambda: "one done" in viewer.preview_text(*kinds), "The output was not shown"
+        )
+        assert viewer.preview_text(*kinds)[:4] == ["one", "two", "one done", "two done"]
 
 
 _SHOWN = "MEIVA_DISPLAY_TO_USER\nI will look."
@@ -498,17 +509,20 @@ async def test_every_message_stands_before_the_next_call_live_and_in_the_final_r
             *(event for note in _FOLDED.items() for event in _message(harness, *note)),
             _call("ls"),
         )
-        await wait_for(lambda: "tool_call_output" in viewer.stored(), "The call was not saved")
+        await wait_for(
+            lambda: bool(viewer.preview_text("tool_call_output")), "The call was not shown"
+        )
         said = [_SHOWN, *_FOLDED.values()]
-        assert viewer.rows(*kinds)[:-1] == said
-        shown = [evaluate_assistant_visibility(item).user_facing for item in viewer.page()]
-        assert shown.count(True) == 2  # The user's message and the marked one.
+        assert viewer.preview_text(*kinds)[:-1] == said
+        shown = [evaluate_assistant_visibility(item).user_facing for item in viewer.preview()]
+        assert shown.count(True) == 1
         await viewer.send(*_message(harness, "answer", _ANSWER))
-        await wait_for(lambda: viewer.rows(*kinds)[-1] == _ANSWER, "The answer was not saved")
-        live = viewer.places()
+        await wait_for(
+            lambda: viewer.preview_text(*kinds)[-1] == _ANSWER, "The answer was not shown"
+        )
+        assert not viewer.rows(*kinds)
         notes = [_said(*note) for note in _FOLDED.items()]
         _project(viewer, "said", _said("said", _SHOWN), *notes, *_call_record("ls"), reply=_ANSWER)
-        assert viewer.places() == live
         assert viewer.rows(*kinds) == [*said, "ls", _ANSWER]
 
 
@@ -517,7 +531,7 @@ async def test_steps_that_had_no_live_row_take_their_place_in_the_record(tmp_pat
     kinds = ("reasoning", "assistant_message", "tool_call", "user_message")
     async with viewer.turn():
         await viewer.send(_call("one"), _call("two"), *_message(Harness.CODEX, "answer", _ANSWER))
-        await wait_for(lambda: _ANSWER in viewer.rows(*kinds), "The answer was not saved")
+        await wait_for(lambda: _ANSWER in viewer.preview_text(*kinds), "The answer was not shown")
         _ = accept(viewer.writes, "next prompt", InboxDelivery.QUEUE)
         viewer.held = viewer.page()
         _project(
@@ -530,15 +544,17 @@ async def test_steps_that_had_no_live_row_take_their_place_in_the_record(tmp_pat
             _thought("last", "so"),
             reply=_ANSWER,
         )
-        assert viewer.rows(*kinds) == [
-            "go",
+        assert [
+            item.payload
+            for item in viewer.page()
+            if item.kind in kinds and item.status != "pending"
+        ] == [
             _SHOWN,
             "one",
             "hm",
             "two",
             "so",
             _ANSWER,
-            "next prompt",
         ]
         assert tuple(viewer.pushed()) == viewer.page()
 

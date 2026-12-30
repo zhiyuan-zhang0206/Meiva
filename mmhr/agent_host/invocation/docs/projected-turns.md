@@ -80,10 +80,9 @@ what it holds or on whether it can be written
 - **Catching up.** The lane looks for unpublished turns after it started, after each turn and when a
   session ends, on a task of its own that nothing waits for. It reads such a turn again from the
   record of the harness that ran it, which need not be the current one. It writes the rows where the
-  note is, in one short transaction, and only while no turn runs and the lane adds to no row
-  (`AgentLane.publishing`): rows that move get a new `rev`, and a running reply appends to the one it
-  has. A row that is still open then was left over, and is closed first. Writing the same rows again
-  changes no `rev`. Clients get the rows as any other change after their last `rev`. The note then gets the
+  note is, in one short transaction between turns. A legacy row that is still open is closed
+  first. Writing the same rows again changes no `rev`. Clients get the rows as any other change
+  after their last committed `rev`. The note then gets the
   source `now_shown`, which clients hide, because the change feed cannot remove a row.
 - **Attached sessions.** The Bridge's events follow the same rule: the turn, the receipt of an input
   and the status are recorded or refused with a 409, and an item that the timeline refuses is
@@ -92,9 +91,9 @@ what it holds or on whether it can be written
   `follows` in the record, and a new row goes there, whatever its time and whenever it arrives.
   There is one rule for this: before the first row that follows in the record, where the note about
   a missing item counts as its row. The item itself takes the place of its own note.
-- **Live steps.** [`LiveTimeline`](../host_runtime/serve/delivery_loop/live_timeline.py) shows a running turn. None
-  of its errors reaches the session, and it returns nothing that the lane could decide by. The lane
-  itself records the open turn.
+- **Live steps.** [`LiveTimeline`](../host_runtime/serve/delivery_loop/live_timeline.py) shows a running
+  turn through an in-memory SSE overlay. The lane records the open turn for delivery and recovery;
+  the record projection independently owns its timeline rows and the final state of its input rows.
 - **Reading back.** A handoff and the start of a session quote the recent conversation. A row that
   cannot be read is left out and logged, and the handoff says how many are.
 
@@ -106,9 +105,10 @@ batch across several record turns, for example when the harness records a steere
 input as a new turn. The projector then treats the record turn as already projected:
 its own closed turn naming a subset of the recorded inputs, or a new record turn
 whose every input already belongs to a closed turn, is not new evidence and records
-no gap. A closed turn whose status, result or origin differs, or whose record names
-an input the projection never linked, still records a gap, and so does a new record
-turn that mixes unowned inputs with inputs another turn owns.
+no gap. A closed turn whose status or result differs, or whose record names an input
+the projection never linked, still records a gap. So does a new record turn that mixes
+unowned inputs with inputs another turn owns. A closed turn's origin can be corrected
+from a record that confirms the same status, result and ordered inputs.
 
 An interrupted turn is not final: its session can still go on with it. Every read of the record
 brings it again, and the projector writes it only when the record says something else about it than
@@ -129,9 +129,8 @@ just reported: the close waits for one that began before, and reads the record i
 
 A replay preserves an existing reply item and its timeline sequence. A projected
 reply's `created_at` is its record turn's end time, so a turn first projected long
-after it ran keeps its original time. Its `started_at` is when the Host saw the first
-text for the user, which only the live row knows; the projection keeps it. Live drafts
-answer through the session reader.
+after it ran keeps its original time. The time the preview first appeared is only
+available while that preview is in memory.
 
 A turn can also be read first after a later turn already was, for example when an upgrade
 teaches the reader a kind of turn that it skipped before. Such a turn is history: its new rows go
@@ -140,10 +139,9 @@ directly before the first row of the turns that came after it, also of one that 
 hidden Agent, and does not ask the Agent to resend a reply. When no later turn was read, the turn
 is the newest one and its reply is new. Making room for such a turn rewrites each later row once.
 
-A row that is still open does not move, because whoever watches it appends to the `rev` they have.
-When the next turn already streams, the projection therefore writes only the rows that the turn has
-from when it ran. The turn stays unpublished, and the catch-up between two turns adds the others. A
-note says so only when the reply is one of them.
+Existing databases can still have old persisted streaming rows. While one is open,
+projection leaves its revision in place and can finish the remaining writes during
+catch-up. Live overlays from current turns do not hold back a record projection.
 
 ## Entry points
 

@@ -29,6 +29,8 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 from mmhr.domain.timeline.v4_store import TimelineItemWrite
 
+PREVIEW_ITEM_PREFIX = "preview:"
+
 
 def normalize_utc_iso(value: str | datetime | None) -> str | None:
     """Normalize a datetime or ISO-8601 string to UTC ISO-8601 text."""

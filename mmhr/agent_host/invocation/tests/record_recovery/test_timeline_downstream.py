@@ -28,7 +28,7 @@ from base.api_contracts.harness.arp.events import (
     TurnFaulted,
 )
 from base.api_contracts.harness.arp.jsonl import CommittedTurn, TurnRef
-from base.api_contracts.harness.values import work_item_id
+from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.protocol import HarnessSession
@@ -105,6 +105,7 @@ from mmhr.agent_host.invocation.tests.record_recovery.claude_record_fixture impo
     recover,
     running_driver,
     said,
+    seed_legacy_step,
     write_turn,
 )
 from mmhr.domain.peer_contract.tests.ids import AGENT
@@ -160,13 +161,13 @@ class _Lane:
         self.writes = delivery_writes(root, self.wake)
         self.session = GapSession()
         self.session.harness = Harness.MEIVA.value
-        self.published: list[str] = []
+        self.published: list[TimelineItemV4] = []
         self.service = DeliveryService(
             self.writes,
             system_clock(),
             driver(self.session),
             mint_selection=lambda: "selection",
-            publish_item=lambda _agent, item: self.published.append(item.item_id),
+            publish_item=lambda _agent, item: self.published.append(item),
             publish_delta=lambda _agent, _item, _rev, _text: None,
         )
 
@@ -202,7 +203,7 @@ def _kinds(writes: HostLocalWrites) -> set[str]:
     ],
     ids=["step", "streamed reply"],
 )
-async def test_a_live_step_that_cannot_be_saved_does_not_end_the_session(
+async def test_timeline_write_refusal_does_not_block_preview(
     tmp_path: Path, step: tuple[ArpEvent, ...]
 ) -> None:
     lane = _Lane(tmp_path.resolve())
@@ -210,9 +211,10 @@ async def test_a_live_step_that_cannot_be_saved_does_not_end_the_session(
     await lane.run(
         *step,
         ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
-        until=lambda: "tool_call_output" in _kinds(lane.writes),
+        until=lambda: any(row.kind == "tool_call_output" for row in lane.published),
     )
-    assert work_item_id("tool_call", "call") in lane.published
+    assert any(row.item_id.endswith(work_item_id("tool_call", "call")) for row in lane.published)
+    assert _kinds(lane.writes) == {"user_message"}
 
 
 async def test_a_delivered_input_whose_row_cannot_change_does_not_end_the_session(
@@ -222,7 +224,7 @@ async def test_a_delivered_input_whose_row_cannot_change_does_not_end_the_sessio
     _refuse(lane.writes, "OLD.inbox_id IS NOT NULL", on="UPDATE")
     await lane.run(
         ToolUse(_TURN, "call", "Bash", {"command": "ls"}),
-        until=lambda: "tool_call_output" in _kinds(lane.writes),
+        until=lambda: any(row.kind == "tool_call_output" for row in lane.published),
     )
 
 
@@ -232,7 +234,7 @@ async def test_a_live_row_names_the_turn_that_is_open(tmp_path: Path) -> None:
     named: set[tuple[str | None, str | None]] = set()
 
     def both_shown() -> bool:
-        live = [row for row in _rows(lane.writes) if row.turn_id == "selection"]
+        live = [row for row in lane.published if row.turn_id == "selection"]
         if {row.kind.value for row in live} < {"assistant_message", "tool_call"}:
             return False
         with lane.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -717,9 +719,9 @@ async def test_a_running_reply_keeps_its_revision_while_an_older_turn_is_missing
     assert await driver.catch_up(AGENT, _nobody_publishes)
     assert said(writes) == ["First"]
 
-    live = await lane.open_reply(
-        AGENT,
-        "live",
+    live = seed_legacy_step(
+        writes,
+        TimelineItem(item_id="live", kind="assistant_message", payload="", activity_pending=True),
         turn_id="running",
         provider_turn=ProviderTurn("session", "running"),
         harness=Harness.CLAUDE_CODE,
@@ -741,9 +743,9 @@ async def test_a_row_that_nobody_publishes_any_more_holds_nothing_up(tmp_path: P
     writes, config = record_host(home, QueuedLane()), record_config(home)
     first_id, key = accept_batch(writes, from_user("First"))
     lane = LaneRecords(writes, record_time)
-    left = await lane.open_reply(
-        AGENT,
-        "left",
+    left = seed_legacy_step(
+        writes,
+        TimelineItem(item_id="left", kind="assistant_message", payload="", activity_pending=True),
         turn_id="ended",
         provider_turn=ProviderTurn("session", "ended"),
         harness=Harness.CLAUDE_CODE,
@@ -811,7 +813,7 @@ class _HangingCatchUp(OrderDriver):
     @override
     async def catch_up(self, agent: UUID, publishing: Callable[[], bool]) -> bool:
         self.begun, self.publishing = self.begun + 1, publishing
-        await asyncio.Event().wait()
+        _ = await asyncio.Event().wait()
         return True
 
 
