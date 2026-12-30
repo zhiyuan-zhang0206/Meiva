@@ -2,7 +2,10 @@
 
 ## Responsibility
 
-Two paths for direct agent-to-agent communication: `send_message` pushes a message to a peer, `get_last_message` pulls a peer's last output. Mechanically there is no relay chain — any agent can directly contact any other agent (reporting to humans has a separate direction discipline: progress/conclusions roll up to the delegator, see the fleet skill's communication dichotomy).
+`send_message` pushes a message to a peer. `get_last_message` reads a peer's
+last output. Use the
+[peer reporting contract](../../skills/meiva-fleet/SKILL.md#peer-reporting-contract)
+to decide when to wake a peer.
 
 ## `send_message`
 

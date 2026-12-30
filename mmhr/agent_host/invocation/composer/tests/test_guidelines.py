@@ -23,6 +23,20 @@ def test_the_display_rule_after_another_wake_has_three_exceptions() -> None:
 
 
 @pytest.mark.parametrize("harness", list(Harness))
+def test_peer_reporting_in_the_startup_prompt_requires_a_reason_to_wake_the_recipient(
+    harness: Harness,
+) -> None:
+    text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
+    rules = text.split("## When to surface to the user")[1].split("\n# ")[0]
+    assert "`meiva-fleet` reporting contract" in rules
+    assert "a result they can act on now" in rules
+    assert "a decision or blocker they must resolve" in rules
+    assert "a material change to a current commitment or risk" in rules
+    assert "Keep routine progress, waiting, and acknowledgments in your working record." in rules
+    assert "Report to whoever gave you the work" not in rules
+
+
+@pytest.mark.parametrize("harness", list(Harness))
 def test_a_finished_result_is_not_held_back_for_the_others(harness: Harness) -> None:
     text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
     rules = text.split("## When to surface to the user")[1].split("\n# ")[0]

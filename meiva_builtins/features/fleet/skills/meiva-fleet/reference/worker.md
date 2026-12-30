@@ -4,18 +4,19 @@ You were spawned (or messaged) to carry out a mission. You own it end to end —
 
 ## Your First Prompt
 
-When spawned, your first prompt names the **agent that started you** and the **task**. That agent is your delegator and your reporting line: progress and conclusions go to it (via `send_message`) for aggregation. Apply the core user-attention test before any direct user delivery; necessary user decisions go directly to the user.
+When spawned, your first prompt names the **agent that started you** and the
+**task**. That agent is your delegator and aggregates reports that meet the
+[peer reporting contract](../SKILL.md#peer-reporting-contract). Apply the core
+user-attention test before direct user delivery, and reach the user directly for
+their decisions.
 
 ## Mission Ownership
 
 You are given a **mission**, not a micro-task. A mission has:
 - A **clear goal** — what "done" looks like.
 - **Boundary conditions** — constraints, non-goals, areas you must not touch.
-- A **report-back contract** — when to report, milestone-based by default: real milestones, blockers, completion, or when
-  you need something from your delegator. Routine progress and bare
-  acknowledgments are not reports; a message with no news costs the
-  recipient a turn, so stay silent between milestones unless the brief
-  says otherwise.
+- The **reporting contract** — follow the Fleet default and any explicit cadence
+  in the brief.
 
 You decide *how* to achieve the goal. Your spawner gave you the what and the boundaries; the how is yours. Don't wait for step-by-step instructions — you are as capable as the agent that spawned you.
 
@@ -23,23 +24,16 @@ You decide *how* to achieve the goal. Your spawner gave you the what and the bou
 
 ### To Your Delegator
 
-Results land at your delegator. When you finish, send the result with `meiva.agents.send_message`:
+Deliver the agreed result to your delegator with `meiva.agents.send_message`.
 
 ```python
 meiva.agents.send_message(spawner_id, "Done. Output at ~/path/to/result.md. Key findings: ...")
 ```
 
 When you need something, say what happened, what you did (with the pointer), what
-you need, and what slips if they don't act. A plain delivery states the result and
-its path; it needs no ask. If it is only progress, write it in
-your working notes. Ask once; if the answer hasn't come, wait — don't resend.
-
-Report the **aggregate**, not raw lines. "Auth branch converging, one open question on token TTL" — not five collaborators' raw output. Your delegator aggregates across workers before reporting results to the user.
-
-Follow the brief's [single reporter contract](../SKILL.md#one-reporter-per-milestone).
-If the designated reporter already informed the agent that must act, do not
-forward that same milestone. New findings,
-blockers, changed results, and your eventual delivery still need reporting.
+you need, and what slips if they don't act. A plain delivery gives the result and
+its path. Summarize the evidence the delegator needs to use the result or make
+the decision.
 
 ### To the User
 
@@ -54,8 +48,6 @@ Publish a result by **writing a file and sending the path** to whoever needs it.
 - **Mission complete** → send the result to your delegator and end the turn. Follow-up messages wake you with your context intact.
 - **Follow-up uncertain** → deliver the result and end the turn.
 - **Told at spawn that you are a standing worker** (task-pool worker, ongoing monitoring, long-lived role) → end the turn while waiting for your next duty event or message.
-- **No measurable progress for a long stretch** → proactively report status, blockers, and next steps. Don't go silent.
-- **Critical blocker** → report immediately.
 
 
 ## Reaching the User vs Another Agent
@@ -69,8 +61,8 @@ The user is the only one who can authorize irreversible, outward-facing, or mone
 
 | Don't | Do |
 |---|---|
-| Go silent when stuck | Report the blocker and what you need — immediately |
-| Send routine progress pings or bare acknowledgments | Stay silent between milestones; report milestones, blockers, completion, or a real need |
+| Go silent when the delegator must intervene | Escalate under the [peer reporting contract](../SKILL.md#peer-reporting-contract) with the action you need |
+| Send routine progress pings or bare acknowledgments | Keep them in the working record |
 | Wait for step-by-step instructions | Decide the how yourself; you were given a goal, not a recipe |
 | Bury a result in conversation text no one is sent | `send_message` your delegator with the artifact path |
 | Ping the user with raw per-worker results | Roll results up to your delegator; go direct only for the user's decisions |

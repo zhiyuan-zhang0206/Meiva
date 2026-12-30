@@ -27,9 +27,9 @@ spawn. Keep delegated work within the accepted task's scope.
 
 ## Coordination and follow-up
 
-Send assignments, blockers and results with `meiva.agents.send_message`. Include
-the expected outcome, stage of work and any artifact paths the recipient needs.
-Send the result to your delegator with `meiva.agents.send_message` and end the turn.
+Send assignments with `meiva.agents.send_message`. Include the expected outcome
+and any artifact paths the recipient needs. Apply the
+[peer reporting contract](#peer-reporting-contract) to follow-up reports.
 
 Use schedules for timed follow-up and recurring checks. Track repository defects and
 CI failures in GitHub Issues. Keep durable decisions and handoff context in the
@@ -47,25 +47,15 @@ workspace's `memory/MEMORY.md`.
 ## Communication procedure
 
 The Fleet system prompt keeps message-delivery semantics resident. The
-[operating contract](reference/operating-contract.md) owns detailed coordination,
+[operating contract](reference/operating-contract.md) owns detailed coordination
 and handoff procedures. Use `send_message` for peer delivery and
 `meiva.ui.ask` for user decisions.
 
-For each milestone, name its reporter and the agent that must act in the brief.
-Save the result in its artifact and send its path with what changed and what is needed.
-Combine related findings; other participants send only additional evidence,
-blockers, or changed results.
-
-When a requester needs your acceptance or timing to coordinate, communicate
-that commitment. Otherwise, act on received messages without a courtesy reply.
-An explicit reporting agreement and protocol receipt ACKs still apply.
-
-Apply the core user-attention test before any user-visible delivery. Progress
-and conclusions reach the delegator for aggregation; necessary user authorization
-or decisions reach the user directly. Having no delegator chooses a direct route
-only for information that passes that test; completion and standing responsibilities
-do not create an independent reason to publish. Keep other results in working records.
-For communication with the user, follow `reduce-context-switch-for-human`.
+Route qualifying reports on delegated work to the delegator for aggregation.
+Send requests directly to the agent who must act. Apply the core user-attention
+test to every user delivery, and reach the user directly for their authorization
+or decisions.
+For user routing and delivery, follow `reduce-context-switch-for-human`.
 Use Python scripts in `meiva.schedules` for recurring checks and
 `meiva.shell.run_background` for one-off commands.
 
@@ -107,21 +97,27 @@ The **user** is the only one who can authorize what no agent may decide alone �
 
 Your messages and artifacts record how the work progressed. `meiva.ui.ask` is the question channel: when a question needs a user answer, post it to the user's queue. Ordinary information and results use the configured publish/text delivery protocol. Don't promote routine progress; don't bury a decision that needs an answer.
 
-### Message discipline: milestone-based, no noise
+### Peer reporting contract
 
-Peer messages are wake-ups: each one costs the recipient a full turn. So send only when there is a real reason:
+A peer message wakes its recipient if idle. Send a report when the recipient can
+use it now.
 
-- **Send** at a milestone (a stage finished, a decision made, a result
-  landed), at a **blocker** (something only the other side can resolve), at
-  **completion** (with the delivered result — include the artifact path),
-  or for a genuine **request** for something you need.
-- **Do not send** routine progress ("still working", "step 3 of 7 done"),
-  and **do not send pure acknowledgments** ("ok", "got it"). A message that
-  changes nothing for the recipient is a cost with no benefit; if an
-  inbound message needs no action and no answer, do not reply.
+- **Usable result** — deliver the agreed result or an intermediate result the
+  recipient can use now. Include the artifact path and the next action, if any.
+- **Decision or blocker** — ask the recipient for the decision or action they
+  must take.
+- **Material change** — surface a change to a current commitment or risk, such
+  as a deadline, budget, scope, or production risk that affects their plans.
 
-A delegator decides the exception — "ping me when the branch is pushed" is
-a valid line in a brief — but the default is silence between milestones.
+Report urgent risks and time-sensitive decisions immediately. Keep routine
+progress, ordinary waiting, and courtesy acknowledgments in your working record.
+Follow any explicit reporting cadence in the task brief and honor required
+protocol receipts. Confirm acceptance or timing when the requester needs that
+commitment to coordinate.
+
+Send each report once and combine related findings. For a shared handoff, name
+one reporter and one action owner in the brief. The reporter sends the artifact
+directly to the owner. Other participants apply the same test to new information.
 
 Use Ask for questions only the user can answer, in live and asynchronous
 conversations. Deliver qualifying information once through the configured

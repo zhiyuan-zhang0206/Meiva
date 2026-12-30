@@ -165,8 +165,8 @@ Capabilities rather than standing as its own section.
     Coding-specific, so it is owned by the feature rather than the core prompt.
 - **Working across turns** — `guidelines.py:_WORKING_ACROSS_TURNS`: when to go on and when to end the
   turn, looking for an existing owner first, and scripts for mechanical checks.
-- **Agent-to-agent communication** — Fleet's `fleet_self_section` covers peer
-  messaging, one reporter per milestone and delegated handoff.
+- **Agent-to-agent communication** — Fleet's `fleet_self_section` points to the
+  [peer reporting contract](../../../meiva_builtins/features/fleet/skills/meiva-fleet/SKILL.md#peer-reporting-contract).
 
 Everything else (git/PR protocol, scope discipline, doc discipline) is loaded at
 runtime from the project's `AGENTS.md`, not baked into the framework prompt.

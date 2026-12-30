@@ -56,7 +56,7 @@ the other arguments are the ordinary spawn ones:
 
 ```python
 child = meiva.agents.spawn(
-    prompt="Mission, required skill(s), and milestone report-back contract...",
+    prompt="Mission, required skills, and any cadence beyond the meiva-fleet reporting contract...",
     label="codex-auth-fix",
     config_overlay={
         "harness": "codex",          # omit for the caller's own; "meiva" | "codex" | "claude_code" | "antigravity"

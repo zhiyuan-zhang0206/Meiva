@@ -22,14 +22,10 @@ An agent's context — the files it has read, the analysis it has run, the desig
 
 - **Give missions, not micro-tasks.** A spawn prompt should be a complete mission the agent owns end to end: "Design the agent directory, serve it to the user, then wait for my review" — not "Design the agent directory." The agent carries its context through every step; no rediscovery, no wasted tokens.
 
-Every spawn brief carries three fields: (1) the **mission** — the outcome
-and what done looks like; (2) the **skill(s)** the worker must use, named
-explicitly — its index lists every skill, but naming makes it load the
-right one first; and (3) the **report-back contract** — when to report,
-milestone-based by default: at real milestones,
-blockers, completion, or when it needs something from you; routine
-progress pings and bare acknowledgments are never required. A brief
-missing the skill name is incomplete.
+Every spawn brief states the **mission** and its completion criteria, names the
+**skills** the worker should load, and points to the
+[**peer reporting contract**](../SKILL.md#peer-reporting-contract) with any
+task-specific cadence.
 
 - **Preserve useful context across a mission.** Reuse a suitable agent when it
   is available for related follow-up work. A message wakes an idle agent
@@ -54,17 +50,17 @@ One agent, one mission, one context — no rediscovery.
 
 A worker is as smart as you. You hand it a *piece* of the work and the context to do it; it owns that piece end to end. What makes a delegation work is a clean assignment and a clear way back to you — not supervision of its every step.
 
-- **Give goals, not recipes.** A good assignment has a **clear goal** (what "done" looks like), **boundary conditions** (constraints, non-goals, must-not-touch areas), and a **report-back contract** — when to report, milestone-based by default: real milestones, blockers, completion, or a real need; no routine progress updates and no bare acknowledgments — each message costs the recipient a turn. A delegator wanting more frequent updates names it explicitly in the brief. Leave out step-by-step procedures, which files to edit, or what to name things — spelling out the how constrains a capable worker rather than helping it.
-- **Assign each shared milestone one reporter and one action owner.** Use the
-  [single reporter contract](../SKILL.md#one-reporter-per-milestone); do not ask
-  both a worker and its reviewer to relay the same result back to you. A
-  reference to the authoritative record is enough; request another message
-  only for new evidence, a blocker, or a changed result.
+- **State the goal and its boundaries.** Give the worker latitude to choose the
+  implementation within those constraints.
+- **Assign each shared handoff one reporter and one action owner.** Follow the
+  [peer reporting contract](../SKILL.md#peer-reporting-contract).
 - **Tier the worker to the sub-task.** A worker's model is an Effort choice — overlay it with `meiva.agents.spawn(label="...", config_overlay={"llm_model": "...", "reasoning_effort": "..."})` (name the model's effort with it). Fresh spawns require an explicit model. A cheaper model cross-checked by a second run and a single stronger run are two ways to spend the same Effort.
 - **Point the worker at its skills.** A worker's index already lists every loaded skill, so there is nothing to add — name the skill you expect it to use in the spawn prompt. A spawn `config_overlay` accepts only `llm_model`, `reasoning_effort` and `harness`.
 - **Name the role as you spawn.** Pass `label=` so the worker shows up as its role in the fleet view and is discoverable by its peers from the first moment — `meiva.agents.spawn(prompt=..., label="auth-refactor lead", config_overlay=...)`.
 - **Start fresh with a written brief.** Each spawn starts from its own brief and selected configuration; put the context the worker needs in that brief.
-- **Spawn info reaches the worker in its first prompt.** When spawned, a worker's prompt names the **agent that started it** and the **task** — that id is the worker's reporting line: its progress and conclusions come back to you for aggregation, and only what needs the user's authorization goes to the user directly.
+- **Spawn info reaches the worker in its first prompt.** The prompt names the
+  **agent that started it** and the **task**. You aggregate the worker's
+  qualifying reports. The worker reaches the user directly for their authorization.
 - **Agent-to-agent communication is `send_message`.** A worker's text output is *not* a message to anyone. When you need another agent to act on your output, message it directly:
 
   ```python

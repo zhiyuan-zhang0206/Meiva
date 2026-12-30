@@ -110,7 +110,11 @@ def provider_instructions(
                 "interrupt" in tools.peer_tools,
                 'meiva.agents.interrupt(agent_id, "reason", operation_key=key)',
             ),
-            (tools.may_send, 'meiva.agents.send_message(agent_id, "update", operation_key=key)'),
+            (
+                tools.may_send,
+                'meiva.agents.send_message(agent_id, "Audit ready at ./audit.md. '
+                'Please review the release blocker in section 2.", operation_key=key)',
+            ),
             (
                 tools.may_spawn,
                 'meiva.agents.spawn("task", config_overlay={"llm_model": model}, label="worker")',

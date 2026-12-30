@@ -2,7 +2,11 @@
 
 ## Responsibility
 
-Inter-agent interaction is the communication layer of the fleet — how agents discover each other, send messages, and check status. Mechanically there is no relay chain: any agent can directly contact any other agent. But reporting to humans has direction (the communication dichotomy): authorization/decisions go directly to the user; progress/conclusions roll up to the delegator along the delegation tree (see [the interrupt discipline skill](../../skills/reduce-context-switch-for-human/README.md)).
+Any agent can contact another agent directly. Use the
+[peer reporting contract](../../skills/meiva-fleet/SKILL.md#peer-reporting-contract)
+to decide when to send and the
+[interrupt discipline skill](../../skills/reduce-context-switch-for-human/SKILL.md)
+for routing to the delegator or user.
 
 ## Relationship to Other Subsystems
 
