@@ -31,7 +31,7 @@ function localItem(send: LocalSend): BackendTimelineItem {
     image_dimensions: null,
     markdown_image_dimensions: null,
     image_captions: null,
-    runtimeQuoteEligible: false,
+    runtimeQuoteMode: "unavailable",
   };
 }
 

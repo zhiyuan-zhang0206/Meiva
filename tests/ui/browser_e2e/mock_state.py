@@ -488,6 +488,20 @@ class MockClusterState:
         )
         return f"event: questions_steps\ndata: {frame.model_dump_json()}\n\n"
 
+    def show_reply_preview(self, agent_id: str, text: str) -> None:
+        """Send a draft through the live stream while leaving the record untouched."""
+        turn = _active_turn(agent_id)
+        item = _seed_greeting(agent_id, text)
+        item.update(
+            item_id=f"preview:{turn}:reply",
+            seq=str((1 << 63) - (1 << 32)),
+            turn_id=turn,
+            status="streaming",
+            ended_at=None,
+            show_timestamp=False,
+        )
+        self._push_to_agent(agent_id, _upsert_frame(item))
+
     def say(self, agent_id: str, text: str) -> None:
         """The Agent writes one more message."""
         fields: dict[str, object] = {

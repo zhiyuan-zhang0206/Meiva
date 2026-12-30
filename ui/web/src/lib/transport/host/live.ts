@@ -32,7 +32,7 @@ import { readLiveQuestions, readQuestionsChanged } from "./wire/live-question-wi
 import { parseAgentStepsSnapshot } from "./wire/live-steps-wire";
 import type { LiveChatFrame } from "./live-stream";
 import { attachmentFileBlob, readWorkspaceFile, readWorkspaceList, stageHostAttachment, type HostAttachmentUpload, type HostWorkspace } from "./host-files";
-import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateForkResult, validateForkSubmission, validateHostFileQuote, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
+import { validateAgentInspectStatistics, validateAttachmentDiscarded, validateCommandsResponse, validateForkResult, validateForkSubmission, validateHostFileQuote, validateHostMessageQuote, validateLabelResult, validateLabelSubmission, validateQuestionAnswerReceipt, validateQuote } from "./wire-validators-generated.cjs";
 import {
   applyListFrame,
   checkLiveSubmission,
@@ -439,9 +439,6 @@ export function isChatQuote(value: unknown): value is ChatQuote {
     if (wire.via != null && !wire.via.every(nonblankSingleLine)) return false;
     return true;
   }
-  if (!("source_role" in value) || (value.source_role !== "user" && value.source_role !== "assistant")) return false;
-  return "source_item_id" in value && typeof value.source_item_id === "string" &&
-    "author" in value && typeof value.author === "string" &&
-    "text" in value && typeof value.text === "string" && value.text.trim().length > 0 &&
-    Array.from(value.text).length <= 4000;
+  const wire = { source_item_id: value.source_item_id, role: value.source_role, text: value.text };
+  return validateHostMessageQuote(wire) && wire.text.trim().length > 0 && typeof value.author === "string";
 }

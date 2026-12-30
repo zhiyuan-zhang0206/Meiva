@@ -96,4 +96,9 @@ surface falls back to `var(--foreground)`, which is legible in both themes. The 
 A browser without the API, and a user with `prefers-reduced-motion`, get the same
 smooth reveal without the gradient.
 
+A text selection inside a visible reply holds its rendered Markdown while
+the stream continues receiving text. Updating the selected text node would
+collapse the browser's range. The reply shows the latest reveal when the
+selection clears.
+
 See [Streaming rows](streaming-rows.md).

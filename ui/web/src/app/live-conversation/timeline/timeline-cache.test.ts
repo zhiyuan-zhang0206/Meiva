@@ -158,13 +158,20 @@ describe("turn previews", () => {
     expect(ids(caughtUp)).toEqual(["i1"]);
   });
 
-  it("keeps preview text out of quote actions, suggestions, and seen positions", () => {
+  it("quotes public previews as snapshots while suggestions and seen positions use the record", () => {
     const held = cached([item(1, { meta: { suggestions: ["From the record"] } }), preview]);
     const ordered = orderedTimelineItems(held.itemsById);
     expect(tailSeq(ordered)).toBe("1");
     expect(latestSuggestions(ordered)).toEqual(["From the record"]);
-    const latest = ordered[1];
     const agent = "0190a000-0000-7000-8000-00000045a121";
-    expect(toBackendTimelineItem(latest, agent).runtimeQuoteEligible).toBe(false);
+    expect(toBackendTimelineItem(ordered[0], agent).runtimeQuoteMode).toBe("anchored");
+    expect(toBackendTimelineItem(ordered[1], agent).runtimeQuoteMode).toBe("snapshot");
+    for (const restricted of [
+      { ...preview, meta: { reply_mode: "prefix" as const } },
+      { ...preview, body_state: "unavailable" as const },
+      { ...preview, kind: "reasoning" as const },
+    ]) {
+      expect(toBackendTimelineItem({ ...ordered[1], item: restricted }, agent).runtimeQuoteMode).toBe("unavailable");
+    }
   });
 });

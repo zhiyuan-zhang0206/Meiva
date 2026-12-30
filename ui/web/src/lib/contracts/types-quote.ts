@@ -2,14 +2,15 @@ import type { AgentUuid } from "./chat-address";
 import type { components } from "./types-generated";
 
 // meiva:note
-// A reader-selected snapshot with durable provenance and a display locator.
+// A reader-selected snapshot, optionally linked to a durable source.
 export type Quote = components["schemas"]["Quote"];
 export type QuoteWire = components["schemas"]["Quote"];
 export type HostMessageQuoteWire = components["schemas"]["HostMessageQuote"];
 export type HostFileQuoteWire = components["schemas"]["HostFileQuote"];
 export type HostQuoteInput = HostMessageQuoteWire | HostFileQuoteWire;
 
-export type HostMessageQuote = Omit<Quote, "source_agent_id"> & {
+export type HostMessageQuote = Omit<Quote, "source_agent_id" | "source_item_id">
+  & Pick<HostMessageQuoteWire, "source_item_id"> & {
   source_agent_id: AgentUuid;
   source_role: HostMessageQuoteWire["role"];
 };
@@ -51,7 +52,7 @@ export function toHostQuoteInput(quote: HostQuote): HostQuoteInput {
     };
   }
   return {
-    source_item_id: quote.source_item_id,
+    ...(quote.source_item_id ? { source_item_id: quote.source_item_id } : {}),
     text: quote.text,
     role: quote.source_role,
   };

@@ -270,7 +270,7 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
   };
 
   const fake: FakeBrowser = {
-    selection: { read: () => null, subscribe: () => () => undefined },
+    selection: { read: () => null, clear: () => undefined, subscribe: () => () => undefined },
     navigation: {
       location: (): PageLocation => pageLocation(currentEntry().href),
       state: () => cloneState(currentEntry().state),

@@ -241,7 +241,7 @@ export interface components {
             via?: string[] | null;
         };
         HostMessageQuote: {
-            source_item_id: string;
+            source_item_id?: string | null;
             role: "user" | "assistant";
             text: string;
         };

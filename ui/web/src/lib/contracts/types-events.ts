@@ -58,6 +58,6 @@ export interface BackendTimelineItem {
   readonly failure_detail?: string | null;
   readonly partial?: boolean;
   readonly runtimeSeq?: string;
-  readonly runtimeQuoteEligible?: boolean;
+  readonly runtimeQuoteMode?: "anchored" | "snapshot" | "unavailable";
   readonly interrupted?: boolean;
 }

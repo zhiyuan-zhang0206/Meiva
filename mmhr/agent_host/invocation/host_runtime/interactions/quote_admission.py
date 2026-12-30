@@ -1,4 +1,4 @@
-"""Single-table Timeline v4 quote validation."""
+"""Validate the durable sources attached to Host quotes."""
 
 from __future__ import annotations
 
@@ -89,10 +89,12 @@ async def valid_host_quote(
 
         return await asyncio.to_thread(check_file_source)
 
+    source_item_id = quote.source_item_id
+    if source_item_id is None:
+        return True
+
     def check() -> bool:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
-            return _is_admissible_message_quote(
-                _STORE.get_record_item(conn, quote.source_item_id), quote
-            )
+            return _is_admissible_message_quote(_STORE.get_record_item(conn, source_item_id), quote)
 
     return await asyncio.to_thread(check)

@@ -29,7 +29,9 @@ def _nonblank_single_line(value: str, field_name: str) -> str:
 class HostMessageQuote(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True, extra="forbid", hide_input_in_errors=True)
 
-    source_item_id: str = Field(min_length=1, max_length=200)
+    source_item_id: str | None = Field(
+        default=None, min_length=1, max_length=200, exclude_if=_omitted
+    )
     role: Literal["user", "assistant"]
     text: str = Field(min_length=1, max_length=4000)
 
