@@ -18,7 +18,14 @@ from uuid import UUID
 
 from pydantic import TypeAdapter
 
+from base.api_contracts.host.agents.peer_activity import HostPeerActivity
 from base.host.boundary.untyped import object_of
+from mmhr.domain.inbox.peer_activity import (
+    PeerActivityScan,
+    PeerAgentIdentity,
+    PeerWindow,
+    read_peer_registry,
+)
 from mmhr.storage.schemas.agent import AGENT_DB
 from mmhr.storage.schemas.host import HOST_DB
 
@@ -133,6 +140,7 @@ class LocalFleetActivityRead:
     metrics: LocalHostMetrics
     top_agents: tuple[LocalAgentActivity, ...]
     failed_turns: tuple[LocalFailedTurn, ...]
+    peer_activity: HostPeerActivity | None = None
 
 
 @dataclass(slots=True)
@@ -157,6 +165,10 @@ class _ScannedDb:
 
 
 def _no_label(_agent: UUID) -> str | None:
+    return None
+
+
+def _no_alias(_agent: UUID) -> int | None:
     return None
 
 
@@ -340,6 +352,7 @@ def _read_agent_db(
     upper_utc: datetime,
     timeout_s: float,
     birth_label: Callable[[UUID], str | None],
+    peer: PeerActivityScan | None,
 ) -> _ScannedDb:
     with AGENT_DB.read_if_installed(db, timeout_s=timeout_s) as conn:
         if conn is None:
@@ -371,6 +384,12 @@ def _read_agent_db(
             """
         ).fetchall
         usage_rows = _USAGE_ROWS.validate_python(object_of(raw_usage), strict=True)
+        if peer is not None:
+            try:
+                peer.read(conn, agent, label)
+            except (SQLiteError, ValueError) as exc:
+                peer.unreadable += 1
+                _log.warning("Skipping peer activity for %s: %s", agent, type(exc).__name__)
 
     return _ScannedDb(
         _parse_inbox_rows(agent, label, inbox_rows, since_utc=since_utc, upper_utc=upper_utc),
@@ -386,25 +405,36 @@ def _read_agent_db(
     )
 
 
+def _read_activity_registry(
+    host_db_path: Path | None, *, include_peer: bool, timeout_s: float
+) -> tuple[list[tuple[str]], dict[UUID, PeerAgentIdentity], int]:
+    if host_db_path is None:
+        return [], {}, 0
+    try:
+        with HOST_DB.read_if_installed(host_db_path, timeout_s=timeout_s) as conn:
+            if conn is None:
+                return [], {}, 0
+            raw = conn.execute("SELECT agent_uuid FROM host_agent_registry").fetchall
+            rows = _REGISTRY_ROWS.validate_python(object_of(raw), strict=True)
+            if include_peer:
+                try:
+                    return rows, read_peer_registry(conn), 0
+                except (SQLiteError, ValueError) as exc:
+                    _log.warning("Skipping peer activity registry: %s", type(exc).__name__)
+                    return rows, {}, 1
+            return rows, {}, 0
+    except (OSError, SQLiteError, ValueError, RuntimeError) as exc:
+        _log.warning("Skipping unreadable host.db %s: %s", host_db_path, type(exc).__name__)
+        return [], {}, 1
+
+
 def _count_spawned_agents(
-    host_db_path: Path | None,
+    rows: list[tuple[str]],
     *,
     since_utc: datetime | None,
     until_utc: datetime,
     exclude: frozenset[UUID],
-    timeout_s: float,
 ) -> int:
-    if host_db_path is None:
-        return 0
-    try:
-        with HOST_DB.read_if_installed(host_db_path, timeout_s=timeout_s) as conn:
-            if conn is None:
-                return 0
-            raw = conn.execute("SELECT agent_uuid FROM host_agent_registry").fetchall
-            rows = _REGISTRY_ROWS.validate_python(object_of(raw), strict=True)
-    except (OSError, SQLiteError, ValueError, RuntimeError) as exc:
-        _log.warning("Skipping unreadable host.db %s: %s", host_db_path, type(exc).__name__)
-        return 0
     count = 0
     for (raw_uuid,) in rows:
         agent = _parse_agent_dir(raw_uuid)
@@ -463,8 +493,10 @@ def _scan_agent_dbs(
     exclude_agents: frozenset[UUID],
     timeout_s: float,
     birth_label: Callable[[UUID], str | None],
+    peer: PeerActivityScan | None,
 ) -> _ScannedDb:
-    cutoff_mtime = None if since_utc is None else since_utc.timestamp() - _MTIME_SLACK_S
+    scan_since = peer.window.lower if peer is not None else since_utc
+    cutoff_mtime = None if scan_since is None else scan_since.timestamp() - _MTIME_SLACK_S
     all_messages: list[LocalUserMessage] = []
     all_turns: list[_TurnRow] = []
     all_usage: list[_UsageRow] = []
@@ -473,6 +505,8 @@ def _scan_agent_dbs(
     try:
         entries = sorted(agent_state_dir.iterdir(), key=lambda path: path.name)
     except OSError as exc:
+        if peer is not None:
+            peer.unreadable += 1
         _log.warning(
             "Could not scan agent state directory %s: %s",
             agent_state_dir,
@@ -495,8 +529,11 @@ def _scan_agent_dbs(
                 upper_utc=upper_utc,
                 timeout_s=timeout_s,
                 birth_label=birth_label,
+                peer=peer,
             )
         except (OSError, SQLiteError, ValueError, RuntimeError) as exc:
+            if peer is not None:
+                peer.unreadable += 1
             _log.warning("Skipping unreadable agent.db for %s: %s", agent, type(exc).__name__)
             continue
         all_messages.extend(scanned.messages)
@@ -613,6 +650,9 @@ def read_local_fleet_activity(
     failed_turns_limit: int = 20,
     timeout_s: float = 2.0,
     birth_label: Callable[[UUID], str | None] = _no_label,
+    include_peer_activity: bool = False,
+    peer_exclude_agent: UUID | int | None = None,
+    alias_for: Callable[[UUID], int | None] = _no_alias,
 ) -> LocalFleetActivityRead:
     """Read local user messages, spawns, turns, and usage in `(since, effective_until]`."""
     if limit_per_host < 1:
@@ -626,6 +666,20 @@ def read_local_fleet_activity(
     if since_utc is not None and since_utc > upper_utc:
         return _empty_read(since_utc)
 
+    rows, registry, registry_errors = _read_activity_registry(
+        host_db_path, include_peer=include_peer_activity, timeout_s=timeout_s
+    )
+    peer = (
+        PeerActivityScan(
+            PeerWindow(since_utc, upper_utc),
+            registry,
+            alias_for,
+            peer_exclude_agent,
+            unreadable=registry_errors,
+        )
+        if include_peer_activity
+        else None
+    )
     scanned = _scan_agent_dbs(
         agent_state_dir,
         since_utc=since_utc,
@@ -633,6 +687,7 @@ def read_local_fleet_activity(
         exclude_agents=exclude_agents,
         timeout_s=timeout_s,
         birth_label=birth_label,
+        peer=peer,
     )
     scanned.messages.sort(key=lambda item: (item.received_at, str(item.agent), item.inbox_id))
     truncated = len(scanned.messages) > limit_per_host
@@ -650,11 +705,10 @@ def read_local_fleet_activity(
         scanned.usage, effective_until, buckets
     )
     spawned_agents = _count_spawned_agents(
-        host_db_path,
+        rows,
         since_utc=since_utc,
         until_utc=effective_until,
         exclude=exclude_agents,
-        timeout_s=timeout_s,
     )
     return LocalFleetActivityRead(
         effective_until=effective_until,
@@ -675,4 +729,5 @@ def read_local_fleet_activity(
         ),
         top_agents=tuple(_rank_agents(buckets)[:top_agents_limit]),
         failed_turns=tuple(failed_samples[:failed_turns_limit]),
+        peer_activity=peer.finish(effective_until) if peer else None,
     )

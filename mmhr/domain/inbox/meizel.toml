@@ -1,10 +1,15 @@
 exports = ["attention", "awaited_reply.py", "fleet_activity.py", "host_write.py", "quiet_notice.py", "sqlite_store.py", "tests"]
 
 [uses]
+"fleet_activity.py" = ["peer_activity.py"]
+"peer_activity.py" = ["peer_activity_tools.py"]
+"peer_activity_tools.py" = ["peer_activity_shell.py"]
 "sqlite_store.py" = ["host_write.py", "quiet_notice.py"]
 "tests" = ["fleet_activity.py", "host_write.py"]
 
 [purity]
+"peer_activity_tools.py" = "strict"
+"peer_activity_shell.py" = "strict"
 "awaited_reply.py" = "strict"
 "quiet_notice.py" = "strict"
 "__init__.py" = "strict"

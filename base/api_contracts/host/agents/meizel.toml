@@ -1,4 +1,4 @@
-exports = ["agent_roster.py", "ancestor_wire.py", "create_agent.py"]
+exports = ["agent_roster.py", "ancestor_wire.py", "create_agent.py", "peer_activity.py"]
 
 [purity]
 "." = "strict"

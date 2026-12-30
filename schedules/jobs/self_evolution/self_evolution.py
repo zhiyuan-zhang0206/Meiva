@@ -196,7 +196,7 @@ def default_fetch_snapshot(
     discover: HostDiscoverer = discover_host_connection,
     open_client: Callable[[LocalHostConnection], httpx.Client] = open_host_client,
 ) -> FleetActivitySnapshot:
-    """Fetch incremental fleet activity and user messages from this host's API."""
+    """Fetch fleet totals, user messages and opt-in peer facts through the Host API."""
     try:
         connection = discover(env, user_home=account_home)
     except (OSError, ValueError) as error:
@@ -264,7 +264,12 @@ def run_round(
         return "unconfigured"
 
     state = load_state(home)
-    snapshot = fetch(build_fleet_activity_query(config, state))
+    query = build_fleet_activity_query(config, state)
+    if init_cursor:
+        query = query.model_copy(
+            update={"include_peer_activity": False, "peer_exclude_agent": None}
+        )
+    snapshot = fetch(query)
     if init_cursor:
         next_state = plan_init_cursor(state, snapshot)
         unavailable = ", ".join(sorted(set(snapshot.unavailable_hosts))) or "none"
