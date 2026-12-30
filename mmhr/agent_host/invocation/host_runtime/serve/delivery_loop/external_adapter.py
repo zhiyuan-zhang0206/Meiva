@@ -43,7 +43,7 @@ from mmhr.agent_host.invocation.settlement.delivery_projection import (
     TurnEvidencePlan,
     external_evidence,
 )
-from mmhr.agent_host.invocation.settlement.delivery_store import delivery_keys_since
+from mmhr.agent_host.invocation.settlement.delivery_store import delivery_keys_after
 from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from mmhr.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
@@ -171,7 +171,7 @@ class ExternalHarnessAdapter(HarnessAdapterPort):
             offered: frozenset[str] = (
                 frozenset()
                 if binding is None
-                else delivery_keys_since(conn, datetime.fromisoformat(binding.created_at))
+                else delivery_keys_after(conn, datetime.fromisoformat(binding.created_at))
             )
         scan = startup_external_scan(
             source,

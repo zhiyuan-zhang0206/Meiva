@@ -18,7 +18,7 @@ from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessStartError
 from mmhr.agent_host.invocation.external.harness_adapter import HarnessAdapterPort
 from mmhr.agent_host.invocation.external.harness_process import HarnessProcessRecord
-from mmhr.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
+from mmhr.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites, inbound_received_at
 from mmhr.agent_host.invocation.projected_turn import (
     ProjectedTurn,
     RecordScan,
@@ -35,6 +35,7 @@ from mmhr.agent_host.invocation.settlement.delivery_projection import (
     TurnEvidencePlan,
 )
 from mmhr.agent_host.invocation.settlement.delivery_store import (
+    delivery_keys_after,
     read_delivery_batches,
     resolve_members,
 )
@@ -71,6 +72,7 @@ class HostDrivers:
     writes: HostLocalWrites
     clock: Clock
     active_harness: Callable[[UUID], Harness | None]
+    active_handoff: Callable[[UUID], tuple[int | None, bool]]
     adapters: Mapping[Harness, HarnessAdapterPort]
     read_record: AnalysisLoader
     began: datetime = field(init=False)
@@ -337,7 +339,19 @@ class HostDrivers:
         adapter = self._active_adapter(agent)
         if adapter is None:
             return RecordScan()
-        return await asyncio.to_thread(adapter.startup_scan, agent, keys, analyses)
+        scan = await asyncio.to_thread(adapter.startup_scan, agent, keys, analyses)
+        handoff, _ = self.active_handoff(agent)
+        if handoff is None or not scan.verified_absent:
+            return scan
+        # A handoff is stored after the old writer closes. The new harness cannot establish
+        # absence for a batch the old one could have taken.
+        offered = await asyncio.to_thread(self._offered_after_handoff, agent, handoff)
+        return replace(scan, verified_absent=scan.verified_absent & offered)
+
+    def _offered_after_handoff(self, agent: UUID, handoff: int) -> frozenset[str]:
+        with self.writes.local_turn_transaction(agent, write=False) as (conn, _):
+            received = inbound_received_at(conn, handoff)
+            return frozenset() if received is None else delivery_keys_after(conn, received)
 
     async def startup(self, agent: UUID) -> frozenset[int]:
         """Settle what the previous Host left; only an Agent with an unsettled turn needs its

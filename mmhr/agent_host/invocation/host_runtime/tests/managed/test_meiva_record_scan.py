@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -21,18 +22,27 @@ from base.api_contracts.harness.arp.jsonl import (
     dump_event,
     input_uuid,
 )
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing.archive import load_price_book
 from base.packages.skills.indexing import converge_skills
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from mmhr.agent_host.invocation.external.meiva_harness_records import checkpoint_database
+from mmhr.agent_host.invocation.host_local import inbound_received_at
+from mmhr.agent_host.invocation.host_runtime.capabilities.user.contracts import (
+    HarnessTransition,
+    StoredRuntimePin,
+)
 from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_build import build_host_drivers
 from mmhr.agent_host.invocation.host_runtime.tests.meiva_config_fixture import (
     meiva_config,
 )
-from mmhr.agent_host.invocation.settlement.delivery_store import combined_input_key
+from mmhr.agent_host.invocation.settlement.delivery_store import (
+    combined_input_key,
+    record_delivery_batch,
+)
 from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from mmhr.agent_host.invocation.settlement.projection_store import read_projected_turn_for_inbox
 from mmhr.domain.peer_contract.tests.ids import AGENT
@@ -242,3 +252,55 @@ async def test_native_commit_and_eof_use_the_managed_delivery_lane(tmp_path: Pat
         stop.set()
         await asyncio.wait_for(lane, 8)
     assert (home / "native-commands").read_text().splitlines() == ["input", "input", "EOF"]
+
+
+async def test_a_harness_cannot_verify_absence_for_offers_from_before_the_handoff(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    agent = on_meiva(home)
+    runtime = agent.boot()
+    before = submit_chat(agent.writes, "Input offered to Claude")
+    handoff = submit_chat(agent.writes, "Harness handoff")
+    after = submit_chat(agent.writes, "Input offered to Meiva")
+    config = meiva_config(home, _record_cli(home))
+    database = checkpoint_database(config.meiva_home, AGENT)
+    database.parent.mkdir(parents=True)
+    database.touch()
+
+    with agent.writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        switched = inbound_received_at(conn, handoff)
+        assert switched is not None
+        for inbox_id, offset in ((before, -1), (after, 1)):
+            record_delivery_batch(
+                conn,
+                combined_input_key(AGENT, [inbox_id]),
+                [inbox_id],
+                agent=AGENT,
+                created_at=(switched + timedelta(seconds=offset)).isoformat(),
+            )
+    runtime.store.save(
+        AGENT,
+        StoredRuntimePin(
+            harness=Harness.MEIVA,
+            model=config.model,
+            transition=HarnessTransition(
+                from_harness=Harness.CLAUDE_CODE,
+                to_harness=Harness.MEIVA,
+                reason="fixture switch",
+                decided_at=switched,
+                inbox_id=handoff,
+            ),
+        ),
+        switched=True,
+    )
+    sessions = MeivaHarnessSessions(
+        lambda _: config,
+        agent.writes,
+        clock=runtime.clock,
+        input_context=input_context(agent.writes, runtime.clock),
+    )
+    driver = build_host_drivers(
+        agent.writes, runtime, sessions, RecordedCallBooks(agent.writes, load_price_book())
+    )
+    assert await driver.startup(AGENT) == frozenset({before})

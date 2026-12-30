@@ -15,8 +15,9 @@ recover the final record once the writer is gone.
 A previously offered input can run again only when a complete record for its writer
 can establish absence. Unavailable and incomplete records leave the input waiting.
 In particular, a fresh external session's complete transcript says nothing about an
-offer that predates that session's binding. This avoids repeating side effects when a
-provider wrote the command but lost or delayed the transcript.
+offer that predates that session's binding. A harness switch likewise keeps offers made
+before the durable handoff out of the new harness's negative evidence. This avoids
+repeating side effects when a provider wrote the command but lost or delayed the transcript.
 
 The Host continues to use native EOF shutdown and explicit interrupt for external
 front turns. Each adapter requests its own shutdown behavior through the shared lane.

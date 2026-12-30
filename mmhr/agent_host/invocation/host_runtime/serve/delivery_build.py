@@ -72,7 +72,14 @@ def build_host_drivers(
         Harness.CODEX: external,
         Harness.ANTIGRAVITY: external,
     }
-    return HostDrivers(writes, harness.clock, harness.active_harness, adapters, readings.load)
+    return HostDrivers(
+        writes,
+        harness.clock,
+        harness.active_harness,
+        harness.active_handoff,
+        adapters,
+        readings.load,
+    )
 
 
 def host_delivery(

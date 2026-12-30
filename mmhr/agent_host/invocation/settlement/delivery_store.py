@@ -199,7 +199,7 @@ def read_delivery_batches(conn: Connection) -> dict[str, tuple[int, ...]]:
     )
 
 
-def delivery_keys_since(conn: Connection, opened_at: datetime) -> frozenset[str]:
+def delivery_keys_after(conn: Connection, opened_at: datetime) -> frozenset[str]:
     """Offers whose first durable write could have been handed to this session."""
     rows = object_sequence(
         conn.execute("SELECT input_key, created_at FROM host_delivery_batch").fetchall()
@@ -208,7 +208,7 @@ def delivery_keys_since(conn: Connection, opened_at: datetime) -> frozenset[str]
     for row in rows:
         match row:
             case (str() as key, str() as at):
-                if datetime.fromisoformat(at) >= opened_at:
+                if datetime.fromisoformat(at) > opened_at:
                     keys.add(key)
             case _:
                 raise ValueError("Malformed delivery batch timestamp")

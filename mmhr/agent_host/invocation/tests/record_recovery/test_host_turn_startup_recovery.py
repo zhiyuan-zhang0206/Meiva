@@ -354,7 +354,7 @@ async def test_an_input_waits_until_the_record_can_be_read(tmp_path: Path, found
     record = record_path(config)
     _seed_recovery_record(record, found)
     at = record_time().isoformat()
-    opened = (record_time() + timedelta(seconds=1)).isoformat() if found == "new binding" else at
+    opened = (record_time() + timedelta(seconds=1 if found == "new binding" else -1)).isoformat()
     FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
         SessionRecord(AGENT.int, SESSION, str(config.workspace), "", opened, opened, "claude_code")
     )

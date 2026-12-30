@@ -69,7 +69,7 @@ async def _two_turns(
     """The first turn has ended with these live rows, and the second input was offered."""
     home.mkdir()
     writes, config = record_host(home, QueuedLane()), record_config(home)
-    opened = record_time().isoformat()
+    opened = (record_time() - timedelta(seconds=1)).isoformat()
     FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
         SessionRecord(AGENT.int, SESSION, str(config.workspace), "", opened, opened, "claude_code")
     )
