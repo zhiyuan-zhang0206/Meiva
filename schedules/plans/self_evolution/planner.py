@@ -16,6 +16,11 @@ from schedules.plans.self_evolution.config import (
     SelfEvolutionThresholds,
     parse_owner_target,
 )
+from schedules.plans.self_evolution.inline_approvals import (
+    InlineApprovalPointer,
+    InlineApprovalSummary,
+    summarize_inline_approvals,
+)
 from schedules.plans.self_evolution.peer_activity import (
     PeerActivityCoverage,
     PeerActivityPanel,
@@ -71,6 +76,7 @@ class UserMessageRow(BaseModel):
     operation_key: str
     received_at: str
     text: str
+    after_inline_question: bool = Field(default=False, exclude_if=_omit_empty)
 
 
 class ActivityTotals(BaseModel):
@@ -162,6 +168,7 @@ class ActivitySummary(BaseModel):
     top_agents: tuple[AgentActivitySummary, ...]
     failed_turn_samples: tuple[FailedTurnSample, ...]
     question_answers: QuestionAnswerSummary
+    inline_approvals: InlineApprovalSummary | None = None
     peer_activity: PeerActivityPanel
     unavailable_hosts: list[str]
 
@@ -440,6 +447,21 @@ def plan_round(
     peer_activity = summarize_peer_activity(
         snapshot.peer_activity, snapshot.host_watermarks, unavailable, state.host_cursors
     )
+    excluded_agents = set(config.exclude_agents())
+    inline_approvals = summarize_inline_approvals(
+        (
+            InlineApprovalPointer(
+                host=row.host,
+                agent=row.agent,
+                alias=row.alias,
+                label=row.label,
+                inbox_id=row.inbox_id,
+            ),
+            row.text,
+        )
+        for row in filtered
+        if row.kind == "user" and row.after_inline_question and row.agent not in excluded_agents
+    )
     activity_summary = ActivitySummary(
         batch_id=batch_id,
         observed_at=snapshot.observed_at,
@@ -453,6 +475,7 @@ def plan_round(
         question_answers=summarize_question_answers(
             row.text for row in filtered if row.kind == "question_answer"
         ),
+        inline_approvals=inline_approvals,
         unavailable_hosts=unavailable,
     )
     manifest = BatchManifest(

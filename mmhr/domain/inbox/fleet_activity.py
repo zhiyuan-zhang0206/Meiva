@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from sqlite3 import Connection
@@ -20,6 +20,7 @@ from pydantic import TypeAdapter
 
 from base.api_contracts.host.agents.peer_activity import HostPeerActivity
 from base.host.boundary.untyped import object_of
+from mmhr.domain.inbox.inline_questions import inputs_after_inline_questions
 from mmhr.domain.inbox.peer_activity import (
     PeerActivityScan,
     PeerAgentIdentity,
@@ -67,6 +68,7 @@ class LocalUserMessage:
     received_at: datetime
     text: str
     label: str | None
+    after_inline_question: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +224,7 @@ def _read_effective_label(conn: Connection, birth: str | None) -> str | None:
 
 
 def _parse_inbox_rows(
+    conn: Connection,
     agent: UUID,
     label: str | None,
     inbox_rows: list[tuple[int, str, str, LocalUserMessageKind, str, str | None]],
@@ -230,6 +233,7 @@ def _parse_inbox_rows(
     upper_utc: datetime,
 ) -> list[LocalUserMessage]:
     messages: list[LocalUserMessage] = []
+    previous_input: datetime | None = None
     for inbox_id, principal, operation_key, kind, content, raw_received_at in inbox_rows:
         if raw_received_at is None:
             continue
@@ -241,7 +245,12 @@ def _parse_inbox_rows(
                 agent,
             )
             continue
-        if not _in_window(received_at, since_utc, upper_utc):
+        if since_utc is not None and received_at <= since_utc:
+            previous_input = (
+                received_at if previous_input is None else max(previous_input, received_at)
+            )
+            continue
+        if received_at > upper_utc:
             continue
         messages.append(
             LocalUserMessage(
@@ -255,6 +264,13 @@ def _parse_inbox_rows(
                 label=label,
             )
         )
+    messages.sort(key=lambda message: (message.received_at, message.inbox_id))
+    following_questions = inputs_after_inline_questions(
+        conn, [message.received_at for message in messages], previous_input
+    )
+    for index in following_questions:
+        if messages[index].kind == "user":
+            messages[index] = replace(messages[index], after_inline_question=True)
     return messages
 
 
@@ -367,6 +383,9 @@ def _read_agent_db(
             """
         ).fetchall
         inbox_rows = _INBOX_ROWS.validate_python(object_of(raw_inbox), strict=True)
+        messages = _parse_inbox_rows(
+            conn, agent, label, inbox_rows, since_utc=since_utc, upper_utc=upper_utc
+        )
         raw_turns = conn.execute(
             "SELECT turn_key, origin, status, started_at, ended_at FROM host_projected_turns"
         ).fetchall
@@ -392,7 +411,7 @@ def _read_agent_db(
                 _log.warning("Skipping peer activity for %s: %s", agent, type(exc).__name__)
 
     return _ScannedDb(
-        _parse_inbox_rows(agent, label, inbox_rows, since_utc=since_utc, upper_utc=upper_utc),
+        messages,
         _parse_turn_rows(
             agent,
             label,

@@ -1,7 +1,7 @@
 exports = ["attention", "awaited_reply.py", "fleet_activity.py", "host_write.py", "quiet_notice.py", "sqlite_store.py", "tests"]
 
 [uses]
-"fleet_activity.py" = ["peer_activity.py"]
+"fleet_activity.py" = ["inline_questions.py", "peer_activity.py"]
 "peer_activity.py" = ["peer_activity_tools.py"]
 "peer_activity_tools.py" = ["peer_activity_shell.py"]
 "sqlite_store.py" = ["host_write.py", "quiet_notice.py"]

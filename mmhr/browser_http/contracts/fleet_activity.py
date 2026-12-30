@@ -57,6 +57,7 @@ class UserMessageRecord(BaseModel):
     operation_key: str
     received_at: _LenientAwareDatetime
     text: str
+    after_inline_question: bool = Field(default=False, exclude_if=_omit_empty)
 
 
 class HostActivityMetrics(BaseModel):

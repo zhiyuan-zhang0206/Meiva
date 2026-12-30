@@ -58,9 +58,10 @@ combining signals to diagnose root cause.
 
 Run these checks in every round.
 
-- **Approval friction.** Read `question_answers` for the overall and per-category
-  recommended-without-comment rate and answer counts. Use high rates to find
-  repeated approval requests and confirm prior authorization in the timelines.
+- **Approval friction.** Read `question_answers` for card approvals and
+  `inline_approvals` for short, bare approvals after visible confirmation prompts.
+  Review counts and rates together. Use the inline sample pointers to check
+  timelines for prior authorization and approvals required by policy.
 - **Speed-of-Light audit.** Sample representative trajectories and recent PRs,
   including agents with high `active_work_seconds` or `turns` in `top_agents` and
   successful tasks or PRs with low active work but long elapsed time. Use the
