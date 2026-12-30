@@ -130,7 +130,7 @@ async def test_a_command_completion_of_an_ended_turn_is_not_attributed_to_the_ne
         await harness.stop()
 
 
-async def test_a_refused_steer_is_a_rejection_event_and_refuses_the_rest_of_the_batch(
+async def test_a_refused_steer_reports_its_own_rpc_result(
     tmp_path: Path,
 ) -> None:
     harness = await start(tmp_path)
@@ -140,9 +140,11 @@ async def test_a_refused_steer_is_a_rejection_event_and_refuses_the_rest_of_the_
         await harness.session.deliver([HarnessInput.of("k1", "a"), HarnessInput.of("k2", "b")])
         rejected = await seen(harness, InputRejected)
         assert [e.key for e in rejected] == ["k1", "k2"]
-        assert "no active turn to steer" in rejected[0].reason
+        assert all("no active turn to steer" in e.reason for e in rejected)
         assert (await seen(harness, InputReceived)) == []
-        assert len(harness.server.params_for("turn/steer")) == 1
+        assert [
+            params["clientUserMessageId"] for params in harness.server.params_for("turn/steer")
+        ] == ["k1", "k2"]
     finally:
         await harness.stop()
 

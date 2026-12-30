@@ -22,6 +22,11 @@ changes, freeze, an unresponsive interrupt, a [CLI update that breaks the
 session](cli-convergence.md#updates-under-a-running-session) and host shutdown use the session's
 close path to reap the owned processes. The provider owns in-band cancellation.
 
+Adapters report confirmed items and observation gaps separately. `BackgroundWork.unverified`
+keeps an idle session resident while its CLI may hold work. The activity and lost-work lists
+use the confirmed items, so a gap alone neither appears as active work nor generates a
+lost-work notice on explicit close.
+
 MMHR keeps consuming the session event stream between inputs. Autonomous turns are projected
 through the same record path as input-origin turns. Their visible replies occupy the same stored
 publication sequence as other Chat replies.
@@ -30,8 +35,8 @@ publication sequence as other Chat replies.
 
 | Adapter | Seen | Blind spot |
 |---|---|---|
-| Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the 30-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's 30-day expiry |
-| Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a child thread (`subAgentActivity` or `spawnAgent`) that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
+| Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | an idle task notification opens a 120-second unverified wait for a native answer. No event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the 30-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's 30-day expiry |
+| Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a child thread (`subAgentActivity` or `spawnAgent`) that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | an open command keeps work unverified when its PID or process tree cannot be observed. The native completion still clears it. Codex has no cron-like tool |
 | Antigravity | Timers, background commands and active descendants from the [Connect task snapshot](../antigravity/docs/antigravity.md#task-activity-and-write-admission) | Missing or incomplete observations keep activity unverified until Connect can resolve it |
 
 ## Working vs. active and observability boundaries

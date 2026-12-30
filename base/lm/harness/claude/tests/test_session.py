@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event
 
 import pytest
 
 from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     ContextUsage,
+    InputInContext,
     InputLost,
+    InputReceived,
     RateLimitObserved,
     SessionFailed,
+    SessionStarted,
     TurnCompleted,
     TurnStarted,
 )
@@ -22,6 +28,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.context import context_window_from
+from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.session import ClaudeSession
 from base.lm.harness.claude.tests.fake_transport import (
@@ -207,8 +214,8 @@ async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Pa
         _ = await asyncio.wait_for(sleeping.wait(), 2)
         assert timers.sleeps == [120]
         timers.advance(119)
-        (answer,) = session.background_work().items
-        assert answer.description == "the CLI did not answer yet: Background command completed"
+        work = session.background_work()
+        assert work and work.unverified and work.items == ()
         with pytest.raises(CompactWhileRunningError):
             await session.compact()
         timers.advance(1)
@@ -216,7 +223,7 @@ async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Pa
         session.on_change = changed.set
         expire.set()
         _ = await asyncio.wait_for(changed.wait(), 2)
-        assert not session.background_work().items
+        assert not session.background_work()
     finally:
         await _close(session, drain)
 
@@ -549,5 +556,70 @@ async def test_background_work_reports_recurring_cron_next_fire_and_timezone(
         assert one_shot.cron_expr is None
         assert one_shot.timezone is None
         assert one_shot.scheduled_at == datetime(2026, 12, 21, 20, 30, tzinfo=UTC).timestamp()
+    finally:
+        await _close(session, drain)
+
+
+@pytest.mark.parametrize("replayed", [False, True])
+async def test_resumed_opening_pickup_uses_the_record_boundary_before_the_write(
+    tmp_path: Path,
+    replayed: bool,
+) -> None:
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+    factory = FakeTransportFactory(passive=True)
+    session = ClaudeSession(
+        BridgeConfig(cwd=tmp_path),
+        environ={"HOME": str(tmp_path)},
+        binding=SessionBinding(),
+        transport_factory=factory,
+        clock=system_clock(),
+    )
+    native = factory.session_id
+    record = tmp_path / ".claude" / "projects" / "original-project" / f"{native}.jsonl"
+    record.parent.mkdir(parents=True)
+    key = "record-opening"
+    row = (
+        json.dumps(
+            {
+                "type": "user",
+                "sessionId": native,
+                "uuid": key_uuid(key),
+                "message": {"role": "user", "content": "open this turn"},
+            }
+        )
+        + "\n"
+    )
+    _ = record.write_text(row if replayed else "{}\n")
+    events, drain = await _events(session)
+    try:
+        await session.start(resume=native)
+        _ = await _wait_for(events, SessionStarted)
+        transport = factory.transports[-1]
+        release = Event()
+        occupied = loop.run_in_executor(None, release.wait)
+        try:
+            await asyncio.wait_for(session.deliver((HarnessInput.of(key, "open this turn"),)), 2)
+        finally:
+            release.set()
+            _ = await occupied
+        _ = await _wait_for(events, InputReceived)
+        assert transport.queries == ["open this turn"]
+
+        if replayed:
+            # Even a byte-for-byte matching row before the write is not this pickup.
+            with record.open("a") as handle:
+                _ = handle.write("{}\n")
+            await asyncio.sleep(0.07)
+            assert not any(isinstance(event, InputInContext) for event in events)
+        else:
+            with record.open("a") as handle:
+                _ = handle.write(row)
+            assert (await _wait_for(events, InputInContext)).key == key
+
+        transport.push(user_echo_frame("open this turn", uuid=key_uuid(key)))
+        transport.push(result_frame(session_id=native, result="done"))
+        assert (await _wait_for(events, TurnCompleted)).text == "done"
+        assert sum(isinstance(event, InputInContext) for event in events) == 1
     finally:
         await _close(session, drain)

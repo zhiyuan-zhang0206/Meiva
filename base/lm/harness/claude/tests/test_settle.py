@@ -4,8 +4,7 @@ from dataclasses import replace
 
 from base.api_contracts.harness.arp.events import Usage
 from base.lm.harness.claude.mapping import AssistantError, ResultFields
-from base.lm.harness.claude.settle import RunningTurn, settle_result
-from base.lm.harness.session import SessionTotals
+from base.lm.harness.claude.settle import settle_result
 
 USAGE = Usage(
     input_tokens=4,
@@ -37,73 +36,41 @@ def fields(**overrides: object) -> ResultFields:
     return replace(REPORTED, **overrides)
 
 
-def running(
-    parts: tuple[str, ...] = ("one", "two"),
-    *,
-    steps: int = 1,
-    assistant_errors: tuple[AssistantError, ...] = (),
-) -> RunningTurn:
-    return RunningTurn(
-        turn_id="turn-7", parts=parts, steps=steps, assistant_errors=assistant_errors
-    )
-
-
-def test_the_settled_text_is_what_the_turn_streamed() -> None:
-    settlement = settle_result(
-        fields(), turn=running(), session_id="sess-init", totals=SessionTotals(), cost_before=0.0
-    )
-
-    assert settlement.completed.text == "one\ntwo"
-    assert settlement.completed.text == "one\ntwo"
-    assert settlement.completed.turn_id == settlement.completed.turn_id == "turn-7"
-
-
-def test_a_turn_that_streamed_nothing_settles_on_the_results_text() -> None:
-    settlement = settle_result(
-        fields(),
-        turn=running(("  ", " ")),
+def test_a_result_reports_native_diagnostics() -> None:
+    completed = settle_result(
+        fields(num_turns=3),
+        turn_id="turn-7",
         session_id="sess-init",
-        totals=SessionTotals(),
-        cost_before=0.0,
-    )
-
-    assert settlement.completed.text == "the result's own text"
-
-
-def test_the_totals_carry_the_turn_into_the_settlement() -> None:
-    settlement = settle_result(
-        fields(),
-        turn=running(),
-        session_id="sess-init",
-        totals=SessionTotals(input_tokens=10, output_tokens=1, cost_usd=0.5, turns=1),
+        assistant_errors=(),
         cost_before=0.5,
     )
 
-    assert settlement.totals.input_tokens == 14
-    assert settlement.totals.output_tokens == 139
-    assert settlement.totals.cache_read_input_tokens == 2738
-    assert settlement.totals.turns == 2
-    assert settlement.totals.cost_usd == 0.75
-    assert settlement.completed.cumulative_cost_usd == 0.75
-    assert settlement.completed.cost_usd == 0.25
+    assert completed.text == "the result's own text"
+    assert completed.turn_id == "turn-7"
+    assert completed.num_turns == 3
+    assert completed.usage == USAGE
+    assert completed.cumulative_cost_usd == 0.75
+    assert completed.cost_usd == 0.25
 
 
 def test_a_result_that_names_a_session_replaces_the_one_the_init_reported() -> None:
     named = settle_result(
-        fields(), turn=running(), session_id="sess-init", totals=SessionTotals(), cost_before=0.0
+        fields(),
+        turn_id="turn-7",
+        session_id="sess-init",
+        assistant_errors=(),
+        cost_before=0.0,
     )
     anonymous = settle_result(
         fields(session_id=None),
-        turn=running(),
+        turn_id="turn-7",
         session_id="sess-init",
-        totals=SessionTotals(),
+        assistant_errors=(),
         cost_before=0.0,
     )
 
     assert named.session_id == "sess-result"
-    assert named.completed.session_id == "sess-result"
     assert anonymous.session_id == "sess-init"
-    assert anonymous.completed.session_id == "sess-init"
 
 
 def test_failed_result_with_empty_errors_inherits_synthetic_assistant_error_detail() -> None:
@@ -120,68 +87,56 @@ def test_failed_result_with_empty_errors_inherits_synthetic_assistant_error_deta
             errors=(),
             api_error_status=None,
         ),
-        turn=running(
-            parts=(),
-            steps=0,
-            assistant_errors=(
-                AssistantError(
-                    error="authentication_failed",
-                    text=auth_text,
-                    api_error_status=None,
-                ),
+        turn_id="turn-7",
+        assistant_errors=(
+            AssistantError(
+                error="authentication_failed",
+                text=auth_text,
+                api_error_status=None,
             ),
         ),
         session_id="sess-init",
-        totals=SessionTotals(),
         cost_before=0.0,
     )
 
-    assert settlement.completed.is_error is True
-    assert settlement.completed.error_code == "authentication_failed"
-    assert settlement.completed.errors == (auth_text,)
-    assert settlement.completed.text == ""
+    assert settlement.is_error is True
+    assert settlement.error_code == "authentication_failed"
+    assert settlement.errors == (auth_text,)
+    assert settlement.text == ""
 
 
 def test_assistant_error_promotes_non_error_result_unless_interrupted() -> None:
     promoted = settle_result(
         fields(is_error=False, errors=()),
-        turn=running(
-            parts=(),
-            steps=0,
-            assistant_errors=(
-                AssistantError(
-                    error="authentication_failed",
-                    text="Failed to authenticate: session expired",
-                    api_error_status=401,
-                ),
+        turn_id="turn-7",
+        assistant_errors=(
+            AssistantError(
+                error="authentication_failed",
+                text="Failed to authenticate: session expired",
+                api_error_status=401,
             ),
         ),
         session_id="sess-init",
-        totals=SessionTotals(),
         cost_before=0.0,
     )
     interrupted = settle_result(
         fields(is_error=False, interrupted=True, errors=()),
-        turn=running(
-            parts=(),
-            steps=0,
-            assistant_errors=(
-                AssistantError(
-                    error="authentication_failed",
-                    text="Failed to authenticate: session expired",
-                    api_error_status=401,
-                ),
+        turn_id="turn-7",
+        assistant_errors=(
+            AssistantError(
+                error="authentication_failed",
+                text="Failed to authenticate: session expired",
+                api_error_status=401,
             ),
         ),
         session_id="sess-init",
-        totals=SessionTotals(),
         cost_before=0.0,
     )
 
-    assert promoted.completed.is_error is True
-    assert promoted.completed.error_code == "authentication_failed"
-    assert promoted.completed.errors == ("Failed to authenticate: session expired",)
-    assert promoted.completed.api_error_status == 401
-    assert interrupted.completed.is_error is False
-    assert interrupted.completed.error_code is None
-    assert interrupted.completed.errors == ()
+    assert promoted.is_error is True
+    assert promoted.error_code == "authentication_failed"
+    assert promoted.errors == ("Failed to authenticate: session expired",)
+    assert promoted.api_error_status == 401
+    assert interrupted.is_error is False
+    assert interrupted.error_code is None
+    assert interrupted.errors == ()

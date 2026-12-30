@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 from base.api_contracts.harness.arp.events import HarnessCause
 from base.lm.harness.claude.mapping import AssistantError
@@ -90,29 +90,8 @@ def harness_cause(origin_kind: str | None) -> HarnessCause:
 
 
 # meiva:note
-# One turn the CLI is running, as observed. `turn_id` is the id the stream names it by and `keys` the inputs
-# of ours that are in its context. A turn is reported once, under that id.
+# The open turn carries synthetic assistant errors until the CLI's result confirms its outcome.
 @dataclass(frozen=True, slots=True)
 class OpenTurn:
     turn_id: str
-    keys: tuple[str, ...] = ()
-    parts: tuple[str, ...] = ()
-    steps: int = 0
     assistant_errors: tuple[AssistantError, ...] = ()
-
-    def absorbing(self, key: str) -> OpenTurn:
-        return replace(self, keys=(*self.keys, key))
-
-    def with_parts(
-        self,
-        texts: tuple[str, ...],
-        *,
-        stepped: bool,
-        errors: tuple[AssistantError, ...] = (),
-    ) -> OpenTurn:
-        return replace(
-            self,
-            parts=(*self.parts, *texts),
-            steps=self.steps + (1 if stepped else 0),
-            assistant_errors=(*self.assistant_errors, *errors),
-        )

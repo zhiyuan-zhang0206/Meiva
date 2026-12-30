@@ -16,14 +16,13 @@ mean different things.
   An async sub-agent's report is answered the same way. That turn is observed like any other ([delivery](../../docs/delivery.md)):
   `TurnStarted(origin=HARNESS, cause=BACKGROUND_TASK)`, its text and tools attributed to it, one
   `TurnCompleted`. The provider record supplies the turn's durable output.
-- **The wait.** The gap between the notification and the first frame of that turn is a model call
-  (longer when the CLI adds its own nudge). The task is already reported
-  and no observed turn exists, so for that gap the session counts one `turn` item per notification
-  ("the CLI did not answer yet: ...") in `background_work()`, and the idle TTL cannot recycle a session
-  whose command ran longer than the TTL before the CLI answers. A turn ends the wait of the oldest item
-  when the CLI opens it with no origin or with the `task-notification` origin; a turn of ours or a timer's
-  does not. After `ANSWER_WAIT_SECONDS` (120 s, several times the recorded wait) with no such turn, the
-  wait item is dropped.
+- **The wait.** An idle completion or failure is evidence that the task ended.
+  A model call may follow, so the idle TTL keeps the session resident through
+  `BackgroundWork.unverified`. Once the CLI starts an observed answer turn, that turn
+  replaces the oldest wait and becomes a confirmed work item. An origin of
+  `task-notification` or an unlabelled CLI-started turn can satisfy this wait.
+  It also expires after `ANSWER_WAIT_SECONDS` (120 s, several times the recorded wait).
+  Explicit close can name the remaining confirmed work in its lost-work notice.
 - **A task stopped while idle.** A `task_notification(stopped)` retires the task
   immediately. In the recorded `stop_task` sequence, the next input's turn
   already knew the task had been stopped.

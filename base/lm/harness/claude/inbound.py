@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import tzinfo
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
-from base.api_contracts.harness.arp.events import ArpEvent, AssistantText, SessionStarted, ToolUse
+from base.api_contracts.harness.arp.events import SessionStarted
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.session import BackgroundItem, BackgroundKind, describe
 
@@ -58,27 +58,6 @@ def is_tool_result(message: Mapping[str, object]) -> bool:
     return is_object_list(content) and any(
         is_object_dict(block) and block.get("type") == "tool_result" for block in content
     )
-
-
-# meiva:note
-# A step is one assistant message that produced text or a tool call: the CLI
-# reports one assistant message per model step, and a turn's step count floors
-# the `num_turns` its result reports, so a turn that ran tools is never read as
-# a single step.
-# meiva:link base/lm/harness/claude/docs/claude.md
-def counts_as_step(message: Mapping[str, object], events: Sequence[ArpEvent]) -> bool:
-    return message.get("type") == "assistant" and any(
-        isinstance(event, (AssistantText, ToolUse)) for event in events
-    )
-
-
-# meiva:note
-# What a turn's own text is: the assistant's text blocks, in the order they
-# streamed. A reasoning block is not the reply, and a tool result the CLI echoes
-# back is not either.
-# meiva:link base/lm/harness/claude/docs/claude.md
-def assistant_texts(events: Sequence[ArpEvent]) -> tuple[str, ...]:
-    return tuple(event.text for event in events if isinstance(event, AssistantText))
 
 
 # meiva:note
@@ -147,7 +126,6 @@ class BackgroundTasks:
 
 @dataclass(frozen=True, slots=True)
 class AwaitedAnswer:
-    item: BackgroundItem
     deadline: float
 
 

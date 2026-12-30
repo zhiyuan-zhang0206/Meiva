@@ -2,11 +2,9 @@ from __future__ import annotations
 
 from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 from base.lm.harness.codex.turns import (
-    Bind,
     ErrorReport,
     NotificationKind,
     TurnRecord,
-    binding,
     error_report,
     inbound,
     settle,
@@ -60,46 +58,27 @@ def test_a_method_the_bridge_does_not_model_is_dropped() -> None:
     assert inbound("item/plan/delta", {"turnId": "codex-turn-2"}, session_id="thread-1") is None
 
 
-def test_a_name_is_adopted_only_while_the_turn_is_starting() -> None:
-    announced = {"turn": {"id": "codex-turn-3"}}
-    assert binding(announced, previous=None, starting=True) == Bind("codex-turn-3", discard=False)
-    assert binding(announced, previous=None, starting=False) is None
-
-
-def test_a_name_that_changed_mid_turn_discards_the_old_partial_state() -> None:
-    bound = binding({"turn": {"id": "codex-turn-3"}}, previous="codex-turn-2", starting=True)
-    assert bound is not None
-    assert bound.discard is True
-
-
-def test_a_usage_report_accumulates_and_counts_a_step() -> None:
+def test_usage_reports_accumulate_for_live_diagnostics() -> None:
     record = (
         TurnRecord()
         .with_usage(Usage(input_tokens=10, output_tokens=2))
         .with_usage(Usage(input_tokens=5, output_tokens=1))
     )
     assert record.usage == Usage(input_tokens=15, output_tokens=3)
-    assert record.steps == (
-        Usage(input_tokens=10, output_tokens=2),
-        Usage(input_tokens=5, output_tokens=1),
+
+
+def test_live_reply_diagnostics_prefer_the_last_final_answer() -> None:
+    record = (
+        TurnRecord()
+        .with_text("looking at it", final=False)
+        .with_text("first answer", final=True)
+        .with_text("done", final=True)
+        .with_text("cleanup", final=False)
     )
+    assert record.text == "done"
 
 
-def test_the_reply_prefers_the_final_answers() -> None:
-    record = TurnRecord().with_text("looking at it", final=False).with_text("done", final=True)
-    assert (record.parts, record.finals, record.text) == (
-        ("looking at it", "done"),
-        ("done",),
-        "done",
-    )
-
-
-def test_a_turn_that_named_no_final_answer_keeps_everything_it_streamed() -> None:
-    record = TurnRecord().with_text("one", final=False).with_text("two", final=False)
-    assert record.text == "one\ntwo"
-
-
-def test_a_completed_turn_settles_its_outcome_event_and_totals() -> None:
+def test_a_completed_turn_reports_its_native_outcome() -> None:
     usage = Usage(input_tokens=120, output_tokens=15, cache_read_input_tokens=80)
     record = (
         TurnRecord()
@@ -128,11 +107,20 @@ def test_a_completed_turn_settles_its_outcome_event_and_totals() -> None:
         cost_usd=None,
         cumulative_cost_usd=None,
         permission_denials=("file change",),
-        steps=(usage,),
     )
-    assert (settlement.totals.input_tokens, settlement.totals.output_tokens) == (125, 15)
-    assert (settlement.totals.cache_read_input_tokens, settlement.totals.turns) == (80, 3)
-    assert settlement.totals.cost_known is False
+    assert settlement.totals.input_tokens == 125
+    assert settlement.totals.turns == 3
+
+
+def test_desktop_history_settles_the_recorded_sequence() -> None:
+    settlement = settle(
+        turn_id="turn-1",
+        session_id="thread-1",
+        turn={"status": "completed"},
+        record=TurnRecord(parts=("first recorded message", "second recorded message")),
+        totals=SessionTotals(),
+    )
+    assert settlement.completed.text == "first recorded message\nsecond recorded message"
 
 
 def test_only_the_server_status_marks_a_turn_interrupted() -> None:
@@ -143,7 +131,7 @@ def test_only_the_server_status_marks_a_turn_interrupted() -> None:
         record=TurnRecord(),
         totals=SessionTotals(),
     )
-    assert (settlement.completed.interrupted, settlement.completed.is_error) == (True, True)
+    assert settlement.completed.interrupted and settlement.completed.is_error
 
 
 def test_a_quota_error_code_survives_notification_and_turn_settlement() -> None:

@@ -76,13 +76,8 @@ class OpeningInputRecord:
     anchor: bytes
 
     @classmethod
-    def capture(
-        cls, environ: Mapping[str, str], workspace: Path, session_id: str
-    ) -> OpeningInputRecord | None:
+    def capture(cls, path: Path, session_id: str) -> OpeningInputRecord | None:
         try:
-            path = transcript_path(claude_home(environ), workspace, session_id)
-            if path is None:
-                return None
             with path.open("rb") as handle:
                 stat = fstat(handle.fileno())
                 anchor_size = min(stat.st_size, _OPENING_ANCHOR_BYTES)

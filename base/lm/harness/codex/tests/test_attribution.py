@@ -5,15 +5,19 @@ from pathlib import Path
 
 from base.api_contracts.harness.arp.events import (
     AssistantText,
+    InputInContext,
+    InputReceived,
     InputRejected,
     SessionFailed,
     TextDelta,
     ToolUse,
     TurnCompleted,
     TurnFaulted,
+    TurnOrigin,
+    TurnStarted,
 )
-from base.lm.harness.codex.frames import INVALID_REQUEST, JsonRpcError
-from base.lm.harness.codex.tests.support import start
+from base.lm.harness.codex.frames import INVALID_REQUEST, JsonObject, JsonRpcError
+from base.lm.harness.codex.tests.support import replay, start
 from base.lm.harness.delivery.tests.sent import Sent, send, send_nowait
 
 
@@ -311,5 +315,76 @@ async def test_early_activity_follows_the_authoritative_turn_id(tmp_path: Path) 
         assert harness.of(TurnFaulted) == []
         assert [event.tool_use_id for event in harness.of(ToolUse)] == ["actual-command"]
         assert [event.text for event in harness.of(TextDelta)] == ["mine"]
+    finally:
+        await harness.stop()
+
+
+async def test_opening_user_item_confirms_native_activity_before_the_rpc_reply(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        harness.server.turn_start_gate = gate
+        name = harness.server.turn_start_id = "native-opening"
+        turn = send_nowait(harness, "hello")
+        await harness.wait_until(lambda: bool(harness.server.params_for("turn/start")))
+        harness.server.delta("preview", turn_id=name)
+        echo: JsonObject = {
+            "threadId": harness.server.thread_id,
+            "turnId": name,
+            "item": {"type": "userMessage", "id": "input-item", "clientId": turn.key},
+        }
+        harness.server.emit("item/completed", {**echo, "threadId": "other-thread"})
+        await asyncio.sleep(0)
+        assert harness.of(TurnStarted) == []
+        harness.server.emit("item/completed", echo)
+
+        picked_up = await harness.wait_for_event(InputInContext)
+        assert picked_up.key == turn.key
+        assert harness.of(TurnStarted)[0].provider_turn_id == name
+        assert [receipt.key for receipt in harness.of(InputReceived)] == [turn.key]
+        assert [(delta.turn_id, delta.text) for delta in harness.of(TextDelta)] == [
+            (picked_up.turn_id, "preview")
+        ]
+        assert not gate.done()
+
+        harness.server.complete(turn_id=name)
+        _ = await turn.outcome()
+        gate.set_result(None)
+        assert turn.delivery is not None
+        await asyncio.wait_for(turn.delivery, 2)
+        assert len(harness.of(TurnStarted)) == len(harness.of(TurnCompleted)) == 1
+    finally:
+        await harness.stop()
+
+
+async def test_an_observed_native_turn_has_its_own_events_beside_an_input_turn(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path)
+    try:
+        turn = await send(harness, "foreground")
+        await turn.started()
+        replay(harness.server, "server_started_turn", "start", turn="autonomous")
+        observed = await harness.wait_for_event(
+            TurnStarted, lambda event: event.origin is TurnOrigin.HARNESS
+        )
+        replay(harness.server, "server_started_turn", "activity", turn="autonomous")
+        replay(harness.server, "server_started_turn", "end", turn="autonomous")
+        _ = await harness.wait_for_event(
+            TurnCompleted, lambda event: event.turn_id == observed.turn_id
+        )
+
+        # A replay of the just-completed native turn must not open a new local turn.
+        replay(harness.server, "server_started_turn", "start", turn="autonomous")
+        assert harness.session.active_turn_id == turn.turn_id
+        assert not harness.session.background_work()
+        assert [event.turn_id for event in harness.of(AssistantText)] == [observed.turn_id]
+
+        harness.server.message("foreground reply")
+        harness.server.complete()
+        assert (await turn.outcome()).text == "foreground reply"
+        assert len(harness.of(TurnStarted)) == len(harness.of(TurnCompleted)) == 2
     finally:
         await harness.stop()
