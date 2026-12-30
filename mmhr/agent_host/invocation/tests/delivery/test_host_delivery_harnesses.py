@@ -246,9 +246,9 @@ async def _running(
         writes,
         clock,
         external_driver(writes, clock, adapter, config),
-        policy=policy or ResidentPolicy(),
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        policy=policy or ResidentPolicy(),
     )
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
