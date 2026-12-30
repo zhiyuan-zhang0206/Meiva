@@ -172,6 +172,83 @@ def test_single_window_aggregates_all_metrics_and_excludes_agents(tmp_path: Path
     assert [s.turn_key for s in res.failed_turns] == ["t3", "t2"]
 
 
+def test_inline_question_pairs_only_with_the_next_user_input(tmp_path: Path) -> None:
+    agents_dir = tmp_path / "agents"
+    db = _make_agent_db(
+        agents_dir,
+        _AGENT_A,
+        inbox=[
+            ("user", "user:demo", "prior", "Plan it", "2026-12-26T00:59:00Z"),
+            ("system_notice", "system", "note", "note", "2026-12-26T01:00:00Z"),
+            ("user", "user:demo", "first", "Yes", "2026-12-26T01:01:00Z"),
+            ("user", "user:demo", "second", "Yes", "2026-12-26T01:01:20Z"),
+            ("question_answer", "user:demo", "card", "Yes", "2026-12-26T01:02:00Z"),
+            ("user", "user:demo", "after-card", "Yes", "2026-12-26T01:03:00Z"),
+            ("user", "user:demo", "after-visible", "Yes", "2026-12-26T01:04:00Z"),
+            ("user", "user:demo", "at-tie", "Yes", "2026-12-26T01:05:00.123456Z"),
+            ("user", "user:demo", "after-tie", "Yes", "2026-12-26T01:06:00Z"),
+        ],
+    )
+    _ = _make_agent_db(
+        agents_dir,
+        _AGENT_B,
+        inbox=[("user", "user:demo", "other", "Yes", "2026-12-26T01:00:30Z")],
+    )
+    replies = [
+        (
+            "2026-12-26T00:59:50+00:00",
+            "MEIVA_DISPLAY_TO_USER\n\u8981\u4e0d\u8981\u6211\u73b0\u5728\u5f00\u59cb\uff1f",
+            "prefix",
+        ),
+        ("2026-12-26T01:00:10Z", "MEIVA_HIDE_FROM_USER\nStill working.", None),
+        ("2026-12-26T01:01:45Z", "Should I proceed?", "naive"),
+        ("2026-12-26T01:03:20Z", "Would you like me to continue?", "bridge"),
+        ("2026-12-26T01:03:35Z", "MEIVA_DISPLAY_TO_USER\nIt is done.", "prefix"),
+        ("2026-12-26T01:04:05Z", "MEIVA_HIDE_FROM_USER\nShould I proceed?", "prefix"),
+        ("2026-12-26T01:05:00.123456Z", "Please confirm whether I should proceed.", "naive"),
+        # Late projection still uses the timestamp of the actual reply.
+        ("2026-12-26T01:03:10Z", "Should I change it?", "naive"),
+        ("2026-12-26T01:07:00Z", "Should I deploy?", "naive"),
+    ]
+    with AGENT_DB.write(db, darwin=False, timeout_s=2.0) as conn:
+        for number, (timestamp, payload, mode) in enumerate(replies, start=1):
+            _ = conn.execute(
+                """
+                INSERT INTO timeline_items
+                    (rev, item_id, kind, status, payload, created_at, meta_json)
+                VALUES (1, ?, 'assistant_message', 'completed', ?, ?,
+                        CASE WHEN ? IS NULL THEN '{}' ELSE json_object('reply_mode', ?) END)
+                """,
+                (f"reply-{number}", payload, timestamp, mode, mode),
+            )
+
+    window = read_local_fleet_activity(agents_dir, since=_BASE, observed_at=_OBSERVED)
+    assert [(m.operation_key, m.after_inline_question) for m in window.messages] == [
+        ("other", False),
+        ("first", True),
+        ("second", False),
+        ("card", False),
+        ("after-card", False),
+        ("after-visible", False),
+        ("at-tie", False),
+        ("after-tie", True),
+    ]
+
+    # Starting a new page after the first reply must not pair it with a spent prompt.
+    since = _BASE + timedelta(minutes=1)
+    next_page = read_local_fleet_activity(
+        agents_dir, since=since, observed_at=_OBSERVED, exclude_agents=frozenset({_AGENT_B})
+    )
+    assert [(m.operation_key, m.after_inline_question) for m in next_page.messages] == [
+        ("second", False),
+        ("card", False),
+        ("after-card", False),
+        ("after-visible", False),
+        ("at-tie", False),
+        ("after-tie", True),
+    ]
+
+
 def _failed_keys(tmp_path: Path) -> tuple[int, int, list[tuple[str, str]]]:
     res = read_local_fleet_activity(tmp_path / "agents", since=_BASE, observed_at=_OBSERVED)
     assert res.metrics.failed_turns == sum(agent.failed_turns for agent in res.top_agents)

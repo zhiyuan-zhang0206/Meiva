@@ -75,6 +75,7 @@ def _snap(host: str, agent: UUID, ts: datetime, cost: float, turns: int) -> Flee
                 operation_key=f"op-{host}",
                 received_at=ts,
                 text=f"msg-{host}",
+                after_inline_question=host == "node-b",
             ),
         ),
         metrics_by_host={host: metrics},
@@ -130,6 +131,19 @@ def _peer_reply_json(base: FleetActivitySnapshot, node: str) -> bytes:
         .model_dump_json()
         .encode()
     )
+
+
+def test_inline_question_signal_survives_the_peer_wire() -> None:
+    with_signal = _snap("node-b", _AGENT_B, _BASE, 0.75, 5)
+    peer_payload = _peer_reply_json(with_signal, "node-b")
+    (after_question,) = PeerFleetActivitySnapshot.model_validate_json(peer_payload).messages
+    assert after_question.after_inline_question is True
+
+    without_signal = _snap("node-a", _AGENT_A, _BASE, 0.25, 3)
+    older_shape = _peer_reply_json(without_signal, "node-a")
+    (ordinary,) = PeerFleetActivitySnapshot.model_validate_json(older_shape).messages
+    assert b"after_inline_question" not in older_shape
+    assert ordinary.after_inline_question is False
 
 
 async def test_query_cluster_merges_metrics_cursors_and_marks_offline() -> None:

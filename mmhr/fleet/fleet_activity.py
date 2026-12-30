@@ -162,6 +162,7 @@ def build_local_fleet_activity_reader(
                 operation_key=item.operation_key,
                 received_at=item.received_at,
                 text=item.text,
+                after_inline_question=item.after_inline_question,
             )
             for item in local.messages
         )

@@ -1,10 +1,11 @@
 exports = ["config.py", "peer_activity.py", "planner.py"]
 
 [uses]
-"planner.py" = ["config.py", "peer_activity.py", "question_answers.py"]
+"planner.py" = ["config.py", "inline_approvals.py", "peer_activity.py", "question_answers.py"]
 
 [purity]
 "config.py" = "strict"
+"inline_approvals.py" = "strict"
 "planner.py" = "strict"
 "question_answers.py" = "strict"
 "peer_activity.py" = "strict"

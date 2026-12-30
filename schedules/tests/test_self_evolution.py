@@ -62,14 +62,16 @@ def _row(
     received_at: str | None = None,
     label: str | None = "worker",
     operation_key: str | None = None,
+    agent: str = _OWNER_UUID,
+    after_inline_question: bool = False,
 ) -> UserMessageRow:
     minute = inbox_id % 60
     hour = (inbox_id // 60) % 24
     ts = received_at or f"2026-12-26T{hour:02d}:{minute:02d}:00+00:00"
     return UserMessageRow(
         host=host,
-        agent=_OWNER_UUID,
-        alias=101,
+        agent=agent,
+        alias=101 if agent == _OWNER_UUID else 202,
         label=label,
         inbox_id=inbox_id,
         kind=kind,
@@ -77,6 +79,7 @@ def _row(
         operation_key=operation_key or f"user-send-{inbox_id}",
         received_at=ts,
         text=text,
+        after_inline_question=after_inline_question,
     )
 
 
@@ -424,6 +427,18 @@ def test_non_message_trigger_writes_three_private_files_and_holds_offline_cursor
         "overall": {"total_answers": 0, "direct_approvals": 0, "direct_approval_rate": None},
         "by_category": {},
     }
+    assert summary.inline_approvals is not None
+    assert summary.inline_approvals.model_dump() == {
+        "overall": {
+            "user_messages_after_questions": 0,
+            "short_approvals": 0,
+            "short_approval_rate": None,
+        },
+        "by_agent": (),
+        "samples": (),
+    }
+    older_summary = summary.model_dump_json(exclude={"inline_approvals"})
+    assert ActivitySummary.model_validate_json(older_summary).inline_approvals is None
 
     manifest = BatchManifest.model_validate_json(manifest_file.read_bytes())
     assert manifest.message_count == 0
@@ -575,6 +590,69 @@ def test_blank_comment_does_not_prevent_direct_approval() -> None:
 
     assert isinstance(decision, TriggerDecision)
     assert decision.activity_summary.question_answers.overall.direct_approval_rate == 1.0
+
+
+def test_inline_approvals_are_diagnostic_with_content_free_audit_pointers() -> None:
+    messages = (
+        _row(1, text="\u597d\uff0c\u53ef\u4ee5\u3002", after_inline_question=True),
+        _row(2, text="YES, please!", after_inline_question=True),
+        _row(3, text="1. Inject it. 2. Add tests.", after_inline_question=True),
+        _row(4, text="No, wait.", after_inline_question=True),
+        _row(
+            5, text="\u597d\u3002\u5148\u505a\u53e6\u4e00\u4e2a\u3002", after_inline_question=True
+        ),
+        _row(6, text="Go ahead."),
+        _row(7, text="\u597d", kind="question_answer", after_inline_question=True),
+        _row(8, text="\u597d", operation_key="probe-inline", after_inline_question=True),
+        _row(
+            9,
+            text="\u76f4\u63a5\u8dd1",
+            agent=_OTHER_UUID,
+            host="node-b",
+            after_inline_question=True,
+        ),
+        _row(10, text="\u597d", label="TEST-inline", after_inline_question=True),
+        _row(11, text="Go ahead.\nUse the staging account.", after_inline_question=True),
+        _row(12, text="\u597d\uff0c\u8bd5\u8bd5\u770b", after_inline_question=True),
+        _row(13, text="\u5168\u90e8\u90fd\u505a\u5440", after_inline_question=True),
+    )
+    config = SelfEvolutionConfig(owner_agent="1289")
+    state = SelfEvolutionState()
+    snapshot = FleetActivitySnapshot(
+        observed_at="2026-12-26T08:00:00+00:00",
+        messages=tuple(reversed(messages)),
+    )
+    assert isinstance(plan_round(config, state, snapshot), WaitDecision)
+    decision = plan_round(config, state, snapshot, force=True)
+    assert isinstance(decision, TriggerDecision)
+    panel = decision.activity_summary.inline_approvals
+    assert panel is not None
+    assert panel.overall.model_dump() == {
+        "user_messages_after_questions": 9,
+        "short_approvals": 5,
+        "short_approval_rate": 5 / 9,
+    }
+    assert [
+        (agent.host, agent.agent, agent.counts.short_approvals) for agent in panel.by_agent
+    ] == [
+        ("node-a", _OWNER_UUID, 4),
+        ("node-b", _OTHER_UUID, 1),
+    ]
+    assert [sample.inbox_id for sample in panel.samples] == [1, 2, 9, 12, 13]
+    assert panel.samples[2].model_dump() == {
+        "host": "node-b",
+        "agent": _OTHER_UUID,
+        "alias": 202,
+        "label": "worker",
+        "inbox_id": 9,
+    }
+
+    excluded = plan_round(SelfEvolutionConfig(owner_agent=_OTHER_UUID), state, snapshot, force=True)
+    assert isinstance(excluded, TriggerDecision)
+    excluded_panel = excluded.activity_summary.inline_approvals
+    assert excluded_panel is not None
+    assert excluded_panel.overall.user_messages_after_questions == 8
+    assert all(sample.agent == _OWNER_UUID for sample in excluded_panel.samples)
 
 
 def test_run_round_missing_config_exits_cleanly(tmp_path: Path) -> None:
