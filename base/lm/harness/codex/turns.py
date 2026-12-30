@@ -6,6 +6,7 @@ from enum import StrEnum
 from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import TurnFields, assistant_text, codex_error_code
+from base.lm.harness.session import SessionTotals
 
 
 class NotificationKind(StrEnum):
@@ -84,7 +85,9 @@ class ErrorReport:
 @dataclass(frozen=True, slots=True)
 class TurnRecord:
     usage: Usage = field(default_factory=Usage)
-    text: str = ""
+    # Desktop supplies an ordered sequence from history. The resident adapter
+    # keeps only its latest diagnostic message in this slot.
+    parts: tuple[str, ...] = ()
     has_final: bool = False
     denials: tuple[str, ...] = ()
     reply_blocks: frozenset[str] = frozenset()
@@ -95,7 +98,7 @@ class TurnRecord:
     def with_text(self, text: str, *, final: bool) -> TurnRecord:
         if not final and self.has_final:
             return self
-        return replace(self, text=text, has_final=final)
+        return replace(self, parts=(text,), has_final=final)
 
     def with_reply_item(self, kind: NotificationKind, params: RequestParams) -> TurnRecord:
         payload = as_object(params.get("item"))
@@ -109,6 +112,16 @@ class TurnRecord:
 
     def with_denial(self, denial: str) -> TurnRecord:
         return replace(self, denials=(*self.denials, denial))
+
+    @property
+    def text(self) -> str:
+        return "\n".join(self.parts).strip()
+
+
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    completed: TurnCompleted
+    totals: SessionTotals
 
 
 # meiva:note
@@ -165,11 +178,12 @@ def settle(
     session_id: str | None,
     turn: RequestParams,
     record: TurnRecord,
-) -> TurnCompleted:
+    totals: SessionTotals,
+) -> Settlement:
     fields = TurnFields.parse(turn)
     interrupted = fields.status == "interrupted"
     is_error = fields.status in {"failed", "interrupted"} or fields.error_message is not None
-    return TurnCompleted(
+    completed = TurnCompleted(
         turn_id=turn_id,
         session_id=session_id,
         text=record.text,
@@ -185,3 +199,4 @@ def settle(
         cumulative_cost_usd=None,
         permission_denials=record.denials,
     )
+    return Settlement(completed=completed, totals=totals.with_turn(record.usage, None))

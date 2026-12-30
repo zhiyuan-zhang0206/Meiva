@@ -270,6 +270,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             return None
         path = self._resume_record_path if session_id == self._resume_candidate else None
         if path is None:
+            if not self._environ.get("HOME"):
+                return None
             path = project_record_path(claude_home(self._environ), self.config.cwd, session_id)
         # The write needs a before-image to exclude replayed rows. Only the fixed
         # tail anchor is read here, with project lookup and append scanning off the write path.

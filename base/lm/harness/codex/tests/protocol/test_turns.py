@@ -9,6 +9,7 @@ from base.lm.harness.codex.turns import (
     inbound,
     settle,
 )
+from base.lm.harness.session import SessionTotals
 
 
 def test_every_read_notification_is_classified_by_its_method() -> None:
@@ -85,13 +86,14 @@ def test_a_completed_turn_reports_its_native_outcome() -> None:
         .with_text("All clear.", final=True)
         .with_denial("file change")
     )
-    completed = settle(
+    settlement = settle(
         turn_id="turn-1",
         session_id="thread-1",
         turn={"id": "codex-turn-1", "status": "completed", "durationMs": 12},
         record=record,
+        totals=SessionTotals(input_tokens=5, turns=2),
     )
-    assert completed == TurnCompleted(
+    assert settlement.completed == TurnCompleted(
         turn_id="turn-1",
         session_id="thread-1",
         text="All clear.",
@@ -106,16 +108,30 @@ def test_a_completed_turn_reports_its_native_outcome() -> None:
         cumulative_cost_usd=None,
         permission_denials=("file change",),
     )
+    assert settlement.totals.input_tokens == 125
+    assert settlement.totals.turns == 3
+
+
+def test_desktop_history_settles_the_recorded_sequence() -> None:
+    settlement = settle(
+        turn_id="turn-1",
+        session_id="thread-1",
+        turn={"status": "completed"},
+        record=TurnRecord(parts=("first recorded message", "second recorded message")),
+        totals=SessionTotals(),
+    )
+    assert settlement.completed.text == "first recorded message\nsecond recorded message"
 
 
 def test_only_the_server_status_marks_a_turn_interrupted() -> None:
-    completed = settle(
+    settlement = settle(
         turn_id="turn-3",
         session_id="thread-1",
         turn={"status": "interrupted"},
         record=TurnRecord(),
+        totals=SessionTotals(),
     )
-    assert (completed.interrupted, completed.is_error) == (True, True)
+    assert settlement.completed.interrupted and settlement.completed.is_error
 
 
 def test_a_quota_error_code_survives_notification_and_turn_settlement() -> None:
@@ -128,10 +144,11 @@ def test_a_quota_error_code_survives_notification_and_turn_settlement() -> None:
     notice = {"threadId": "thread-a", "turnId": "turn-a", "willRetry": False, "error": error}
     assert error_report(notice) == ErrorReport("credits exhausted", "turn-a", "usageLimitExceeded")
     assert error_report({**notice, "willRetry": True}) is None
-    completed = settle(
+    settlement = settle(
         turn_id="turn-a",
         session_id="thread-a",
         turn={"status": "failed", "error": error},
         record=TurnRecord(),
+        totals=SessionTotals(),
     )
-    assert completed.error_code == "usageLimitExceeded"
+    assert settlement.completed.error_code == "usageLimitExceeded"

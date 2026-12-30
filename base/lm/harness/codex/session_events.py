@@ -337,18 +337,19 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
         self._ledger, first = self._ledger.end_turn(provider_name)
         if first is None:
             return
-        completed = settle(
+        settlement = settle(
             turn_id=local,
             session_id=self._session_id,
             turn=message.turn,
             record=self._turn_record(local),
+            totals=self._totals,
         )
         _ = self._records.pop(local, None)
         _ = self._turn_baselines.pop(local, None)
         self._ended_turn_names.add(provider_name)
-        self._totals = self._totals.with_turn(completed.usage, None)
+        self._totals = settlement.totals
         self._interrupting.discard(provider_name)
-        self._emit(replace(completed, generation=self.generation))
+        self._emit(replace(settlement.completed, generation=self.generation))
         if ticket is not None:
             self._complete(ticket)
         else:

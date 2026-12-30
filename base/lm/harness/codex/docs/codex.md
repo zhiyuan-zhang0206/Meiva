@@ -104,7 +104,8 @@ matching opening user item establishes strong `InputReceived`. A parent
 for its native turn. A turn that completes with an unconfirmed input reports
 `InputLost` before `TurnCompleted`. The host can submit it again after proving absence from its
 [rollout](rollout.md). Live completion carries the latest reply and aggregate usage for diagnostics.
-Rollout rows supply the sequence of replies, tool activity and model calls.
+Rollout rows supply the sequence of replies, tool activity and model calls. The desktop
+Bridge passes its ordered historical replies to the shared settlement function.
 
 ## Compaction and context usage
 
