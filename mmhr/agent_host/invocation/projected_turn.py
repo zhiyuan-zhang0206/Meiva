@@ -257,6 +257,8 @@ class RecordScan:
     """Model calls the record holds beside its turns; an external harness's turns carry their own."""
     unfinished: tuple[str, ...] = ()
     """The keys of read inputs whose turn has no recorded end, in a record without a writer."""
+    verified_absent: frozenset[str] = frozenset()
+    """Offered keys that a readable, fenced record verified it never consumed."""
 
 
 def normalize_projected_timestamp(value: str | None, name: str) -> str | None:

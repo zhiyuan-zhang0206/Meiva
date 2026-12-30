@@ -1,21 +1,43 @@
 """What a scan of Meiva Harness records says of inputs whose outcome it cannot tell."""
 
+import asyncio
 import sys
 from pathlib import Path
+from uuid import UUID
 
-from base.api_contracts.harness.arp.jsonl import RECORD_BATCH_LIMIT
+from base.agents.messages.reply_intent import DISPLAY_TO_USER
+from base.api_contracts.harness.arp.events import (
+    SessionStarted,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+    Usage,
+)
+from base.api_contracts.harness.arp.jsonl import (
+    RECORD_BATCH_LIMIT,
+    CommittedInput,
+    CommittedTurn,
+    TurnRef,
+    dump_event,
+    input_uuid,
+)
 from base.clock.tests.fakes import system_clock
 from base.lm.pricing.archive import load_price_book
+from base.packages.skills.indexing import converge_skills
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
-from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_driver import HostDrivers
+from mmhr.agent_host.invocation.external.meiva_harness_records import checkpoint_database
+from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
+from mmhr.agent_host.invocation.host_runtime.serve.delivery_build import build_host_drivers
 from mmhr.agent_host.invocation.host_runtime.tests.meiva_config_fixture import (
     meiva_config,
 )
+from mmhr.agent_host.invocation.settlement.delivery_store import combined_input_key
 from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
+from mmhr.agent_host.invocation.settlement.projection_store import read_projected_turn_for_inbox
 from mmhr.domain.peer_contract.tests.ids import AGENT
 
-from ..host_fixture import fixture_host
+from ..host_fixture import fixture_host, submit_chat
 from .runtime_fixture import on_meiva
 
 # Answers as `meiva-harness --records`: the checkpoint of the key `broken` is damaged, the turn of the
@@ -73,8 +95,15 @@ def test_a_scan_names_the_inputs_it_cannot_tell_the_outcome_of(tmp_path: Path) -
     assert damaged.input_keys == ("broken",) and "damaged checkpoint" in damaged.detail
     assert unread.input_keys is None and "unreadable database" in unread.detail
 
+    assert not scan.verified_absent
+    database = checkpoint_database(config.meiva_home, AGENT)
+    database.parent.mkdir(parents=True)
+    database.touch()
+    assert sessions.scan_record(AGENT, first).verified_absent == frozenset(first[2:])
+
     live = sessions.scan_record(AGENT, first, writer_alive=True)
     assert live.unfinished == () and [gap.input_keys for gap in live.gaps] == [("broken",)]
+    assert not live.verified_absent
 
 
 def _record_cli(home: Path) -> Path:
@@ -96,12 +125,11 @@ async def test_clean_host_startup_books_both_pages_of_inputless_calls_once(tmp_p
             clock=runtime.clock,
             input_context=input_context(agent.writes, runtime.clock),
         )
-        driver = HostDrivers(
+        driver = build_host_drivers(
             agent.writes,
             runtime,
             sessions,
             RecordedCallBooks(agent.writes, load_price_book()),
-            lambda _agent, _harness: None,
         )
         assert await driver.startup(AGENT) == frozenset()
     with agent.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
@@ -109,3 +137,108 @@ async def test_clean_host_startup_books_both_pages_of_inputless_calls_once(tmp_p
             "SELECT call_id, turn_inbox_id, tokens_in, tokens_out, cost_usd "
             "FROM host_llm_usage_ledger ORDER BY call_id"
         ).fetchall() == [("compact-0", 0, 10, 2, 0.5), ("compact-1", 0, 10, 2, 0.5)]
+
+
+_NATIVE_SESSION = r"""
+if sys.argv[1] == "session":
+    sys.stdout.buffer.write({ready!r})
+    sys.stdout.buffer.flush()
+    offered = 0
+    for line in sys.stdin:
+        command = json.loads(line)["command"]
+        with open("native-commands", "a") as log:
+            log.write(command["type"] + "\n")
+        if command["type"] != "input":
+            continue
+        offered += 1
+        if offered == 1:
+            sys.stdout.buffer.write({first!r})
+            sys.stdout.buffer.flush()
+        else:
+            print(json.dumps({{"version": 3, "event": {{
+                "type": "turn_started", "turn_id": "second", "origin": "input",
+                "keys": [command["key"]], "generation": 1,
+            }}}}), flush=True)
+    with open("native-commands", "a") as log:
+        log.write("EOF\n")
+    sys.exit(0)
+"""
+
+
+async def test_native_commit_and_eof_use_the_managed_delivery_lane(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    agent = on_meiva(home)
+    _ = converge_skills(home / "skills", {})
+    runtime = agent.boot()
+    inbox_id = submit_chat(agent.writes, "First input")
+    key = combined_input_key(AGENT, [inbox_id])
+    identity = str(AGENT)
+    committed = CommittedTurn(
+        ref=TurnRef(session_id=identity, turn_id="first", checkpoint_id="sealed"),
+        status="completed",
+        started_at=None,
+        ended_at=runtime.clock.now(),
+        inputs=(
+            CommittedInput(input_key=key, input_uuid=UUID(input_uuid(key)), inbox_id=inbox_id),
+        ),
+        reply=f"{DISPLAY_TO_USER}\nFirst reply",
+        items=(),
+        context=None,
+    )
+    terminal = TurnCompleted(
+        "first",
+        identity,
+        "",
+        "success",
+        False,
+        False,
+        "end_turn",
+        1,
+        0,
+        Usage(),
+        None,
+        None,
+        (),
+        committed=committed,
+    )
+    frames = dump_event(TurnStarted("first", TurnOrigin.INPUT, (key,), 1)) + dump_event(terminal)
+    cli = _NATIVE_SESSION.format(
+        ready=dump_event(SessionStarted(identity, None, None)), first=frames
+    )
+    header, records = _HARNESS.format(python=sys.executable).split("request = ", 1)
+    executable = home / "meiva-harness"
+    _ = executable.write_text(header + cli + "request = " + records, encoding="utf-8")
+    executable.chmod(0o755)
+
+    config = meiva_config(home, executable)
+    sessions = MeivaHarnessSessions(
+        lambda _: config,
+        agent.writes,
+        clock=runtime.clock,
+        input_context=input_context(agent.writes, runtime.clock),
+    )
+    driver = build_host_drivers(
+        agent.writes, runtime, sessions, RecordedCallBooks(agent.writes, load_price_book())
+    )
+    delivery = DeliveryService(
+        agent.writes, runtime.clock, driver, mint_selection=lambda: "selection", admit=driver.ready
+    )
+    wake, stop = asyncio.Event(), asyncio.Event()
+    lane = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
+    try:
+        async with asyncio.timeout(8):
+            while True:
+                with agent.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                    turn = read_projected_turn_for_inbox(conn, inbox_id)
+                if turn is not None and turn.reply_item_id is not None:
+                    assert turn.result.checkpoint_id == "sealed"
+                    break
+                await asyncio.sleep(0.01)
+            _ = submit_chat(agent.writes, "Second input")
+            wake.set()
+            while delivery.running_turn_id(AGENT) is None:
+                await asyncio.sleep(0.01)
+    finally:
+        stop.set()
+        await asyncio.wait_for(lane, 8)
+    assert (home / "native-commands").read_text().splitlines() == ["input", "input", "EOF"]

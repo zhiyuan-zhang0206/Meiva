@@ -14,6 +14,7 @@ from base.clock.tests.fakes import system_clock
 from base.lm.pricing import PriceBook
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalNode,
@@ -24,6 +25,7 @@ from mmhr.agent_host.invocation.host_runtime.config import AgentConfig
 from mmhr.agent_host.invocation.host_runtime.host_db.fleet_aliases import (
     FleetAliasStore,
 )
+from mmhr.agent_host.invocation.host_runtime.interactions.runtime_overrides import RuntimeHarnesses
 from mmhr.agent_host.invocation.host_runtime.registry.host_registry import (
     HostRegistry,
 )
@@ -38,7 +40,6 @@ from mmhr.agent_host.invocation.projected_turn import (
 )
 from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.settlement.delivery_projection import (
-    RecordProfile,
     TurnEvidencePlan,
     write_projection,
 )
@@ -201,20 +202,15 @@ def external_driver(
     profile: HostHarnessConfig,
     *,
     prices: PriceBook | None = None,
-) -> HostDrivers:
+    meiva: MeivaHarnessSessions | None = None,
+) -> tuple[HostDrivers, RuntimeHarnesses]:
     from base.lm.pricing.archive import load_price_book
-    from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
     from mmhr.agent_host.invocation.host_runtime.config import (
         AgentConfig,
         HostConfig,
     )
-    from mmhr.agent_host.invocation.host_runtime.interactions.runtime_overrides import (
-        RuntimeHarnesses,
-        RuntimeStore,
-    )
-    from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_driver import (
-        HostDrivers,
-    )
+    from mmhr.agent_host.invocation.host_runtime.interactions.runtime_overrides import RuntimeStore
+    from mmhr.agent_host.invocation.host_runtime.serve.delivery_build import build_host_drivers
 
     entry = AgentConfig(
         agent=AGENT,
@@ -240,15 +236,13 @@ def external_driver(
         ),
         clock,
     )
-    meiva = MeivaHarnessSessions(
+    native = meiva or MeivaHarnessSessions(
         lambda _: None, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    return HostDrivers(
+    driver = build_host_drivers(
         writes,
         runtime,
-        meiva,
+        native,
         RecordedCallBooks(writes, prices or load_price_book(), booked_from=_EPOCH),
-        lambda _agent, _harness: RecordProfile(
-            profile.harness.value, provider_home=profile.provider_home, workspace=profile.workspace
-        ),
     )
+    return driver, runtime

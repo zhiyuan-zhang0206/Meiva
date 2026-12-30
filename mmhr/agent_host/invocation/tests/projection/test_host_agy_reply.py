@@ -127,7 +127,8 @@ async def test_antigravity_resident_stream_reads_record_confirmed_inputs(
         clock=system_clock(),
         input_context=input_context(writes, system_clock()),
     )
-    assert recovered.bound_sessions(AGENT, source) == (identity,)
+    bound = recovered.session_binding(AGENT, source)
+    assert bound is not None and bound.session_id == identity
     try:
         events = session.events()
         for member, reply in (

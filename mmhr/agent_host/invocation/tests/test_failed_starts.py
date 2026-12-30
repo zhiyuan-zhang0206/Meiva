@@ -73,7 +73,7 @@ def _service(
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    driver = external_driver(writes, clock, adapter, config)
+    driver, _ = external_driver(writes, clock, adapter, config)
     return DeliveryService(
         writes,
         clock,

@@ -21,6 +21,7 @@ from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of, object_sequence
+from base.lm.harness.protocol import HarnessSession
 from base.lm.pricing.archive import load_price_book
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -111,6 +112,7 @@ class _Host:
         worker: asyncio.Task[None],
     ) -> None:
         self.reader: ProjectionReader
+        self.sessions: dict[HarnessSession, HostHarnessAdapter]
         self.root, self.writes, self.config = root, writes, config
         self.adapter, self.driver, self.delivery = adapter, driver, delivery
         self.wake, self.stop, self.worker = wake, stop, worker
@@ -178,7 +180,7 @@ async def _process(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
     prices = load_price_book()
-    driver = external_driver(writes, clock, adapter, config, prices=prices)
+    driver, runtime = external_driver(writes, clock, adapter, config, prices=prices)
 
     async def previous_turn(agent: UUID) -> PreviousTurn | None:
         with writes.local_turn_transaction(agent, write=False) as (conn, _):
@@ -199,7 +201,8 @@ async def _process(
     wake.set()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     host = _Host(rig.root, writes, config, adapter, driver, delivery, wake, stop, worker)
-    host.reader = driver.harness.projection
+    host.reader = runtime.projection
+    host.sessions = runtime.sessions
     try:
         yield host
     finally:
@@ -230,7 +233,8 @@ async def test_a_session_stopped_before_its_first_input_starts_fresh(tmp_path: P
     async with _process(rig, block_new_claims=lambda: bool(_launches(config))) as first:
         only = first.accept("First input", InboxDelivery.STEER)
         await _wait_until(
-            lambda: bool(first.adapter.bound_sessions(AGENT, source)), "the session never bound"
+            lambda: first.adapter.session_binding(AGENT, source) is not None,
+            "the session never bound",
         )
     ((mode, session),) = _launches(config)
     assert mode == "new"
@@ -283,7 +287,7 @@ async def test_a_record_without_the_last_completed_turn_refuses_the_first_sessio
         await second.delivery.quiesce(AGENT)
         assert _refusals(second.writes) == []
         pending = second.accept("Second input", InboxDelivery.STEER)
-        await _wait_until(lambda: AGENT in second.driver.config_halts, "no halt")
+        await _wait_until(lambda: bool(_refusals(second.writes)), "no halt")
         for _ in range(3):
             second.wake.set()
             await asyncio.sleep(0.1)
@@ -588,7 +592,7 @@ async def test_an_own_turn_that_compacted_leaves_no_gap(tmp_path: Path, read_ear
         await _wait_record(host, "compacting background done")
         if read_early:
             # The reading the compaction asked for can find the turn closed before the CLI says so.
-            (session,) = host.driver.harness.sessions
+            (session,) = host.sessions
             _ = await host.driver.project(
                 AGENT, session, writer_alive=True, terminal=None, submitted=()
             )

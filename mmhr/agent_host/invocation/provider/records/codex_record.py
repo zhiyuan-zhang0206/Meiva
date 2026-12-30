@@ -168,6 +168,7 @@ class CodexRecordAnalysis:
     # Per turn, the claim its rows were checked against and the error that was found. The rows of a
     # turn are read once for this, not at every scan.
     checked: dict[str, tuple[_TurnClaim, str | None]]
+    complete: bool
 
 
 class CodexRecordReader:
@@ -245,7 +246,7 @@ class CodexRecordReader:
             return turn
         return replace(turn, origin=TurnOrigin.HARNESS)
 
-    def analysis(self, rows: SpanRows) -> CodexRecordAnalysis:
+    def analysis(self, rows: SpanRows, *, complete: bool) -> CodexRecordAnalysis:
         if not self._header_end:
             raise CodexHostRecordError("Codex rollout has no session header")
         ledger = self._turns.ledger()
@@ -262,6 +263,7 @@ class CodexRecordReader:
             {turn: (times[0], times[1]) for turn, times in self._timestamps.items()},
             dict(self._failures),
             self._checked,
+            complete,
         )
 
 
@@ -288,7 +290,9 @@ def _read_archive(path: Path, session_id: str, keys: tuple[str, ...]) -> CodexRe
         raise CodexHostRecordError("Compressed Codex rollout exceeds its read budget")
     reader = CodexRecordReader(session_id, keys)
     reader.take(0, data)
-    return reader.analysis(SpanRows(lambda span: data[span.offset : span.end], _span_rows))
+    return reader.analysis(
+        SpanRows(lambda span: data[span.offset : span.end], _span_rows), complete=True
+    )
 
 
 def follow_codex_record(
@@ -310,7 +314,8 @@ def follow_codex_record(
             held, plain, stream, keys, lambda: CodexRecordReader(session_id, keys)
         )
     rows = SpanRows(file_span(plain, reading.mark.info), _span_rows)
-    return reading.reader.analysis(rows), reading
+    complete = reading.mark.end == reading.mark.info.st_size
+    return reading.reader.analysis(rows, complete=complete), reading
 
 
 def analyze_codex_record(

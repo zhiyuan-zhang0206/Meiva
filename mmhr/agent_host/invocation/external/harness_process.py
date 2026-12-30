@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from uuid import UUID
 
@@ -12,12 +13,16 @@ from base.host.env.harness.owned_tree import (
     capture_owned_tree,
     stop_owned_tree,
 )
-from base.host.env.process_lifecycle import ProcessKind, stop_plan
+from base.host.env.process_lifecycle import ProcessKind, StopPlan, stop_plan
 from base.lm.harness.session.failure import HarnessStillRunningError
 from base.log import logger
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL
 from mmhr.agent_host.invocation.harness_process_store import read_harness_process
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
+
+
+def _stop_tree(tree: OwnedTree, plan: StopPlan) -> OwnedStop:
+    return stop_owned_tree(tree, plan=plan, process_control=SYSTEM_PROCESS_CONTROL)
 
 
 # meiva:note
@@ -27,8 +32,14 @@ from mmhr.agent_host.invocation.host_local import HostLocalWrites
 # the session's record, tells the Agent about the stop, or opens the session again.
 # meiva:link docs/decisions/runtime/processes/2026-12-23-the-old-harness-process-ends-before-the-session-resumes.md
 class HarnessProcessRecord:
-    def __init__(self, writes: HostLocalWrites) -> None:
+    def __init__(
+        self,
+        writes: HostLocalWrites,
+        *,
+        stop_tree: Callable[[OwnedTree, StopPlan], OwnedStop] = _stop_tree,
+    ) -> None:
         self._writes = writes
+        self._stop_tree = stop_tree
         # What this Host installed. A kill at the end of a stop uses it: the database, or the lock
         # around it, can be what the stop hangs on.
         self._installed: dict[UUID, OwnedTree] = {}
@@ -54,7 +65,7 @@ class HarnessProcessRecord:
         waiting for the database. The record stays until `reap` finds them gone."""
         tree = self._installed.get(agent)
         if tree is not None:
-            _stop(agent, tree, at_once=True)
+            _stop(agent, tree, self._stop_tree, at_once=True)
 
     def reap(self, agent: UUID) -> None:
         """Stop the recorded process and its children, or raise `HarnessStillRunningError`."""
@@ -62,7 +73,7 @@ class HarnessProcessRecord:
             tree = read_harness_process(conn)
         if tree is None:
             return
-        _stop(agent, tree, at_once=False)
+        _stop(agent, tree, self._stop_tree, at_once=False)
         with self._writes.local_turn_transaction(agent, write=True) as (conn, _):
             _ = conn.execute(
                 "DELETE FROM host_harness_process WHERE singleton = 1 AND pid = ? AND started_at = ?",
@@ -72,13 +83,19 @@ class HarnessProcessRecord:
             del self._installed[agent]
 
 
-def _stop(agent: UUID, tree: OwnedTree, *, at_once: bool) -> None:
+def _stop(
+    agent: UUID,
+    tree: OwnedTree,
+    stop_tree: Callable[[OwnedTree, StopPlan], OwnedStop],
+    *,
+    at_once: bool,
+) -> None:
     # The signals and their waits are the same for every harness.
     plan = stop_plan(ProcessKind.EXTERNAL_CLI, harness="antigravity")
     if at_once:
         plan = replace(plan, signal=plan.kill_signal)
     try:
-        stopped = stop_owned_tree(tree, plan=plan, process_control=SYSTEM_PROCESS_CONTROL)
+        stopped = stop_tree(tree, plan)
     except OwnedTreeSurvivedError as error:
         raise HarnessStillRunningError(error.survivors) from error
     if stopped is OwnedStop.FOREIGN:

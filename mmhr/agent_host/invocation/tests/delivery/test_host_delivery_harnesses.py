@@ -34,6 +34,7 @@ from base.api_contracts.harness.arp.jsonl import (
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
+from base.lm.harness.antigravity.transcript.input_store import LEDGER_NAME, load_ledger
 from base.lm.harness.delivery import HarnessInput
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
@@ -43,6 +44,7 @@ from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.startup import 
     record_observations,
 )
 from mmhr.agent_host.invocation.host_runtime.tests.host_fixture import external_driver
+from mmhr.agent_host.invocation.host_runtime.tests.managed.stop_fixture import undecided
 from mmhr.agent_host.invocation.projected_turn import (
     ProjectedHarness,
     ProjectedTurnResult,
@@ -116,7 +118,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    driver = external_driver(writes, clock, adapter, config)
+    driver, runtime = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
@@ -141,7 +143,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
                 second,
             )
             assert list(read_delivery_batches(conn).values()) == [(first, second)]
-        reply = await driver.harness.projection.read_latest_reply(AGENT)
+        reply = await runtime.projection.read_latest_reply(AGENT)
         assert reply is not None
         order = ("Standing context from", "SDK guidance", "first agy input", "second agy input")
         assert sorted(order, key=reply.index) == list(order)
@@ -178,7 +180,7 @@ async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: P
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    driver = external_driver(writes, clock, adapter, config)
+    driver, _ = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
@@ -240,7 +242,7 @@ async def _running(root: Path) -> AsyncGenerator[HostLocalWrites]:
     delivery = DeliveryService(
         writes,
         clock,
-        external_driver(writes, clock, adapter, config),
+        external_driver(writes, clock, adapter, config)[0],
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
@@ -368,7 +370,7 @@ for line in sys.stdin:
 
 
 @pytest.mark.parametrize("harness", [Harness.ANTIGRAVITY, Harness.CODEX])
-async def test_a_harness_that_always_dies_before_it_reads_is_not_started_forever(
+async def test_a_harness_that_dies_without_a_record_does_not_repeat_its_offers(
     tmp_path: Path, harness: Harness
 ) -> None:
     root = tmp_path.resolve()
@@ -392,7 +394,7 @@ async def test_a_harness_that_always_dies_before_it_reads_is_not_started_forever
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    driver = external_driver(writes, clock, adapter, config)
+    driver, _ = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
@@ -407,28 +409,31 @@ async def test_a_harness_that_always_dies_before_it_reads_is_not_started_forever
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
-        for tries, prompt in ((4, "hello"), (8, "hello again")):
-            turn = await wait_turn(writes, accept(writes, prompt, InboxDelivery.QUEUE))
-            assert turn.status is ProjectedTurnStatus.FAILED
+        for tries, prompt in enumerate(("hello", "hello again"), start=1):
+            inbox_id = accept(writes, prompt, InboxDelivery.QUEUE)
+            await wait_for(
+                lambda item=inbox_id: any(f"inbox #{item}:" in note for note in undecided(writes)),
+                "the input with no record was not held",
+            )
             for _ in range(5):
                 wake.set()
-                await asyncio.sleep(0.2)
-            # Each message gets the same four tries.
-            assert launches() == tries
+                await asyncio.sleep(0.05)
+            with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                assert read_projected_turn_for_inbox(conn, inbox_id) is None
+                batches = read_delivery_batches(conn)
+            if harness is Harness.CODEX:
+                assert launches() == tries
+            else:
+                # Agy also starts a turn for the stop note. Count sends that carry the user input.
+                sends = (
+                    sent for path in root.rglob(LEDGER_NAME) for sent in load_ledger(path).sent
+                )
+                assert sum(inbox_id in batches[sent.key] for sent in sends) == 1
     finally:
         stop.set()
         wake.set()
         delivery.wake_all()
         await asyncio.wait_for(worker, WAIT_S)
-    with AGENT_DB.read(writes.node.agent_state_dir / str(AGENT) / "agent.db", timeout_s=2) as conn:
-        notes = [
-            item.payload
-            for item in TimelineStoreV4().read_page(conn).items
-            if item.source == "status:failed"
-        ]
-    assert len(notes) == 2 and all(
-        f"({harness.value}) stopped 4 times in a row" in n for n in notes
-    )
 
 
 async def test_antigravity_refused_model_halts_admission_until_the_model_changes(
@@ -458,7 +463,7 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    driver = external_driver(writes, clock, adapter, config)
+    driver, runtime = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
@@ -481,7 +486,6 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
     try:
         # The Host halts the model first and notes the refusal after that.
         await wait_for(lambda: failures() != [], "the refused model was not noted")
-        assert AGENT in driver.config_halts
         for _ in range(3):
             wake.set()
             await asyncio.sleep(0.1)
@@ -490,7 +494,7 @@ async def test_antigravity_refused_model_halts_admission_until_the_model_changes
             assert read_projected_turn_for_inbox(conn, inbox_id) is None
         assert ["Unknown model ID" in payload for payload in failures()] == [True]
         assert not await driver.ready(AGENT)
-        driver.harness.settings[AGENT] = replace(config, model="gemini-4-neon")
+        runtime.settings[AGENT] = replace(config, model="gemini-4-neon")
         assert await driver.ready(AGENT)
     finally:
         stop.set()

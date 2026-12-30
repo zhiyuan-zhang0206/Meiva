@@ -240,9 +240,8 @@ class HostHarnessAdapter:
         signature = external_record_signature(_record_source(config), binding.session_id)
         return None if signature is None else binding
 
-    def bound_sessions(self, agent: UUID, source: ExternalRecordSource) -> tuple[str, ...]:
-        binding = self._read_binding(agent, source.harness, source.workspace)
-        return () if binding is None else (binding.session_id,)
+    def session_binding(self, agent: UUID, source: ExternalRecordSource) -> SessionRecord | None:
+        return self._read_binding(agent, source.harness, source.workspace)
 
     def _resume_identity(
         self,

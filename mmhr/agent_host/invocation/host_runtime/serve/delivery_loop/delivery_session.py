@@ -11,13 +11,12 @@ from uuid import UUID
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
 from base.api_contracts.conversation.inbox.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted, TurnFaulted, TurnStarted
-from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.protocol import HarnessSession
 from base.lm.system_note import CONTEXT_WINDOW_KEY_PREFIX
 from mmhr.agent_host.invocation.host_local import HarnessTurn
 from mmhr.agent_host.invocation.projected_turn import ProviderTurn
-from mmhr.agent_host.invocation.settlement.open_turn import OpenTurn, TurnStop
+from mmhr.agent_host.invocation.settlement.open_turn import OpenTurn, TurnStop, projected_harness
 from mmhr.agent_host.invocation.settlement.stop_note import (
     MAX_STOP_NOTES_IN_A_ROW,
     is_stop_note,
@@ -51,6 +50,8 @@ class Terminal:
 
 
 class SessionDriver(Protocol):
+    async def shutdown_session(self, session: HarnessSession, *, turn_id: str) -> bool: ...
+
     async def startup(self, agent: UUID) -> frozenset[int]:
         """Settle what the previous Host left of `agent`; the inputs that stay undecided."""
         ...
@@ -114,8 +115,7 @@ class LiveTurn:
     turn: TurnStarted
     selection: str
     started: datetime
-    # None for a turn without a session; it shows nothing while it runs.
-    session_id: str | None
+    session_id: str
     keys: set[str] = field(default_factory=set)
     members: dict[int, HostInboundFact] = field(default_factory=dict)
     finished: asyncio.Event = field(default_factory=asyncio.Event)
@@ -135,9 +135,9 @@ class LiveTurn:
     def provider_turn(self) -> ProviderTurn:
         return ProviderTurn(self.session_id, self.provider_turn_id)
 
-    def open_turn(self, session: HarnessSession | None, at: str, stop: TurnStop | None) -> OpenTurn:
+    def open_turn(self, session: HarnessSession, at: str, stop: TurnStop | None) -> OpenTurn:
         return OpenTurn(
-            "meiva" if session is None else Harness(session.harness).value,
+            projected_harness(session.harness),
             self.session_id,
             self.provider_turn_id,
             at,

@@ -146,6 +146,12 @@ class FixtureSessionDriver:
         del agent
         await session.close(reason=reason)
 
+    async def shutdown_session(self, session: HarnessSession, *, turn_id: str) -> bool:
+        if session.harness == "meiva":
+            return False
+        _ = await session.interrupt(turn_id=turn_id)
+        return True
+
     async def kill_harness(self, agent: UUID) -> None:
         del agent
 
@@ -243,6 +249,12 @@ class ScriptedDriver:
 
     async def close_session(self, agent: UUID, session: HarnessSession, *, reason: str) -> None:
         await session.close(reason=reason)
+
+    async def shutdown_session(self, session: HarnessSession, *, turn_id: str) -> bool:
+        if session.harness == "meiva":
+            return False
+        _ = await session.interrupt(turn_id=turn_id)
+        return True
 
     async def kill_harness(self, agent: UUID) -> None:
         del agent

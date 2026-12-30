@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import datetime
 from hashlib import sha256
 from sqlite3 import Connection
 from uuid import UUID
@@ -196,6 +197,22 @@ def read_delivery_batches(conn: Connection) -> dict[str, tuple[int, ...]]:
             conn.execute("SELECT input_key, inbox_ids FROM host_delivery_batch").fetchall()
         )
     )
+
+
+def delivery_keys_since(conn: Connection, opened_at: datetime) -> frozenset[str]:
+    """Offers whose first durable write could have been handed to this session."""
+    rows = object_sequence(
+        conn.execute("SELECT input_key, created_at FROM host_delivery_batch").fetchall()
+    )
+    keys: set[str] = set()
+    for row in rows:
+        match row:
+            case (str() as key, str() as at):
+                if datetime.fromisoformat(at) >= opened_at:
+                    keys.add(key)
+            case _:
+                raise ValueError("Malformed delivery batch timestamp")
+    return frozenset(keys)
 
 
 def _decode_batches(rows: Sequence[object]) -> dict[str, tuple[int, ...]]:

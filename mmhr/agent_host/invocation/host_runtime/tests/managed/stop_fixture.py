@@ -368,4 +368,5 @@ async def start_next_host(
         clock=system_clock(),
         input_context=input_context(writes, system_clock()),
     )
-    await external_driver(writes, system_clock(), adapter, config).recover(AGENT, scan)
+    driver, _ = external_driver(writes, system_clock(), adapter, config)
+    _ = await driver.recover(AGENT, scan)

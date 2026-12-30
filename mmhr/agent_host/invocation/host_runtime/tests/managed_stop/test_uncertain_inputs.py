@@ -2,6 +2,7 @@
 timeline names each of them."""
 
 import asyncio
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import override
@@ -67,8 +68,9 @@ async def test_an_unread_input_beside_a_killed_turn_is_offered_again(
     writes = fixture_host(tmp_path)
     read = killed_during_a_turn(writes, harness)
     unread = submit_chat(writes, "steered, never read")
-    _ = offer_input(writes, unread)
-    await start_next_host(writes, tmp_path, harness, killed_record(harness, read))
+    key = offer_input(writes, unread)
+    record = replace(killed_record(harness, read), verified_absent=frozenset({key}))
+    await start_next_host(writes, tmp_path, harness, record)
     [note] = stop_notes(writes)
     assert f"inbox #{read}." in note and not_rerun(writes) == []
     waiting = await waiting_inputs(writes)
@@ -84,8 +86,10 @@ async def test_a_killed_turn_does_not_hold_later_inputs(tmp_path: Path) -> None:
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
         close_turn(conn, "meiva", (read + 1,), completed=True)
     later = submit_chat(writes, "days later, offered but never read")
-    _ = offer_input(writes, later)
-    await start_next_host(writes, tmp_path, "meiva", record)
+    key = offer_input(writes, later)
+    await start_next_host(
+        writes, tmp_path, "meiva", replace(record, verified_absent=frozenset({key}))
+    )
     assert await waiting_inputs(writes) == [later]
     assert len(stop_notes(writes)) == 1 and not_rerun(writes) == []
 
@@ -108,8 +112,11 @@ async def test_the_timeline_names_the_inputs_that_an_unreadable_record_leaves_op
     writes = fixture_host(tmp_path)
     named = submit_chat(writes, "fix the  login\npage " + "x" * 100)
     other = submit_chat(writes, "second message")
-    key, _ = offer_input(writes, named), offer_input(writes, other)
-    scan = RecordScan(gaps=(_gap("codex:record", None if whole else (key,)),))
+    key, other_key = offer_input(writes, named), offer_input(writes, other)
+    scan = RecordScan(
+        gaps=(_gap("codex:record", None if whole else (key,)),),
+        verified_absent=frozenset() if whole else frozenset({other_key}),
+    )
     for _start in range(2):
         await start_next_host(writes, tmp_path, "codex", scan)
         [row] = undecided(writes) if whole else not_rerun(writes)
@@ -132,7 +139,7 @@ async def test_an_open_turn_does_not_prove_that_its_input_was_read(
     writes = fixture_host(tmp_path)
     taken = killed_during_a_turn(writes, "meiva")
     steered = submit_chat(writes, "steered")
-    _ = offer_input(writes, steered)
+    steered_key = offer_input(writes, steered)
     unreadable = RecordScan(gaps=(_gap("records", None),))
     await start_next_host(writes, tmp_path, "meiva", unreadable)
     [note] = stop_notes(writes)
@@ -144,7 +151,14 @@ async def test_an_open_turn_does_not_prove_that_its_input_was_read(
     if found == "closed":
         with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
             close_turn(conn, "meiva", (taken,), completed=True)
-    record = killed_record("meiva", taken) if found == "unfinished" else RecordScan()
+    absent = {steered_key}
+    if found == "absent":
+        absent.add(killed_record("meiva", taken).unfinished[0])
+    record = (
+        killed_record("meiva", taken)
+        if found == "unfinished"
+        else RecordScan(verified_absent=frozenset(absent))
+    )
     await start_next_host(writes, tmp_path, "meiva", record)
     assert (taken in await waiting_inputs(writes)) is (found == "absent")
     assert len(not_rerun(writes)) == (found == "unfinished") and stop_notes(writes) == [note]
@@ -154,7 +168,8 @@ async def test_an_input_that_waited_can_be_interrupted_again(tmp_path: Path) -> 
     writes = fixture_host(tmp_path)
     taken = killed_during_a_turn(writes, "meiva")
     await start_next_host(writes, tmp_path, "meiva", RecordScan(gaps=(_gap("records", None),)))
-    await start_next_host(writes, tmp_path, "meiva", RecordScan())
+    key = killed_record("meiva", taken).unfinished[0]
+    await start_next_host(writes, tmp_path, "meiva", RecordScan(verified_absent=frozenset({key})))
     # It was not read, so the next session got it, and that Host is killed too.
     again = (datetime.fromisoformat(AT) + timedelta(minutes=5)).isoformat()
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):

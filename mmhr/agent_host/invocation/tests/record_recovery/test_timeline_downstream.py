@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
 from sqlite3 import IntegrityError
@@ -67,7 +67,9 @@ from mmhr.agent_host.invocation.projected_turn import (
     projection_gap,
 )
 from mmhr.agent_host.invocation.provider.records.record_analysis import (
+    RecordAnalysis,
     RecordAnalysisBatch,
+    RecordAnalysisKey,
 )
 from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.settlement.delivery_projection import RecordProfile
@@ -609,11 +611,12 @@ async def test_a_turn_is_shown_from_the_record_of_the_harness_that_ran_it(tmp_pa
     script = _MEIVA_HARNESS.format(python=sys.executable, turn=turn.model_dump_json())
     _ = executable.write_text(script, encoding="utf-8")
     executable.chmod(0o755)
-    driver, clock = record_driver(writes, config), system_clock()
+    clock = system_clock()
     meiva = meiva_config(home, executable)
-    driver.meiva = MeivaHarnessSessions(
+    sessions = MeivaHarnessSessions(
         lambda _agent: meiva, writes, clock=clock, input_context=input_context(writes, clock)
     )
+    driver = record_driver(writes, config, meiva=sessions)
     _ = await driver.catch_up(AGENT, _nobody_publishes)
 
     assert (said(writes), _not_shown(writes)) == (["from the Meiva Harness"], [])
@@ -773,14 +776,15 @@ async def test_a_row_that_nobody_publishes_any_more_holds_nothing_up(tmp_path: P
 async def test_a_turn_is_settled_while_the_record_of_an_older_one_is_read(tmp_path: Path) -> None:
     writes, config = await _hidden_first_turn(tmp_path.resolve())
     driver = record_driver(writes, config)
-    reading, release, profile_for = Event(), Event(), driver.profile_for
+    reading, release = Event(), Event()
+    load = driver.read_record
 
-    def slow(agent: UUID, harness: str) -> RecordProfile | None:
+    def slow(key: RecordAnalysisKey, keys: Sequence[str]) -> RecordAnalysis | None:
         reading.set()
         assert release.wait(5)
-        return profile_for(agent, harness)
+        return load(key, keys)
 
-    driver.profile_for = slow
+    driver.read_record = slow
     late = asyncio.create_task(driver.catch_up(AGENT, _nobody_publishes))
     try:
         assert await asyncio.to_thread(reading.wait, 5)

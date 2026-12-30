@@ -16,10 +16,14 @@ import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER
 from base.clock.tests.fakes import system_clock
+from base.host.env.harness.owned_tree import OwnedStop, OwnedTree, OwnedTreeSurvivedError
+from base.host.env.process_lifecycle import StopPlan
 from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.registry import FileSessionRegistry, SessionRecord
+from base.lm.harness.session.failure import HarnessStillRunningError
 from base.paths import harness_sessions_dir
+from mmhr.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     read_discovery_key_scope,
@@ -129,6 +133,43 @@ def _startup_observations(
     return startup_observations
 
 
+async def test_startup_waits_for_the_old_writer_before_settling_an_open_turn(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path.resolve()
+    writes, config = record_host(home, QueuedLane()), record_config(home)
+    inbox_id, key = accept_batch(writes, from_peer("Still running"))
+    at = record_time().isoformat()
+    open_turn = OpenTurn("claude_code", SESSION, "live", at, at, (inbox_id,))
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        record_open_turn(conn, open_turn)
+        _ = conn.execute(
+            "INSERT INTO host_harness_process (singleton, pid, pgid, started_at) VALUES (1, 4242, 4242, 1)"
+        )
+    write_turn(record_path(config), key, "Still running", closed=False)
+    driver = record_driver(writes, config)
+    writer_running = True
+
+    def stop_tree(tree: OwnedTree, _: StopPlan) -> OwnedStop:
+        assert tree == OwnedTree(4242, 4242, 1)
+        if writer_running:
+            raise OwnedTreeSurvivedError(tree.pid, (tree.pid,))
+        return OwnedStop.ABSENT
+
+    driver.processes = HarnessProcessRecord(writes, stop_tree=stop_tree)
+    with pytest.raises(HarnessStillRunningError):
+        _ = await driver.startup(AGENT)
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        assert read_open_turn(conn) == open_turn
+        assert read_projected_turn_for_inbox(conn, inbox_id) is None
+
+    writer_running = False
+    assert await driver.startup(AGENT) == frozenset()
+    with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+        turn = read_projected_turn_for_inbox(conn, inbox_id)
+        assert turn is not None and turn.status is ProjectedTurnStatus.INTERRUPTED
+
+
 async def test_startup_projects_a_closed_delivered_turn_and_does_not_redeliver(
     tmp_path: Path,
 ) -> None:
@@ -224,10 +265,10 @@ def _deliver(
 
 
 @pytest.mark.parametrize("bound", [SESSION, "00000000-0000-4000-b000-00000000f029", None])
-async def test_only_the_unreadable_record_of_the_bound_session_holds_the_last_inputs(
+async def test_older_or_missing_records_cannot_clear_an_unresolved_offer(
     tmp_path: Path, bound: str | None
 ) -> None:
-    """An older session keeps its unreadable record for good; no later input was handed to it."""
+    """Only a readable record for the offer can establish absence."""
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
     _ = _deliver(writes, config, ("Answered in the first session",))
@@ -245,7 +286,7 @@ async def test_only_the_unreadable_record_of_the_bound_session_holds_the_last_in
         key = combined_input_key(AGENT, [inbox_id])
         record_delivery_batch(conn, key, [inbox_id], agent=AGENT, created_at=at)
     waiting = await recover(writes, config)
-    assert waiting == (frozenset({inbox_id}) if bound == SESSION else frozenset())
+    assert waiting == frozenset({inbox_id})
     with writes.local_turn_transaction(AGENT, write=False) as (conn, _):
         assert not is_settled(conn, inbox_id)
 
@@ -278,16 +319,44 @@ class _RecordReadingDriver(ScriptedDriver):
         return self.session
 
 
-@pytest.mark.parametrize("found", ["absent", "answered", "never readable"])
+def _seed_recovery_record(record: Path, found: str) -> None:
+    match found:
+        case "partial tail" | "invalid row":
+            write_turn(record, "earlier input", "Earlier")
+            with record.open("ab") as stream:
+                _ = stream.write(b'{"type":"user"' + (b"\n" if found == "invalid row" else b""))
+        case "absent" | "answered" | "never readable":
+            record.mkdir(parents=True)
+        case "new binding":
+            write_turn(record, "newer input", "The replacement session has a readable record")
+        case "missing":
+            pass
+        case _:
+            raise ValueError(f"Unknown record fixture {found}")
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        "absent",
+        "answered",
+        "never readable",
+        "missing",
+        "partial tail",
+        "invalid row",
+        "new binding",
+    ],
+)
 async def test_an_input_waits_until_the_record_can_be_read(tmp_path: Path, found: str) -> None:
     """A record that cannot be read tells nothing of the last input. A newer one does not wait."""
     home = tmp_path.resolve()
     writes, config = record_host(home, QueuedLane()), record_config(home)
     record = record_path(config)
-    record.mkdir(parents=True)
+    _seed_recovery_record(record, found)
     at = record_time().isoformat()
+    opened = (record_time() + timedelta(seconds=1)).isoformat() if found == "new binding" else at
     FileSessionRegistry(harness_sessions_dir(home=writes.node.host_db.parent)).save(
-        SessionRecord(AGENT.int, SESSION, str(config.workspace), "", at, at, "claude_code")
+        SessionRecord(AGENT.int, SESSION, str(config.workspace), "", opened, opened, "claude_code")
     )
     last = writes.accept(from_peer("Handed over before the stop")).receipt.inbox_id
     key = combined_input_key(AGENT, [last])
@@ -303,7 +372,7 @@ async def test_an_input_waits_until_the_record_can_be_read(tmp_path: Path, found
         [waits] = undecided(writes)
         assert f"inbox #{last}: Handed over before the stop" in waits
         assert driver.offered == []
-        if found != "never readable":
+        if found in ("absent", "answered"):
             record.rmdir()
             write_turn(record, "another input", "Earlier")
         if found == "answered":

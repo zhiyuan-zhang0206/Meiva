@@ -42,14 +42,11 @@ from mmhr.agent_host.invocation.host_runtime.registry.host_registry import (
 )
 from mmhr.agent_host.invocation.host_runtime.serve.birth_workers import BirthWorkers
 from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
-from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_driver import (
-    HostDrivers,
-)
+from mmhr.agent_host.invocation.host_runtime.serve.delivery_build import build_host_drivers
 from mmhr.agent_host.invocation.host_runtime.serve.host_process import HostProcess
 from mmhr.agent_host.invocation.host_runtime.serve.queue_workers import QueueWake
 from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
-from mmhr.agent_host.invocation.settlement.delivery_projection import RecordProfile
 from mmhr.agent_host.invocation.settlement.model_calls import RecordedCallBooks
 from mmhr.agent_host.invocation.settlement.projection_store import (
     latest_projected_turn,
@@ -170,18 +167,11 @@ def _machine(root: Path, name: str, tasks: asyncio.TaskGroup, stop: asyncio.Even
         lambda _: None, writes, clock=clock, input_context=input_context(writes, clock)
     )
 
-    def profile(agent: UUID, harness: str) -> RecordProfile:
-        found = harnesses.settings[agent]
-        return RecordProfile(
-            found.harness.value, provider_home=found.provider_home, workspace=found.workspace
-        )
-
-    driver = HostDrivers(
+    driver = build_host_drivers(
         writes,
         harnesses,
         meiva,
         RecordedCallBooks(writes, load_price_book(), booked_from=clock.now()),
-        profile,
     )
 
     async def previous_turn(agent: UUID) -> PreviousTurn | None:

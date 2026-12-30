@@ -18,6 +18,7 @@ from base.lm.harness.claude.delivery import key_uuid
 from base.lm.harness.claude.transcript.window import project_record_path
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessions
 from mmhr.agent_host.invocation.host_local import (
     HostLocalNode,
     HostLocalWrites,
@@ -167,12 +168,15 @@ def write_turn(
             _ = stream.write(json.dumps(row) + "\n")
 
 
-def record_driver(writes: HostLocalWrites, config: HostHarnessConfig) -> HostDrivers:
+def record_driver(
+    writes: HostLocalWrites, config: HostHarnessConfig, *, meiva: MeivaHarnessSessions | None = None
+) -> HostDrivers:
     clock = system_clock()
     adapter = HostHarnessAdapter(
         {AGENT: config}, writes, clock=clock, input_context=input_context(writes, clock)
     )
-    return external_driver(writes, clock, adapter, config)
+    driver, _ = external_driver(writes, clock, adapter, config, meiva=meiva)
+    return driver
 
 
 async def recover(writes: HostLocalWrites, config: HostHarnessConfig) -> frozenset[int]:

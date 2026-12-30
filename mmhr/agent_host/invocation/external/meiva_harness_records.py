@@ -7,6 +7,12 @@ from uuid import UUID
 from base.api_contracts.harness import ForkThreadRequest, ForkThreadResult
 from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest
 from base.lm.harness.request import request_harness
+from base.paths import harness_root
+
+
+def checkpoint_database(meiva_home: Path, agent: UUID) -> Path:
+    """The native CLI owns this file. The Host only locates it for lifecycle checks."""
+    return harness_root(meiva_home) / "state" / "agents" / str(agent) / "meiva_harness.db"
 
 
 def read_records(

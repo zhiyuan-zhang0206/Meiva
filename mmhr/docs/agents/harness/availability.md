@@ -112,7 +112,7 @@ The host records the process that writes an Agent's session, for every harness. 
 that died without closing its sessions, the next one stops the recorded process and what it
 started before it reads the session's record and tells the Agent about the stop. If the
 process cannot be stopped, the session stays closed, the timeline names the PID, and the
-messages wait until a new message tries again. See the
+lane retries recovery before it processes queued messages. See the
 [decision](../../../../docs/decisions/runtime/processes/2026-12-23-the-old-harness-process-ends-before-the-session-resumes.md).
 
 ## Resuming a session binding
@@ -120,8 +120,10 @@ messages wait until a new message tries again. See the
 The host binds an external session when it opens, before the first input. The provider
 keeps a conversation only once it has one, so a host that stops in between leaves a binding
 that names nothing. The next open checks for the provider record first: without one the
-binding is ignored and the Agent starts a fresh session, with its full opening context, and
-its queued input is delivered there.
+binding is ignored and the Agent starts a fresh session with its full opening context when
+new work arrives. Previously offered input waits for its writer's record. A readable record
+that establishes the input was never consumed permits redelivery. A missing, unreadable or
+incomplete record keeps the input undecided.
 
 ## Resuming after a provider authentication failure
 

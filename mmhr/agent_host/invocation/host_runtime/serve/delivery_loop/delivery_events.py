@@ -113,26 +113,25 @@ class SessionEvents:
         active = self._active(agent)
         return None if active is None else active.selection
 
-    def _open_turn(self, state: AgentLane, active: LiveTurn) -> OpenTurn:
+    def _open_turn(self, state: AgentLane, session: HarnessSession, active: LiveTurn) -> OpenTurn:
         at = self.now().astimezone(UTC).isoformat()
         stop = None if state.stop is None else state.stop.stop
-        return active.open_turn(state.session, at, stop)
+        return active.open_turn(session, at, stop)
 
-    async def _started(self, agent: UUID, state: AgentLane, event: TurnStarted) -> None:
-        session = state.session
-        identity = None if session is None else self._driver.session_identity(session)
+    async def _started(
+        self, agent: UUID, state: AgentLane, session: HarnessSession, event: TurnStarted
+    ) -> None:
+        identity = self._driver.session_identity(session)
         active = LiveTurn(event, self._mint_selection(), self.now(), identity)
         state.active = active
         state.opening = None
         for key in event.keys:
             state.attribute(key, active)
 
-        if session is not None:
-            harness = Harness(session.harness)
-            active.view = self._timeline.begin(
-                agent, event, active.selection, active.provider_turn, harness
-            )
-        await self._records.open_turn(agent, self._open_turn(state, active))
+        active.view = self._timeline.begin(
+            agent, event, active.selection, active.provider_turn, Harness(session.harness)
+        )
+        await self._records.open_turn(agent, self._open_turn(state, session, active))
         self.notify_timeline(agent)
 
     async def _finished(self, agent: UUID, state: AgentLane) -> None:
@@ -149,19 +148,19 @@ class SessionEvents:
         self.notify_timeline(agent)
 
     async def _observe_identity(
-        self, agent: UUID, state: AgentLane, event: ArpEvent
+        self, agent: UUID, state: AgentLane, session: HarnessSession, event: ArpEvent
     ) -> LiveTurn | None:
         if isinstance(event, TurnStarted):
             if state.active is not None:
                 await self._finished(agent, state)
-            await self._started(agent, state, event)
+            await self._started(agent, state, session, event)
         active = state.active
         if active is None or getattr(event, "turn_id", None) != active.turn.turn_id:
             return None
         if isinstance(event, InputInContext):
             state.attribute(event.key, active)
         if isinstance(event, _PROGRESS):
-            await self._records.open_turn(agent, self._open_turn(state, active))
+            await self._records.open_turn(agent, self._open_turn(state, session, active))
         if isinstance(event, InputInContext):
             if (offered := state.offered.get(event.key)) is not None:
                 await self._timeline.mark_delivered(
@@ -222,7 +221,7 @@ class SessionEvents:
         self, agent: UUID, state: AgentLane, session: HarnessSession, event: ArpEvent
     ) -> None:
         await self._settle_ending_turn(agent, state, event)
-        active = await self._observe_identity(agent, state, event)
+        active = await self._observe_identity(agent, state, session, event)
         if await self._driver.observe_event(agent, session, event):
             state.exited = True
         await self._observe_boundary(agent, state, event, active)
@@ -269,7 +268,11 @@ class SessionEvents:
                 # The session may still be working on the other inputs it holds.
                 over = lost if terminal is None else lost | terminal.keys
                 uncertain = record.uncertain & state.members_of(over)
-                undecided = record.undecided & state.members_of(over)
+                # Losing the live receipt does not prove the writer missed the input.
+                undecided = (
+                    record.undecided & state.members_of(over)
+                    | state.members_of(lost) - record.consumed - uncertain
+                )
                 state.undecided |= undecided
                 if state.stop is not None:
                     # Settled with the stop, which tells the Agent of them.

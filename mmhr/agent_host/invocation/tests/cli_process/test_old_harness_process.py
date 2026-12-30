@@ -91,7 +91,7 @@ class _Lane:
             clock=clock,
             input_context=input_context(self.writes, clock),
         )
-        self.driver = external_driver(self.writes, clock, adapter, config)
+        self.driver, _ = external_driver(self.writes, clock, adapter, config)
         self.delivery = DeliveryService(
             self.writes,
             clock,

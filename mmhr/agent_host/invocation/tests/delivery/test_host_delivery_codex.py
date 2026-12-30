@@ -288,7 +288,7 @@ def _codex_delivery(
         ),
         open_codex=open_codex,
     )
-    driver = external_driver(writes, clock, adapter, config)
+    driver, runtime = external_driver(writes, clock, adapter, config)
     delivery = DeliveryService(
         writes,
         clock,
@@ -296,7 +296,7 @@ def _codex_delivery(
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
-    return driver.harness.projection, delivery
+    return runtime.projection, delivery
 
 
 async def test_codex_delivery_batches_pending_rows(tmp_path: Path) -> None:
