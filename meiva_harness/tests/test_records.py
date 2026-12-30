@@ -101,6 +101,7 @@ def _request(home: Path) -> RecordRequest:
         meiva_home=home,
         input_keys=("first",),
         turn_refs=(),
+        after_seq=0,
     )
 
 

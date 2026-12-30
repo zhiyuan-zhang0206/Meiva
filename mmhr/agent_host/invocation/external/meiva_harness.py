@@ -16,11 +16,11 @@ from base.api_contracts.harness.arp.commands import HarnessInput, TextBlock
 from base.api_contracts.harness.arp.events import ArpEvent
 from base.api_contracts.harness.arp.jsonl import (
     RECORD_BATCH_LIMIT,
-    CallUsage,
     CommittedTurn,
     InboundPeerFrame,
     InputMember,
     MeivaPrompt,
+    RecordBatch,
     RecordRequest,
     TurnRef,
 )
@@ -67,7 +67,7 @@ from mmhr.domain.upload_delivery.host_attachments import (
     inbound_attachments,
 )
 
-from .meiva_harness_records import read_records
+from .meiva_harness_records import read_call_page, read_records
 
 
 class HarnessProcessSDK(Protocol):
@@ -142,7 +142,6 @@ class MeivaHarnessSessions:
         session_id = config.thread_id
         observations: dict[str, TurnObservation] = {}
         gaps: list[ProjectionGap] = []
-        calls: list[CallUsage] = []
         unfinished: list[str] = []
         now = self._clock.now()
         for start in range(0, len(keys), RECORD_BATCH_LIMIT):
@@ -166,7 +165,6 @@ class MeivaHarnessSessions:
                     projection_gap("meiva", session_id, "records", str(error), now, input_keys=None)
                 )
                 continue
-            calls.extend(batch.calls)
             gaps.extend(
                 projection_gap(
                     "meiva",
@@ -180,16 +178,27 @@ class MeivaHarnessSessions:
                 )
                 for turn in batch.unreadable
             )
-            if batch.unreadable_calls is not None:
-                usage = f"Some model calls are missing from the usage. {batch.unreadable_calls}"
-                gaps.append(projection_gap("meiva", session_id, "calls", usage, now, input_keys=()))
             for committed in batch.turns:
                 observation = observe_meiva_turn(committed)
                 observations[observation.turn_key] = observation
             if not writer_alive:
                 unfinished.extend(batch.consumed_without_final)
         turns = sorted(observations.values(), key=lambda item: item.result.checkpoint_id or "")
-        return RecordScan(tuple(turns), tuple(gaps), tuple(calls), tuple(unfinished))
+        return RecordScan(tuple(turns), tuple(gaps), unfinished=tuple(unfinished))
+
+    def read_call_page(self, agent: UUID, after_seq: int) -> RecordBatch | None:
+        """Read usage evidence independently of the agent's inputs and committed turns."""
+        config = self._configs(agent)
+        if config is None:
+            return None
+        return read_call_page(
+            config.executable,
+            config.environment,
+            agent=agent,
+            thread_id=config.thread_id,
+            meiva_home=config.meiva_home,
+            after_seq=after_seq,
+        )
 
     async def open_session(self, agent: UUID) -> HarnessSession:
         config = self._configs(agent)
@@ -238,7 +247,11 @@ class MeivaHarnessSessions:
         self._input_context.withdraw(self._given[session], key)
 
     async def observe_event(self, agent: UUID, session: HarnessSession, event: ArpEvent) -> None:
-        await self._input_context.observe(agent, self._given[session], event, session.steer)
+        if not isinstance(session, MeivaHarnessSession):
+            raise TypeError("Not a session of the Meiva Harness")
+        await self._input_context.observe(
+            agent, self._given[session], event, session.refresh_standing
+        )
 
     def forget_session(self, session: HarnessSession) -> None:
         """Release what the session was given after its events have drained."""

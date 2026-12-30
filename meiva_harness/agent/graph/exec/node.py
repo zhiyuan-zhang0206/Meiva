@@ -601,7 +601,7 @@ async def exec_node_impl(
     observe = runtime.context.observe_message
     if observe is not None:
         for result in results:
-            observe(result.tool_call_id, result)
+            await observe(result.tool_call_id, result)
     if step.compact_summary is not None:
         replaced = replace_history(
             state,
@@ -611,7 +611,7 @@ async def exec_node_impl(
             compact_kind="compact_summary",
         )
         update.update(
-            messages=replaced["messages"],
+            messages=[*replacements, *results, *replaced["messages"]],
             context_reset=replaced["context_reset"],
             compact=state.compact.next_segment(),
             pending_exec_notes=[],

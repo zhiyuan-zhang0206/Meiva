@@ -103,7 +103,7 @@ async def test_a_reply_the_user_stopped_is_booked_once(
         context=replace(
             context,
             hosted_resources=stops.bind(hosted_resources),
-            observe_message=observe,
+            observe_preview=observe,
         )
     )
     async with asyncio.timeout(15), asyncio.TaskGroup() as tasks:

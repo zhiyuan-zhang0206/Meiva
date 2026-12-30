@@ -56,3 +56,6 @@ without it, also for a window that an older version compacted.
 - A checkpoint written before this change still loads. Its `memory`, `skill_recall` and `skill_reads`
   values stay in it unread. The Agent gets the standing context once more with its next input, because
   the old notes are not MMH's.
+
+Update (2026-12-30): [Native Meiva Harness duplex and durable recovery](../../../../history/2026-12-30/native-harness-duplex-and-durable-recovery.md)
+replaced the five-second Host round trip with local snapshot reuse.

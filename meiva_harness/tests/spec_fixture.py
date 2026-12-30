@@ -6,11 +6,13 @@ import json
 import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import cast
+from typing import BinaryIO, cast
 from uuid import UUID
 
 from pydantic import JsonValue
 
+from base.api_contracts.harness.arp.events import ArpEvent
+from base.api_contracts.harness.arp.jsonl import dump_event
 from base.api_contracts.harness.launch import HarnessLaunchSpec
 from base.host.env.agent_slices import SETTING_DOMAINS, agent_default_reader
 from base.packages.skills.indexing.tests.homes import start_without_builtins
@@ -106,3 +108,8 @@ __all__ = [
     "default_settings",
     "make_launch_spec",
 ]
+
+
+async def write_memory_event(output: BinaryIO, event: ArpEvent) -> None:
+    """Write to the test's in-memory Host on the event loop it shares with the harness."""
+    _ = output.write(dump_event(event))

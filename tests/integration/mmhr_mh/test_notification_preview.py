@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-import io
 import json
 import sys
-from collections.abc import Buffer
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import Lock
@@ -18,8 +16,8 @@ from langchain_core.outputs import ChatResult
 
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.harness.arp.commands import HarnessInput
-from base.api_contracts.harness.arp.events import TurnCompleted
-from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command, parse_event
+from base.api_contracts.harness.arp.events import ArpEvent, TurnCompleted
+from base.api_contracts.harness.arp.jsonl import MeivaPrompt, dump_command
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.fakes import clock_at
 from base.clock.tests.seeded_rng import seeded_rng
@@ -384,13 +382,12 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
     reader = asyncio.StreamReader()
     reader.feed_data(dump_command(frame))
 
-    class _SessionOutput(io.BytesIO):
-        def write(self, data: Buffer, /) -> int:
-            if isinstance(parse_event(bytes(memoryview(data))), TurnCompleted):
-                reader.feed_eof()
-            return super().write(data)
+    events: list[ArpEvent] = []
 
-    output = _SessionOutput()
+    async def write_event(event: ArpEvent) -> None:
+        events.append(event)
+        if isinstance(event, TurnCompleted):
+            reader.feed_eof()
 
     def binder(_spec: object, _slices: object, _catalog: object) -> BaseChatModel:
         return _model()
@@ -401,12 +398,11 @@ async def test_preview_resolves_a_meiva_harness_checkpoint_reply(tmp_path: Path)
         clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
         rng=seeded_rng(),
         reader=reader,
-        output=output,
+        write_event=write_event,
         bind_model=binder,
     )
     assert code == 0
-    parsed = [parse_event(line) for line in output.getvalue().splitlines()]
-    result = parsed[-1]
+    result = events[-1]
     assert isinstance(result, TurnCompleted) and result.committed is not None
     assert result.committed.status == "completed"
     observation = observe_meiva_turn(result.committed)

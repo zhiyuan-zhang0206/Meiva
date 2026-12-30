@@ -11,6 +11,7 @@ import io
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 from langchain_core.messages import AIMessageChunk, BaseMessage, ToolMessage
@@ -32,7 +33,7 @@ from meiva_harness.process import run_harness
 from meiva_harness.record_wire import database_path
 from meiva_harness.storage.schema import MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import ScriptedHarnessModel
-from meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
+from meiva_harness.tests.spec_fixture import THREAD, make_launch_spec, write_memory_event
 
 _PROJECT_RULE = "Project rule: keep the parser total."
 
@@ -93,7 +94,7 @@ async def _run_turn(spec: HarnessLaunchSpec, model: ScriptedHarnessModel) -> Non
         clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
         rng=seeded_rng(),
         reader=reader,
-        output=output,
+        write_event=partial(write_memory_event, output),
         bind_model=lambda _spec, _slices, _catalog: model,
     )
     result = parse_event(output.getvalue().splitlines()[-1])

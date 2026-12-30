@@ -1,7 +1,6 @@
 # meiva:note
 # How a Meiva Harness session takes the standing context MMHR writes: it reports whether a resumed
-# window still holds it, and a window compacted inside a turn waits for it before the next model
-# call. The Host's half is `base`'s delivery record; here it is a script answering events.
+# window still holds it, and a compacted turn reuses the latest snapshot without a Host round trip.
 # meiva:link meiva_harness/agent/graph/docs/context-notes/context-notes.md
 from __future__ import annotations
 
@@ -11,6 +10,7 @@ import random
 import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -29,7 +29,6 @@ from base.api_contracts.harness.arp.events import (
 from base.api_contracts.harness.arp.jsonl import (
     ArpCommand,
     CompactFrame,
-    InterruptFrame,
     MeivaPrompt,
     dump_command,
     parse_event,
@@ -39,13 +38,13 @@ from base.api_contracts.harness.values import OpenQuestion, QuestionType, TextQu
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.lm.system_note import context_window_note, wrap_system_note
 from meiva_harness.agent.graph.hooks.compact import COMPACTION_INSTRUCTION
-from meiva_harness.process import STANDING_CONTEXT_WAIT_S, run_harness
+from meiva_harness.process import run_harness
 from meiva_harness.tests.fake_model import (
     ScriptedHarnessModel,
     make_auto_compacted_model,
     make_model,
 )
-from meiva_harness.tests.spec_fixture import MODEL, make_launch_spec
+from meiva_harness.tests.spec_fixture import MODEL, make_launch_spec, write_memory_event
 
 _NOW = datetime(2026, 1, 1, tzinfo=UTC)
 _CHAT = "c" * 64
@@ -95,8 +94,6 @@ async def _serve(
     spec: HarnessLaunchSpec,
     model: ScriptedHarnessModel,
     host: _Host,
-    *,
-    context_wait_s: float = STANDING_CONTEXT_WAIT_S,
 ) -> _Host:
     async with asyncio.timeout(60):
         code = await run_harness(
@@ -105,8 +102,7 @@ async def _serve(
             clock=Clock(ClockConfig("UTC", None), timers=SYSTEM_TIMERS),
             rng=random.Random(),  # noqa: S311
             reader=host.reader,
-            output=host,
-            context_wait_s=context_wait_s,
+            write_event=partial(write_memory_event, host),
             bind_model=lambda _spec, _slices, _catalog: model,
         )
     assert code == 0, host.events[-1]
@@ -250,7 +246,7 @@ async def test_a_lead_is_read_before_the_message_and_is_not_an_input_of_its_own(
     assert [item.input_key for item in turn.committed.inputs] == [_CHAT]
 
 
-async def test_a_window_compacted_in_a_turn_gets_its_context_before_the_next_model_call(
+async def test_a_window_compacted_in_a_turn_reuses_the_latest_offer_without_a_host_reply(
     tmp_path: Path,
 ) -> None:
     model = _compacting_model()
@@ -258,71 +254,57 @@ async def test_a_window_compacted_in_a_turn_gets_its_context_before_the_next_mod
         make_launch_spec(tmp_path),
         model,
         _Host(
+            _script((SessionStarted, _chat(lead=f"{_STANDING}\n\n{wrap_system_note('Recall')}")))
+        ),
+    )
+    assert _holds(model, 0, "Recall") == 1
+    assert _holds(model, -1, "Recall") == 0
+    assert _holds(model, -1, _STANDING) == 1
+    assert [event.key for event in host.seen(InputInContext)] == [_CHAT]
+    [compacted] = host.seen(ContextCompacted)
+    assert compacted.turn_id == _CHAT
+    [turn] = host.seen(TurnCompleted)
+    assert turn.committed is not None
+    assert [item.input_key for item in turn.committed.inputs] == [_CHAT]
+    assert "standing=True" in turn.text
+
+
+async def test_a_standing_update_can_arrive_before_compaction(tmp_path: Path) -> None:
+    model = _compacting_model()
+    _ = await _serve(
+        make_launch_spec(tmp_path),
+        model,
+        _Host(
             _script(
                 (SessionStarted, _chat(lead=_STANDING)),
-                (ContextCompacted, _steer(HarnessInput.of(_NOTE, _AGAIN))),
+                (InputInContext, _steer(HarnessInput.of(_NOTE, _AGAIN))),
             )
         ),
     )
     assert _holds(model, -1, _STANDING) == 0
     assert _holds(model, -1, _AGAIN) == 1
-    assert [event.key for event in host.seen(InputInContext)] == [_CHAT, _NOTE]
-    assert host.seen(InputLost) == []
-    [turn] = host.seen(TurnCompleted)
-    assert turn.committed is not None
-    assert [item.input_key for item in turn.committed.inputs] == [_CHAT]
 
 
-async def test_a_host_that_does_not_answer_a_compaction_costs_only_the_wait(
-    tmp_path: Path,
-) -> None:
-    model = _compacting_model()
-    host = await _serve(
-        make_launch_spec(tmp_path),
-        model,
-        _Host(_script((SessionStarted, _chat(lead=_STANDING)))),
-        context_wait_s=0.05,
+async def test_a_restarted_session_can_reuse_the_checkpointed_snapshot(tmp_path: Path) -> None:
+    spec = make_launch_spec(tmp_path)
+    _ = await _serve(
+        spec, make_model(MODEL), _Host(_script((SessionStarted, _chat(lead=_STANDING))))
     )
-    [turn] = host.seen(TurnCompleted)
-    assert not turn.interrupted
-    assert "standing=False" in turn.text
-
-
-async def test_a_message_that_arrives_during_the_wait_does_not_end_it(tmp_path: Path) -> None:
-    follow_up = "f" * 64
+    next_chat = _chat(key="r" * 64, inbox_id=2)
     model = _compacting_model()
-    host = await _serve(
-        make_launch_spec(tmp_path),
-        model,
-        _Host(
-            _script(
-                (SessionStarted, _chat(lead=_STANDING)),
-                (ContextCompacted, _steer(_chat("one more thing", key=follow_up, inbox_id=2))),
-                (ContextCompacted, _steer(HarnessInput.of(_NOTE, _AGAIN))),
-            )
-        ),
-    )
-    texts = [message.text for message in model.requests[-1]]
-    assert texts[-2] == _AGAIN
-    assert texts[-1].endswith("one more thing")
-    assert len(host.seen(TurnCompleted)) == 1
+    host = await _serve(spec, model, _Host(_script((SessionStarted, next_chat))))
+    [started] = host.seen(SessionStarted)
+    assert started.standing_context
+    assert _holds(model, -1, _STANDING) == 1
 
-
-async def test_an_interrupt_ends_the_wait(tmp_path: Path) -> None:
-    model = _compacting_model()
-    host = await _serve(
-        make_launch_spec(tmp_path),
-        model,
-        _Host(
-            _script(
-                (SessionStarted, _chat(lead=_STANDING)),
-                (ContextCompacted, InterruptFrame(turn_id=_CHAT)),
-            )
-        ),
-        context_wait_s=3600,
-    )
-    [turn] = host.seen(TurnCompleted)
-    assert turn.interrupted
+    # A repeated snapshot on a later offer leaves the model prefix alone. Recall notes
+    # arriving beside it still enter the new turn.
+    recall = wrap_system_note("The next turn's recall")
+    next_model = make_model(MODEL)
+    wake = _chat(lead=f"{_STANDING}\n\n{recall}", key="t" * 64, inbox_id=3)
+    _ = await _serve(spec, next_model, _Host(_script((SessionStarted, wake))))
+    assert _holds(next_model, 0, _STANDING) == 1
+    assert _holds(next_model, 0, recall) == 1
 
 
 async def test_a_note_alone_does_not_continue_a_finished_turn(tmp_path: Path) -> None:

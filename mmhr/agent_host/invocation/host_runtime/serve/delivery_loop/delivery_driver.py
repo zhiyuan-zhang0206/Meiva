@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
+from sqlite3 import Error as SQLiteError
+from subprocess import SubprocessError
 from uuid import UUID
 
 from base.api_contracts.harness.arp.events import (
@@ -26,6 +28,7 @@ from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.faults import session_recycle_reason
 from base.lm.harness.protocol import HarnessSession
 from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStartError
+from base.log import logger
 from mmhr.agent_host.invocation.external.harness_process import HarnessProcessRecord
 from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
@@ -67,6 +70,7 @@ from mmhr.agent_host.invocation.settlement.delivery_store import (
 )
 from mmhr.agent_host.invocation.settlement.model_calls import (
     RecordedCallBooks,
+    book_model_calls,
     book_reported_calls,
 )
 from mmhr.agent_host.invocation.settlement.open_turn import (
@@ -516,7 +520,10 @@ class HostDrivers:
         )
         scan = _live_origin(scan, terminal)
         projected = await self._commit(agent, scan, analyses)
-        if session_id is not None:
+        if session.harness == "meiva":
+            if not writer_alive or isinstance(event, TurnFaulted):
+                await self._book_meiva_calls(agent)
+        elif session_id is not None:
             await self._book_recorded_calls(agent, session.harness, (session_id,))
         return session_id, scan, projected
 
@@ -567,8 +574,27 @@ class HostDrivers:
             projected = read_projected_sessions(conn, source.harness)
         return (*self.harness.initial.bound_sessions(agent, source), *projected)
 
+    async def _book_meiva_calls(self, agent: UUID) -> None:
+        # A cold Host can start at the beginning because live and recovered calls share call IDs.
+        after_seq = 0
+        while True:
+            try:
+                page = await asyncio.to_thread(self.meiva.read_call_page, agent, after_seq)
+                if page is None:
+                    return
+                await asyncio.to_thread(book_model_calls, self.writes, agent, page.calls)
+            except (OSError, RuntimeError, SQLiteError, SubprocessError, ValueError) as error:
+                logger.error("Could not recover Meiva Harness calls for {}: {}", agent, error)
+                return
+            if page.unreadable_calls is not None:
+                logger.error("Meiva Harness call journal for {}: {}", agent, page.unreadable_calls)
+            if page.next_seq is None:
+                return
+            after_seq = page.next_seq
+
     async def _book_known_sessions(self, agent: UUID) -> None:
         if is_built_in(self.harness.active_harness(agent)):
+            await self._book_meiva_calls(agent)
             return
         source = self._current_source(agent)
         if source is None:

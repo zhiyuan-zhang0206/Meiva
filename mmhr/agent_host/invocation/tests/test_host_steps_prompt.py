@@ -495,8 +495,11 @@ async def test_every_harness_opens_a_window_with_the_same_note(
     resumed = await context.lead(session, turn, profile, _no_compaction)
     assert not any(marker in resumed for marker in (*markers, REPLY_VISIBILITY_RULE))
     compacted = await context.lead(session, turn, profile, _compacted)
-    assert compacted.startswith(f"{heading}\n\nThe harness compacted its context.")
-    assert compacted.endswith(f"\n\n{sections}")
+    if harness is Harness.MEIVA:
+        assert compacted == prompt
+    else:
+        assert compacted.startswith(f"{heading}\n\nThe harness compacted its context.")
+        assert compacted.endswith(f"\n\n{sections}")
 
 
 @pytest.mark.parametrize("harness", list(Harness))
@@ -535,9 +538,14 @@ async def test_every_harness_is_told_to_keep_its_workspace_files(
         section = prompt.split("\n# Your workspace files\n\n")[1]
         assert section.startswith(f"{workspace_files_text(soft_limit_words=1500)}\n\n{shown}")
         assert "\n# Working across turns\n" in prompt
-    request = "First compare `to_user.md` below with where the work stands"
-    assert request in compacted.split("\n# ")[0]
-    assert request not in opened
+    if harness is Harness.MEIVA:
+        request = "After a context compaction, first compare `to_user.md`"
+        assert request in opened.split("\n# ")[0]
+        assert compacted == opened
+    else:
+        request = "First compare `to_user.md` below with where the work stands"
+        assert request in compacted.split("\n# ")[0]
+        assert request not in opened
 
 
 async def test_an_agent_without_workspace_guidance_is_told_of_neither_file(tmp_path: Path) -> None:

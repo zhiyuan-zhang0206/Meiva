@@ -133,7 +133,7 @@ async def test_exec_node_compaction_replaces_the_history_and_goes_on() -> None:
     state = AgentState(messages=[ai_with_code('meiva.self.compact("s")')], halted=False)
     observed: list[str] = []
 
-    def observe(_message_id: str, message: BaseMessage) -> None:
+    async def observe(_message_id: str, message: BaseMessage) -> None:
         observed.append(message.text)
 
     context = replace(exec_runtime().context, observe_message=observe)
@@ -143,7 +143,8 @@ async def test_exec_node_compaction_replaces_the_history_and_goes_on() -> None:
     update = cast(dict[str, object], result.update)
     assert result.goto == "init_context"
     assert update["halted"] is False
-    [removal] = cast(list[object], update["messages"])
+    [completed, removal] = cast(list[object], update["messages"])
+    assert isinstance(completed, ToolMessage)
     assert isinstance(removal, RemoveMessage) and removal.id == REMOVE_ALL_MESSAGES
     reset = update["context_reset"]
     assert isinstance(reset, ContextReset)

@@ -70,12 +70,15 @@ class HarnessContext:
     (llm_node + claim node's compact path); graph entry points assert
     non-None at function start."""
 
-    observe_message: Callable[[str, AIMessageChunk | AIMessage | ToolMessage], None] | None = field(
+    observe_preview: Callable[[str, AIMessageChunk], None] | None = field(
+        default=None, kw_only=True, repr=False
+    )
+    observe_message: Callable[[str, AIMessage | ToolMessage], Awaitable[None]] | None = field(
         default=None, kw_only=True, repr=False
     )
     """Optional live graph message observer for the resident Meiva Harness stream."""
 
-    observe_context: Callable[[Sequence[BaseMessage]], None] | None = field(
+    observe_context: Callable[[Sequence[BaseMessage]], Awaitable[None]] | None = field(
         default=None, kw_only=True, repr=False
     )
     """Optional observer of the messages each model call is about to read."""
