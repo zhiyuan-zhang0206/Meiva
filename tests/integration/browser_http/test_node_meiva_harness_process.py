@@ -158,6 +158,8 @@ class _OpenPage:
     def matches(self, response: httpx.Response) -> bool:
         """Whether the page shows what a page opened now would. The end of a turn reaches it after
         the rows of the turn."""
+        if not response.is_success:
+            return False
         shown = sorted(self.rows.values(), key=lambda row: int(str(row["seq"])))
         status = _OBJECT.validate_json(response.content)["run_status"]
         return (
@@ -380,18 +382,24 @@ async def test_a_preview_cut_off_by_a_kill_is_discarded_when_the_host_returns(
             )
             assert page.runs[-1] == ("running", True)
             assert run_statuses(await client.get(timeline)) == []
+            preview_ids = frozenset(page.previews)
             harness = _suspend_children(host.pid)
             host.kill()
             _ = await host.wait()
             assert _running(harness) == harness != []
             shown, ran = len(page.runs), len(_harness_commands(home))
         async with serve_fixture(home, "host-again.log", start):
-            _ = await get_when(client, timeline, page.matches)
+            _ = await get_when(
+                client,
+                timeline,
+                lambda reply: (
+                    _harness_commands(home)[ran : ran + 1] == ["--records"] and page.matches(reply)
+                ),
+            )
             assert _running(harness) == []
-            assert _harness_commands(home)[ran] == "--records"
             # The note about the stop may already have started the next turn.
             assert page.runs[shown] == ("idle", False)
-            _assert_cleared_preview(page)
+            _assert_cleared_preview(page, preview_ids)
             sent = await client.post(
                 f"{base}/inbox", json={"operation_key": user_key("Go on"), "content": "Go on"}
             )
@@ -400,8 +408,8 @@ async def test_a_preview_cut_off_by_a_kill_is_discarded_when_the_host_returns(
             assert run_statuses(after) == ["completed"]
 
 
-def _assert_cleared_preview(page: _OpenPage) -> None:
-    assert not page.previews
+def _assert_cleared_preview(page: _OpenPage, preview_ids: frozenset[str]) -> None:
+    assert preview_ids.isdisjoint(page.previews)
     tool_rows = [row for row in page.rows.values() if str(row["kind"]).startswith("tool_call")]
     assert all(row["status"] != "interrupted" for row in tool_rows)
 
