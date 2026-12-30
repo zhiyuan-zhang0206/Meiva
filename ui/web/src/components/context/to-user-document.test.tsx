@@ -59,6 +59,7 @@ describe("To user Markdown", () => {
     const browser = {
       ...base,
       selection: {
+        ...base.selection,
         read: () => activeRange,
         subscribe: (_root: Element, onChange: () => void) => {
           listeners.add(onChange);

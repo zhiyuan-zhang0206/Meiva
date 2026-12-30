@@ -27,3 +27,18 @@ status and ordered inputs. Its publication keeps its existing identity.
 The existing reply marker grammar accepts historical inline separators. The
 preview waits until it can apply that same grammar to the initial body, which
 allows a marker or CRLF separator to cross any number of stream frames.
+
+## Quoting a reply while it streams
+
+A quote captures the Markdown the reader selected. A recorded source also gives
+the quote a durable jump destination. A selection from a visible draft keeps
+the excerpt as written and can be sent immediately, including when the draft
+ends, changes, or disappears before the send reaches the Host.
+
+The running selection and streamed block identify an SSE preview. The provider
+record can split, combine, suppress, or replace draft text as it establishes
+what belongs in the conversation. A preview ID cannot identify that recorded
+reply, and matching text could point to a different reply. Keeping the source
+optional lets the quote remain useful without storing preview IDs, correlating
+their lifetimes, or guessing a jump destination. The Host still verifies every
+supplied source against the committed record.

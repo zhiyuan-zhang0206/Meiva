@@ -11,7 +11,7 @@ from playwright.sync_api import Locator, expect
 from base.api_contracts.runtime.execution.idempotency import USER_SEND_OPERATION_PREFIX
 from base.host.boundary.json_values import is_object_dict
 
-from .mock_state import IDLE_AGENT_ID, IDLE_TEXT
+from .mock_state import BUSY_AGENT_ID, BUSY_TEXT, IDLE_AGENT_ID, IDLE_TEXT
 from .pages import Journey, alerts, expect_on_top
 
 _TEXT = "Is the harbor build ready?"
@@ -86,6 +86,50 @@ def test_a_quoted_message_is_sent_with_its_source(journey: Journey) -> None:
     assert is_object_dict(quote)
     assert (quote["role"], quote["text"]) == ("assistant", IDLE_TEXT)
     assert quote["source_item_id"] == journey.state.timelines[IDLE_AGENT_ID][0]["item_id"]
+
+
+def test_streaming_reply_selection_sends_and_survives_the_preview(journey: Journey) -> None:
+    page, state = journey.page, journey.state
+    journey.open("?agent_id=102")
+    journey.expect_agent("102", "Busy Worker", BUSY_TEXT)
+    draft = "Draft: use `harborctl status` before deploying."
+    quoted_text = "harborctl status before deploying."
+    state.show_reply_preview(BUSY_AGENT_ID, draft)
+
+    preview = page.locator('[data-item-id^="preview:"]')
+    paragraph = preview.get_by_text("Draft: use", exact=False)
+    expect_on_top(paragraph)
+    paragraph.evaluate("""el => {
+      const range = document.createRange();
+      range.setStartBefore(el.querySelector("code"));
+      range.setEnd(el.lastChild, el.lastChild.length);
+      const selected = window.getSelection();
+      selected.removeAllRanges();
+      selected.addRange(range);
+    }""")
+    quote_button = page.get_by_role("button", name="Quote selection")
+    expect_on_top(quote_button)
+    state.show_reply_preview(BUSY_AGENT_ID, f"{draft} Checks are running.")
+    journey.press(quote_button)
+    expect(page.get_by_test_id("composer-quote")).to_contain_text(quoted_text)
+    expect(preview).to_contain_text("Checks are running.")
+
+    journey.send(_TEXT)
+    [(agent, body)] = state.inbox_requests
+    assert agent == BUSY_AGENT_ID
+    assert body["quote"] == {"role": "assistant", "text": "`harborctl status` before deploying."}
+    expect(page.get_by_test_id("pending-quote")).to_contain_text(quoted_text)
+
+    state.finish_turn(BUSY_AGENT_ID)
+    state.say(BUSY_AGENT_ID, "Run `harborctl status` at the end of the deployment.")
+    state.read_inbox(BUSY_AGENT_ID)
+    expect(preview).to_have_count(0)
+    quote_card = page.get_by_test_id("quote-card")
+    expect(quote_card).to_contain_text(quoted_text)
+    expect(quote_card.get_by_role("button", name="Jump to message", exact=False)).to_have_count(0)
+    _ = page.reload(wait_until="domcontentloaded")
+    expect(quote_card).to_contain_text(quoted_text)
+    expect(quote_card.get_by_role("button", name="Jump to message", exact=False)).to_have_count(0)
 
 
 def test_a_lost_quote_is_named_and_the_message_can_go_without_it(journey: Journey) -> None:

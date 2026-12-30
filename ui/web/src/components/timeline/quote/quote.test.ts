@@ -2,7 +2,7 @@ import { createElement, useRef } from "react";
 import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeBrowser } from "@/lib/browser/testing";
-import type { BackendTimelineItem } from "@/lib/contracts/types";
+import { isHostMessageQuote, toHostQuoteInput, type BackendTimelineItem } from "@/lib/contracts/types";
 import { renderWithBrowser } from "@/test-support/render";
 import {
   quoteFromRange,
@@ -76,6 +76,7 @@ describe("QuoteSelection follows its selection", () => {
     const browser = {
       ...base,
       selection: {
+        ...base.selection,
         read: () => activeRange,
         subscribe: (_root: Element, onChange: () => void) => {
           listeners.add(onChange);
@@ -242,7 +243,7 @@ describe("live conversation UUID quotes", () => {
           item_id: `host-live:${agentUuid}:0:5:work:pub-1`,
           kind: "assistant_message",
           reply_mode: "naive",
-          runtimeQuoteEligible: true,
+          runtimeQuoteMode: "anchored",
         },
         role: "assistant",
       },
@@ -251,7 +252,7 @@ describe("live conversation UUID quotes", () => {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:tool-1`,
           kind: "tool_call",
-          runtimeQuoteEligible: true,
+          runtimeQuoteMode: "anchored",
         },
         role: "assistant",
       },
@@ -260,7 +261,7 @@ describe("live conversation UUID quotes", () => {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:out-1`,
           kind: "tool_call_output",
-          runtimeQuoteEligible: true,
+          runtimeQuoteMode: "anchored",
         },
         role: "assistant",
       },
@@ -269,7 +270,7 @@ describe("live conversation UUID quotes", () => {
           ...item,
           item_id: `host-live:${agentUuid}:0:5:work:reason-1`,
           kind: "reasoning",
-          runtimeQuoteEligible: true,
+          runtimeQuoteMode: "anchored",
         },
         role: "assistant",
       },
@@ -279,7 +280,7 @@ describe("live conversation UUID quotes", () => {
           item_id: `host-live:${agentUuid}:0:6:0`,
           kind: "user_message",
           source: "agent:305",
-          runtimeQuoteEligible: true,
+          runtimeQuoteMode: "anchored",
         },
         role: "user",
       },
@@ -288,7 +289,7 @@ describe("live conversation UUID quotes", () => {
           ...item,
           item_id: "4.0",
           kind: "assistant_message",
-          runtimeQuoteEligible: undefined,
+          runtimeQuoteMode: undefined,
         },
         role: "assistant",
       },
@@ -309,10 +310,27 @@ describe("live conversation UUID quotes", () => {
     }
   });
 
-  it("rejects unavailable markers and partial drafts in live conversations", () => {
+  it("rejects unavailable rows and unclassified partial replies", () => {
     const { root, range } = fixture();
-    expect(quoteFromRange(range, root, [{ ...item, kind: "system_note", runtimeQuoteEligible: false }], agentUuid)).toBeNull();
-    expect(quoteFromRange(range, root, [{ ...item, partial: true, runtimeQuoteEligible: false }], agentUuid)).toBeNull();
+    expect(quoteFromRange(range, root, [{ ...item, kind: "system_note", runtimeQuoteMode: "unavailable" }], agentUuid)).toBeNull();
+    expect(quoteFromRange(range, root, [{ ...item, partial: true, runtimeQuoteMode: undefined }], agentUuid)).toBeNull();
+  });
+
+  it("captures the rendered selection of a streaming reply without a timeline locator", () => {
+    const { root, range } = fixture();
+    const previewId = "preview:turn-1:reply";
+    root.querySelector(".timeline-item")!.setAttribute("data-item-id", previewId);
+    const quote = quoteFromRange(range, root, [{
+      ...item, item_id: previewId, runtimeSeq: "9223372032559808513", partial: true,
+      runtimeQuoteMode: "snapshot",
+    }], agentUuid);
+    expect(quote).toMatchObject({ author: "Agent", source_role: "assistant", text: "exact\nselection" });
+    expect(quote).not.toHaveProperty("source_item_id");
+    expect(quote).not.toHaveProperty("source_seq");
+    expect(quote).not.toHaveProperty("source_inbound_id");
+    expect(quote && isHostMessageQuote(quote) && toHostQuoteInput(quote)).toEqual({
+      role: "assistant", text: "exact\nselection",
+    });
   });
 
   it("uses clean sender identity without Message from prefix when quoting an inbound agent message", () => {
@@ -329,7 +347,7 @@ describe("live conversation UUID quotes", () => {
       kind: "system_note",
       note_type: "peer_message",
       source: "agent:42?label=Claude+Duet&alias=17",
-      runtimeQuoteEligible: true,
+      runtimeQuoteMode: "anchored",
     };
     expect(quoteFromRange(range, root, [inboundItem], agentUuid)).toMatchObject({
       source_agent_id: agentUuid,

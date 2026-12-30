@@ -160,7 +160,9 @@ export function RangeQuotePopover<TQuote extends ChatQuote>({
       setCandidate(range && quote ? { quote, range } : null);
     };
     const dismissOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCandidate(null);
+      if (event.key !== "Escape" || !popoverRef.current) return;
+      browser.selection.clear(root);
+      setCandidate(null);
     };
     const doc = root.ownerDocument;
     doc.addEventListener("keydown", dismissOnEscape);
@@ -200,6 +202,8 @@ export function RangeQuotePopover<TQuote extends ChatQuote>({
       popoverRef={popoverRef}
       text={candidate.quote.text}
       onAccept={() => {
+        const root = scope.current;
+        if (root) browser.selection.clear(root);
         onQuote(candidate.quote);
         setCandidate(null);
       }}

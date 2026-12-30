@@ -36,7 +36,9 @@ export function QuoteCard({ quote }: { quote: ChatQuote }) {
   const openFile = navigation?.openFile;
   const onOpenSource = isHostFileQuote(quote)
     ? openFile && (() => openFile(quote))
-    : navigation && ((excerpt: HTMLElement) => navigation.openMessage(quote, quoteExcerptText(excerpt)));
+    : quote.source_item_id && navigation
+      ? (excerpt: HTMLElement) => navigation.openMessage(quote, quoteExcerptText(excerpt))
+      : undefined;
   return (
     <div className="mb-2">
       <QuoteBlock quote={quote} testId="quote-card" expandable onOpenSource={onOpenSource ?? undefined} />
@@ -55,11 +57,15 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   if (start.closest(quoteExcluded) || end.closest(quoteExcluded)) return null;
   const row = body.closest(".timeline-item[data-item-id]");
   const item = items.find((candidate) => candidate.item_id === row?.getAttribute("data-item-id"));
-  if (!item || item.partial || (item.runtimeSeq && !item.runtimeQuoteEligible)) return null;
+  if (!item || item.runtimeQuoteMode === "unavailable") return null;
+  const snapshot = typeof agentId === "string" && item.runtimeQuoteMode === "snapshot";
+  if (item.partial && !snapshot) return null;
   if (!["user_message", "assistant_message", "tool_call", "reasoning", "tool_call_output", "system_note"].includes(item.kind)) return null;
-  if (typeof agentId === "string" && item.runtimeQuoteEligible === false) return null;
   const text = selectionMarkdown(range, body);
   if (!text) return null;
+  if (snapshot) {
+    return { source_agent_id: agentId, source_role: "assistant", author: "Agent", text };
+  }
   // meiva:note
   // The conversation's own agent is named without its alias: a quote can only come from the
   // conversation it is sent in, so the number says nothing.
@@ -69,10 +75,10 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
       source_agent_id: agentId,
       source_role: isInbound ? "user" as const : "assistant" as const,
     }),
-    source_item_id: item.item_id,
-    ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
     author: isInbound ? (inboundChatAuthor(item, roster) ?? messageCardConfig(item, roster)?.title ?? item.source ?? "User") : "Agent",
     created_at: item.created_at ?? "", text,
+    source_item_id: item.item_id,
+    ...(item.runtimeSeq ? { source_seq: item.runtimeSeq } : {}),
     source_inbound_id: item.inbound_id,
   };
 }

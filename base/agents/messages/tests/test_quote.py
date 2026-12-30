@@ -51,6 +51,15 @@ def test_legacy_message_quote_without_kind_round_trips() -> None:
     assert "kind" not in json.loads(host_chat_payload(parsed) or "{}")["quote"]
 
 
+def test_message_quote_without_source_round_trips_as_user_context() -> None:
+    snapshot = {"role": "assistant", "text": "Draft **excerpt**"}
+    quote = parse_host_chat_quote(snapshot)
+    assert isinstance(quote, HostMessageQuote)
+    assert quote.source_item_id is None
+    assert host_chat_quote(host_chat_payload(quote)) == quote
+    assert json.loads(quoted_context("Explain this", quote).splitlines()[1]) == snapshot
+
+
 def test_file_quote_round_trips_and_omits_none_fields() -> None:
     minimal = HostFileQuote(kind="file", path="to_user.md", text="Summary line")
     minimal_payload = host_chat_payload(minimal)

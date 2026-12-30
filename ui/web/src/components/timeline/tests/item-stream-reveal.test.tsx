@@ -24,6 +24,7 @@ const streamMarkdownChunk: LazyChunk<typeof ChatMarkdownRenderer> = {
 import type { HighlightHost, HighlightLike } from "@/lib/timeline/reveal/edge-fade";
 import { REVEAL_SETTLE_MS } from "@/lib/timeline/reveal/constants";
 import { EdgeFadeHostContext } from "@/lib/timeline/reveal/use-stream-edge-fade";
+import { fakeBrowser } from "@/lib/browser/testing";
 import { renderWithBrowser } from "@/test-support/render";
 
 import { ItemView } from "../item";
@@ -62,8 +63,9 @@ function renderFading(ui: ReactElement, host: HighlightHost | null) {
   });
 }
 
-function render(ui: ReactElement) {
+function render(ui: ReactElement, browser = fakeBrowser()) {
   return renderWithBrowser(ui, {
+    browser,
     wrapper: ({ children }: { children: ReactNode }) => (
       <ChatMarkdownRendererProvider value={streamMarkdownChunk}>{children}</ChatMarkdownRendererProvider>
     ),
@@ -98,6 +100,41 @@ describe("ItemView streaming reveal", () => {
     expect(full.startsWith(shown())).toBe(true);
     await frames(1500);
     expect(shown()).toBe(full);
+  });
+
+  it("keeps a selected reply stable while receiving text and reveals it when selection clears", async () => {
+    let range: Range | null = null;
+    const listeners = new Set<() => void>();
+    const base = fakeBrowser();
+    const browser = {
+      ...base,
+      selection: {
+        ...base.selection,
+        read: () => range,
+        subscribe: (_root: Element, changed: () => void) => {
+          listeners.add(changed);
+          return () => { listeners.delete(changed); };
+        },
+      },
+    };
+    const text = "A visible sentence.";
+    const reply = (payload: string) => <ItemView item={chat(payload, { runtimeQuoteMode: "snapshot" })} />;
+    const { rerender } = render(reply(text), browser);
+    const selection = document.createRange();
+    selection.selectNodeContents(screen.getByTestId("md"));
+    const changeSelection = (next: Range | null) => act(() => {
+      range = next;
+      listeners.forEach((changed) => changed());
+    });
+    changeSelection(selection);
+
+    const continued = `${text} More text arrives in the same paragraph.`;
+    rerender(reply(continued));
+    await frames(1500);
+    expect(shown()).toBe(text);
+    changeSelection(null);
+    await frames(1500);
+    expect(shown()).toBe(continued);
   });
 
   it("never displays ahead of arrival and grows monotonically", async () => {

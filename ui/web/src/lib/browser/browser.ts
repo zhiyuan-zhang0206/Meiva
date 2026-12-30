@@ -145,6 +145,7 @@ export interface BrowserIdle {
 
 export interface BrowserSelection {
   read(scope: Element): Range | null;
+  clear(scope: Element): void;
   subscribe(scope: Element, onChange: () => void): () => void;
 }
 

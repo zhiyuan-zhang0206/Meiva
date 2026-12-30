@@ -24,7 +24,7 @@ function hostQuote(item: TimelineItemV4Wire, agent: AgentUuid): HostQuote | unde
   }
   return {
     source_agent_id: agent,
-    source_item_id: q.source_item_id,
+    ...(q.source_item_id ? { source_item_id: q.source_item_id } : {}),
     source_role: q.role,
     author: q.role === "user" ? "User" : "Agent",
     text: q.text,
@@ -88,8 +88,16 @@ export function toBackendTimelineItem(
     partial: streaming ? true : undefined,
     interrupted: item.status === "interrupted" ? true : undefined,
     runtimeSeq: item.seq,
-    runtimeQuoteEligible: !isTimelinePreview(item) && item.body_state !== "unavailable",
+    runtimeQuoteMode: quoteMode(item),
   };
+}
+
+function quoteMode(item: TimelineItemV4Wire) {
+  if (item.body_state === "unavailable") return "unavailable";
+  if (item.status === "streaming" || isTimelinePreview(item)) {
+    return isVisibleAssistant(item) ? "snapshot" : "unavailable";
+  }
+  return "anchored";
 }
 
 function isVisibleAssistant(item: TimelineItemV4Wire): boolean {

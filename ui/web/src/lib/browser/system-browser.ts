@@ -523,14 +523,15 @@ export function objectUrlsOver(page: LivePage | null): BrowserObjectUrls {
 // meiva:note
 // A quote reader receives only a range whose endpoints belong to its own content scope.
 export function selectionOver(doc: LiveDocument | null): BrowserSelection {
+  const within = (scope: Element): Selection | null => {
+    const selection = doc?.getSelection?.();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+    const range = selection.getRangeAt(0);
+    return scope.contains(range.startContainer) && scope.contains(range.endContainer) ? selection : null;
+  };
   return {
-    read(scope) {
-      const selection = doc?.getSelection?.();
-      if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
-      const range = selection.getRangeAt(0);
-      if (!scope.contains(range.startContainer) || !scope.contains(range.endContainer)) return null;
-      return range.cloneRange();
-    },
+    read: (scope) => within(scope)?.getRangeAt(0).cloneRange() ?? null,
+    clear: (scope) => within(scope)?.removeAllRanges(),
     subscribe(_scope, onChange) {
       doc?.addEventListener?.("selectionchange", onChange);
       return () => doc?.removeEventListener?.("selectionchange", onChange);

@@ -19,7 +19,9 @@
 // background_task / system_notice strip a leading status: prefix into
 // MarkerBody, and error renders ErrorMarkerBody.
 
-import { Fragment, memo, useMemo, useRef } from "react";
+import { Fragment, memo, useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
+
+import { useBrowser } from "@/lib/browser/browser-provider";
 
 import { MessageAttachments, Thumbnail } from "@/components/content/attachments";
 import { ChatMarkdown } from "@/components/content/markdown";
@@ -220,6 +222,20 @@ function EnvelopeContent({
   );
 }
 
+function useSelectedReplyText(body: RefObject<HTMLDivElement | null>, enabled: boolean, text: string) {
+  const { selection } = useBrowser();
+  const [held, setHeld] = useState<string | null>(null);
+  const selectionChanged = useEffectEvent((selected: boolean) => {
+    setHeld((previous) => selected ? previous ?? text : null);
+  });
+  useEffect(() => {
+    const node = body.current;
+    if (!enabled || !node) return;
+    return selection.subscribe(node, () => selectionChanged(selection.read(node) !== null));
+  }, [body, enabled, selection]);
+  return enabled ? held : null;
+}
+
 export const ItemView = memo(function ItemView({
   item,
 }: {
@@ -245,14 +261,16 @@ export const ItemView = memo(function ItemView({
     live,
     streamingParseIntervalMs(renderPayload.length),
   );
-  const markdownPayload = useMemo(
-    () => (revealing ? repairStreamingMarkdown(streamingPayload) : streamingPayload),
-    [revealing, streamingPayload],
-  );
   const bodyRef = useRef<HTMLDivElement>(null);
+  const heldReply = useSelectedReplyText(bodyRef, live && item.runtimeQuoteMode === "snapshot", streamingPayload);
+  const displayed = heldReply ?? streamingPayload;
+  const markdownPayload = useMemo(
+    () => (revealing ? repairStreamingMarkdown(displayed) : displayed),
+    [revealing, displayed],
+  );
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const edgeFadeHost = useEdgeFadeHost();
-  useStreamEdgeFade(bodyRef, caughtUp, streamingPayload, reducedMotion ? null : edgeFadeHost);
+  useStreamEdgeFade(bodyRef, caughtUp || heldReply !== null, displayed, reducedMotion ? null : edgeFadeHost);
 
   switch (item.kind) {
     case "user_message":

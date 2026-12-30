@@ -1682,10 +1682,17 @@
         "additionalProperties": false,
         "properties": {
           "source_item_id": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Source Item Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Item Id"
           },
           "role": {
             "enum": [
@@ -1703,7 +1710,6 @@
           }
         },
         "required": [
-          "source_item_id",
           "role",
           "text"
         ],

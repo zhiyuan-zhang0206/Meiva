@@ -159,6 +159,9 @@ it("validates file and message quotes through isChatQuote", () => {
     source_agent_id: id, source_role: "assistant", source_item_id: "pub:1",
     author: "Agent", created_at: "", text: "legacy reply",
   })).toBe(true);
+  expect(isChatQuote({
+    source_agent_id: id, source_role: "assistant", author: "Agent", text: "streamed excerpt",
+  })).toBe(true);
   expect(isChatQuote({ kind: "file", source_agent_id: id, path: "to_user.md", text: "status" })).toBe(true);
   expect(isChatQuote({
     kind: "file", source_agent_id: id, path: "src/app.py", text: "```python\nx = 1\n```",

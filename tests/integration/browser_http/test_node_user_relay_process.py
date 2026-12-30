@@ -433,7 +433,9 @@ def _item_visibility(item: dict[str, JsonValue]) -> tuple[str, bool]:
     return vis.display_text, vis.user_facing
 
 
-async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> list[str]:
+async def _wait_for_streamed_text(
+    lines: AsyncIterator[str], expected: str
+) -> tuple[list[str], str]:
     shown: list[str] = []
     items: dict[str, dict[str, JsonValue]] = {}
     buffers: dict[str, str] = {}
@@ -452,7 +454,7 @@ async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> l
                 buffers[item_id] = str(item["payload"])
             display_text, user_facing = _item_visibility(item)
             if user_facing and expected in display_text:
-                return shown
+                return shown, item_id
         elif name == "item_delta":
             item_id = str(data["item_id"])
             if item_id in buffers:
@@ -461,7 +463,7 @@ async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> l
                     {**items[item_id], "payload": buffers[item_id]}
                 )
                 if user_facing and expected in display_text:
-                    return shown
+                    return shown, item_id
 
 
 async def test_live_chat_stream_forwards_only_scoped_provider_items(
@@ -515,15 +517,26 @@ async def _exercise_live_chat(
             )
             assert reply.status_code == 200, reply.text
             async with asyncio.timeout(15):
-                local_steps = await _wait_for_streamed_text(local_lines, "first second")
-                remote_steps = await _wait_for_streamed_text(remote_lines, "first second")
+                local_steps, local_preview = await _wait_for_streamed_text(
+                    local_lines, "first second"
+                )
+                remote_steps, remote_preview = await _wait_for_streamed_text(
+                    remote_lines, "first second"
+                )
+            assert local_preview == remote_preview
             _assert_scoped_preview(local_steps)
             _assert_scoped_preview(remote_steps)
             before = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
             assert [item["kind"] for item in before] == ["user_message"]
-            await _assert_queued_live_head(client, ingress, host, local_lines, remote_lines)
+            await _assert_queued_live_head(
+                client, ingress, local_lines, remote_lines, remote_preview
+            )
         (workspace_dir,) = (target / ".claude" / "projects").iterdir()
         (workspace_dir / "release-stream-fixture").touch()
+    await _assert_settled_stream_quote(client, ingress)
+
+
+async def _assert_settled_stream_quote(client: httpx.AsyncClient, ingress: str) -> None:
     settled = await get_when(
         client,
         f"{ingress}{_AGENT_ROUTE}/timeline",
@@ -539,6 +552,8 @@ async def _exercise_live_chat(
     )
     user_items = [item for item in timeline_rows(settled) if item["kind"] == "user_message"]
     assert len(user_items) == 2
+    quoted_user = next(item for item in user_items if item["payload"] == "second tab message")
+    assert _VALUES.validate_python(quoted_user["meta"])["quote"] == _STREAM_QUOTE
 
 
 def _assert_scoped_preview(shown: list[str]) -> None:
@@ -546,18 +561,24 @@ def _assert_scoped_preview(shown: list[str]) -> None:
     assert all("private child" not in text for text in shown)
 
 
+_STREAM_QUOTE = {"role": "assistant", "text": "first"}
+
+
 async def _assert_queued_live_head(
     client: httpx.AsyncClient,
     ingress: str,
-    host: str,
     local_lines: AsyncIterator[str],
     remote_lines: AsyncIterator[str],
+    preview_id: str,
 ) -> None:
+    url = f"{ingress}{_AGENT_ROUTE}/inbox"
     queued_key = user_key("enqueue behind active provider")
-    queued = await client.post(
-        f"{host}{_AGENT_ROUTE}/inbox",
-        json={"operation_key": queued_key, "content": "second tab message", "delivery": "queue"},
+    body = {"operation_key": queued_key, "content": "second tab message", "delivery": "queue"}
+    linked = await client.post(
+        url, json={**body, "quote": {**_STREAM_QUOTE, "source_item_id": preview_id}}
     )
+    assert linked.status_code == 409 and linked.json()["code"] == "quote_unavailable"
+    queued = await client.post(url, json={**body, "quote": _STREAM_QUOTE})
     assert queued.status_code == 200, queued.text
     expected_send_id = queued_key.replace("node-send-v2:", "web-send:")
 
@@ -570,7 +591,9 @@ async def _assert_queued_live_head(
     busy = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
     queued_item = next(item for item in busy if item["payload"] == "second tab message")
     assert queued_item["status"] == "pending"
-    assert _VALUES.validate_python(queued_item["meta"])["browser_send_id"] == expected_send_id
+    meta = _VALUES.validate_python(queued_item["meta"])
+    assert meta["browser_send_id"] == expected_send_id
+    assert meta["quote"] == _STREAM_QUOTE
 
 
 async def _authorize_live_chat(client: httpx.AsyncClient, ingress: str, watch: str) -> None:
