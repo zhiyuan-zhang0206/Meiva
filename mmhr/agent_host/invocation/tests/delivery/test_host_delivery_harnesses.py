@@ -127,6 +127,7 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
     )
+    (root / "background").touch()
     first = accept(writes, "first agy input", InboxDelivery.QUEUE)
     second = accept(writes, "second agy input", InboxDelivery.QUEUE)
     stop = asyncio.Event()
@@ -148,6 +149,11 @@ async def test_antigravity_delivery_batches_pending_rows(tmp_path: Path) -> None
         assert reply is not None
         order = ("Standing context from", "SDK guidance", "first agy input", "second agy input")
         assert sorted(order, key=reply.index) == list(order)
+        # The fixture writes this reply directly to JSONL without an ACP frame.
+        (root / "release-background").touch()
+        async with asyncio.timeout(WAIT_S):
+            while await runtime.projection.read_latest_reply(AGENT) != "detached fixture reply":
+                await asyncio.sleep(0.01)
         assert len((root / "launches").read_text(encoding="utf-8").splitlines()) == 1
     finally:
         stop.set()

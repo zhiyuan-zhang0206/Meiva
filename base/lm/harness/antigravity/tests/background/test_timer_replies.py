@@ -3,24 +3,16 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import pytest
-
 from base.api_contracts.harness.arp.events import (
-    AssistantText,
-    HarnessCause,
-    InputInContext,
-    InputReceived,
     SessionFailed,
     ToolUse,
     TurnCompleted,
     TurnFaulted,
-    TurnOrigin,
-    TurnStarted,
     Usage,
 )
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
-from base.lm.harness.antigravity.tests.support import Harness, release_timer, start, write_summaries
+from base.lm.harness.antigravity.tests.support import Harness, start
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.registry import FileSessionRegistry
 from base.lm.harness.session import BackgroundItem, BackgroundKind
@@ -33,144 +25,6 @@ async def _next_prompt(harness: Harness, command: str = "next") -> TurnCompleted
     assert not await harness.wait_for_work(lambda items: not items)
     assert not any(isinstance(e, SessionFailed) for e in harness.events)
     return done
-
-
-async def test_unverified_background_tail_cannot_hold_foreground_completion(tmp_path: Path) -> None:
-    harness = await start(
-        tmp_path,
-        extra_args=("--test-missing-background-planner", "--test-receipt=overlap-first:first"),
-    )
-    try:
-        await harness.session.deliver([HarnessInput.of("timer", "background")])
-        timer = await harness.wait_for_type(TurnCompleted)
-        await harness.session.deliver([HarnessInput.of("first", "overlap-first")])
-        await harness.wait_for_type(InputReceived, lambda e: e.key == "first")
-        await release_timer(harness)
-        write_summaries(
-            tmp_path,
-            {
-                "conv-acp": {"status": "CASCADE_RUN_STATUS_RUNNING", "notFullyIdle": True},
-            },
-        )
-        harness.release("release-foreground")
-        await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
-        await harness.wait_for_type(AssistantText, lambda e: e.text == "FOREGROUND")
-        harness.release()
-        await harness.wait_for_marker("background-sent")
-        harness.release("release-front-result")
-        done = await harness.wait_for_type(
-            TurnCompleted,
-            lambda e: e.turn_id != timer.turn_id and e.text != "BACKGROUND",
-        )
-        assert done.text == "FOREGROUND"
-        pid = harness.session.cli_pid
-        assert pid is not None
-        async with asyncio.timeout(2):
-            await harness.session.deliver([HarnessInput.of("next", "next")])
-        again = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "OK")
-        assert again.usage == Usage(40, 3, 0, 30)
-        assert harness.session.cli_pid == pid
-        assert (
-            sum(isinstance(e, TurnCompleted) and e.turn_id == done.turn_id for e in harness.events)
-            == 1
-        )
-    finally:
-        await harness.stop()
-
-
-async def test_overlapping_live_timer_notice_settles_foreground_uncertain(
-    tmp_path: Path,
-) -> None:
-    harness = await start(
-        tmp_path, extra_args=("--test-overlap", "--test-early-hub", "--test-timer-before-steer")
-    )
-    try:
-        await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for_type(TurnCompleted)
-        await harness.session.deliver([HarnessInput.of("first", "hold")])
-        tool = await harness.wait_for_type(ToolUse, lambda e: e.tool_use_id == "tool-1")
-        await release_timer(harness)
-        await harness.session.deliver([HarnessInput.of("steer", "steer")])
-        harness.release("release-steer")
-        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == tool.turn_id)
-        assert done.text == "" and done.usage_uncertain
-        assert not any(
-            isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS for e in harness.events
-        )
-    finally:
-        await harness.stop()
-
-
-@pytest.mark.parametrize(
-    ("case", "expected_text"),
-    [
-        ("fresh-one", "ACTUAL_FRESH"),
-        ("fresh-tool", "ACTUAL_FRESH"),
-        ("fresh-record-only", "ACTUAL_FRESH"),
-        ("fresh-textless", ""),
-    ],
-)
-async def test_resumed_prompt_without_usage_ignores_timer_replay(
-    tmp_path: Path, case: str, expected_text: str
-) -> None:
-    stop_reason = "max_tokens"
-    args = ("--test-early-hub", "--test-timer-replay-on-load")
-    harness = await start(tmp_path, extra_args=args)
-    try:
-        await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for_type(TurnCompleted)
-        pid = harness.session.cli_pid
-        assert pid is not None
-        await release_timer(harness)
-        await harness.stop()
-        harness = await start(tmp_path, resume="conv-acp", extra_args=args)
-        await harness.session.deliver([HarnessInput.of("fresh", f"{case}:{stop_reason}")])
-        done = await harness.wait_for_type(TurnCompleted)
-        assert harness.session.cli_pid != pid
-        assert done.text == expected_text and done.stop_reason == stop_reason
-        assert [
-            (e.text, e.record_only)
-            for e in harness.events
-            if isinstance(e, AssistantText) and e.turn_id == done.turn_id
-        ] == ([(expected_text, case == "fresh-record-only")] if expected_text else [])
-        assert not any(
-            isinstance(e, ToolUse) and e.tool_use_id == "old-timer-command" for e in harness.events
-        )
-        assert not any(
-            isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS for e in harness.events
-        )
-    finally:
-        await harness.stop()
-
-
-async def test_pending_timer_allows_two_steered_terminals_with_separate_receipts(
-    tmp_path: Path,
-) -> None:
-    harness = await start(
-        tmp_path,
-        extra_args=(
-            "--test-overlap",
-            "--test-early-hub",
-            "--test-timer-before-steer",
-            "--test-terminal-before-steer",
-        ),
-    )
-    try:
-        await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for_type(TurnCompleted)
-        await harness.session.deliver([HarnessInput.of("first", "hold")])
-        first = await harness.wait_for_type(AssistantText, lambda e: e.text == "FIRST_DONE")
-        await release_timer(harness)
-        await harness.session.deliver([HarnessInput.of("steer", "steer")])
-        harness.release("release-steer")
-        done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == first.turn_id)
-        assert done.text == "FIRST_DONE\nSTEER_DONE"
-        assert done.usage == Usage(95, 7, 0, 60) and not done.usage_uncertain
-        assert not any(
-            isinstance(e, TurnStarted) and e.origin is TurnOrigin.HARNESS for e in harness.events
-        )
-    finally:
-        await harness.stop()
 
 
 async def test_prompt_rpc_error_leaves_the_peer_available_for_the_next_prompt(
@@ -223,13 +77,9 @@ async def test_held_schedule_detaches_to_schedule_and_projects_natural_wakeup(
         assert not any(frame.get("method") == "session/cancel" for frame in harness.frames())
 
         harness.release("fire-held-timer")
-        wake = await harness.wait_for_type(
-            TurnStarted,
-            lambda e: e.origin is TurnOrigin.HARNESS and e.cause is HarnessCause.SCHEDULED_WAKE,
+        await harness.wait_for(
+            lambda _event: harness.session.transcript().rows[-1].get("content") == "woken"
         )
-        wake_done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
-        assert wake_done.text == "woken"
-        assert wake_done.usage == Usage(101, 6, 0, 90)
         assert not await harness.wait_for_work(lambda items: not items)
         assert harness.session.active_turn_id is None
         assert harness.session.cli_pid == pid
@@ -258,12 +108,9 @@ async def test_followup_prompt_while_held_schedule_armed_preserves_timer_and_det
         assert not any(frame.get("method") == "session/cancel" for frame in harness.frames())
 
         harness.release("fire-held-timer")
-        wake = await harness.wait_for_type(
-            TurnStarted,
-            lambda e: e.origin is TurnOrigin.HARNESS and e.cause is HarnessCause.SCHEDULED_WAKE,
+        await harness.wait_for(
+            lambda _event: harness.session.transcript().rows[-1].get("content") == "woken"
         )
-        wake_done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
-        assert wake_done.text == "woken"
         assert not await harness.wait_for_work(lambda items: not items)
         assert harness.session.active_turn_id is None
     finally:
@@ -349,12 +196,9 @@ async def test_held_schedule_detaches_when_transcript_skips_internal_step_index(
         assert item.item_id == "conv-acp/task-2"
 
         harness.release("fire-held-timer")
-        wake = await harness.wait_for_type(
-            TurnStarted,
-            lambda e: e.origin is TurnOrigin.HARNESS and e.cause is HarnessCause.SCHEDULED_WAKE,
+        await harness.wait_for(
+            lambda _event: harness.session.transcript().rows[-1].get("content") == "woken"
         )
-        wake_done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
-        assert wake_done.text == "woken"
         assert not await harness.wait_for_work(lambda items: not items)
     finally:
         await harness.stop()

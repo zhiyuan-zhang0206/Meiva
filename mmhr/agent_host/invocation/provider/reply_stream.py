@@ -10,8 +10,6 @@ from base.agents.messages.reply_intent import (
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.lm.harness import ArpEvent, AssistantText, TextBlockCompleted, TextDelta
 
-_MAX_UNATTRIBUTED_BYTES = 64 << 10
-
 type VisibleDraft = Callable[[str, str], Awaitable[None]]
 
 
@@ -21,7 +19,6 @@ class _Block:
     visible: bool = False
     closed: bool = False
     proven: bool = False
-    pending: bytearray | None = None
 
     def update(self, text: str) -> str:
         if self.prefix is None:
@@ -48,7 +45,7 @@ class ProviderReplyDrafts:
             Harness.MEIVA: None,
             Harness.CLAUDE_CODE: None,
             Harness.CODEX: "codex_reply",
-            Harness.ANTIGRAVITY: "agy_foreground_record",
+            Harness.ANTIGRAVITY: None,
         }[harness]
         self._blocks: dict[tuple[str, str], _Block] = {}
         self._publish = publish
@@ -69,7 +66,6 @@ class ProviderReplyDrafts:
         if isinstance(event, TextBlockCompleted):
             if block is not None and event.kind == "reply":
                 block.closed = True
-                block.pending = None
             return
         if block is None and len(self._blocks) < 64:
             block = self._blocks[key] = _Block()
@@ -82,22 +78,7 @@ class ProviderReplyDrafts:
     def _admit(self, block: _Block, event: TextDelta, *, admitted: bool) -> str:
         if admitted and event.reply_evidence == self._required_evidence:
             block.proven = True
-            prefix = "" if block.pending is None else block.pending.decode(errors="surrogatepass")
-            block.pending = None
-            return block.update(prefix + event.text)
-        if (
-            self._required_evidence == "agy_foreground_record"
-            and event.reply_evidence is None
-            and not block.proven
-            and len(event.text) <= _MAX_UNATTRIBUTED_BYTES
-        ):
-            if block.pending is None:
-                block.pending = bytearray()
-            chunk = event.text.encode(errors="surrogatepass")
-            if len(block.pending) + len(chunk) <= _MAX_UNATTRIBUTED_BYTES:
-                block.pending.extend(chunk)
-                return ""
-        block.pending = None
+            return block.update(event.text)
         block.proven = False
         block.closed = True
         return ""

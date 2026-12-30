@@ -471,11 +471,11 @@ _FOLDED = {
     "invalid": "MEIVA_SHOW_TO_USER\nWrong marker.",
     "hidden": "MEIVA_HIDE_FROM_USER\nHidden.",
 }
-_EVIDENCE: dict[Harness, Literal["codex_reply", "agy_foreground_record"] | None] = {
+_EVIDENCE: dict[Harness, Literal["codex_reply"] | None] = {
     Harness.MEIVA: None,
     Harness.CLAUDE_CODE: None,
     Harness.CODEX: "codex_reply",
-    Harness.ANTIGRAVITY: "agy_foreground_record",
+    Harness.ANTIGRAVITY: None,
 }
 
 

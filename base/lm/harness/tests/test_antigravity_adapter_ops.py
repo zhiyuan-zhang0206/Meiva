@@ -7,16 +7,15 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.events import (
-    ArpEvent,
     ContextCompacted,
     ContextUsage,
+    InputInContext,
     TurnCompleted,
     TurnStarted,
 )
-from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.session_ops import CompactionWatcher
-from base.lm.harness.antigravity.tests.support import start, streaming_session
-from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
+from base.lm.harness.antigravity.tests.support import start
+from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot, transcript_path
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
@@ -28,45 +27,42 @@ def _usage_update(used: int) -> dict[str, object]:
     return {"sessionUpdate": "usage_update", "used": used, "size": 1048576}
 
 
-def _drain_events(session: AgySession, collected: list[ArpEvent]) -> list[ArpEvent]:
-    while not session._events.empty():
-        if isinstance(item := session._events.get_nowait(), ArpEvent):
-            collected.append(item)
-    return collected
-
-
 def _append_row(record: Path, row: dict[str, object]) -> None:
     with record.open("a", encoding="utf-8") as handle:
         _ = handle.write(json.dumps(row) + "\n")
 
 
-def test_usage_update_emits_context_usage_and_a_checkpoint_emits_live_compaction(
-    tmp_path: Path,
-) -> None:
-    session, _turn, emitted, record = streaming_session(tmp_path)
-    session._handle_update(_usage_update(60))
-    _ = _drain_events(session, emitted)
-    assert [event for event in emitted if isinstance(event, ContextUsage)] == [
-        ContextUsage(used_tokens=60, window_tokens=1048576, turn_id="turn-1")
-    ]
-    assert not [event for event in emitted if isinstance(event, ContextCompacted)]
+async def test_context_usage_and_checkpoints_are_observed_independently(tmp_path: Path) -> None:
+    harness = await start(tmp_path)
+    session = harness.session
+    try:
+        await session.deliver([HarnessInput.of("user", "hold")])
+        started = await harness.wait_for_type(InputInContext)
+        session._handle_update(_usage_update(60))
+        use = await harness.wait_for_type(ContextUsage, lambda event: event.used_tokens == 60)
+        assert use == ContextUsage(
+            used_tokens=60,
+            window_tokens=1048576,
+            turn_id=started.turn_id,
+            generation=session.generation,
+        )
+        assert not any(isinstance(event, ContextCompacted) for event in harness.events)
 
-    _append_row(record, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"})
-    session._handle_update(_usage_update(20))
-    _ = _drain_events(session, emitted)
-    assert [event for event in emitted if isinstance(event, ContextCompacted)] == [
-        ContextCompacted(turn_id="turn-1")
-    ]
-    assert [event for event in emitted if isinstance(event, ContextUsage)][-1] == ContextUsage(
-        used_tokens=20, window_tokens=1048576, turn_id="turn-1"
-    )
-    assert session.context_usage() == ContextUsage(
-        used_tokens=20, window_tokens=1048576, turn_id="turn-1"
-    )
+        assert session.session_id is not None
+        record = transcript_path(session.session_id, home=harness.home)
+        assert record is not None
+        _append_row(record, {"type": "CHECKPOINT", "status": "DONE", "content": "compacted"})
+        assert await harness.wait_for_type(ContextCompacted) == ContextCompacted(
+            turn_id=started.turn_id
+        )
+        assert session.context_usage() == use
 
-    session._handle_update(_usage_update(30))
-    _ = _drain_events(session, emitted)
-    assert len([event for event in emitted if isinstance(event, ContextCompacted)]) == 1
+        session._handle_update(_usage_update(20))
+        updated = await harness.wait_for_type(ContextUsage, lambda event: event.used_tokens == 20)
+        assert session.context_usage() == updated
+        assert sum(isinstance(event, ContextCompacted) for event in harness.events) == 1
+    finally:
+        await harness.stop()
 
 
 def test_compaction_watcher_rebaselines_replacement_and_truncation() -> None:

@@ -27,6 +27,7 @@ from base.api_contracts.harness.arp.session import ContextCompacted as ContextCo
 from base.api_contracts.harness.arp.session import ContextUsage as ContextUsage
 from base.api_contracts.harness.arp.session import ModelCallFinished as ModelCallFinished
 from base.api_contracts.harness.arp.session import RateLimitObserved as RateLimitObserved
+from base.api_contracts.harness.arp.session import RecordChanged as RecordChanged
 from base.api_contracts.harness.arp.session import SessionClosed as SessionClosed
 from base.api_contracts.harness.arp.session import SessionFailed as SessionFailed
 from base.api_contracts.harness.arp.session import SessionStarted as SessionStarted
@@ -39,6 +40,7 @@ from base.api_contracts.harness.arp.terminal import Usage as Usage
 
 ArpEvent = (
     SessionStarted
+    | RecordChanged
     | ContextCompacted
     | ContextUsage
     | ModelCallFinished

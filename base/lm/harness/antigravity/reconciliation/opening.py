@@ -2,15 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 
-from base.lm.harness.antigravity.transcript.snapshot import (
-    PrefixReader,
-    read_startup_prefix,
-)
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.session import SessionClosedError
-from base.lm.harness.session.transcript.record_file import RecordPrefix
 
 
 async def _join_cleanup[T](work: asyncio.Future[T]) -> T:
@@ -58,12 +52,8 @@ class SessionCleanup:
 
 # meiva:link base/lm/harness/antigravity/docs/antigravity.md
 class AgyOpening:
-    def __init__(
-        self, factory: Callable[[], AgyTransport], home: Path | None, read: PrefixReader
-    ) -> None:
+    def __init__(self, factory: Callable[[], AgyTransport]) -> None:
         self._factory = factory
-        self._home = home
-        self._read = read
         self._task: asyncio.Task[AgyTransport | Exception] | None = None
 
     @property
@@ -76,7 +66,7 @@ class AgyOpening:
         *,
         agent_id: int | None,
         current: Callable[[], bool],
-        install: Callable[[AgyTransport, str, RecordPrefix | None], Awaitable[None]],
+        install: Callable[[AgyTransport, str], Awaitable[None]],
         retire: Callable[[AgyTransport], Awaitable[None]],
         fork_from: str | None = None,
     ) -> AgyTransport:
@@ -123,7 +113,7 @@ class AgyOpening:
         *,
         agent_id: int | None,
         current: Callable[[], bool],
-        install: Callable[[AgyTransport, str, RecordPrefix | None], Awaitable[None]],
+        install: Callable[[AgyTransport, str], Awaitable[None]],
         retire: Callable[[AgyTransport], Awaitable[None]],
         fork_from: str | None = None,
     ) -> AgyTransport:
@@ -133,18 +123,14 @@ class AgyOpening:
 
         transport = self._factory()
         try:
-            prefix = await read_startup_prefix(self._read, resume, self._home) if resume else None
-            check()
             await transport.start(agent_id=agent_id)
             check()
             if fork_from is not None:
                 session_id = await transport.fork_session(source=fork_from)
             else:
                 session_id = await transport.open_session(resume=resume)
-            if prefix is None:
-                prefix = await read_startup_prefix(self._read, session_id, self._home)
             check()
-            await install(transport, session_id, prefix)
+            await install(transport, session_id)
         except BaseException:
             await retire(transport)
             raise

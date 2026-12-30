@@ -15,6 +15,7 @@ from base.api_contracts.harness.arp.events import (
     InputLost,
     InputRejected,
     ReasoningText,
+    RecordChanged,
     SessionClosed,
     SessionFailed,
     SessionStarted,
@@ -190,7 +191,7 @@ class SessionEvents:
                 state.tail_dirty = True
             case TurnCompleted() | TurnFaulted():
                 await self._observe_turn_end(agent, state, event, active)
-            case ContextCompacted() | SessionStarted():
+            case ContextCompacted() | RecordChanged() | SessionStarted():
                 state.tail_dirty = True
             case SessionFailed(error=error, stream_end=end):
                 logger.warning("Harness session failed for agent {}: {}", agent, error)

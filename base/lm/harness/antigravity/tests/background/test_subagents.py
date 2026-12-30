@@ -13,9 +13,6 @@ from base.api_contracts.harness.arp.events import (
     ToolResult,
     ToolUse,
     TurnCompleted,
-    TurnOrigin,
-    TurnStarted,
-    Usage,
 )
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
@@ -24,7 +21,6 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import extract_subagents_from_summaries
 from base.lm.harness.antigravity.subagents import (
     Child,
-    parent_spawns,
     parse_child,
 )
 from base.lm.harness.antigravity.tests.support import (
@@ -36,8 +32,12 @@ from base.lm.harness.antigravity.tests.support import (
 from base.lm.harness.antigravity.trajectory import (
     descendant_cascade_ids,
 )
+from base.lm.harness.antigravity.transcript.window import EntryParser
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from base.lm.harness.session.transcript.entries import ToolCall
+from base.lm.harness.session.transcript.entries import ToolResult as RecordedResult
+from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "subagent_conversation.json"
 
@@ -108,97 +108,26 @@ def test_a_descriptor_names_the_child_and_its_label() -> None:
     assert parse_child([]) is None
 
 
-def test_parallel_calls_each_get_their_own_arguments_and_output() -> None:
-    events = list(parent_spawns(_fixture_rows(PARALLEL, "parent_rows"), turn_id="turn-1"))
-    assert [(call.tool_use_id, result.tool_use_id) for call, result in events] == [
-        ("child-a", "child-a"),
-        ("child-b", "child-b"),
-    ]
-    for (call, result), needle in zip(events, ("WORD-A", "WORD-B"), strict=True):
-        assert call.name == "invoke_subagent" and needle in str(call.tool_input["Prompt"])
-        assert f'"{call.tool_use_id}"' in result.content
-        assert call.parent_tool_use_id is result.parent_tool_use_id is None
-
-
-def test_a_spawn_whose_output_row_is_missing_is_not_found() -> None:
-    [event] = list(parent_spawns(_fixture_rows(PARALLEL, "parent_rows")[:3], turn_id="turn-1"))
-    assert event[0].tool_use_id == "child-a"
-
-
-async def _parent_callback(harness: Harness, sender: str) -> tuple[TurnStarted, TurnCompleted]:
-    wake = await harness.wait_for_type(
-        TurnStarted,
-        lambda event: event.origin is TurnOrigin.HARNESS and event.detail == sender,
-    )
-    callback = await harness.wait_for_type(
-        TurnCompleted, lambda event: event.turn_id == wake.turn_id
-    )
-    return wake, callback
-
-
-def _assert_parent_tools(harness: Harness, senders: tuple[str, ...]) -> None:
-    calls = [event for event in harness.events if isinstance(event, ToolUse)]
-    results = [event for event in harness.events if isinstance(event, ToolResult)]
-    assert [(call.name, call.tool_use_id, call.parent_tool_use_id) for call in calls] == [
-        ("invoke_subagent", sender, None) for sender in senders
-    ]
-    assert [(result.tool_use_id, result.parent_tool_use_id) for result in results] == [
-        (sender, None) for sender in senders
-    ]
-    assert all(f'"{result.tool_use_id}"' in result.content for result in results)
-
-
-def _assert_parent_callbacks(
-    callbacks: list[tuple[TurnStarted, TurnCompleted]], senders: tuple[str, ...]
-) -> None:
-    assert [wake.detail for wake, _ in callbacks] == list(senders)
-    assert len({wake.record_start for wake, _ in callbacks}) == len(senders)
-    assert [reply.usage for _, reply in callbacks] == [
-        Usage(267, 3, cache_read_input_tokens=30)
-    ] * len(senders)
-    assert [reply.text for _, reply in callbacks] == ["PARENT CALLBACK"] * len(senders)
-
-
 @pytest.mark.parametrize(
-    ("mode", "senders"),
-    [("now", (CHILD,)), ("watch", (CHILD,)), ("parallel", ("child-a", "child-b"))],
-    ids=["settlement", "watch", "parallel"],
+    ("row_count", "children"), [(3, ("child-a",)), (5, ("child-a", "child-b"))]
 )
-async def test_a_turn_reports_its_spawn_and_real_callback_without_opening_child_record(
-    tmp_path: Path, mode: str, senders: tuple[str, ...]
+def test_parallel_parent_record_pairs_each_result_with_its_call(
+    row_count: int, children: tuple[str, ...]
 ) -> None:
-    child_paths = [_record(tmp_path / "home", sender) for sender in senders]
-    for child in child_paths:
-        _write_record(
-            child,
-            [
-                *_fixture_rows(CONVERSATION, "child_rows"),
-                {"type": "PLANNER_RESPONSE", "content": "PRIVATE CHILD OUTPUT"},
-            ],
-        )
-    with _open_spy(*child_paths) as opened:
-        with child_paths[0].open("rb"):
-            pass
-        assert len(opened) == 1
-        opened.clear()
-        harness = await start(tmp_path)
-        try:
-            await harness.session.deliver([HarnessInput.of("delegate", f"delegate-{mode}")])
-            if mode == "watch":
-                _ = await harness.wait_for_type(ToolResult)
-                assert not any(isinstance(event, TurnCompleted) for event in harness.events)
-                harness.release("finish-delegate")
-            completed = await harness.wait_for_type(TurnCompleted)
-            assert completed.usage == Usage(40, 3, cache_read_input_tokens=30)
-            assert completed.text == "OK"
-            harness.release("return-to-parent")
-            callbacks = [await _parent_callback(harness, sender) for sender in senders]
-        finally:
-            await harness.stop()
-        _assert_parent_callbacks(callbacks, senders)
-        _assert_parent_tools(harness, senders)
-        assert "PRIVATE CHILD OUTPUT" not in repr(harness.events)
-        assert opened == []
+    rows = _fixture_rows(PARALLEL, "parent_rows")[:row_count]
+    entries = EntryParser(UnreadRows()).entries(
+        [FileRow(offset=index, end=index + 1, row=row) for index, row in enumerate(rows)]
+    )
+    calls = [entry for entry in entries if isinstance(entry, ToolCall)]
+    results = [entry for entry in entries if isinstance(entry, RecordedResult)]
+    assert [call.name for call in calls] == ["invoke_subagent", "invoke_subagent"]
+    assert [call.tool_input["Role"] for call in calls] == ["Worker A", "Worker B"]
+    assert [result.call_id for result in results] == [
+        call.call_id for call in calls[: len(children)]
+    ]
+    assert all(
+        f'"{child}"' in result.content for child, result in zip(children, results, strict=True)
+    )
 
 
 async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spawn(
@@ -223,24 +152,6 @@ async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spa
             await harness.stop()
         assert not any(isinstance(event, ToolUse | ToolResult) for event in harness.events)
         assert opened == []
-
-
-def _finish_attribution(
-    parent: Path,
-    evidence: str,
-    notice_update: tuple[object, object],
-    result_update: tuple[object, object],
-) -> None:
-    if evidence == "descriptor":
-        descriptors = parent.parent.parent / "subagents"
-        descriptors.mkdir()
-        _ = (descriptors / f"{CHILD}.json").write_text(
-            json.dumps(_fixture_dict(CONVERSATION, "parent_descriptor"))
-        )
-    else:
-        old, new = notice_update if evidence == "notice_completion" else result_update
-        updated = parent.read_text().replace(json.dumps(old), json.dumps(new), 1)
-        _ = parent.write_text(updated)
 
 
 async def _wait_for_background(
@@ -302,11 +213,11 @@ async def test_session_rolls_up_grandchildren_without_flattening_or_opening_tran
                 },
             )
             harness.release("return-to-parent")
-            wake = await harness.wait_for_type(
-                TurnStarted,
-                lambda e: e.origin is TurnOrigin.HARNESS and e.detail == CHILD,
+            await harness.wait_for(
+                lambda _event: (
+                    harness.session.transcript().rows[-1].get("content") == "PARENT CALLBACK"
+                )
             )
-            _ = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == wake.turn_id)
             held = harness.session.background_work().items
             assert [one.item_id for one in held] == [CHILD, "gc-1", "gc-2"]
 

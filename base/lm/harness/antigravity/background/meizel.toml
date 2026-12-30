@@ -1,9 +1,8 @@
 exports = ["__init__.py"]
 
 [uses]
-"__init__.py" = ["commands.py", "schedules.py"]
+"__init__.py" = ["commands.py"]
 
 [purity]
 "__init__.py" = "strict"
 "commands.py" = "strict"
-"schedules.py" = "strict"

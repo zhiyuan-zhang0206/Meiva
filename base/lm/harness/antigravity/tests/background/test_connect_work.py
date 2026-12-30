@@ -67,8 +67,11 @@ async def test_deliver_writes_on_same_peer_with_due_or_returned_timer(
                 tmp_path,
                 {_SID: {"status": "CASCADE_RUN_STATUS_RUNNING", "notFullyIdle": True}},
             )
-            _ = await release_timer(harness)
-            assert session.background_work().unverified
+            await release_timer(harness)
+            async with asyncio.timeout(2):
+                while not session.background_work().unverified:
+                    await asyncio.sleep(0.01)
+            assert not session.background_work().items
 
         # The background reply stays withheld on the fake peer. A successful
         # flush and a second frame during that interval prove write admission.

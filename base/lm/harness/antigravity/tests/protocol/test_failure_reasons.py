@@ -162,17 +162,20 @@ async def test_no_warning_when_every_mcp_server_runs(
     assert not loguru_records.extras(event="agy_mcp_server_unmounted")
 
 
-async def test_an_error_in_the_transcript_watch_ends_the_turn(tmp_path: Path) -> None:
+async def test_an_error_in_the_transcript_watch_faults_the_turn_and_keeps_the_peer(
+    tmp_path: Path,
+) -> None:
     harness = await _session(_config(tmp_path, "--at", "session/prompt", "--then", "stall"))
     session = harness.session
     try:
         await session.deliver([HarnessInput.of("first", "go")])
+        pid = session.cli_pid
         [ledger] = (tmp_path / "home").rglob("meiva-inputs.jsonl")
         _ = ledger.with_name("transcript_full.jsonl").write_text('{"type": "SYSTEM_MESSAGE"}\n')
         _ = ledger.write_text("not a ledger line\n")
         async with asyncio.timeout(10):
             _ = await harness.wait_for_type(TurnFaulted)
         _ = ledger.write_text("")
-        assert session.active_turn_id is None and session.cli_pid is None
+        assert session.active_turn_id is None and pid is not None and session.cli_pid == pid
     finally:
         await harness.stop()

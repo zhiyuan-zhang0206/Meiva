@@ -196,6 +196,7 @@ def trigger_background(transcript: Path) -> None:
         )
     else:
         update("tool_call_update", toolCallId="timer", status="completed")
+    Path("timer-returned").touch()
     after_release(
         Path("release"), lambda: finish_background(transcript, early_notice, early_planner)
     )

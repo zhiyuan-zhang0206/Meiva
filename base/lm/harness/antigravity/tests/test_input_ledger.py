@@ -3,11 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from base.api_contracts.harness.arp.events import (
-    AssistantText,
     InputInContext,
     InputLost,
     InputReceived,
     InputRejected,
+    TextDelta,
     ToolUse,
     TurnCompleted,
     TurnFaulted,
@@ -41,8 +41,10 @@ async def test_equal_text_after_resume_does_not_confirm_unbound_input_on_acp_res
         )
         assert any(isinstance(e, InputLost) and e.key == "submitted" for e in harness.events)
         assert not done.is_error
-        assert done.text == "" and done.usage_uncertain
-        assert not any(isinstance(e, AssistantText) for e in harness.events)
+        assert done.usage_uncertain
+        assert "".join(e.text for e in harness.events if isinstance(e, TextDelta)) == "OK"
+        ledger = load_ledger(harness.home / LOGS / "meiva-inputs.jsonl")
+        assert [entry.key for entry in unbound_inputs(ledger)] == ["submitted"]
     finally:
         await harness.stop()
 

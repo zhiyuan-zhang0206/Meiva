@@ -22,7 +22,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
     prompt_image_count,
     prompt_media_count,
     prompt_text_sha256,
-    received_keys,
     record_bound_inputs,
     record_sent_input,
     resolve_inputs,
@@ -70,6 +69,33 @@ def test_prompt_blocks_strip_non_whitespace_control_chars_before_hashing() -> No
     blocks = prompt_blocks([TextBlock("a\x00b\x07c\x08d\x0be\x0cf\x1bg\x7fh\ti\nj\rk")])
     assert blocks == [{"type": "text", "text": "abcdefgh\ti\nj\rk"}]
     assert prompt_text_sha256(blocks) == text_sha256("abcdefgh\ti\nj\rk")
+
+
+@pytest.mark.parametrize(
+    ("sent_text", "stored_text", "canonical"),
+    [
+        ("SS\u200b\u200bE", "SSE", "SSE"),
+        ("\ufeff  \u4e2d\u6587\u200c\u200d\u2060  ", "\u4e2d\u6587", "\u4e2d\u6587"),
+        ("a\u200eb\u202ac\u202c", "ab\u202ac", "abc"),
+        ("a\x00b\x7f\tc\nd\re", "a\x1bb\tc\nd\re", "ab\tc\nd\re"),
+    ],
+)
+def test_input_binds_when_provider_strips_invisible_characters(
+    sent_text: str, stored_text: str, canonical: str
+) -> None:
+    blocks = [{"type": "text", "text": sent_text}]
+    digest = prompt_text_sha256(blocks)
+    entry = SentInput("message", 0, digest, 0)
+
+    assert digest == text_sha256(canonical)
+    assert resolved([request(canonical + "!"), request(stored_text)], entry) == {1: "message"}
+
+
+@pytest.mark.parametrize("text", ["plain text", "\u4f60\u597d \U0001f319", "a\tb\nc\rd"])
+def test_ordinary_input_hash_is_unchanged(text: str) -> None:
+    blocks = [{"type": "text", "text": text}]
+    assert prompt_text_sha256(blocks) == text_sha256(text)
+    assert resolved([request(text)], sent("existing", text)) == {0: "existing"}
 
 
 def test_a_row_is_bound_by_the_digest_of_its_whole_text_never_by_a_part_of_it() -> None:
@@ -131,7 +157,7 @@ def test_a_legacy_marker_names_a_key_only_among_the_keys_asked_about() -> None:
     legacy = request(f"<!-- meiva-input:{text_sha256('k1')} -->\nold")
     assert row_input_key(legacy, ["k1", "k2"]) == "k1"
     assert row_input_key(legacy, ["k2"]) is None
-    assert received_keys([legacy, {"type": "USER_INPUT", ROW_KEY: "k2"}], ["k1", "k3"]) == {"k1"}
+    assert row_input_key({"type": "USER_INPUT", ROW_KEY: "k2"}, ["k1", "k3"]) is None
     assert row_input_key(request("plain"), ["k1"]) is None
 
 
@@ -245,11 +271,6 @@ def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence()
         )
         == ()
     )
-    assert verified_context_keys(
-        [u_pending, u_done_alone, u_done_output],
-        ["k-pending", "k-alone", "k-output"],
-        model_output_keys=("k-pending", "k-output"),
-    ) == ("k-output",)
     # A subsequent PLANNER_RESPONSE in GENERATING/RUNNING/DONE releases prior DONE inputs only.
     for status in ("GENERATING", "RUNNING", "DONE"):
         rows: list[dict[str, object]] = [

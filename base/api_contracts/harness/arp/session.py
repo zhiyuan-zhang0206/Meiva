@@ -26,6 +26,14 @@ class SessionStarted:
     type: Literal["session_started"] = field(default="session_started", kw_only=True)
 
 
+@with_config(ARP_CONFIG)
+@dataclass(frozen=True, slots=True)
+class RecordChanged:
+    """Wake the durable record reader without assigning the change to a live turn."""
+
+    type: Literal["record_changed"] = field(default="record_changed", kw_only=True)
+
+
 # meiva:note
 # The CLI compacted its own context: what the agent was told earlier, the host's standing
 # instructions included, may now exist only as a summary. Claude reports it as a

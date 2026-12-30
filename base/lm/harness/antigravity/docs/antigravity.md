@@ -21,10 +21,7 @@ later frames, including while it reapplies the configured model and reasoning ef
 with the combined model ID in `session/set_model` (CLI effort levels accepted by
 `resolve_antigravity_cli_model`: `none`, `low`, `medium`, `high`, `xhigh`, `max`;
 `none` and `max` stay out of `ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS` so catalog
-resolution preserves non-Antigravity model stems such as `qwen3.8-max`). The first prompt after a
-load verifies output against the newly recorded input row and planner rows.
-This keeps late historical chunks outside the new prompt and allows the verified
-planner counters to supply usage when its ACP result omits usage.
+resolution preserves non-Antigravity model stems such as `qwen3.8-max`).
 The component default is `gemini-4-neon-high` when the caller supplies no model.
 A `-32602` answer to `session/set_model` (a model ID outside the CLI's catalogue)
 raises `HarnessConfigurationError`; the host then halts the Agent until its
@@ -61,9 +58,8 @@ MAX_BLOCK_BYTES * 3 // 8, MAX_SCAN_BYTES // 2)` = 2 MiB) and appends a workspace
 for oversized eligible attachments so large videos or PDFs do not OOM ACP JSON-RPC stdio.
 A steer sends another prompt within the foreground turn. On 1.5.14 the previous
 request can return `end_turn` immediately while its command keeps running. The
-latest request governs the foreground turn boundary. Earlier replies contribute
-delivery and usage evidence. A reply from another process generation or a
-request outside the current turn cannot end the current turn.
+latest request governs the foreground turn boundary, including when the old
+request returns `end_turn` after a steer. Request IDs are scoped to a process generation.
 When the host reads the record back, one of our inputs joins only an open turn
 that one of our inputs opened. A turn opened by any other input (typed into the
 CLI, or bound to a key the host no longer knows) takes no steer, so our next
@@ -92,51 +88,32 @@ transcript (guarded by `meiva-inputs.lock`). Before the prompt is written,
 CLI drops control bytes (observed with U+0008 backspace) when recording
 `USER_INPUT`. It then appends a `sent` line with the input key, the
 transcript's last complete line boundary (`min_offset`), the SHA-256 of the
-prompt's text blocks joined with no separator and stripped, the `image_count`,
+canonical text of the prompt's text blocks joined with no separator, the `image_count`,
 and the total `media_count` (`image`, `audio`, and `resource` blocks; legacy ledger
 rows carrying only `image_count` remain valid and fall back to `image_count`); a host
 that dies right after the write has still recorded it. An entry ends with a newline: a last line
 without one was cut off by a crash or a full disk, so readers skip it and the next write replaces it. The CLI
-writes a `USER_INPUT` row whose request holds the same joined text, so the earliest row at or after `min_offset` that
+can remove invisible format characters when writing `USER_INPUT`, as seen with
+zero-width spaces in agy 1.6.5. Before hashing either side, the adapter drops
+Unicode `Cf` and non-whitespace C0/DEL characters, preserves internal tab, LF and
+CR, and strips surrounding whitespace. Existing digests of ordinary prompt
+text, bound row digests and input-key markers retain their original values.
+The earliest row at or after `min_offset` that
 no other input has taken and whose whole request text hashes to the same digest
 (a media-only input also compares its `media` count) is a projection candidate
 for that input. Equal texts sent in a row take their rows one to one in file
 order. The writer appends each association as a `bound` line with its input key,
 exact byte offset and a digest of the provider row. Readers resolve a bound
 input only at its recorded offset when the row digest matches; a rewritten
-record is not repaired or searched for an older association. When the session
-rejects or loses an unbound input, a `dropped` line retires its place ahead of
-later identical text. Matches are limited to inputs sent within the last 4 MiB
+record is not repaired or searched for an older association. A locally rejected input or a refused ACP request records a `dropped` line to
+retire its place ahead of later identical text. A missing live receipt leaves
+the sent entry available for a late record row. Matches are limited to inputs sent within the last 4 MiB
 of the transcript. The reader consults the ledger when a `USER_INPUT` row could
 match an unbound input. A reader that finds a `sent` line with no `bound` line
 (a host that died in between) resolves it the same way for display. The
-associated text is a projection hint. A non-cancelled result confirms its
-original ACP prompt request, and the latest result governs the foreground turn
-boundary. Untagged user chunks can refresh projection. An older `USER_INPUT`
-row with an explicit HTML comment containing the input-key digest still names
-that key. An input without delivery evidence has an unknown outcome if a write
-may have started. A failed dispatch that never reached the write hands its keys
-back to the inbox for requeueing. An earlier, potentially written prompt in the
-same batch still resolves through its durable record evidence. When an exact
-ACP result ends a prompt but its recorded output is still ambiguous, the turn
-settles with the already attributed output and uncertain usage.
-A `TextDelta` carries `agy_foreground_record` evidence only after an
-ACP message chunk matches a native planner block attributed to the
-current foreground input. The source must have a unique block location
-among the matching planner rows and no competing background notice,
-including rows in a later span. This proof
-identifies the provider output. It does not confirm delivery of the input.
-Application visibility must still be evaluated for that block.
-Restored foreground text can be displayed from the record. Publication after
-admission requires separate reply evidence or a verified record opening.
-
-The transcript is the only proof that the model took an input, and it holds the
-input before the output it led to. Output frames can wait for the row that names
-their owner, so one read of the transcript can release several inputs and their
-output together. The adapter releases them in the order of the transcript: an
-input is acknowledged (`InputInContext`) right before the first output recorded
-after it, and an input that joined a running turn after the output recorded
-before it. Every read of the transcript during a turn goes through this one step.
+associated record row is the delivery witness. The adapter emits `InputInContext`
+when the transcript shows the matching input entering a model step. The Host can
+recover the same association after restart using the journal and transcript.
 
 ## Interrupt and permission handling
 
@@ -193,96 +170,20 @@ that `agy` 1.6.4 rejects when placed after the `usage` subcommand).
 
 ## Background updates and record reads
 
-The stdio reader runs for the whole session. In-flight tool results keep the
-ownership of the original call even when they arrive after the prompt ends.
-ACP v1 update frames carry a session ID. While a detached timer can produce
-output, the adapter buffers unkeyed assistant and new tool frames until the
-corresponding completed planner rows identify the owner. A Hub notice identifies
-a detached task. During overlap, planner rows after the notice stay provisional.
-Planner rows without a notice are attributed deterministically to the open
-foreground input; a whole span of carried-notice rows is attributed to it only
-when the span ends the last input and matches the prompt's ACP usage receipts.
-The reader does not search receipt subsets. The completion, cancellation, progress wakeup, or timer wake of a background task
-launched within the currently open foreground turn (before its closure boundary)
-stays in that foreground turn, including across reactive-IDLE replies and steers
-within the same open turn. The task's provider-generated launch row carries the
-task ID and step index, and the Hub envelope carries the same task ID. A notice
-after the turn's closure boundary retains its native notice. An earlier text block cannot close a turn
-while its planner span contradicts complete ACP usage receipts. Closing a
-verified foreground records the transcript boundary and the accounted span.
-A late timer reply requires a separate task notice after that boundary or
-planner evidence excluded from the verified foreground span. A confirmed
-cancellation also allows an already registered timer to deliver a separate
-terminal planner row added after the cancellation boundary. A planner row
-already present at cancellation cannot acquire timer ownership by reaching
-DONE afterward.
+During a foreground turn, ACP text, thinking and tool updates drive the
+in-memory timeline overlay as they arrive. The Host applies the reply marker
+to each preview block. ACP updates have a session ID, and late history or
+background frames can appear in the active preview. The preview has its own
+block IDs and expires when the foreground turn ends.
 
-A completed planner reply whose native ownership is proven can be delivered
-before its ACP text arrives. Its notice row identifies the reply for delivery
-within the generation. The projector tracks the ACP echoes of delivered
-native output and matches them during idle replay. Echo matching in idle
-ignores whitespace differences and consumes identical native text in transcript
-order. A partial native echo can survive a fully attributed foreground
-settlement. Before writing the next prompt, the adapter retires a peer with
-an undrained native echo only if the latest Connect observation has no
-background work and no timer tool is open. The existing projection attributes
-late echoes against their transcript rows while the peer holds work. Every resumed generation projects the first prompt
-against its own transcript markers and planner steps. agy can emit history
-after the setup responses, even after the first prompt is written.
-Idle replay keeps each completed native span while its child descriptor is
-missing, even across other replies or foreground inputs. Graceful retirement
-sets aside undelivered child spans by transcript offset. The new peer keeps
-its replay fence while idle replay delivers those spans once their descriptors
-appear. It keeps the current notice while its terminal row is missing. An idle frame can drain an echo
-only against planner evidence present when the frame is scanned. A retained
-partial can finish only against that same planner row. When stdout arrives
-before the planner evidence, idle replay can still publish the transcript
-reply and fence the old peer before the next prompt. An unresolved native notice stays in the projection
-across foreground settlement. When a prompt omits ACP usage, a terminal
-planner row belonging to its input can still close the prompt before a later
-native notice. Available planner usage stays on its own turn, and incomplete
-counts are marked uncertain. A current textless terminal row can close a
-prompt despite unmatched replay. Cancellation settles proved foreground
-evidence immediately, preserving recorded text and usage. A completed ambiguous
-prompt settles at the next poll with only attributed foreground output; the
-adapter logs `agy_acp_attribution_degraded`, flags usage as uncertain, and
-leaves unresolved planner rows quarantined for native attribution. A pending
-notice from a degraded input can receive the detached planner steps appended
-after closure and across the immediately following input marker; once a
-subsequent turn closes cleanly (non-degraded), that degraded boundary no longer
-carries the old notice into later turns. Native usage is uncertain when
-unresolved earlier steps could belong to that reply. Otherwise an unanswered
-detached scheduled-wake notice stays provisional across steer markers within the
-same turn until a verified detached terminal precedes a later marker or a
-subsequent non-degraded foreground turn closes. Shared ACP text and tool frames
-need independent attribution evidence when a timer overlaps the foreground.
-Identical tool calls belonging to the same proven owner consume that owner's
-earliest unused call in transcript order. Missing input evidence retains the
-attribution failure.
+The session reads the transcript for input receipts, checkpoint observation
+and the schedule detach check. Its record change signal also wakes the Host
+projector while the session is idle, including when a timer or child callback
+writes a reply without sending ACP text. The Host derives durable work,
+visible replies, notifications and unread state from the transcript and uses
+the same projector on recovery. It can combine several notices in one native
+reply if agy records them that way.
 
-The matcher first consumes contiguous text and then joins compatible fragments
-across remaining interleaved frames. Identical text for a single owner consumes
-that owner's earliest unused row. After terminal ACP and a verified planner
-span, the adapter can recover missing foreground text from that span. Foreground
-completion is independent of unmatched timer chunks. When idle, ACP frames
-signal the transcript reader to look for the matching record. The watcher also
-reads new transcript rows during ACP silence.
-Within an open CLI-origin background turn (`agy-background:<offset>`), subsequent `SYSTEM_MESSAGE`
-notices attach to the opening notice (`extra_notices`) and blank intermediate `PLANNER_RESPONSE`
-rows without `tool_calls` do not close the CLI turn prematurely, keeping live `record_start`
-aligned with `agy_ledger` and `agy_background_record`.
-A new native task notice or a callback from a child named by the parent’s
-subagent descriptors identifies a provider-started turn once its planner reply
-is complete. A child created or successfully messaged by the open foreground
-prompt can send a notice that belongs to that same prompt. The adapter proves
-the sender from the paired tool result and keeps that evidence across steers
-until the foreground boundary closes. A transcript boundary captured before loading keeps
-historical task replies outside this scan, even if old text frames arrive
-after the load response. The adapter emits a harness-origin turn, with the
-native notice and reply offsets and planner usage when available. Both buffered
-and live starts point the graph to the exact reply row, even when the timeline
-reader has already passed it. The graph presents the transcript and applies the
-normal reply visibility policy.
 ### Task activity and write admission
 
 The Connect summary identifies which Cascades need task details. On agy 1.6.5
@@ -308,9 +209,8 @@ work history.
 Agy 1.6.x can hold `session/prompt` open after its terminal planner reply while
 a timer remains armed. The adapter releases the local foreground after the
 latest input has a completed planner and a complete, matching IDLE trajectory
-contains only armed timer steps as live work. On older Connect responses, a
-live generic step can be matched by index to its recorded timed schedule
-launch. Detach sends no cancel.
+contains only timer steps with structured armed schedule data as live work.
+Detach sends no cancel.
 
 Agy 1.6.5 accepted same-peer prompts during a due timer wake or a child
 callback. The superseded ACP request returned `end_turn` in about 8–12 ms in
@@ -328,19 +228,14 @@ Connect step, so the launch row alone cannot keep the peer resident.
 After draining frames queued before stdout EOF, a naturally observed exit code
 of zero is reported as a clean EOF and other exits as a process error. Once the CLI is gone,
 the failed session and its failed turn name the exit code and the last stderr lines, and an answer to a
-request the CLI left behind is dropped instead of being reported as the failure. An error
-in the work beside the reader (transcript watch, stop check, schedule check) retires the transport
-in the same way. Invalid
+request the CLI left behind is dropped instead of being reported as the failure. Invalid
 JSON-RPC envelopes produce a protocol error in the shared
 [ACP transport](../../session/acp/README.md). Notifications with a valid
 envelope and an unknown method retain the existing compatibility behavior.
 
-The parent transcript provides the parent's `invoke_subagent` call and result
-and the actual notices delivered to the parent. The adapter uses the parent's
-child descriptors to attribute deferred replies and emits spawn tool events
-for the current turn. Descriptor checks continue while a notice is pending,
-even when the parent transcript is unchanged. The parent session and timeline never
-open child transcripts. See [sub-agent activity](../../docs/subagent-text.md).
+The parent transcript provides its `invoke_subagent` call, result and callback
+notices. The parent session and timeline read those rows from the parent
+record. See [sub-agent activity](../../docs/subagent-text.md).
 
 Orchestrator can hand a single prompt from planner to executor and back.
 The transcript reader skips the hidden mode-change system messages and
@@ -349,39 +244,21 @@ both roles contribute to the same foreground prompt.
 
 ## Usage
 
-The ACP result reports uncached input, cache read and write, output, and thought
-tokens. Meiva sums the three input counters for billed input. In captured
-`agy` 1.5.14, 1.5.16, and 1.5.20 receipts, `outputTokens` includes
-`thoughtTokens` and matches the transcript output. The adapter keeps both raw
-counters for billing. It bills `outputTokens` by default,
-including when `totalTokens` is absent or inconsistent. It adds thought tokens
-only when `totalTokens` equals uncached input plus cache read, cache write,
-output, and a nonzero thought count. A result can omit usage on cancel or steer,
-while a later result may cover several planner steps. A single prompt's usage
-is authoritative. For a steered turn, the adapter checks ordered receipt spans
-against planner rows bounded by its input markers and final streamed answer. A disjoint set of
-receipts must cover the owned rows in sequence. A cumulative final receipt
-must cover the span, and each available earlier receipt must match a proper
-prefix. If a superseded request omitted usage, the terminal cumulative receipt
-can still verify a unique span with planner evidence for each foreground
-input. Disjoint billing requires every request receipt.
-Planner rows attributed to a detached task are excluded. With incomplete
-evidence, the completion carries available counters and a usage uncertainty
-flag. The graph logs `harness_usage_uncertain` and skips the exact cost row.
-The CLI supplies no price.
+The Host books available counters per model call from the native planner
+records. The session reports a measured turn total when one bound input has
+an uninterrupted planner span with counters through its final reply.
+Otherwise its turn usage is uncertain, including steered or interleaved
+turns. A single ACP result can include work from another request or a
+background wake. The CLI supplies no price.
 
 ## Startup timing
 
 The `agy_acp_startup` event reports milliseconds for process spawn, ACP initialization,
 session opening (`session/new`, `session/load`), and model selection. `total_ms` sums
 those stages and `resumed` identifies a load. Timing starts at process launch and covers
-successful transport setup. Before loading a saved conversation, the session counts
-complete, valid rows from the open transcript in chunks. The idle replay fence uses that
-count when its snapshot matches the digest of the counted bytes. Appends remain visible after
-the fence, including when the CLI moves the same prefix into `transcript_full.jsonl`.
-Concurrent session closes join the same cleanup, which waits for the startup read and
-transport retirement. A cleanup that fails, for example because a process survived, is not
-kept: the next close, or the next open after a failed retirement, stops what is left. This local read is outside ACP startup timing.
+successful transport setup. Concurrent session closes join one cleanup.
+If cleanup fails, the next close or open retries cleanup of the remaining
+processes before proceeding.
 
 A setup request (`initialize`, `session/new`, `session/load`, `session/fork`, `session/set_model`)
 that ends without an answer fails the open with the method, the exit code, the wait if it ran out, and the last stderr lines.

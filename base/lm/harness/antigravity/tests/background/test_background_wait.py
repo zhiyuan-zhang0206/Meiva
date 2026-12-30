@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 from base.api_contracts.harness.arp.events import (
-    AssistantText,
     InputInContext,
     SessionFailed,
+    TextDelta,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -35,7 +35,7 @@ async def test_truncated_trajectory_response_leaves_acp_usable(tmp_path: Path) -
             assert work.unverified and work and not work.items
             assert transport.alive and not transport.stdout_ended
             await session.deliver([HarnessInput.of("prompt", "reactive")])
-            reply = await harness.wait_for_type(AssistantText)
+            reply = await harness.wait_for_type(TextDelta)
             assert "Parked until the tool completes" in reply.text
             assert session._transport is transport
             assert not any(isinstance(event, SessionFailed) for event in harness.events)
@@ -68,7 +68,7 @@ async def test_superseded_result_leaves_same_turn_and_tool_running(tmp_path: Pat
         done = await harness.wait_for_type(TurnCompleted)
         assert done.turn_id == tool.turn_id == ack.turn_id
         assert done.text == "ORIGINAL_DONE\nSTEER_DONE"
-        assert done.usage == Usage(80, 6, 0, 60)
+        assert done.usage_uncertain and done.usage == Usage()
         expected = ToolResult(tool.turn_id, tool.tool_use_id, False, "WORK_DONE", block=tool.block)
         assert expected in harness.events
         assert harness.session.active_turn_id is None
