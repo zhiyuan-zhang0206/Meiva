@@ -8,13 +8,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from base.host.env.agent_env import AGENT_ID_ENV
+from base.host.env.agent_env import AGENT_ID_ENV, MEIVA_WORKSPACE_ENV
 
 
 @dataclass(frozen=True)
 class SessionHost:
     checkout: Path
     launch_facts: Mapping[str, str]
+    workspace: Path | None = None
 
 
 def session_environment(
@@ -23,9 +24,13 @@ def session_environment(
     """Supply the owner and activate the checkout only for sessions inside it."""
     env = dict(host.launch_facts)
     if not activate_venv:
-        env.pop("VIRTUAL_ENV", None)
+        _ = env.pop("VIRTUAL_ENV", None)
     if agent_id is None:
-        env.pop(AGENT_ID_ENV, None)
+        _ = env.pop(AGENT_ID_ENV, None)
     else:
         env[AGENT_ID_ENV] = str(agent_id)
+    if agent_id is None or host.workspace is None:
+        _ = env.pop(MEIVA_WORKSPACE_ENV, None)
+    else:
+        env[MEIVA_WORKSPACE_ENV] = str(host.workspace)
     return env

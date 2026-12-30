@@ -438,6 +438,9 @@ def main() -> None:
     if _is_usage_invocation(sys.argv):
         _usage()
         return
+    _ = (home / "workspace-export").write_text(
+        os.environ.get("MEIVA_WORKSPACE", ""), encoding="utf-8"
+    )
     expected = ["acp"]
     if (home / "skip-permissions").exists():
         expected.append("--dangerously-skip-permissions")

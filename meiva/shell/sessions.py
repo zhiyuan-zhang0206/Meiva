@@ -151,7 +151,7 @@ def session_host(environ: Mapping[str, str]) -> SessionHost:
     facts = PROCESS_RECIPES[ProcessKind.AGENT_SHELL].facts_from_environment(environ)
     facts.update(meiva_python_env(sys.executable))
     facts["VIRTUAL_ENV"] = str(runtime_venv(checkout=checkout))
-    return SessionHost(checkout=checkout, launch_facts=facts)
+    return SessionHost(checkout=checkout, launch_facts=facts, workspace=local_workspace())
 
 
 # meiva:note

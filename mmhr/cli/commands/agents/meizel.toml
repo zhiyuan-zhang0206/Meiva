@@ -8,3 +8,6 @@ exports = ["computer.py", "node_client.py", "parsers.py", "tests"]
 
 [purity]
 "__init__.py" = "strict"
+
+[roots]
+"node_client.py" = { kinds = ["home"], why = "agents path reads the account home to resolve the local Host workspace from its deploy configuration" }

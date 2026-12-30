@@ -29,6 +29,7 @@ from mmhr.agent_host.invocation.provider.records.claude_record import (
 from mmhr.agent_host.invocation.provider.sdk_tools import HostToolLaunch
 from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.provider.session_open import (
+    open_host_agy_session,
     open_host_claude_session,
     opened_identity,
 )
@@ -239,6 +240,7 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
             "host_mcp": False,
             "code_mode": True,
             "send_advertised": sdk_access,
+            "workspace": str(config.workspace),
             "sdk_env": [
                 str(Path(__file__).resolve().parents[5] / "base/host/env/harness/meiva_python.sh"),
                 sys.executable,
@@ -268,3 +270,17 @@ async def test_the_sdk_under_a_launched_harness_resolves_the_host_home(
     result = await _run(ready, "sdk-home", "resolve the sdk home")
     assert not result.is_error and result.session_id is not None, result
     assert _recorded_reply(config, result.session_id, "sdk-home") == str(host_home)
+
+
+async def test_antigravity_receives_its_workspace_in_the_child(config: HostHarnessConfig) -> None:
+    executable = config.executable.with_name("agy")
+    fixture = Path(__file__).with_name("host_agy_cli.py")
+    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    executable.chmod(0o700)
+    ready = replace(config, harness=Harness.ANTIGRAVITY, executable=executable)
+    session = open_host_agy_session(ready, system_clock(), on_process=lambda _pid: asyncio.sleep(0))
+    await session.start()
+    try:
+        assert (ready.user_home / "workspace-export").read_text() == str(ready.workspace)
+    finally:
+        await session.close()

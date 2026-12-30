@@ -62,6 +62,7 @@ def _scopes(
     servers = desktop_mcps.desktop_mcp_servers(
         python=python,
         agent_id=_AGENT,
+        workspace=Path(environ["HOME"]) / "workspaces" / str(_AGENT),
         socket_path=host_sock,
         environ=environ,
         browser=True,
@@ -150,10 +151,11 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host(
         s_comp = _bind_unix_socket(computer_sock)
         try:
             environ = {"HOME": td, HOST_SDK_SOCKET_ENV: str(host_sock), "HTTPS_PROXY": "p"}
-            # Claude and Codex put these on a command line: socket paths and the Agent id only.
+            # Claude and Codex put these socket paths and Agent facts on a command line.
             servers = desktop_mcps.desktop_mcp_servers(
                 python=python,
                 agent_id=_AGENT,
+                workspace=run_dir / "workspace",
                 socket_path=host_sock,
                 environ=environ,
                 browser=True,
@@ -161,6 +163,7 @@ def test_desktop_mcp_scopes_carry_each_bridge_socket_and_never_meiva_host(
             )
             assert dict(servers[0].env) == {
                 "MEIVA_AGENT_ID": str(_AGENT),
+                "MEIVA_WORKSPACE": str(run_dir / "workspace"),
                 HOST_SDK_SOCKET_ENV: str(host_sock),
                 CHROME_MCP_SOCKET_ENV: str(chrome_sock),
             }

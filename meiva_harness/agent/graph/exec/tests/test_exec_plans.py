@@ -189,6 +189,7 @@ def test_the_child_environment_names_the_envelopes_and_the_agent(tmp_path: Path)
     )
 
     assert launch.env["MEIVA_AGENT_ID"] == str(agent_uuid(424242))
+    assert launch.env["MEIVA_WORKSPACE"] == f"/home/fixture/.meiva/workspaces/{agent_uuid(424242)}"
     assert launch.env["MEIVA_PROCESS_PROFILE"] == "agent"
     assert launch.env["MEIVA_EXEC_REQUEST_FILE"] == str(tmp_path / "request")
     assert launch.env["MEIVA_EXEC_RESULT_FILE"] == str(tmp_path / "result")

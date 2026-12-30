@@ -22,6 +22,7 @@ __all__ = [
     "MEIVA_HOME_ENV",
     "MEIVA_PYTHON_ENV",
     "MEIVA_PYTHON_EXECUTABLE_ENV",
+    "MEIVA_WORKSPACE_ENV",
     "SCHEDULE_RESULT_PATH_ENV",
     "ModelOverrides",
     "PromptCacheTtl",
@@ -31,6 +32,8 @@ __all__ = [
 ]
 
 AGENT_ID_ENV = "MEIVA_AGENT_ID"
+# A convenience export for agent code. Workspace resolution uses the Meiva home and UUID.
+MEIVA_WORKSPACE_ENV = "MEIVA_WORKSPACE"
 EXTERNAL_TOOL_ENV = "MEIVA_EXTERNAL_TOOL"
 SCHEDULE_ID_ENV = "MEIVA_SCHEDULE_ID"
 SCHEDULED_FOR_ENV = "MEIVA_SCHEDULED_FOR"

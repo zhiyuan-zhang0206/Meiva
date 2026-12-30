@@ -7,7 +7,9 @@
 ## Core API (core SDK)
 
 ### Identity
-- `AGENT_ID: int` — Your agent ID (read-only forwarding of an internal framework slot; `MEIVA_SDK_DISABLE` can remove the self namespace without affecting identity).
+- `AGENT_ID: UUID` identifies this Agent.
+- `WORKSPACE: Path` stays anchored to the Agent when the current directory changes. Reading it
+  requires a local Agent workspace.
 - `MACHINE_SPEC: MachineSpec` — `MachineSpec(name, description)`, a NamedTuple (still unpacks as `name, description`) for the current machine; `description` is free prose, empty if unset. `MACHINE_SPEC.name` is the current machine name and the default for `meiva.agents.spawn(machine=...)`.
 
 Both machine values resolve lazily from the bound `MeivaContext.machine`. A bare SDK

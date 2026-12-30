@@ -23,7 +23,7 @@ def main() -> None:
         from meiva.sdk_surface.context.process import process_context
 
         assert process_context.ambient_context() is None
-        _ = sys.stdout.write(f"WORKSPACE {meiva.files.workspace()}\n")
+        _ = sys.stdout.write(f"WORKSPACE {meiva.self.WORKSPACE}\n")
         _ = sys.stdout.write(f"PERSONAL {meiva.memory.PERSONAL_PATH}\n")
         _ = sys.stdout.write(f"READ {meiva.files.read('sample.txt')}\n")
         out, err, code = meiva.shell.run("pwd -P", timeout=5)

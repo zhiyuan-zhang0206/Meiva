@@ -8,6 +8,7 @@ from base.host.env.processes import ProcessHomes
 from mmhr.pty_sessions.service import RequestError, child_env
 
 _HOMES = ProcessHomes(Path("/account"), Path("/host"), Path("/meiva"))
+_AGENT = "01900000-0000-7000-8000-000000000031"
 
 
 def test_shell_environment_uses_the_service_base_and_validated_launch_facts() -> None:
@@ -23,7 +24,8 @@ def test_shell_environment_uses_the_service_base_and_validated_launch_facts() ->
     env = child_env(
         {
             "LANG": "C",
-            "MEIVA_AGENT_ID": "01900000-0000-7000-8000-000000000031",
+            "MEIVA_AGENT_ID": _AGENT,
+            "MEIVA_WORKSPACE": f"/meiva/workspaces/{_AGENT}",
             "MEIVA_PYTHON_EXECUTABLE": "/venv/bin/python",
         },
         base_environ=base,
@@ -38,7 +40,8 @@ def test_shell_environment_uses_the_service_base_and_validated_launch_facts() ->
     assert env["MEIVA_HOME"] == "/meiva"
     assert env["TERM"] == "xterm-256color"
     assert env["LANG"] == "C"
-    assert env["MEIVA_AGENT_ID"] == "01900000-0000-7000-8000-000000000031"
+    assert env["MEIVA_AGENT_ID"] == _AGENT
+    assert env["MEIVA_WORKSPACE"] == f"/meiva/workspaces/{_AGENT}"
 
 
 @pytest.mark.parametrize("name", [min(CREDENTIAL_NAMES), "HOME"])

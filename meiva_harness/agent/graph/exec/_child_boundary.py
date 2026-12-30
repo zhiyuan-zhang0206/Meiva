@@ -13,8 +13,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import UUID
 
+from base.host.env.agent_env import AGENT_ID_ENV, MEIVA_WORKSPACE_ENV
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import ProcessHomes, process_environment
+from base.paths import agent_workspace_path
 from meiva_harness.agent.execution.parent_facts import ParentFacts as ParentFacts
 from meiva_harness.agent.execution.protocol import ResultPayload
 
@@ -67,7 +69,8 @@ def plan_child_launch(
         "MEIVA_EXEC_RESULT_FILE": str(result_path),
     }
     if agent_id is not None:
-        facts["MEIVA_AGENT_ID"] = str(agent_id)
+        facts[AGENT_ID_ENV] = str(agent_id)
+        facts[MEIVA_WORKSPACE_ENV] = str(agent_workspace_path(parent.meiva_home, agent_id))
     if parent.host_sdk is not None:
         facts["MEIVA_HOST_SDK_SOCKET"] = str(parent.host_sdk.socket)
     env = process_environment(

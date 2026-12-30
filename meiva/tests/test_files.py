@@ -248,7 +248,7 @@ def test_both_workspace_bases_work_without_the_host_socket(tmp_path: Path) -> No
     )
     process_context.bind_context(bound)
     workspace = fixture_workspace(7, tmp_path)
-    assert meiva.files.workspace() == workspace
+    assert workspace == meiva.self.WORKSPACE
     assert meiva.files.workspace_base_for(bound) == workspace
     _ = (workspace / "example.txt").write_text("local read", encoding="utf-8")
     assert meiva.files.read("example.txt") == "local read"

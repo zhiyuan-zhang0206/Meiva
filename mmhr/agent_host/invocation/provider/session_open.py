@@ -8,6 +8,7 @@ from uuid import UUID
 from base.agents.to_user.steps.render import USER_MESSAGE_STEPS_REMINDER
 from base.api_contracts.host.desktop.shared_chrome import shared_chrome_rule
 from base.api_contracts.host.desktop.shared_computer import shared_computer_rule
+from base.host.env.agent_env import MEIVA_WORKSPACE_ENV
 from base.host.env.harness_binaries import resolve_harness_binary
 from base.host.env.process_lifecycle import ProcessKind
 from base.host.env.processes import closed_cli_environment, with_launch_facts
@@ -50,7 +51,7 @@ def _require_session_id(value: str) -> str:
 # child.
 # meiva:link docs/decisions/runtime/hosts/2026-12-18-host-config-topology.md
 def _provider_environment(config: HostHarnessConfig) -> dict[str, str]:
-    facts: dict[str, str] = {}
+    facts = {MEIVA_WORKSPACE_ENV: str(config.workspace)}
     if config.tools is not None:
         facts.update(config.tools.environment())
         facts.update(desktop_mcp_environment(config.tools.socket_path, config.environ))
@@ -74,6 +75,7 @@ def _desktop_servers(
     return desktop_mcp_servers(
         python=config.tools.python,
         agent_id=config.tools.agent_id,
+        workspace=config.workspace,
         socket_path=config.tools.socket_path,
         environ=environ,
         browser=config.shared_browser,
@@ -126,9 +128,10 @@ def provider_instructions(
             "Meiva Python SDK (Code Mode)\n"
             "The Meiva Python SDK is not exposed as MCP tools. From your shell/command tool, run "
             + """`"$MEIVA_PYTHON" -c 'import meiva; meiva.help()'`. """
-            + "Use the same pattern for the enabled calls below. Supply your own arguments "
-            "and reuse the operation key when retrying the same send, interrupt, or ask.\n"
-            + methods
+            + "Use `meiva.self.WORKSPACE` in Python or `$MEIVA_WORKSPACE` and "
+            "`$MEIVA_AGENT_ID` in your shell for your own workspace and ID. "
+            "`meiva.agents` calls that target an Agent accept an integer alias (e.g. `228`) or a UUID. "
+            "Reuse the operation key when retrying a send, interrupt, or ask.\n" + methods
         )
         if show_steps:
             parts.append(USER_MESSAGE_STEPS_REMINDER)

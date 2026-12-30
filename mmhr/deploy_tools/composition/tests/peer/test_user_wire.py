@@ -442,6 +442,7 @@ async def test_the_roster_lists_every_peer_and_names_an_incomplete_one(tmp_path:
             "agent": str(_RELAY_AGENT),
             "harness": "claude_code",
             "node": "mini",
+            "has_workspace": False,
             "display_to_user": True,
             "alias": 305,
             "label": None,

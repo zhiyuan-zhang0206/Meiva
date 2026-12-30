@@ -24,6 +24,7 @@ __all_for_meiva__ = [
     "ALIAS",
     "MACHINE_SPEC",
     "MachineSpec",
+    "WORKSPACE",
     "attach",
     "claim_alias",
     "compact",
@@ -60,6 +61,7 @@ class MachineSpec(NamedTuple):
 
 
 MACHINE_SPEC: Annotated[MachineSpec, "Name and description of the machine you are running on."]
+WORKSPACE: Annotated[Path, "Your canonical workspace directory (`$MEIVA_HOME/workspaces/<uuid>`)."]
 
 
 def __getattr__(name: str) -> object:
@@ -72,6 +74,13 @@ def __getattr__(name: str) -> object:
         from meiva.sdk_surface.context.process import agent_identity
 
         return agent_identity.agent_id()
+    if name == "WORKSPACE":
+        from meiva.sdk_surface.context.process import agent_identity
+
+        workspace = agent_identity.local_workspace()
+        if workspace is None:
+            raise AttributeError("meiva.self.WORKSPACE needs an established local agent workspace")
+        return workspace
     if name == "MACHINE_SPEC":
         host_identity = process_context.current_context().require_host_identity()
         return MachineSpec(host_identity.name(), host_identity.description() or "")
