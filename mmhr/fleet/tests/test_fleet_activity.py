@@ -8,6 +8,7 @@ import httpx
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
+from base.api_contracts.host.agents.peer_activity import HostPeerActivity
 from mmhr.browser_http.contracts.fleet_activity import (
     FLEET_ACTIVITY_PEER_PATH,
     ActivityTotals,
@@ -124,6 +125,7 @@ def _peer_reply_json(base: FleetActivitySnapshot, node: str) -> bytes:
             failed_turn_samples=base.failed_turn_samples,
             host_watermarks=base.host_watermarks,
             unavailable_hosts=base.unavailable_hosts,
+            peer_activity=base.peer_activity,
         )
         .model_dump_json()
         .encode()
@@ -144,6 +146,8 @@ async def test_query_cluster_merges_metrics_cursors_and_marks_offline() -> None:
         if request.url.host == "node-c":
             raise httpx.ConnectError("offline")
         base = _snap("node-b", _AGENT_B, datetime(2026, 12, 26, 3, 1, tzinfo=UTC), 0.75, 5)
+        segment = HostPeerActivity(since=_BASE, until=_NOW, observed_at=_NOW)
+        base = base.model_copy(update={"peer_activity": {"node-b": segment}})
         return httpx.Response(200, content=_peer_reply_json(base, "node-b"))
 
     exchange = AgentMessagePeerExchange(
@@ -164,6 +168,8 @@ async def test_query_cluster_merges_metrics_cursors_and_marks_offline() -> None:
         limit_per_host=25,
         top_agents_limit=1,
         failed_turns_limit=1,
+        include_peer_activity=True,
+        peer_exclude_agent=101,
     )
     snapshot = await peer.query_cluster(query)
 
@@ -179,6 +185,13 @@ async def test_query_cluster_merges_metrics_cursors_and_marks_offline() -> None:
         snapshot.unavailable_hosts,
     ) == (["node-b"], ["t-node-a"], {"node-a": _NOW, "node-b": _NOW}, ("node-c",))
     assert peer_envelopes
+    assert (local_seen[0].include_peer_activity, peer_envelopes[0].include_peer_activity) == (
+        True,
+        True,
+    )
+    assert peer_envelopes[0].peer_exclude_agent == local_seen[0].peer_exclude_agent == 101
+    assert set(snapshot.peer_activity) == {"node-b"}
+    assert snapshot.peer_activity["node-b"].until == snapshot.host_watermarks["node-b"]
     assert peer_envelopes[0].since_for("node-b") == datetime(2026, 12, 26, 2, 0, tzinfo=UTC)
     assert peer_envelopes[0].since_for("node-c") == _BASE
 

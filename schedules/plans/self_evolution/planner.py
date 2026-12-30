@@ -9,10 +9,17 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from base.api_contracts.host.agents.peer_activity import HostPeerActivity
 from schedules.plans.self_evolution.config import (
     SelfEvolutionConfig,
     SelfEvolutionState,
     SelfEvolutionThresholds,
+    parse_owner_target,
+)
+from schedules.plans.self_evolution.peer_activity import (
+    PeerActivityCoverage,
+    PeerActivityPanel,
+    summarize_peer_activity,
 )
 from schedules.plans.self_evolution.question_answers import (
     QuestionAnswerSummary,
@@ -25,6 +32,14 @@ SYNTHETIC_OPERATION_PREFIXES: Final[tuple[str, ...]] = ("smoke-", "probe-", "tes
 _SECONDS_PER_HOUR: Final[float] = 3600.0
 
 
+def _omit_empty(value: object) -> bool:
+    return not value
+
+
+def _omit_none(value: object) -> bool:
+    return value is None
+
+
 class FleetActivityQuery(BaseModel):
     """Request body sent to `POST /api/fleet/activity`."""
 
@@ -34,6 +49,8 @@ class FleetActivityQuery(BaseModel):
     since_by_host: dict[str, str] = Field(default_factory=dict)
     exclude_agents: tuple[str, ...] = ()
     include_messages: bool = True
+    include_peer_activity: bool = Field(default=False, exclude_if=_omit_empty)
+    peer_exclude_agent: str | int | None = Field(default=None, exclude_if=_omit_none)
     limit_per_host: int = Field(ge=1, le=50000)
     top_agents_limit: int = Field(ge=0, le=100)
     failed_turns_limit: int = Field(ge=0, le=100)
@@ -128,6 +145,7 @@ class FleetActivitySnapshot(BaseModel):
     failed_turn_samples: tuple[FailedTurnSample, ...] = ()
     host_watermarks: dict[str, str | None] = Field(default_factory=dict)
     unavailable_hosts: tuple[str, ...] = ()
+    peer_activity: dict[str, HostPeerActivity] = Field(default_factory=dict)
 
 
 class ActivitySummary(BaseModel):
@@ -144,6 +162,7 @@ class ActivitySummary(BaseModel):
     top_agents: tuple[AgentActivitySummary, ...]
     failed_turn_samples: tuple[FailedTurnSample, ...]
     question_answers: QuestionAnswerSummary
+    peer_activity: PeerActivityPanel
     unavailable_hosts: list[str]
 
 
@@ -167,6 +186,7 @@ class BatchManifest(BaseModel):
     host_cursors_after: dict[str, str]
     window_started_at_before: str | None
     window_started_at_after: str
+    peer_activity: PeerActivityCoverage
 
 
 class WaitDecision(BaseModel):
@@ -214,11 +234,14 @@ def build_fleet_activity_query(
     config: SelfEvolutionConfig, state: SelfEvolutionState
 ) -> FleetActivityQuery:
     """Build the incremental per-host query for `POST /api/fleet/activity`."""
+    owner = parse_owner_target(config.owner_agent)
     return FleetActivityQuery(
         since=None,
         since_by_host=dict(sorted(state.host_cursors.items())),
         exclude_agents=tuple(config.exclude_agents()),
         include_messages=True,
+        include_peer_activity=True,
+        peer_exclude_agent=owner if isinstance(owner, int) else str(owner),
         limit_per_host=config.limit_per_host,
         top_agents_limit=config.top_agents_limit,
         failed_turns_limit=config.failed_turns_limit,
@@ -414,6 +437,9 @@ def plan_round(
     )
     messages_path = f"$MEIVA_HOME/self_evolution/batches/{batch_id}/user-messages.jsonl"
     activity_summary_path = f"$MEIVA_HOME/self_evolution/batches/{batch_id}/activity-summary.json"
+    peer_activity = summarize_peer_activity(
+        snapshot.peer_activity, snapshot.host_watermarks, unavailable, state.host_cursors
+    )
     activity_summary = ActivitySummary(
         batch_id=batch_id,
         observed_at=snapshot.observed_at,
@@ -423,6 +449,7 @@ def plan_round(
         metrics_by_host=dict(sorted(snapshot.metrics_by_host.items())),
         top_agents=snapshot.top_agents,
         failed_turn_samples=snapshot.failed_turn_samples,
+        peer_activity=peer_activity,
         question_answers=summarize_question_answers(
             row.text for row in filtered if row.kind == "question_answer"
         ),
@@ -444,6 +471,7 @@ def plan_round(
         host_cursors_after=next_cursors,
         window_started_at_before=state.window_started_at,
         window_started_at_after=snapshot.observed_at,
+        peer_activity=peer_activity.coverage,
     )
     return TriggerDecision(
         batch_id=batch_id,

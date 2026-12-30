@@ -12,6 +12,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import UUID7, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from base.api_contracts.host.agents.peer_activity import HostPeerActivity
 from base.api_contracts.runtime.events import UnavailableHosts
 
 FLEET_ACTIVITY_PEER_PATH = "/peer/fleet-activity"
@@ -24,6 +25,14 @@ type UserMessageKind = Literal["user", "question_answer"]
 type FailedTurnStatus = Literal["failed", "interrupted"]
 type _LenientAwareDatetime = Annotated[AwareDatetime, Field(strict=False)]
 type _LenientUUID7 = Annotated[UUID7, Field(strict=False)]
+
+
+def _omit_empty(value: object) -> bool:
+    return not value
+
+
+def _omit_none(value: object) -> bool:
+    return value is None
 
 
 def _normalize_utc(value: datetime) -> datetime:
@@ -121,6 +130,10 @@ class FleetActivityQuery(BaseModel):
     since_by_host: dict[str, _LenientAwareDatetime] = Field(default_factory=dict)
     exclude_agents: Annotated[tuple[_LenientUUID7, ...], Field(strict=False)] = ()
     include_messages: bool = True
+    include_peer_activity: bool = Field(default=False, exclude_if=_omit_empty)
+    peer_exclude_agent: _LenientUUID7 | Annotated[int, Field(gt=0)] | None = Field(
+        default=None, exclude_if=_omit_none
+    )
     limit_per_host: Annotated[int, Field(ge=1, le=FLEET_ACTIVITY_MAX_LIMIT)] = (
         FLEET_ACTIVITY_DEFAULT_LIMIT
     )
@@ -153,6 +166,7 @@ class FleetActivitySnapshot(BaseModel):
     failed_turn_samples: tuple[FailedTurnSample, ...]
     host_watermarks: dict[str, _LenientAwareDatetime]
     unavailable_hosts: UnavailableHosts
+    peer_activity: dict[str, HostPeerActivity] = Field(default_factory=dict, exclude_if=_omit_empty)
 
 
 class FleetActivityPeerEnvelope(BaseModel):
@@ -162,6 +176,10 @@ class FleetActivityPeerEnvelope(BaseModel):
     since_by_host: dict[str, _LenientAwareDatetime] = Field(default_factory=dict)
     exclude_agents: Annotated[tuple[_LenientUUID7, ...], Field(strict=False)] = ()
     include_messages: bool = True
+    include_peer_activity: bool = Field(default=False, exclude_if=_omit_empty)
+    peer_exclude_agent: _LenientUUID7 | Annotated[int, Field(gt=0)] | None = Field(
+        default=None, exclude_if=_omit_none
+    )
     limit_per_host: Annotated[int, Field(ge=1, le=FLEET_ACTIVITY_MAX_LIMIT)] = (
         FLEET_ACTIVITY_DEFAULT_LIMIT
     )

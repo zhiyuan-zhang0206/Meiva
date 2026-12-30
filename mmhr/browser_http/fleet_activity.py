@@ -24,6 +24,7 @@ def node_fleet_activity_router(
 
     @router.post(FLEET_ACTIVITY)
     async def query_fleet_activity(query: FleetActivityQuery) -> Response:
+        # The Host validates and forwards the opt-in diagnostics alongside the usual counters.
         reply = await call_host("fleet-activity", query.model_dump(mode="json"))
         if reply.status_code == 200:
             return Response(bytes(reply.body), media_type="application/json", headers=_NO_CACHE)

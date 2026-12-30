@@ -47,6 +47,8 @@ class LocalActivityArgs:
     limit_per_host: int
     top_agents_limit: int
     failed_turns_limit: int
+    include_peer_activity: bool = False
+    peer_exclude_agent: UUID | int | None = None
 
 
 type LocalFleetActivityFn = Callable[
@@ -64,6 +66,11 @@ class PeerFleetActivitySnapshot(FleetActivitySnapshot):
             or any(entry.host != self.node for entry in self.messages)
             or any(entry.host != self.node for entry in self.top_agents)
             or any(entry.host != self.node for entry in self.failed_turn_samples)
+            or self.peer_activity.keys() - {self.node}
+            or any(
+                facts.until != self.host_watermarks.get(self.node)
+                for facts in self.peer_activity.values()
+            )
             or set(self.metrics_by_host.keys()) != {self.node}
             or set(self.host_watermarks.keys()) != {self.node}
         ):
@@ -125,6 +132,9 @@ def build_local_fleet_activity_reader(
             failed_turns_limit=args.failed_turns_limit,
             timeout_s=timeout_s,
             birth_label=birth_label,
+            include_peer_activity=args.include_peer_activity,
+            peer_exclude_agent=args.peer_exclude_agent,
+            alias_for=alias_for,
         )
         metrics = HostActivityMetrics(
             user_messages=local.metrics.user_messages,
@@ -196,6 +206,7 @@ def build_local_fleet_activity_reader(
             failed_turn_samples=samples,
             host_watermarks={host: local.effective_until},
             unavailable_hosts=(),
+            peer_activity={host: local.peer_activity} if local.peer_activity is not None else {},
         )
 
     async def read_async(args: LocalActivityArgs) -> FleetActivitySnapshot:
@@ -235,25 +246,28 @@ class FleetActivityPeer:
                     limit_per_host=request.limit_per_host,
                     top_agents_limit=request.top_agents_limit,
                     failed_turns_limit=request.failed_turns_limit,
+                    include_peer_activity=request.include_peer_activity,
+                    peer_exclude_agent=request.peer_exclude_agent,
                 )
             )
         except (OSError, ValueError, RuntimeError):
             return _error_reply(503, "fleet activity is unavailable")
-        reply = (
-            PeerFleetActivitySnapshot(
-                node=self.node,
-                observed_at=local.observed_at,
-                messages=local.messages,
-                metrics_by_host=local.metrics_by_host,
-                totals=local.totals,
-                top_agents=local.top_agents,
-                failed_turn_samples=local.failed_turn_samples,
-                host_watermarks=local.host_watermarks,
-                unavailable_hosts=(),
-            )
-            .model_dump_json()
-            .encode()
+        response = PeerFleetActivitySnapshot(
+            node=self.node,
+            observed_at=local.observed_at,
+            messages=local.messages,
+            metrics_by_host=local.metrics_by_host,
+            totals=local.totals,
+            top_agents=local.top_agents,
+            failed_turn_samples=local.failed_turn_samples,
+            host_watermarks=local.host_watermarks,
+            unavailable_hosts=(),
+            peer_activity=local.peer_activity if request.include_peer_activity else {},
         )
+        reply = response.model_dump_json().encode()
+        if len(reply) > _PEER_REPLY_LIMIT and response.peer_activity:
+            # A diagnostics-heavy response still carries the normal fleet counters and cursor.
+            reply = response.model_copy(update={"peer_activity": {}}).model_dump_json().encode()
         if len(reply) > _PEER_REPLY_LIMIT:
             return _error_reply(503, "fleet activity reply exceeds the reply limit")
         return 200, reply, _JSON
@@ -268,6 +282,8 @@ class FleetActivityPeer:
                 limit_per_host=query.limit_per_host,
                 top_agents_limit=query.top_agents_limit,
                 failed_turns_limit=query.failed_turns_limit,
+                include_peer_activity=query.include_peer_activity,
+                peer_exclude_agent=query.peer_exclude_agent,
             )
         )
         if peer_hosts:
@@ -280,6 +296,8 @@ class FleetActivityPeer:
                     limit_per_host=query.limit_per_host,
                     top_agents_limit=query.top_agents_limit,
                     failed_turns_limit=query.failed_turns_limit,
+                    include_peer_activity=query.include_peer_activity,
+                    peer_exclude_agent=query.peer_exclude_agent,
                     sender_host=self.node,
                 )
                 .model_dump_json()
@@ -303,6 +321,7 @@ class FleetActivityPeer:
         watermarks: dict[str, datetime] = dict(local.host_watermarks)
         top_agents = list(local.top_agents)
         samples = list(local.failed_turn_samples)
+        peer_activity = dict(local.peer_activity) if query.include_peer_activity else {}
         for host, snapshot in peer_read.replies.items():
             if query.include_messages:
                 messages.extend(snapshot.messages)
@@ -310,6 +329,8 @@ class FleetActivityPeer:
             watermarks[host] = snapshot.host_watermarks[host]
             top_agents.extend(snapshot.top_agents)
             samples.extend(snapshot.failed_turn_samples)
+            if query.include_peer_activity:
+                peer_activity.update(snapshot.peer_activity)
 
         messages.sort(
             key=lambda item: (item.received_at, item.host, str(item.agent), item.inbox_id)
@@ -338,6 +359,7 @@ class FleetActivityPeer:
             failed_turn_samples=tuple(samples[: query.failed_turns_limit]),
             host_watermarks=dict(sorted(watermarks.items())),
             unavailable_hosts=peer_read.unavailable_hosts,
+            peer_activity=dict(sorted(peer_activity.items())),
         )
 
     async def query_json(self, query: FleetActivityQuery) -> JSONAnswer:

@@ -416,6 +416,10 @@ def test_non_message_trigger_writes_three_private_files_and_holds_offline_cursor
     assert len(summary.top_agents) == 1
     assert len(summary.failed_turn_samples) == 1
     assert summary.unavailable_hosts == ["node-b"]
+    manifest = BatchManifest.model_validate_json((target / job.MANIFEST_FILENAME).read_bytes())
+    assert summary.peer_activity.coverage == manifest.peer_activity
+    assert manifest.peer_activity.method_version == "projected-peer-v1"
+    assert summary.peer_activity.turns.idle_rate is None
     assert summary.question_answers.model_dump() == {
         "overall": {"total_answers": 0, "direct_approvals": 0, "direct_approval_rate": None},
         "by_category": {},
@@ -766,6 +770,8 @@ def test_default_fetch_snapshot_matches_fleet_activity_contract(tmp_path: Path) 
                 since_by_host={"node-a": "2026-12-25T00:00:00+00:00"},
                 exclude_agents=(_OWNER_UUID,),
                 include_messages=True,
+                include_peer_activity=True,
+                peer_exclude_agent=_OWNER_UUID,
                 limit_per_host=5000,
                 top_agents_limit=20,
                 failed_turns_limit=20,
