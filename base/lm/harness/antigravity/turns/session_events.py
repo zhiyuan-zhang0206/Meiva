@@ -7,7 +7,6 @@ from pathlib import Path
 
 from base.api_contracts.harness.arp.events import RecordChanged, ToolResult
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.background import SCHEDULE_TOOL
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.transcript.input_store import drop_input, verified_context_keys
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
@@ -90,7 +89,7 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
             call = ToolCall.from_update(update, turn_id=turn.ticket.turn_id, tool_id=tool_id)
             self._tools[tool_id] = call
             self._emit(call.use)
-        if call.use.name == SCHEDULE_TOOL:
+        if call.use.name == "schedule":
             self._invalidate_work()
         if (result := call.result(update)) is not None:
             del self._tools[tool_id]

@@ -541,10 +541,6 @@ def row_input_key(row: Mapping[str, object], keys: Sequence[str]) -> str | None:
     return next((key for key in keys if text_sha256(key) == digest), None)
 
 
-def received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[str]) -> set[str]:
-    return {key for row in rows if (key := row_input_key(row, keys)) is not None}
-
-
 _PLANNER_STARTED_STATUSES = frozenset({"DONE", "GENERATING", "RUNNING"})
 
 
@@ -564,23 +560,12 @@ def _verified_user_input_key(
     return None
 
 
-def verified_received_keys(rows: Iterable[Mapping[str, object]], keys: Sequence[str]) -> set[str]:
-    wanted = set(keys)
-    by_digest = {text_sha256(key): key for key in keys}
-    return {
-        key for row in rows if (key := _verified_user_input_key(row, wanted, by_digest)) is not None
-    }
-
-
 def verified_context_keys(
     rows: Sequence[Mapping[str, object]],
     keys: Sequence[str],
-    *,
-    model_output_keys: Collection[str] = (),
 ) -> tuple[str, ...]:
     """The inputs that the model has taken, in the order of the record."""
     wanted = set(keys)
-    output_proven = set(model_output_keys)
     by_digest = {text_sha256(key): key for key in keys}
     found: list[str] = []
     saw_planner_after = False
@@ -590,7 +575,7 @@ def verified_context_keys(
                 saw_planner_after = True
             continue
         key = _verified_user_input_key(row, wanted, by_digest)
-        if key is not None and (saw_planner_after or key in output_proven):
+        if key is not None and saw_planner_after:
             found.append(key)
     return tuple(dict.fromkeys(reversed(found)))
 

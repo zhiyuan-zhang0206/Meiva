@@ -7,7 +7,6 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from threading import Event
 
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.transcript.input_store import (
@@ -421,16 +420,6 @@ class TranscriptSnapshot:
     @classmethod
     def for_session(cls, session_id: str | None, *, home: Path | None) -> TranscriptSnapshot:
         return cls.read(transcript_path(session_id, home=home) if session_id else None)
-
-    @staticmethod
-    def count_prefix(session_id: str, home: Path | None, cancelled: Event) -> RecordPrefix | None:
-        if cancelled.is_set():
-            return None
-        path = transcript_path(session_id, home=home)
-        try:
-            return RecordFile(path).count_prefix(cancelled=cancelled) if path is not None else None
-        except OSError:
-            return None
 
     @classmethod
     def read(cls, path: Path | None, *, prefix: RecordPrefix | None = None) -> TranscriptSnapshot:

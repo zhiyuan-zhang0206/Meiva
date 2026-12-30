@@ -7,6 +7,8 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+import pytest
+
 from base.api_contracts.harness.arp.events import (
     ToolResult,
     ToolUse,
@@ -19,7 +21,6 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.rpc import extract_subagents_from_summaries
 from base.lm.harness.antigravity.subagents import (
     Child,
-    parent_spawns,
     parse_child,
 )
 from base.lm.harness.antigravity.tests.support import (
@@ -31,8 +32,12 @@ from base.lm.harness.antigravity.tests.support import (
 from base.lm.harness.antigravity.trajectory import (
     descendant_cascade_ids,
 )
+from base.lm.harness.antigravity.transcript.window import EntryParser
 from base.lm.harness.delivery import HarnessInput
 from base.lm.harness.session import BackgroundItem, BackgroundKind
+from base.lm.harness.session.transcript.entries import ToolCall
+from base.lm.harness.session.transcript.entries import ToolResult as RecordedResult
+from base.lm.harness.session.transcript.record_file import FileRow, UnreadRows
 
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "subagent_conversation.json"
 
@@ -103,21 +108,26 @@ def test_a_descriptor_names_the_child_and_its_label() -> None:
     assert parse_child([]) is None
 
 
-def test_parallel_calls_each_get_their_own_arguments_and_output() -> None:
-    events = list(parent_spawns(_fixture_rows(PARALLEL, "parent_rows"), turn_id="turn-1"))
-    assert [(call.tool_use_id, result.tool_use_id) for call, result in events] == [
-        ("child-a", "child-a"),
-        ("child-b", "child-b"),
+@pytest.mark.parametrize(
+    ("row_count", "children"), [(3, ("child-a",)), (5, ("child-a", "child-b"))]
+)
+def test_parallel_parent_record_pairs_each_result_with_its_call(
+    row_count: int, children: tuple[str, ...]
+) -> None:
+    rows = _fixture_rows(PARALLEL, "parent_rows")[:row_count]
+    entries = EntryParser(UnreadRows()).entries(
+        [FileRow(offset=index, end=index + 1, row=row) for index, row in enumerate(rows)]
+    )
+    calls = [entry for entry in entries if isinstance(entry, ToolCall)]
+    results = [entry for entry in entries if isinstance(entry, RecordedResult)]
+    assert [call.name for call in calls] == ["invoke_subagent", "invoke_subagent"]
+    assert [call.tool_input["Role"] for call in calls] == ["Worker A", "Worker B"]
+    assert [result.call_id for result in results] == [
+        call.call_id for call in calls[: len(children)]
     ]
-    for (call, result), needle in zip(events, ("WORD-A", "WORD-B"), strict=True):
-        assert call.name == "invoke_subagent" and needle in str(call.tool_input["Prompt"])
-        assert f'"{call.tool_use_id}"' in result.content
-        assert call.parent_tool_use_id is result.parent_tool_use_id is None
-
-
-def test_a_spawn_whose_output_row_is_missing_is_not_found() -> None:
-    [event] = list(parent_spawns(_fixture_rows(PARALLEL, "parent_rows")[:3], turn_id="turn-1"))
-    assert event[0].tool_use_id == "child-a"
+    assert all(
+        f'"{child}"' in result.content for child, result in zip(children, results, strict=True)
+    )
 
 
 async def test_loading_parent_does_not_open_old_child_record_or_announce_its_spawn(

@@ -22,7 +22,6 @@ from base.lm.harness.antigravity.transcript.input_store import (
     prompt_image_count,
     prompt_media_count,
     prompt_text_sha256,
-    received_keys,
     record_bound_inputs,
     record_sent_input,
     resolve_inputs,
@@ -158,7 +157,7 @@ def test_a_legacy_marker_names_a_key_only_among_the_keys_asked_about() -> None:
     legacy = request(f"<!-- meiva-input:{text_sha256('k1')} -->\nold")
     assert row_input_key(legacy, ["k1", "k2"]) == "k1"
     assert row_input_key(legacy, ["k2"]) is None
-    assert received_keys([legacy, {"type": "USER_INPUT", ROW_KEY: "k2"}], ["k1", "k3"]) == {"k1"}
+    assert row_input_key({"type": "USER_INPUT", ROW_KEY: "k2"}, ["k1", "k3"]) is None
     assert row_input_key(request("plain"), ["k1"]) is None
 
 
@@ -272,11 +271,6 @@ def test_verified_context_keys_requires_done_user_input_and_llm_entry_evidence()
         )
         == ()
     )
-    assert verified_context_keys(
-        [u_pending, u_done_alone, u_done_output],
-        ["k-pending", "k-alone", "k-output"],
-        model_output_keys=("k-pending", "k-output"),
-    ) == ("k-output",)
     # A subsequent PLANNER_RESPONSE in GENERATING/RUNNING/DONE releases prior DONE inputs only.
     for status in ("GENERATING", "RUNNING", "DONE"):
         rows: list[dict[str, object]] = [

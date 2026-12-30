@@ -36,10 +36,6 @@ def request_content(text: str) -> str:
     return f"<USER_REQUEST>\n{text}\n</USER_REQUEST>"
 
 
-def input_row(key: str) -> dict[str, object]:
-    return {"type": "USER_INPUT", "meiva_input_key": key}
-
-
 def sent_request(record: Path, key: str, text: str) -> str:
     record_sent_input(
         inputs_path(record),
