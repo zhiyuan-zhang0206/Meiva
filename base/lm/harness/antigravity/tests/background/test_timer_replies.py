@@ -20,7 +20,6 @@ from base.api_contracts.harness.arp.events import (
     TurnFaulted,
     TurnOrigin,
     TurnStarted,
-    UnsolicitedOutput,
     Usage,
 )
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
@@ -190,7 +189,6 @@ async def test_unverified_background_tail_cannot_hold_foreground_completion(tmp_
             sum(isinstance(e, TurnCompleted) and e.turn_id == done.turn_id for e in harness.events)
             == 1
         )
-        assert not any(isinstance(e, UnsolicitedOutput) for e in harness.events)
     finally:
         await harness.stop()
 

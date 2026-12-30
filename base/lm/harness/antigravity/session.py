@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -435,8 +435,6 @@ class AgySession(SessionOperations):
         *,
         starts_turn: bool = False,
     ) -> None:
-        if not starts_turn:
-            self._background.release_silence_floor(turn.ticket.turn_id)
         request = transport.acp.next_request_id()
         turn.prior_timers[entry.key] = self._background.timer_ids
         turn.register_request(
@@ -740,9 +738,6 @@ class AgySession(SessionOperations):
     def _live_transport(self) -> AgyTransport | None:
         t = self._transport
         return t if t is not None and t.alive and self._session_id and not self._closed else None
-
-    def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
-        return None if self._closed else self._background.silence_floor_monotonic(turn_ids)
 
 
 __all__ = ["EVENT_STREAM_END", "ActiveTurn", "AgySession", "CancelReport", "SessionClosedError"]

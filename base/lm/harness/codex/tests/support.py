@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TypedDict, Unpack
 
-from base.api_contracts.harness.arp.events import ArpEvent, UnsolicitedSink
+from base.api_contracts.harness.arp.events import ArpEvent
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
@@ -184,7 +184,6 @@ async def start(
     resume: str | None = None,
     agent_id: int | None = None,
     registry: FileSessionRegistry | None = None,
-    unsolicited: UnsolicitedSink | None = None,
     observe_pid: bool = True,
     clock: SessionClock | None = None,
     authority: SessionAuthority | None = None,
@@ -201,7 +200,6 @@ async def start(
         binding=SessionBinding(
             agent_id=agent_id,
             registry=registry,
-            unsolicited=unsolicited,
             authority=authority,
         ),
         transport=fake,

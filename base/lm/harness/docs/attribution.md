@@ -1,31 +1,22 @@
 # Who a provider message belongs to
 
-A provider sends more than the answers to what it was asked: it reports a
-background command that finished after its turn ended, and — in the Claude CLI's
-case — runs a turn of its own over that report. Every message therefore has to be
-attributed before it becomes an event, and three events say what happened, each
-carrying exactly what it knows.
+Provider records and notifications can describe a turn that the current session
+did not start. An adapter needs evidence of its identity before using its output
+or its ending. This keeps late notifications from one turn from changing an
+adjacent turn.
 
-| Event | Means | What a reader may do with it |
-|---|---|---|
-| `TurnFaulted(turn_id, error)` | this turn failed | end the turn it names; a turn id it does not name is not ours to fail |
-| `SessionFailed(error)` | the session failed | end the turn that was waiting on it as a closed session, and rebuild; it never names a turn |
-| `UnsolicitedOutput(source, text)` | the provider produced this on its own | deliver it as inbound content; never a turn boundary, never a failure |
+- The external adapters' shared `_claim(origin_id)` matches a message to the
+  active ticket when the provider names that ticket's turn or supplies no turn
+  ID. Codex also looks up turns the app server announced on its own in the
+  delivery ledger. See [Codex attribution](../codex/docs/attribution.md).
+- A provider-started turn with a known boundary gets its own `TurnStarted` with
+  `origin=HARNESS`. Its output and completion belong to that turn. A terminal
+  notification naming an unknown Codex turn leaves the live turn untouched.
+  The Host reads durable output from the provider record.
+- `TurnFaulted` describes a failure scoped to its `turn_id`. `SessionFailed`
+  describes a failure of the session. The Host uses the former to settle the
+  identified turn and the latter to retire the session.
 
-ARP failures retain their declared scope throughout the event stream. Readers
-attribute `TurnFaulted` by its turn ID and handle `SessionFailed` at the
-session boundary.
-
-## Three rules, none of them an adapter's job
-
-- **`_claim(origin_id)`** is the one entry point: a message that names no turn is
-  the running turn's, and a message that names one is the running turn's only
-  when that turn carries the same name (`ActiveTurn.provider_turn_id`, which an
-  adapter sets once it learns its provider's name for a turn). An adapter passes
-  its provider's own name and nothing else — it does not decide.
-- **`_unsolicited(event)`** records the event and hands it to the session's sink,
-  which the binding carries (`SessionBinding.unsolicited`).
-- **Every turn starts from a clean queue.** `_start_input_turn` discards whatever nobody
-  consumed while the session was idle — the stream's end marker excepted — so an
-  event that belonged to no turn cannot be read as the next turn's outcome. Without
-  this, an idle session's failure reads as the next turn's outcome.
+The Host reads one `events()` stream per session. Starting another turn leaves
+queued events on that stream. The reader attributes events by their turn IDs
+and stops observing a reader when its session is replaced.

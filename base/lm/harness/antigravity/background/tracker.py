@@ -101,14 +101,6 @@ class BackgroundTracker:
     def pending(self) -> tuple[BackgroundItem, ...]:
         return self._state.pending_at(self._now())
 
-    def silence_floor_monotonic(self, turn_ids: Collection[str]) -> float | None:
-        return self._state.schedules.silence_floor_monotonic(turn_ids)
-
-    def release_silence_floor(self, turn_id: str) -> None:
-        self._state = self._state.with_schedules(
-            self._state.schedules.release_silence_floor(turn_id)
-        )
-
     def on_assistant_text(self, turn_id: str) -> None:
         self._state = self._state.with_schedules(
             self._state.schedules.on_assistant_text(turn_id, monotonic_now=self._mono())

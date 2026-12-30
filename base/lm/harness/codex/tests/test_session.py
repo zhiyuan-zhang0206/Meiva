@@ -11,13 +11,10 @@ from base.api_contracts.harness.arp.events import (
     AssistantText,
     ContextCompacted,
     ContextUsage,
-    ModelRerouted,
     RateLimitObserved,
     ReasoningDelta,
-    SessionBound,
     SessionStarted,
     TextDelta,
-    ToolProgress,
     ToolResult,
     ToolUse,
     TurnCompleted,
@@ -66,11 +63,11 @@ async def test_start_binds_the_thread_and_handshakes(tmp_path: Path) -> None:
     registry = FileSessionRegistry(tmp_path / "registry")
     harness = await start(tmp_path, registry=registry, agent_id=3)
     try:
-        bound = await harness.wait_for_event(SessionBound)
-        started = harness.of(SessionStarted)[0]
+        started = await harness.wait_for_event(SessionStarted)
         assert started.session_id == "thread-1"
-        assert bound.session_id == "thread-1"
-        assert bound.resumed is False
+        record = registry.load(3, harness="codex")
+        assert record is not None and record.session_id == started.session_id
+        assert record.resumes == 0
         assert harness.server.started is True
         assert harness.server.methods()[:2] == ["initialize", "thread/start"]
         assert ("initialized", None) in harness.server.notifications
@@ -252,7 +249,6 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
     )
     harness = await start(tmp_path, registry=registry, agent_id=7)
     try:
-        bound = await harness.wait_for_event(SessionBound)
         assert harness.session.resumed is True
         resume_params = harness.server.params_for("thread/resume")[0]
         assert resume_params["threadId"] == "thread-old"
@@ -261,7 +257,6 @@ async def test_resume_uses_the_registry(tmp_path: Path) -> None:
         assert resume_params["sandbox"] == "danger-full-access"
         assert resume_params["config"] == {"shell_environment_policy": {"inherit": "all"}}
         assert "thread/start" not in harness.server.methods()
-        assert bound.resumed is True
         record = registry.load(7, harness="codex")
         assert record is not None
         assert record.session_id == "thread-old"
@@ -546,7 +541,6 @@ async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Pat
         ticket = await send(harness, "run mcp tool")
         await harness.turn_started()
         assert harness.server.params_for("turn/start")[0]["serviceTier"] == "fast"
-        started = harness.of(TurnStarted)[0]
         turn_id = harness.server.current_turn
 
         harness.server.emit(
@@ -559,40 +553,6 @@ async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Pat
                 "reason": "highRiskCyberActivity",
             },
         )
-        rerouted = await harness.wait_for_event(ModelRerouted)
-        assert harness.session.model == "gpt-safe"
-        assert rerouted == ModelRerouted(
-            from_model="gpt-fake",
-            to_model="gpt-safe",
-            reason="highRiskCyberActivity",
-            turn_id=started.turn_id,
-            session_id="thread-1",
-        )
-
-        harness.server.emit(
-            "item/mcpToolCall/progress",
-            {
-                "threadId": "thread-1",
-                "turnId": turn_id,
-                "itemId": "mcp-42",
-                "message": "Fetching results",
-            },
-        )
-        harness.server.emit(
-            "item/mcpToolCall/progress",
-            {
-                "threadId": "thread-other",
-                "turnId": turn_id,
-                "itemId": "mcp-foreign",
-                "message": "Should be ignored",
-            },
-        )
-        progress = await harness.wait_for_event(ToolProgress)
-        assert progress == ToolProgress(
-            turn_id=started.turn_id, tool_use_id="mcp-42", message="Fetching results"
-        )
-        assert harness.of(ToolProgress) == [progress]
-
         harness.server.emit(
             "model/safetyBuffering/updated",
             {
@@ -634,6 +594,7 @@ async def test_0180_notifications_and_elicitation_and_service_tier(tmp_path: Pat
         harness.server.complete()
         outcome = await asyncio.wait_for(ticket.outcome(), 2)
         assert outcome.permission_denials == ("mcp elicitation: docs",)
+        assert harness.session.model == "gpt-safe"
 
         assert any(level == "WARNING" and "rerouted" in text for level, text in messages)
         assert any(level == "WARNING" and "safety buffering" in text for level, text in messages)

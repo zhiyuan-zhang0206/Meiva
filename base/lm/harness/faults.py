@@ -20,7 +20,6 @@
 from __future__ import annotations
 
 from base.api_contracts.harness.arp.events import TurnCompleted
-from base.lm.harness.engine import HarnessTurn
 
 __all__ = [
     "ERROR_SUMMARY_LIMIT",
@@ -46,7 +45,7 @@ _AUTH_RECYCLE_PHRASES = (
 # credentials externally, that subprocess keeps rejecting turns with `authentication_failed` until
 # recycled. Only declared error fields (never assistant reply prose) can trigger retirement so a
 # turn that merely discusses auth errors is never mistaken for a broken session.
-def session_recycle_reason(turn: HarnessTurn | TurnCompleted) -> str | None:
+def session_recycle_reason(turn: TurnCompleted) -> str | None:
     if not turn.is_error or turn.interrupted or _request_blocked_before_api(turn):
         return None
     if turn.error_code is not None and turn.error_code.strip().lower() == "authentication_failed":
@@ -72,7 +71,7 @@ def sanitize_error_text(value: str, *, limit: int = ERROR_SUMMARY_LIMIT) -> str:
 _BLOCKED_REQUEST_PHRASES = ("request not allowed", "blocked before reaching")
 
 
-def _request_blocked_before_api(turn: HarnessTurn | TurnCompleted) -> bool:
+def _request_blocked_before_api(turn: TurnCompleted) -> bool:
     if turn.api_error_status != 403:
         return False
     return any(

@@ -259,24 +259,25 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
     try:
         await session.deliver([HarnessInput.of("wait", "reactive")])
         reply = await harness.wait_for_type(AssistantText)
-        turns = [reply.turn_id]
         turn, transport = session._prompt_turn, session._transport
         assert turn is not None and transport is not None
         session._background.observe_tool(
             ToolUse(
-                turns[0], "timer", "schedule", {"DurationSeconds": 120, "TimerCondition": "any"}
+                reply.turn_id,
+                "timer",
+                "schedule",
+                {"DurationSeconds": 120, "TimerCondition": "any"},
             )
         )
         session._background.observe_tool(
             ToolResult(
-                turns[0],
+                reply.turn_id,
                 "timer",
                 False,
                 "Tool is running as a background task with task id: conv-acp/task-10",
             )
         )
-        floor = session.silence_floor_monotonic(turns)
-        assert floor is not None
+        assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
         added = [json.dumps(running_notice if evidence == "notice_completion" else notice)]
         if evidence == "parent_result":
             added[:0] = [json.dumps(planner), json.dumps(unfinished)]
@@ -285,10 +286,10 @@ async def test_watcher_retries_a_parent_notice_when_its_attribution_arrives_late
             with parent.open("a") as handle:
                 _ = handle.write("\n".join(added) + "\n")
             _ = await harness.wait_for(lambda _: turn.parent_rows_seen >= expected)
-            assert session.silence_floor_monotonic(turns) == floor
+            assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
 
             _finish_attribution(parent, evidence, (running_notice, notice), (unfinished, result))
-            _ = await harness.wait_for(lambda _: session.silence_floor_monotonic(turns) is None)
+            _ = await harness.wait_for(lambda _: not session._background.open_timer_task_ids)
 
             with parent.open("a") as handle:
                 _ = handle.write('{"type":"CHECKPOINT","status":"DONE"}\n')

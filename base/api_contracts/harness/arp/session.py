@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal
 
 from pydantic import PositiveInt, with_config
 
-from base.api_contracts.harness.results import CallUsage, Count, InboxId
+from base.api_contracts.harness.results import CallUsage, Count
 from base.api_contracts.harness.version import ARP_CONFIG, Nonempty
 
 
@@ -25,16 +24,6 @@ class SessionStarted:
     # Whether the resumed window still holds MMHR's standing context; None when the harness cannot tell.
     standing_context: bool | None = field(default=None, kw_only=True)
     type: Literal["session_started"] = field(default="session_started", kw_only=True)
-
-
-@with_config(ARP_CONFIG)
-@dataclass(frozen=True, slots=True)
-class SessionBound:
-    agent_id: InboxId
-    session_id: str
-    resumed: bool
-    turn_id: str | None = None
-    type: Literal["session_bound"] = field(default="session_bound", kw_only=True)
 
 
 # meiva:note
@@ -102,19 +91,6 @@ class RateLimitObserved:
     type: Literal["rate_limit_observed"] = field(default="rate_limit_observed", kw_only=True)
 
 
-# meiva:note
-# The provider rerouted a turn or session to a different model mid-flight (e.g. Codex `model/rerouted`).
-@with_config(ARP_CONFIG)
-@dataclass(frozen=True, slots=True)
-class ModelRerouted:
-    from_model: str | None
-    to_model: Nonempty
-    reason: str | None = None
-    turn_id: str | None = None
-    session_id: str | None = None
-    type: Literal["model_rerouted"] = field(default="model_rerouted", kw_only=True)
-
-
 @with_config(ARP_CONFIG)
 @dataclass(frozen=True, slots=True)
 class SessionClosed:
@@ -132,24 +108,6 @@ class SessionFailed:
     error: Nonempty
     stream_end: StreamEnd | None = None
     type: Literal["session_failed"] = field(default="session_failed", kw_only=True)
-
-
-# meiva:note
-# Provider output that belongs to no turn this session ran: a terminal message the
-# provider produced on its own initiative — the CLI's own answer to a background
-# task that finished while the agent was idle, a completion for a turn this session
-# never started, a result the protocol cannot attribute. It is not a turn boundary
-# and not a failure: it is content the agent has not necessarily seen, so the
-# session hands it to its sink, which delivers it the way any other inbound is
-# delivered. `source` is the provider's own name for it; `text` is what the agent
-# should read.
-# meiva:link base/lm/harness/docs/attribution.md
-@with_config(ARP_CONFIG)
-@dataclass(frozen=True, slots=True)
-class UnsolicitedOutput:
-    source: str
-    text: str
-    type: Literal["unsolicited_output"] = field(default="unsolicited_output", kw_only=True)
 
 
 @with_config(ARP_CONFIG)
@@ -172,6 +130,3 @@ def eof_reason(exit_code: int | None) -> StreamEndReason:
     if exit_code is None:
         return StreamEndReason.UNKNOWN_EOF
     return StreamEndReason.CLEAN_EOF if exit_code == 0 else StreamEndReason.PROCESS_ERROR
-
-
-UnsolicitedSink = Callable[[UnsolicitedOutput], None]

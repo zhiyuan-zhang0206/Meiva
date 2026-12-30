@@ -81,12 +81,11 @@ and open questions are recorded in
 
 | Module | Owns |
 |---|---|
-| `base_session.py` | `BaseHarnessSession`, `ActiveTurn` and `SessionBinding`: the shared session state (the turn an input of ours started in an idle session, the delivery ledger, bounded event queue with delta dropping, background `TaskGroup` management, `SessionRegistry` persistence, injected `Clock`). There is no queue and no outcome: a turn is reported only by its events, and what to deliver next is the caller's decision |
+| `base_session.py` | `BaseHarnessSession`, `ActiveTurn` and `SessionBinding`: the shared session state (the turn an input of ours started in an idle session, the delivery ledger, session event queue with delta dropping, background `TaskGroup` management, `SessionRegistry` persistence, injected `Clock`). The caller reads turn outcomes on the event stream and chooses what to deliver next |
 | `protocol.py` | `HarnessSession`, the Protocol every adapter session implements: session lifecycle, event stream, delivery/steering, interrupt, on-demand compaction and the last context-usage reading |
 | `cancel.py` | `CancelReport`, `ProcessObservation`, `describe`, `Sweep`, and the pure functions that cut a report from them |
 | [ARP events](../../../api_contracts/harness/arp/events.py) | `ArpEvent` and its members, plus the droppable (text delta) versus control split. A delta's optional `block` is the adapter's stable id of the output block (Claude `<message.id>:<block index>`, Codex the item id, `None` where the CLI gives none): the live overlay's block identity and, when the record carries the same id, the exact key that retires it |
 | `turn.py` | `SessionTotals`, `add_cost` |
-| `engine.py` | `HarnessTurn` (one turn's reply, usage and boundary) |
 | `registry.py` | `SessionRecord` and `FileSessionRegistry`: one JSON document per (agent id, harness), atomic replace; refuses the older one-document-per-agent layout |
 | `process.py` | `ChildProbe`, the psutil implementation, tree snapshots, Linux `oom_score_adj` isolation (`apply_process_oom_score_adj`) and the bounded wait for a pid to disappear |
 

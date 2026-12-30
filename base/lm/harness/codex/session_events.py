@@ -5,12 +5,9 @@ from dataclasses import replace
 from base.api_contracts.harness.arp.events import (
     AssistantText,
     HarnessCause,
-    InterruptConfirmed,
-    ModelRerouted,
     TurnFaulted,
     TurnOrigin,
     TurnStarted,
-    UnsolicitedOutput,
 )
 from base.lm.harness.base_session import ActiveTurn, BaseHarnessSession
 from base.lm.harness.codex.app_server.admission import observed_turn_name
@@ -25,7 +22,6 @@ from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, a
 from base.lm.harness.codex.mapping import item_event, text_delta, token_usage_from
 from base.lm.harness.codex.notifications import (
     auth_recovery_from,
-    mcp_tool_progress_from,
     model_reroute_from,
     rate_limits_from,
     safety_buffering_from,
@@ -40,7 +36,6 @@ from base.lm.harness.codex.turns import (
     inbound,
     item,
     settle,
-    unclaimed_text,
 )
 from base.lm.harness.process import tool_snapshot
 from base.log import logger
@@ -124,9 +119,7 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
             case NotificationKind.RATE_LIMITS:
                 self._on_rate_limits(params)
             case NotificationKind.MODEL_REROUTED:
-                self._on_model_rerouted(message, params)
-            case NotificationKind.MCP_TOOL_PROGRESS:
-                self._on_mcp_tool_progress(message, params)
+                self._on_model_rerouted(params)
             case NotificationKind.SAFETY_BUFFERING:
                 self._on_safety_buffering(params)
             case NotificationKind.AUTH_RECOVERY_STARTED | NotificationKind.AUTH_RECOVERY_COMPLETED:
@@ -206,12 +199,11 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
         for event in rate_limits_from(params, session_id=self._session_id):
             self._emit(event)
 
-    def _on_model_rerouted(self, message: Inbound, params: JsonObject) -> None:
+    def _on_model_rerouted(self, params: JsonObject) -> None:
         reroute = model_reroute_from(params)
         if reroute is None:
             return
         self._model = reroute.to_model
-        local = self._attribute(message.turn_id)
         logger.warning(
             "Codex model rerouted: {} -> {} (reason={})",
             reroute.from_model or "unknown",
@@ -220,23 +212,6 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
             agent_id=self.agent_id,
             harness="codex",
         )
-        self._emit(
-            ModelRerouted(
-                from_model=reroute.from_model,
-                to_model=reroute.to_model,
-                reason=reroute.reason,
-                turn_id=local,
-                session_id=self._session_id,
-            )
-        )
-
-    def _on_mcp_tool_progress(self, message: Inbound, params: JsonObject) -> None:
-        local = self._attribute(message.turn_id)
-        if local is None:
-            return
-        progress = mcp_tool_progress_from(params, turn_id=local)
-        if progress is not None:
-            self._emit(progress)
 
     def _on_safety_buffering(self, params: JsonObject) -> None:
         buffering = safety_buffering_from(params)
@@ -271,11 +246,6 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
                 harness="codex",
             )
 
-    # meiva:note
-    # An error the server will not retry, on a turn this session is not running, is
-    # news about the provider rather than a verdict on our turn. It reaches the sink
-    # instead of ending a wait it has nothing to do with.
-    # meiva:link base/lm/harness/docs/attribution.md
     def _on_error(self, params: JsonObject) -> None:
         report = error_report(params)
         if report is None:
@@ -284,10 +254,7 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
             pending.fail(f"Codex compaction failed: {report.text}")
             return
         local = self._attribute(report.turn_id)
-        if local is None:
-            self._unsolicited(UnsolicitedOutput(source="error", text=report.text))
-            return
-        if report.code != "usageLimitExceeded":
+        if local is not None and report.code != "usageLimitExceeded":
             self._emit(TurnFaulted(turn_id=local, error=report.text))
 
     # meiva:note
@@ -335,15 +302,6 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
         ticket = self._claim(name)
         local = ticket.turn_id if ticket is not None else self._ledger.local_turn(name)
         if local is None:
-            # meiva:note
-            # A completion for a turn this session did not run: a turn an earlier session ran and
-            # the served transcript replays, or work the server did without announcing it. It is
-            # neither our boundary nor a failure, and its reply is content the agent has not
-            # read — so it goes to the sink the way any other inbound does.
-            # meiva:link base/lm/harness/docs/attribution.md
-            self._unsolicited(
-                UnsolicitedOutput(source="turn/completed", text=unclaimed_text(message.turn))
-            )
             return
         provider_name = name or ""
         self._apply(self._ledger.lose_unsettled(provider_name))
@@ -362,8 +320,6 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
         self._interrupting.discard(provider_name)
         completed = replace(settlement.completed, generation=self.generation)
         self._emit(completed)
-        if completed.interrupted:
-            self._emit(InterruptConfirmed(local, self.generation))
         if ticket is not None:
             self._complete(ticket)
         else:

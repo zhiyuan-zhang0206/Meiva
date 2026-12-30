@@ -16,7 +16,6 @@ from base.api_contracts.harness.arp.events import (
     InputLost,
     InputReceived,
     InputRejected,
-    InterruptConfirmed,
     ToolResult,
     TurnCompleted,
     TurnOrigin,
@@ -104,8 +103,9 @@ async def test_an_input_without_a_completion_event_is_lost_when_the_turn_is_inte
         replay(harness.server, "steer_lost_on_interrupt", "end")
         assert [e.key for e in (await seen(harness, InputLost))] == ["cid-a"]
         assert (await seen(harness, InputInContext)) == []
-        order = await kinds(harness, InputLost, TurnCompleted, InterruptConfirmed)
-        assert order == [InputLost, TurnCompleted, InterruptConfirmed]
+        order = await kinds(harness, InputLost, TurnCompleted)
+        assert order == [InputLost, TurnCompleted]
+        assert harness.of(TurnCompleted)[0].interrupted
     finally:
         await harness.stop()
 

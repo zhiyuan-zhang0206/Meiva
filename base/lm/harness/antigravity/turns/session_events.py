@@ -7,7 +7,6 @@ from functools import partial
 from base.api_contracts.harness.arp.events import (
     ContextUsage,
     HarnessCause,
-    InterruptConfirmed,
     ToolUse,
 )
 from base.host.boundary.json_values import is_object_dict
@@ -332,8 +331,6 @@ class SessionEvents(BaseHarnessSession[AntigravityConfig]):
                 self.on_change()
                 self._background.observe_tool(result)
         self._emit(completion)
-        if turn.interrupted:
-            self._emit(InterruptConfirmed(ticket.turn_id, self.generation))
         self.on_change()
         self._background.finish_turn(ticket.turn_id, cancelled=turn.interrupted)
         self._prompt_turn = None

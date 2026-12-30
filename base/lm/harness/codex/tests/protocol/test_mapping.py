@@ -4,10 +4,8 @@ from base.api_contracts.harness.arp.events import (
     ContextCompacted,
     RateLimitObserved,
     TextDelta,
-    ToolProgress,
     ToolResult,
     ToolUse,
-    is_droppable,
 )
 from base.lm.harness.codex.mapping import (
     approval_denial,
@@ -20,7 +18,6 @@ from base.lm.harness.codex.notifications import (
     ModelReroute,
     SafetyBuffering,
     auth_recovery_from,
-    mcp_tool_progress_from,
     model_reroute_from,
     rate_limits_from,
     safety_buffering_from,
@@ -243,17 +240,11 @@ def test_rate_limits_from_maps_windows_and_limit_reached_states() -> None:
     assert rate_limits_from({}) == []
 
 
-def test_model_reroute_and_tool_progress_and_metadata_mappers() -> None:
+def test_model_reroute_and_metadata_mappers() -> None:
     assert model_reroute_from(
         {"fromModel": " gpt-6 ", "toModel": " gpt-6-safe ", "reason": "highRiskCyberActivity"}
     ) == ModelReroute(from_model="gpt-6", to_model="gpt-6-safe", reason="highRiskCyberActivity")
     assert model_reroute_from({"fromModel": "gpt-6", "toModel": "   "}) is None
-
-    progress = mcp_tool_progress_from({"itemId": "mcp-1", "message": "50% done"}, turn_id="t-1")
-    assert progress == ToolProgress(turn_id="t-1", tool_use_id="mcp-1", message="50% done")
-    assert is_droppable(progress) is True
-    assert mcp_tool_progress_from({"itemId": "mcp-1"}, turn_id="t-1") is None
-    assert mcp_tool_progress_from({"message": "hi"}, turn_id="t-1") is None
 
     assert safety_buffering_from(
         {

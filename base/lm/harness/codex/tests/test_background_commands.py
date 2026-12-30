@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from base.api_contracts.harness.arp.events import UnsolicitedOutput
+from base.api_contracts.harness.arp.events import TurnCompleted
 from base.clock.tests.fakes import clock_over
 from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.codex.app_server.commands import OpenCommands, started_at_seconds
@@ -143,11 +143,10 @@ async def test_a_turn_that_ended_interrupted_took_its_commands_with_it(tmp_path:
         await stop(harness)
 
 
-async def test_a_turn_the_server_starts_itself_is_observed_and_not_reported_as_unsolicited(
+async def test_a_turn_the_server_starts_itself_is_observed(
     tmp_path: Path,
 ) -> None:
-    delivered: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, unsolicited=delivered.append)
+    harness = await start(tmp_path)
     try:
         harness.server.emit(
             "turn/started",
@@ -161,10 +160,8 @@ async def test_a_turn_the_server_starts_itself_is_observed_and_not_reported_as_u
 
         harness.server.message("TIMER-1", turn_id="server-turn")
         harness.server.complete(turn_id="server-turn")
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-
-        assert delivered == []
+        completed = await harness.wait_for_event(TurnCompleted)
+        assert completed.text == "TIMER-1"
         assert not harness.session.background_work()
     finally:
         await stop(harness)

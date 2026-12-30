@@ -10,12 +10,9 @@ from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     ArpEvent,
     ContextUsage,
-    SessionBound,
     SessionClosed,
     SessionFailed,
     TurnFaulted,
-    UnsolicitedOutput,
-    UnsolicitedSink,
     is_droppable,
 )
 from base.lm.harness.delivery import (
@@ -117,26 +114,17 @@ class ActiveTurn:
         return "\n\n".join(b.text for b in self.blocks if isinstance(b, TextBlock)).strip()
 
 
-# meiva:note
-# What one session is bound to: the agent it serves, the registry that maps that agent to its
-# external session id, and the sink that turns provider output the agent has not read into
-# something delivered. All three are absent for a session no agent owns (a demo, a unit test).
-# The sink rides here rather than as another constructor parameter because it answers the same
-# question the other two do — where this session's output goes — and because every adapter
-# builds one binding already, so an adapter that starts mapping unowned output needs no
-# signature change.
-# meiva:link base/lm/harness/docs/harness.md
 @dataclass(frozen=True)
 class SessionAuthority:
     is_blocked: Callable[[str], Awaitable[bool]]
     record_creation: Callable[[str], Awaitable[None]]
 
 
+# meiva:link base/lm/harness/docs/session-identity.md
 @dataclass(frozen=True)
 class SessionBinding:
     agent_id: int | None = None
     registry: SessionRegistry | None = None
-    unsolicited: UnsolicitedSink | None = None
     authority: SessionAuthority | None = None
 
 
@@ -179,7 +167,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         self._resumed_existing = False
         self._record: SessionRecord | None = None
         self._turn_seq = 0
-        self._unsolicited_sink = binding.unsolicited
         self._ledger = DeliveryLedger()
         self._observed: set[str] = set()
         self._context_usage: ContextUsage | None = None
@@ -276,10 +263,7 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
         return False
 
     # meiva:note
-    # An input delivered to an idle session starts a turn of ours: the turn record is created, what nobody
-    # consumed while the session was idle is dropped (a turn that began from a queue the idle period filled
-    # would otherwise read an event that belonged to no turn as its own), and the adapter's `_begin`
-    # addresses the prompt to the CLI. This is the only place a turn of ours starts.
+    # A new input turn gets its own ticket before the adapter writes to the provider.
     # meiva:link base/lm/harness/docs/harness.md
     def _start_input_turn(
         self, entry: HarnessInput, *, prepare: InputPreparation | None = None
@@ -301,27 +285,13 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
     # provider's own name for the turn the message reports on, or None when the
     # provider does not name turns. Only a message that names the running turn's
     # own name — or names nothing at all — can be attributed to it: a name from a
-    # turn this session never started, or already finished, has no owner, and the
-    # caller routes it to `_unsolicited` instead. That is what keeps a provider's
-    # own turn from being read as our turn's boundary.
+    # turn this session never started, or already finished, cannot end the active turn.
     # meiva:link base/lm/harness/docs/harness.md
     def _claim(self, origin_id: str | None = None) -> ActiveTurn | None:
         ticket = self._active
         if ticket is None or (origin_id is not None and origin_id != ticket.provider_turn_id):
             return None
         return ticket
-
-    # meiva:note
-    # Output that belongs to no turn is inbound content, not a failure and not a
-    # boundary: it is recorded in the event stream and handed to the sink, which
-    # delivers it the way any other inbound reaches the agent. A session without a
-    # sink (a demo, a unit test) still records it.
-    # meiva:link base/lm/harness/docs/harness.md
-    def _unsolicited(self, event: UnsolicitedOutput) -> None:
-        self._emit(event)
-        sink = self._unsolicited_sink
-        if sink is not None:
-            sink(event)
 
     @property
     def active_turn_id(self) -> str | None:
@@ -413,11 +383,6 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
             harness=self.harness,
         )
         self._registry.save(self._record)
-        self._emit(
-            SessionBound(
-                agent_id=self.agent_id, session_id=self._session_id, resumed=self._resumed_existing
-            )
-        )
 
     def _touch(self) -> None:
         if self._registry is None or self._record is None:

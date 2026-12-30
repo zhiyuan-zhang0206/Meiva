@@ -11,7 +11,6 @@ from base.api_contracts.harness.arp.events import (
     ToolUse,
     TurnCompleted,
     TurnFaulted,
-    UnsolicitedOutput,
 )
 from base.lm.harness.codex.frames import INVALID_REQUEST, JsonRpcError
 from base.lm.harness.codex.tests.support import start
@@ -53,8 +52,7 @@ def completed(turn_id: str, *, text: str = "BGDONE") -> dict[str, object]:
 async def test_a_completion_for_a_turn_we_did_not_start_does_not_poison_the_next_one(
     tmp_path: Path,
 ) -> None:
-    delivered: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, unsolicited=delivered.append)
+    harness = await start(tmp_path)
     try:
         harness.server.emit(
             "turn/completed",
@@ -64,7 +62,6 @@ async def test_a_completion_for_a_turn_we_did_not_start_does_not_poison_the_next
 
         assert harness.of(TurnFaulted) == []
         assert harness.of(SessionFailed) == []
-        assert [event.text for event in delivered] == ["BGDONE"]
 
         turn = await send(harness, "hello")
         await harness.turn_started(1)
@@ -134,8 +131,7 @@ async def test_an_error_naming_a_turn_of_ours_faults_only_that_turn(tmp_path: Pa
 
 
 async def test_an_error_naming_no_turn_of_ours_is_not_a_fault(tmp_path: Path) -> None:
-    delivered: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, unsolicited=delivered.append)
+    harness = await start(tmp_path)
     try:
         turn = await send(harness, "hello")
         await harness.turn_started(1)
@@ -152,7 +148,6 @@ async def test_an_error_naming_no_turn_of_ours_is_not_a_fault(tmp_path: Path) ->
         await asyncio.sleep(0.01)
 
         assert harness.of(TurnFaulted) == []
-        assert [event.text for event in delivered] == ["usage limit"]
 
         harness.server.message("reply")
         harness.server.complete()
