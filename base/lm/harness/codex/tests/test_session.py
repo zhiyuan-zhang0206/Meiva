@@ -370,7 +370,7 @@ async def test_usage_accumulates_across_turns(tmp_path: Path) -> None:
         await harness.stop()
 
 
-async def test_provider_turn_identity_survives_local_counter_restart(tmp_path: Path) -> None:
+async def test_local_and_provider_turn_ids_stay_distinct_across_restart(tmp_path: Path) -> None:
     starts: list[TurnStarted] = []
     for provider_id in ("provider-before-restart", "provider-after-restart"):
         server = FakeAppServer()
@@ -389,7 +389,7 @@ async def test_provider_turn_identity_survives_local_counter_restart(tmp_path: P
             starts.append(started)
         finally:
             await harness.stop()
-    assert starts[0].turn_id == starts[1].turn_id
+    assert starts[0].turn_id != starts[1].turn_id
     assert starts[0].provider_turn_id != starts[1].provider_turn_id
 
 
