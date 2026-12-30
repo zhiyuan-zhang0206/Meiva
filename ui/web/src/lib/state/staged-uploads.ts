@@ -34,6 +34,8 @@ export interface StagedAttachment {
 }
 
 export interface StagedEntry extends StagedAttachment {
+  /** Identifies the staged bytes across retries of this entry. */
+  readonly uploadId: string;
   /** The current upload attempt; a settled attempt that no longer matches is ignored. */
   readonly attempt: AbortController;
   readonly revokePreview: () => void;
@@ -45,6 +47,8 @@ export interface StagedUploads {
   readonly taken: Readonly<Record<string, readonly StagedEntry[] | undefined>>;
   stage: (agent: AgentUuid, files: readonly File[], port: HostAttachmentUpload, objectUrls: BrowserObjectUrls) => void;
   retry: (agent: AgentUuid, key: string, port: HostAttachmentUpload) => void;
+  /** Marks rejected files for re-upload while keeping their draft entries. */
+  invalidate: (agent: AgentUuid, fileIds: readonly string[], reason: string) => void;
   remove: (agent: AgentUuid, key: string, port: HostAttachmentUpload | undefined) => void;
   /** Takes entries out of the composer for a send; their uploads and previews live on. */
   take: (agent: AgentUuid, keys: readonly string[]) => readonly StagedEntry[];
@@ -94,7 +98,7 @@ export const useStagedUploads = create<StagedUploads>()((set, get, store) => {
   }
 
   function upload(agent: AgentUuid, entry: StagedEntry, port: HostAttachmentUpload): void {
-    const { attempt, file } = entry;
+    const { attempt, file, uploadId } = entry;
     let stall: ReturnType<typeof setTimeout>;
     const watch = () => {
       clearTimeout(stall);
@@ -105,11 +109,15 @@ export const useStagedUploads = create<StagedUploads>()((set, get, store) => {
     };
     attempt.signal.addEventListener("abort", () => clearTimeout(stall), { once: true });
     watch();
-    port.stage(file, (progress) => { watch(); settle(agent, attempt, { progress }); }, attempt.signal).then(
+    const onProgress = (progress: number) => {
+      if (attempt.signal.aborted) return;
+      watch();
+      settle(agent, attempt, { progress });
+    };
+    port.stage(file, onProgress, attempt.signal, uploadId).then(
       (staged) => {
         clearTimeout(stall);
-        if (attempt.signal.aborted) return void port.discard(staged.file_id).catch(() => undefined);
-        const kept = settle(agent, attempt, {
+        const kept = !attempt.signal.aborted && settle(agent, attempt, {
           status: "ready",
           progress: 100,
           fileId: staged.file_id,
@@ -118,7 +126,10 @@ export const useStagedUploads = create<StagedUploads>()((set, get, store) => {
           contentType: staged.content_type,
           error: null,
         });
-        if (!kept) void port.discard(staged.file_id).catch(() => undefined);
+        // A retry can still own this upload after its stalled attempt comes back.
+        if (!kept && ![...entriesOf(agent), ...takenOf(agent)].some((current) => current.uploadId === uploadId)) {
+          void port.discard(staged.file_id).catch(() => undefined);
+        }
       },
       (error: unknown) => {
         clearTimeout(stall);
@@ -144,6 +155,7 @@ export const useStagedUploads = create<StagedUploads>()((set, get, store) => {
           status: "uploading",
           progress: 0,
           fileId: null,
+          uploadId: newOperationKey(),
           error: null,
           attempt: new AbortController(),
           revokePreview: previewUrl === null ? () => undefined : () => objectUrls.revoke(previewUrl),
@@ -160,6 +172,17 @@ export const useStagedUploads = create<StagedUploads>()((set, get, store) => {
       };
       write(agent, entriesOf(agent).map((current) => current.key === key ? entry : current));
       upload(agent, entry, port);
+    },
+    invalidate: (agent, fileIds, reason) => {
+      const rejected = new Set(fileIds);
+      const invalidateEntry = (entry: StagedEntry): StagedEntry =>
+        entry.fileId !== null && rejected.has(entry.fileId)
+          ? { ...entry, status: "error", progress: 0, fileId: null, uploadId: newOperationKey(), error: reason }
+          : entry;
+      set((s) => ({
+        byAgent: { ...s.byAgent, [agent]: s.byAgent[agent]?.map(invalidateEntry) },
+        taken: { ...s.taken, [agent]: s.taken[agent]?.map(invalidateEntry) },
+      }));
     },
     remove: (agent, key, port) => {
       const target = entriesOf(agent).find((entry) => entry.key === key);

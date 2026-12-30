@@ -217,11 +217,11 @@ export function createLiveChatClient(authorize: () => LiveSession, request: Requ
     },
     attachmentUploads(row: LiveChatAgent, digest: Pick<SubtleCrypto, "digest">): HostAttachmentUpload {
       return {
-        stage: (file, progress, signal) => {
+        stage: (file, progress, signal, attachmentId) => {
           const scoped = scopedFileRequest(row, "attachments");
           return stageHostAttachment(
             (id, body, partSignal) => scoped(AGENT_ATTACHMENT_PARTS, partSignal, body, new URLSearchParams(), { attachment: encodeURIComponent(id) }),
-            digest, file, progress, signal,
+            digest, file, progress, signal, attachmentId,
           );
         },
         discard: async (id) => {

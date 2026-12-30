@@ -12,6 +12,7 @@ import { CONVERSATION_RETENTION_MS } from "@/lib/layout/switch-budget";
 import { seedHostFile } from "@/lib/context/host-file-url";
 import { spacedReads, useWatchedFiles } from "@/lib/context/watched-files";
 import { useLocalSends } from "@/lib/state/local-sends";
+import { useStagedUploads } from "@/lib/state/staged-uploads";
 import { useStore } from "@/lib/state/store";
 import type { LiveChatClient, AppliedAt } from "@/lib/transport/host/live";
 import type { LiveChatAgent } from "@/lib/transport/host/live-wire";
@@ -41,8 +42,14 @@ const PAGE_LIMIT = 128;
 // Few, so that a conversation that cannot be read says so within seconds.
 const FIRST_READ_RETRIES = 3;
 
+function isAttachmentUnavailable(error: unknown): boolean {
+  return error instanceof ApiError && (error.code === "attachment_unavailable" ||
+    (error.status === 404 && error.detail === "attachment is unavailable"));
+}
+
 /** Why a send failed, in words that tell the cases apart. */
 export function sendFailureReason(error: unknown): string {
+  if (isAttachmentUnavailable(error)) return "An attachment is no longer available on the server. Retry or remove it.";
   if (error instanceof ApiError) {
     if (error.status === 401) return "Your sign-in expired.";
     if (error.status < 500) return `Rejected: ${(error.detail ?? error.message).replace(/\.?$/, ".")}`;
@@ -355,13 +362,12 @@ export function useLiveConversation(
       sentAt: hostNow(),
       accepted: false,
     });
-    const posting = { begun: false };
+    const posting: { fileIds?: readonly string[] } = {};
     const deliver = (ready: readonly SentFile[]) => {
-      posting.begun = true;
+      const fileIds = ready.map((file) => file.id);
+      posting.fileIds = fileIds;
       sent.posting(target, id, hostNow(), drawn(ready, waited));
-      return post(
-        USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, ready.map((file) => file.id), "steer",
-      );
+      return post(USER_SEND_OPERATION_PREFIX + clientMessageId, content, reference, fileIds, "steer");
     };
     try {
       // Waiting for uploads inside the queue keeps the Agent's messages in the order sent.
@@ -377,7 +383,7 @@ export function useLiveConversation(
       console.warn("[live-chat] send failed", error);
       // Its Agent or the session is gone, and with it the composer to return the message to.
       if (!sent.holds(target, id)) return true;
-      if (!posting.begun) {
+      if (posting.fileIds === undefined) {
         sent.remove(target, new Set([id]));
         sent.explain(clientMessageId, errMsg(error));
         return false;
@@ -387,8 +393,14 @@ export function useLiveConversation(
         .some(({ item }) => item.meta?.browser_send_id === id);
       sent.remove(target, new Set([id]));
       if (!delivered) {
-        // Its row may still come; the composer then takes the returned message out again.
-        sent.doubt(target, clientMessageId);
+        if (isAttachmentUnavailable(error)) {
+          useStagedUploads.getState().invalidate(
+            target, posting.fileIds, "Attachment is no longer on the server. Retry to re-upload.",
+          );
+        } else {
+          // Its row may still come; the composer then takes the returned message out again.
+          sent.doubt(target, clientMessageId);
+        }
         sent.explain(clientMessageId, sendFailureReason(error));
         return false;
       }

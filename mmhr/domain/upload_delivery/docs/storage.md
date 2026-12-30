@@ -8,6 +8,10 @@ transaction. The copy holds no database lock while it writes, so a slow disk doe
 not hold up other reads of the Host. One Agent's stored attachments are capped in
 total bytes and file count.
 
+A send checks which requested files are absent or only partially received before
+copying them. The Host logs the unavailable IDs and byte counts so failures can
+be diagnosed without logging file names or message text.
+
 What a crash or a failed step leaves:
 
 - Files without a message: the send was not accepted. Sending again finds the
