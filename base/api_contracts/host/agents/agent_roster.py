@@ -127,6 +127,8 @@ class RosterAgent(BaseModel):
     label: str | None
     last_active_at: Annotated[AwareDatetime, Field(strict=False)] | None
     """The newest activity its host has recorded; null when there is none."""
+    has_workspace: bool | None = Field(default=None, exclude_if=_missing)
+    """Whether the Agent has a workspace on its Host. Older peers may omit this."""
     pending_runtime: RosterPendingRuntime | None = Field(default=None, exclude_if=_missing)
     """Settings that are saved and apply when the running turn ends."""
 

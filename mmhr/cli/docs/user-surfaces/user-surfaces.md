@@ -2,6 +2,10 @@
 
 ## Agent and context commands
 
+- `meiva agents path 42` prints the absolute workspace of an agent on this Host, using the
+  same agent roster as `ls`. Supply its numeric alias or UUID. Remote agents name their Host on
+  stderr, Cloud agents have no local workspace, and failures leave stdout empty.
+
 - `meiva agents ls/timeline/send`: `ls [--query Q] [--limit N]` prints every agent in the
   cluster, whatever its harness and including agents hidden from the user's chat list, as
   `alias / uuid / node / harness / visible / label / last_active_at / after_turn` columns (`-` for no

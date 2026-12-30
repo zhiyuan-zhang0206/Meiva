@@ -236,6 +236,7 @@ def _permission_reply() -> str:
             "host_mcp": "meiva_host" in mcp,
             "code_mode": "Meiva Python SDK (Code Mode)" in instruction,
             "send_advertised": "meiva.agents.send_message(" in instruction,
+            "workspace": os.environ.get("MEIVA_WORKSPACE"),
             "sdk_env": [
                 os.environ.get(key)
                 for key in ("MEIVA_PYTHON", "MEIVA_PYTHON_EXECUTABLE", "MEIVA_HOST_SDK_SOCKET")

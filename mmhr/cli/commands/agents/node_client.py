@@ -21,12 +21,15 @@ from base.api_contracts.conversation.chat.live_chat import SetChatVisibility
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelinePageV4
 from base.api_contracts.host.agents.agent_roster import (
     AgentRosterEnvelope,
+    RosterAgent,
     RosterPendingRuntime,
     read_roster_rows,
 )
 from base.api_contracts.host.transport.web.submissions import LabelSubmission, NestSubmission
 from base.host.boundary.options import options
 from base.host.net.auth import bearer_header
+from base.paths import agent_workspace_path
+from base.paths.home import user_home
 from base.paths.host_home import host_home
 from mmhr.agent_host.invocation.host_runtime.capabilities.user.contracts import (
     RUNTIME_CONFIGURE_PATH,
@@ -79,6 +82,7 @@ class _Connection:
     node_connection: LocalHostConnection
     agents_cmd: Literal[
         "ls",
+        "path",
         "timeline",
         "send",
         "label",
@@ -95,6 +99,11 @@ class _Connection:
 class ListOptions:
     query: str
     limit: int | None
+
+
+@dataclass(frozen=True)
+class _PathOptions:
+    agent_id: int | UUID
 
 
 @dataclass(frozen=True)
@@ -169,18 +178,21 @@ def _read_token(path: Path) -> str:
     return token
 
 
-def _browser_port(home: Path) -> int:
-    """The port this home's Host serves on. Only this home's `host.json` says it: a guess could
-    reach another home's Host."""
+def _node_document(home: Path) -> dict[str, object]:
+    """Read the bootstrap for the same Host whose token the connection uses."""
     config_path = host_config_path(home)
     if not config_path.exists():
         raise ValueError(f"host home {home} has no host.json, which names its Host's port")
-    deploy = host_json_document(config_path.read_bytes(), home=home).get("deploy")
+    return host_json_document(config_path.read_bytes(), home=home)
+
+
+def _deploy_config(document: Mapping[str, object], home: Path) -> LocalDeployConfig:
+    deploy = document.get("deploy")
     if deploy is None:
         raise ValueError(
-            f"{config_path} has no `deploy` section, whose `browser_port` is its Host's port"
+            f"{host_config_path(home)} has no `deploy` section, whose `browser_port` is its Host's port"
         )
-    return LocalDeployConfig.model_validate_json(json.dumps(deploy)).browser_port
+    return LocalDeployConfig.model_validate_json(json.dumps(deploy))
 
 
 def discover_node_connection(
@@ -190,7 +202,8 @@ def discover_node_connection(
     token_file = meiva_token_file(home)
     if _usable_token(token_file) is None:
         return None
-    return LocalHostConnection(token_file=token_file, browser_port=_browser_port(home))
+    deploy = _deploy_config(_node_document(home), home)
+    return LocalHostConnection(token_file=token_file, browser_port=deploy.browser_port)
 
 
 def _usable_token(path: Path) -> Path | None:
@@ -210,12 +223,16 @@ def _after_turn(waiting: RosterPendingRuntime | None) -> str:
     return text if waiting.problem is None else f"{text} ({' '.join(waiting.problem.split())})"
 
 
+def _read_roster(client: httpx.Client) -> AgentRosterEnvelope[object]:
+    response = client.get(_AGENTS).raise_for_status()
+    return AgentRosterEnvelope[object].model_validate_json(response.content)
+
+
 def print_agents(client: httpx.Client, opts: ListOptions) -> None:
     if opts.limit is not None and opts.limit < 1:
         raise ValueError("Node agent list --limit must be at least 1")
-    response = client.get(_AGENTS).raise_for_status()
+    roster = _read_roster(client)
     print("alias\tuuid\tnode\tharness\tvisible\tlabel\tlast_active_at\tafter_turn")
-    roster = AgentRosterEnvelope[object].model_validate_json(response.content)
     rows = [
         (
             "-" if row.alias is None else str(row.alias),
@@ -323,16 +340,44 @@ def set_visibility(client: httpx.Client, opts: VisibilityOptions, *, hidden: boo
     return 1 if failed else 0
 
 
+def _roster_match(roster: AgentRosterEnvelope[object], target: int | UUID) -> RosterAgent | None:
+    for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr)):
+        if (row.alias if isinstance(target, int) else row.agent) == target:
+            return row
+    return None
+
+
 def _roster_uuid(client: httpx.Client, target: int | UUID) -> UUID:
     """The UUID of an Agent named by alias or UUID; an alias is looked up in the roster."""
     if isinstance(target, UUID):
         return target
-    response = client.get(_AGENTS).raise_for_status()
-    roster = AgentRosterEnvelope[object].model_validate_json(response.content)
-    for _, row in read_roster_rows(roster.agents, lambda issue: print(issue, file=sys.stderr)):
-        if row.alias == target:
-            return row.agent
-    raise ValueError(f"no agent has alias {target}")
+    row = _roster_match(_read_roster(client), target)
+    if row is None:
+        raise ValueError(f"no agent has alias {target}")
+    return row.agent
+
+
+def _print_agent_path(client: httpx.Client, host: LocalHostConnection, opts: _PathOptions) -> None:
+    roster = _read_roster(client)
+    row = _roster_match(roster, opts.agent_id)
+    if row is None:
+        for node in roster.unavailable_hosts:
+            print(f"incomplete: {node}", file=sys.stderr)
+        raise ValueError(f"no agent matches {opts.agent_id}")
+    home = host.token_file.parent
+    document = _node_document(home)
+    host_name = document.get("node")
+    if not isinstance(host_name, str) or not host_name:
+        raise ValueError(f"{host_config_path(home)} does not name its node")
+    agent = str(row.agent) if row.alias is None else f"#{row.alias} ({row.agent})"
+    if row.has_workspace is False:
+        raise ValueError(f"Agent {agent} has no local workspace (registered on host {row.node}).")
+    if row.node != host_name:
+        raise ValueError(f"Agent {agent} is on host {row.node}, not this host ({host_name}).")
+    if row.has_workspace is None:
+        raise ValueError(f"Host {host_name} did not report whether Agent {agent} has a workspace.")
+    meiva_home = _deploy_config(document, home).meiva_home_for(user_home=user_home()).resolve()
+    print(agent_workspace_path(meiva_home, row.agent))
 
 
 def set_nest(client: httpx.Client, opts: NestOptions) -> None:
@@ -600,6 +645,8 @@ def _dispatch_node_command(
     match connection.agents_cmd:
         case "ls":
             print_agents(client, options(args, ListOptions))
+        case "path":
+            _print_agent_path(client, connection.node_connection, options(args, _PathOptions))
         case "timeline":
             print_timeline(client, options(args, TimelineOptions))
         case "send":

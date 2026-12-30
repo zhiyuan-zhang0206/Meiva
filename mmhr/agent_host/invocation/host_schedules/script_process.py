@@ -22,6 +22,7 @@ from base.host.env.agent_env import (
     HOST_NAME_ENV,
     HOST_SCHEDULE_SDK_SOCKET_ENV,
     HOST_SDK_SOCKET_ENV,
+    MEIVA_WORKSPACE_ENV,
     SCHEDULE_ID_ENV,
     SCHEDULE_RESULT_PATH_ENV,
     SCHEDULED_FOR_ENV,
@@ -31,6 +32,7 @@ from base.host.env.process_lifecycle import ProcessKind, StopReason, spawn_plan,
 from base.host.env.processes import ProcessHomes, process_environment
 from base.native_process.ownership import OwnedProcess
 from base.native_process.process_control import ProcessControl
+from base.paths import agent_workspace_path
 
 from .plan import RunObservation, RunState, RunVerdict, settle_run
 from .run_files import ClaimUnverifiableError, claimed_process, write_claim
@@ -137,6 +139,7 @@ def build_script_environment(
     if owner is not None:
         # An agent's script calls the SDK as its owner; its messages name the schedule.
         facts[AGENT_ID_ENV] = str(owner)
+        facts[MEIVA_WORKSPACE_ENV] = str(agent_workspace_path(homes.meiva_home, owner))
         facts[HOST_SDK_SOCKET_ENV] = str(sdk_socket)
     return process_environment(
         ProcessKind.SCHEDULE,

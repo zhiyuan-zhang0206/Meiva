@@ -158,9 +158,14 @@ def test_codex_inherits_the_turn_bound_sdk_environment(executable: Path) -> None
     assert env["MEIVA_PYTHON_EXECUTABLE"] == sys.executable
     assert env["MEIVA_HOST_SDK_SOCKET"] == str(tools.socket_path)
     assert env["MEIVA_AGENT_ID"] == str(tools.agent_id)
+    assert env["MEIVA_WORKSPACE"] == str(root)
     assert env["MEIVA_EXTERNAL_TOOL"] == "1"
     assert session.config.developer_instructions is not None
     assert "meiva.self.AGENT_ID" in session.config.developer_instructions
+    assert "integer alias (e.g. `228`) or a UUID" in session.config.developer_instructions
+    assert "meiva.self.WORKSPACE" in session.config.developer_instructions
+    assert "$MEIVA_WORKSPACE" in session.config.developer_instructions
+    assert "$MEIVA_AGENT_ID" in session.config.developer_instructions
     assert "meiva.agents.send_message" not in session.config.developer_instructions
 
 
@@ -176,7 +181,7 @@ for namespace in (meiva.self, meiva.agents, meiva.ui, meiva.files, meiva.schedul
     meiva.help(namespace)
 assert meiva.self.ALIAS == 42
 assert str(meiva.self.AGENT_ID) == '0190a000-0000-7000-8000-000000000001'
-assert meiva.files.workspace() == Path(os.environ['MEIVA_HOME']) / 'workspaces' / os.environ['MEIVA_AGENT_ID']
+assert meiva.self.WORKSPACE == Path(os.environ['MEIVA_HOME']) / 'workspaces' / os.environ['MEIVA_AGENT_ID']
 assert not meiva.agents.list_agents(limit=20).agents
 assert meiva.agents.get_status(43).status == 'idling'
 assert meiva.agents.get_last_message(43).text == 'last'

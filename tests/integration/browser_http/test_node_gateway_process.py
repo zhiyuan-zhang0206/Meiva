@@ -442,6 +442,7 @@ async def test_node_gateway_cold_boot_resume_and_replay(
                         "agent": str(AGENT),
                         "harness": "claude_code",
                         "node": "mini",
+                        "has_workspace": True,
                         "display_to_user": True,
                         "alias": 1,
                         "label": None,

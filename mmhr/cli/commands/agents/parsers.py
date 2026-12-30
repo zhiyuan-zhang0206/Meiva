@@ -2,7 +2,7 @@
 # `meiva agents` — reading and messaging agents through the Node gateway, and the local Agent
 # Host's runtime verbs.
 #
-# `ls`, `timeline`, `send`, `label`, `hide`, `unhide`, `nest`, `questions`, `answer` and
+# `ls`, `path`, `timeline`, `send`, `label`, `hide`, `unhide`, `nest`, `questions`, `answer` and
 # `fleet-activity` are clients of this machine's Host gateway /api/agents and /api/fleet/activity
 # surfaces, found from the local Node home's token (`node_connection`). `configure` talks to the
 # local Agent Host (`host_parsers`). Handlers lazy-import their implementation so parser building
@@ -35,6 +35,7 @@ def _integer_or_uuid(value: str) -> int | UUID:
 
 _NODE_COMMANDS = {
     "ls",
+    "path",
     "send",
     "label",
     "hide",
@@ -122,6 +123,12 @@ def _add_list_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -
     parser = sub.add_parser("ls", help="list every agent the host serves, whatever its harness")
     parser.add_argument("--query", default="", help="search aliases, UUIDs, nodes and harnesses")
     parser.add_argument("--limit", type=int, default=None, help="rows to print (default: all)")
+    parser.set_defaults(func=_h_node)
+
+
+def _add_path_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    parser = sub.add_parser("path", help="print the workspace of an agent on this host")
+    _ = parser.add_argument("agent_id", type=_integer_or_uuid, help="agent alias or UUID")
     parser.set_defaults(func=_h_node)
 
 
@@ -305,13 +312,14 @@ def _add_questions_parsers(sub: argparse._SubParsersAction[argparse.ArgumentPars
 def add_agents_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     agents_p = sub.add_parser(
         "agents",
-        help="read and message agents: ls / timeline / send / label / hide / unhide / nest / "
+        help="read and message agents: ls / path / timeline / send / label / hide / unhide / nest / "
         "questions / answer / fleet-activity / configure",
         allow_abbrev=False,
     )
     agents_sub = agents_p.add_subparsers(dest="agents_cmd", required=True)
 
     _add_list_parser(agents_sub)
+    _add_path_parser(agents_sub)
     _add_timeline_parser(agents_sub)
     _add_send_parser(agents_sub)
     _add_label_parser(agents_sub)

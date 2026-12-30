@@ -584,6 +584,7 @@ class LocalRoutes(UserRouteActions):
                     "agent": agent,
                     "harness": harnesses[agent].value,
                     "node": self.writes.node.local_node,
+                    "has_workspace": agent in self.workspaces,
                     "display_to_user": facts.shown,
                     "alias": self.alias_for(agent),
                     "label": facts.label,

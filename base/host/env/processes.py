@@ -35,6 +35,7 @@ from base.host.env.agent_env import (
     MEIVA_HOME_ENV,
     MEIVA_PYTHON_ENV,
     MEIVA_PYTHON_EXECUTABLE_ENV,
+    MEIVA_WORKSPACE_ENV,
     SCHEDULE_ID_ENV,
     SCHEDULE_RESULT_PATH_ENV,
     SCHEDULED_FOR_ENV,
@@ -216,9 +217,13 @@ _EMPTY_AUTH_ENV: Final[Mapping[str, AgentAuthEnv]] = MappingProxyType({})
 _INTEGER_FACT = FactKind.INTEGER
 _PATH_FACT = FactKind.PATH
 _PATH_LIST_FACT = FactKind.PATH_LIST
+_AGENT_FACTS = (
+    LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
+    LaunchFact(MEIVA_WORKSPACE_ENV, _PATH_FACT, required=False),
+)
 _TOOL_FACTS = (
     LaunchFact(EXTERNAL_TOOL_ENV, required=False),
-    LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
+    *_AGENT_FACTS,
     LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(CHROME_MCP_SOCKET_ENV, _PATH_FACT, required=False),
     LaunchFact(COMPUTER_MCP_SOCKET_ENV, _PATH_FACT, required=False),
@@ -343,7 +348,7 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
             os_keys=_BASE | frozenset({"VIRTUAL_ENV"}),
             path_mode=PathMode.UNCHANGED,
             launch_facts=(
-                LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
+                *_AGENT_FACTS,
                 LaunchFact("MEIVA_PROCESS_PROFILE"),
                 LaunchFact("MEIVA_EXEC_REQUEST_FILE", _PATH_FACT),
                 LaunchFact("MEIVA_EXEC_RESULT_FILE", _PATH_FACT),
@@ -385,7 +390,7 @@ PROCESS_RECIPES: Final[Mapping[_process_lifecycle.ProcessKind, ProcessRecipe]] =
                 LaunchFact(HOST_SCHEDULE_SDK_SOCKET_ENV, _PATH_FACT),
                 # An Agent's script also acts as its owner.
                 LaunchFact(HOST_SDK_SOCKET_ENV, _PATH_FACT, required=False),
-                LaunchFact(AGENT_ID_ENV, FactKind.UUID, required=False),
+                *_AGENT_FACTS,
                 LaunchFact(SCHEDULE_ID_ENV, _INTEGER_FACT),
                 LaunchFact(SCHEDULED_FOR_ENV),
                 LaunchFact(SCHEDULE_RESULT_PATH_ENV, _PATH_FACT, required=False),

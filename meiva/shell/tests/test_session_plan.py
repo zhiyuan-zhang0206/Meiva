@@ -63,12 +63,23 @@ def test_a_session_outside_the_checkout_keeps_its_interpreter_but_not_activation
     assert host.launch_facts["VIRTUAL_ENV"] == "/checkout/.venv"
 
 
-def test_a_session_exports_its_owner_uuid() -> None:
-    env = session_environment(_host(), activate_venv=True, agent_id=agent_uuid(41))
+def test_a_session_exports_its_owner_uuid_and_workspace() -> None:
+    workspace = Path("/meiva/workspaces") / str(agent_uuid(41))
+    host = SessionHost(
+        checkout=Path("/checkout"),
+        launch_facts={"MEIVA_WORKSPACE": "/stale"},
+        workspace=workspace,
+    )
+    env = session_environment(host, activate_venv=True, agent_id=agent_uuid(41))
     assert env["MEIVA_AGENT_ID"] == str(agent_uuid(41))
+    assert env["MEIVA_WORKSPACE"] == str(workspace)
 
 
 def test_a_uuid_only_session_drops_an_inherited_owner() -> None:
-    host = SessionHost(checkout=Path("/checkout"), launch_facts={"MEIVA_AGENT_ID": "41"})
+    host = SessionHost(
+        checkout=Path("/checkout"),
+        launch_facts={"MEIVA_AGENT_ID": "41", "MEIVA_WORKSPACE": "/stale"},
+    )
     env = session_environment(host, activate_venv=True, agent_id=None)
     assert "MEIVA_AGENT_ID" not in env
+    assert "MEIVA_WORKSPACE" not in env

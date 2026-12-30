@@ -45,6 +45,7 @@ def test_an_external_harness_shell_has_neither_attach_nor_compact(tmp_path: Path
     )
 
     assert "def restart(" in printed
+    assert "WORKSPACE" in printed
     assert "def attach(" not in printed
     assert "def compact(" not in printed
     refusals = [line for line in printed.splitlines() if line.startswith("REFUSED")]
@@ -65,7 +66,9 @@ def test_an_external_harness_shell_shows_the_skills_of_its_home(tmp_path: Path) 
     assert f"Path: {skills}/meiva-workflow/plan/SKILL.md" in root
 
 
-def test_an_external_harness_shell_reads_workspace_and_skills_offline(tmp_path: Path) -> None:
+def test_an_external_shell_resolves_workspace_offline_despite_an_overridden_export(
+    tmp_path: Path,
+) -> None:
     skills = tmp_path / "skills"
     _ = converge_skills(skills, builtin_skills(_REPO_ROOT))
     workspace = tmp_path / "workspaces" / _AGENT
@@ -80,6 +83,7 @@ def test_an_external_harness_shell_reads_workspace_and_skills_offline(tmp_path: 
         tmp_path,
         "paths",
         MEIVA_AGENT_ID=_AGENT,
+        MEIVA_WORKSPACE=str(tmp_path / "another-workspace"),
         MEIVA_EXTERNAL_TOOL="1",
         MEIVA_HOST_SDK_SOCKET=str(tmp_path / "host.sock"),
     )

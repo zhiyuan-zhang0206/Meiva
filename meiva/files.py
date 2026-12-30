@@ -7,7 +7,6 @@ __all_for_meiva__ = [
     "edit",
     "glob",
     "read",
-    "workspace",
     "write",
 ]
 
@@ -44,11 +43,6 @@ def _home() -> Path:
     if not (home.is_absolute() and home.is_dir()):
         raise RuntimeError(f"$HOME unavailable (user_home() = {home!r})")
     return home
-
-
-def workspace() -> Path:
-    """Return the path used as the agent workspace by the file SDK."""
-    return workspace_base()
 
 
 def workspace_base() -> Path:

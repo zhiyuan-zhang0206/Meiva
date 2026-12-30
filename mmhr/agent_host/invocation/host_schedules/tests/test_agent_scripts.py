@@ -81,17 +81,25 @@ from pathlib import Path
 state = Path("state.txt")
 state.write_text((state.read_text() if state.exists() else "") + "x")
 print(os.environ["MEIVA_AGENT_ID"], os.environ["MEIVA_SCHEDULE_ID"], len(state.read_text()))
+print(os.environ["MEIVA_WORKSPACE"])
 """
     row = rig.engine.create(OWNER, _script(script))
     assert _settle(rig, row.id).state is RunState.SUCCEEDED
     assert _next_round(rig, row.id).state is RunState.SUCCEEDED
     directory = _directory(rig, row.id)
     assert (directory / "run.py").read_text() == script
-    assert (directory / "latest.log").read_text() == f"{OWNER} {row.id} 2\n"
+    assert (
+        directory / "latest.log"
+    ).read_text() == f"{OWNER} {row.id} 2\n{directory.parent.parent}\n"
     assert len(rig.engine.runs(OWNER, row.id, limit=9)) == 2
     assert not (directory / CLAIM_FILE).exists()
     # Nothing to tell anyone: no turn started.
     assert rig.sink.sent == []
+
+
+def test_a_host_owned_script_has_no_agent_workspace(rig: Rig) -> None:
+    row = rig.engine.create(None, _script("import os; assert 'MEIVA_WORKSPACE' not in os.environ"))
+    assert settled(rig.engine, None, row.id).state is RunState.SUCCEEDED
 
 
 def test_the_same_id_of_the_machine_and_an_agent_are_two_schedules(rig: Rig) -> None:

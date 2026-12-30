@@ -13,6 +13,10 @@ and validated launch facts for each process kind.
 | `MEIVA_MACHINE_NAME` | Host identity supplied by the launcher |
 | `MEIVA_AGENT_ID` | The Agent's UUID, for launches that require an explicit agent identity |
 
+Scripts can use `$MEIVA_WORKSPACE` after changing directories. The launch exports the workspace
+for convenience. Workspace resolution in Python through `meiva.self.WORKSPACE` uses the Meiva home
+and Agent identity, so a shell assignment cannot redirect SDK file operations.
+
 An Agent's identity is its UUID. Its alias (`meiva.self.ALIAS`) is an optional short number
 for display that comes from the Host; it is never a key, a path part or an environment value.
 
