@@ -12,9 +12,11 @@ corrections remain visible; routine work stays in records or owner reports.
 Ask collects user decisions; publish or the configured text protocol delivers
 results that pass the core attention test. Completion alone does not require a
 user message. Unread publications and unanswered questions
-remain durable. New entries never overwrite them. The bundled skill owns the
-reporting cadence and delegation routing. Explicit answers settle questions;
-reading or ignoring an entry never grants authorization.
+remain durable. New entries never overwrite them. The bundled skill owns
+delegation routing and follows the
+[Fleet peer reporting contract](../meiva-fleet/SKILL.md#peer-reporting-contract)
+for cadence. Explicit answers settle questions; reading or ignoring an entry
+never grants authorization.
 
 ## Push Posture: Only Push for Truly Urgent Matters
 

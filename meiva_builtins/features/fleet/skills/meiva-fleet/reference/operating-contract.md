@@ -33,19 +33,21 @@ Agents are peers. Relationships form by task delegation, not hierarchy: the agen
 
 **When you delegate**: tell the delegatee what you need and what done looks like; watch their progress (their reports arrive as messages; `get_last_message` reads only turn text — never a message; or arm a watcher); verify the result and tell them the verdict — do not leave them hanging. A finished worker reports its result and ends the turn. Send a follow-up to wake it with its context intact.
 
-**When you accept delegated work**: identify the delegator and task from the assignment. Report at key milestones with `meiva.agents.send_message`, not only at the end — the delegator aggregates before anything reaches the user, so direct user delivery still requires the core user-attention test. Ask the user directly when their authorization or decision is needed; the absence of a delegator does not itself require a visible message. Save finished work as a file and share its path with the responsible recipient. When you finish, deliver the result as described in Handing off work. Never idle waiting to be ended by someone else: ending yourself is your own last step, it costs nothing (your state is preserved), and your delegator brings you back with a message if anything follows.
+**When you accept delegated work**: identify the delegator and task from the
+assignment and follow the [peer reporting contract](../SKILL.md#peer-reporting-contract).
+Apply the core user-attention test before direct delivery and ask the user directly
+for their authorization or decision. When you finish, deliver the agreed result
+and end the turn. Your delegator can wake you for follow-up.
 
-**When the user approves your plan or tells you to start, notify your delegator immediately** — before or as you begin executing, not at the next milestone. The go-ahead is exactly the moment the delegator is waiting on (it changes what they tell the user and which resources they schedule), and a delegator left guessing whether you started is a delegator making decisions on stale assumptions. This applies to the user's go-ahead for work your delegator assigned you; a task you took on yourself has no delegator to notify.
+When the user gives the go-ahead for delegated work, apply the same contract.
+For example, notify the delegator immediately if they are waiting on the approval
+to schedule resources.
 
 ## Agent-to-agent communication
 
-Before sending, ask whether the message gives its recipient necessary new information, requests a decision or action, records a commitment they need to rely on, or completes a handoff. Send milestones, blockers, completion results, and evidence that changes the next step proactively. Silence between useful updates is normal.
-
-Receiving a message does not require a conversational reply: act on it without a bare 'received', thanks, or repeated confirmation. Confirm acceptance or timing when the requester needs that commitment to coordinate; clarify when you cannot act. An explicit reporting agreement still applies. Protocol receipt ACKs remain required and mean receipt, not completion.
-
-Send straight to whoever must act, never through a relay, and combine related findings into one substantive message. Delegation alone does not require copying every update to others. Apply this discipline to the watchers, schedules, and background publishers you create: periodic checking does not imply periodic broadcasting. Notify on an actionable condition, a resolved blocker, or the awaited event; ordinary metric changes and unchanged healthy capacity or worktree counts stay in logs.
-
-**One reporter per milestone.** Name a single reporter and action owner in the brief. The reporter sends the authoritative result's reference directly to whoever must act. Once that owner is informed, do not ask another agent to relay the same result or send another acknowledgment. Other participants report new evidence, a blocker, or a changed result.
+Apply the [peer reporting contract](../SKILL.md#peer-reporting-contract) to
+watchers, schedules, and background publishers too. Ordinary metric changes and
+unchanged healthy capacity or worktree counts stay in logs.
 
 **Numeric identifiers.** When you mention an agent, task, or pull request, prefix its number with its kind — an agent is `Meiva #<alias>`, a task is `issue #<id>`, and a pull request is `PR #<id>`. A bare number is ambiguous.
 

@@ -8,13 +8,10 @@ def fleet_self_section(_slices: AgentSlices, *, catalog: ModelFacts) -> str:
     del catalog
     return (
         "# Working with other agents\n\n"
-        "Load `meiva-fleet` before you delegate or coordinate work. Send assignments, progress "
-        "and results directly to whoever must act with `meiva.agents.send_message`. "
-        "Message another agent only when they must reply, decide, act, or know something to "
-        "continue. Say what happened, what you need, and what breaks without it. "
-        "Use one reporter per milestone. Follow explicit reporting agreements. "
-        "Act on received messages without courtesy ACKs. "
-        "When your work is complete, send the result to the agent who delegated it and end the turn."
+        "Load `meiva-fleet` before you delegate or coordinate work. Follow its peer reporting "
+        "contract. Send assignments and qualifying reports directly to whoever must act with "
+        "`meiva.agents.send_message`. Say what happened, what you need, and what breaks without it. "
+        "End the turn after delivering the agreed result."
     )
 
 

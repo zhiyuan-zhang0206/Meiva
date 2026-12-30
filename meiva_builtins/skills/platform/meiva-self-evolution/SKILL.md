@@ -56,7 +56,7 @@ failure, and speed findings, read the original agent timelines, associated PRs
 Establish the semantic task and what verified completion required before
 combining signals to diagnose root cause.
 
-Every round, check both:
+Every round, check:
 
 - **Approval friction.** Read `question_answers` for the overall and per-category
   recommended-without-comment rate and answer counts. Use high rates to find
@@ -68,6 +68,17 @@ Every round, check both:
   to derive the task's time floor and separate irreducible work, binding
   external constraints, and removable friction. Check alternative explanations
   before routing a concrete fix through Step 3.
+- **Peer wake-ups.** When `activity-summary.json` includes `peer_activity`,
+  compare no-op peer-only turns (recipient behavior) and routine mid-task reports
+  (sender behavior) separately. A usable handoff may get no immediate action,
+  and a sender may continue working after a valid handoff or escalation. Audit
+  both against the original brief, inbox messages, and sender and recipient
+  timelines. Preserve the method version, window, counts, and denominators.
+  Keep assignments, probes, controls, mixed or in-turn inputs, uncertain cases,
+  and missing links visible alongside the strict peer-only cohort. Report strong
+  linkage and time-estimated linkage separately. Sample by harness and role,
+  including unacted-on handoffs, silent tasks, and delayed production risks.
+  With insufficient coverage, record the gap and defer a trend conclusion.
 
 ### 3. Improve (fix the system)
 
@@ -92,6 +103,44 @@ Track every landed fix in the case ledger by cumulative new activity:
 - **`+1,000` messages (formal re-verification):** if recurrence stays zero,
   close the case and prune any redundant rules or notes; if the mistake keeps
   recurring, escalate it from prose guidance into a tool or code hard guard.
+
+#### Peer reporting guardrails
+
+Use a fixed, versioned pre-change baseline and take shadow measurements first.
+At both `+300` and `+1,000` new user messages, record eligible new peer tasks,
+strong-link coverage, and mature denominators alongside the sender and receiver
+noise measures. Match tasks by explicit task ID first, then by a unique PR and
+sender–recipient pair when needed. Record ambiguous matches as unattributed.
+Count each task once per guardrail.
+
+- **Rework rate (proxy).** Among delivered tasks observed for at least 48 hours
+  after delivery, count those that returned to substantive editing or testing
+  after a reviewer or user identified a missed original goal, boundary,
+  verification, or deliverable. Track new requirements, scope added during
+  independent review, and flaky CI reruns separately. Record the original
+  acceptance item, the correction and follow-up work, and observation coverage.
+- **Silent drift rate (proxy).** Among attributable tasks that reached a
+  terminal state or passed an explicit budget or deadline, count those where
+  the worker had evidence of a blocker, scope deviation, or material risk and
+  missed a chance to request necessary intervention before a delegator inquiry,
+  timeout, refund, shutdown, or reassignment. Sample those events and task
+  reopenings against the original task. Check when a decision became necessary,
+  whether it was requested and remained unanswered, and the recipient's
+  availability. A long tool gap, declared wait, or quiet background run alone
+  is insufficient evidence. Report right-censored tasks separately. Track the
+  count and age of completed results still undelivered and the tail of the
+  delay from completion to delivery.
+
+Expand the guidance to standing and one-off tasks once noise declines and both
+guardrails are stable on mature cohorts. If the failure recurs across two
+checks, escalate to the platform owner under Step 3 with the original traces.
+Keep both scenarios when evaluating edits to the
+[peer reporting contract](../../../features/fleet/skills/meiva-fleet/SKILL.md#peer-reporting-contract):
+
+- **Keep in the work record:** an intermediate check passed, remaining
+  validation is in flight, and the delegator has no action to take.
+- **Send immediately:** work exceeded the authorized scope and auto-merge is
+  enabled. Tell the action owner what changed and ask them to prevent the merge.
 
 ## Method context and optional replay
 

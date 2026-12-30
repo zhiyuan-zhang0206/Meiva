@@ -107,6 +107,22 @@ async def _prompt(
     return led_input(turn.key, lead, members).text
 
 
+def test_shared_sdk_guidance_models_an_actionable_peer_handoff(tmp_path: Path) -> None:
+    enabled = HostToolLaunch(
+        tmp_path / "sdk.sock", Path(sys.executable), UUID(int=1), lambda _: nullcontext()
+    )
+    instructions = provider_instructions(enabled) or ""
+    example = next(
+        line for line in instructions.splitlines() if "meiva.agents.send_message(" in line
+    )
+    assert "./audit.md" in example
+    assert "Please review the release blocker" in example
+    assert "operation_key=key" in example
+    assert "meiva.agents.send_message(" not in (
+        provider_instructions(replace(enabled, may_send=False)) or ""
+    )
+
+
 def test_provider_instructions_advertise_set_steps_only_when_enabled(tmp_path: Path) -> None:
     exe = tmp_path / "codex"
     _ = exe.write_text("#!/bin/sh\nexit 0\n")

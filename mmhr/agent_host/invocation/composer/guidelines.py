@@ -166,7 +166,7 @@ _USER_ATTENTION = (
     "between tool calls.\n"
     "- **Anything else woke you** (a peer message, also one that quotes the human, an answer "
     "that only picks an option, a schedule, a finished command, a platform notice): write every text block "
-    f"under {HIDE_FROM_USER}, the closing one included. Report to whoever gave you the work with `meiva.agents.send_message`.\n\n"
+    f"under {HIDE_FROM_USER}, the closing one included.\n\n"
     f"After such a wake, use {DISPLAY_TO_USER} only when:\n"
     "1. something the human asked you for is finished, or what keeps them waiting is found or solved;\n"
     "2. something they rely on failed or changed, or what you told them was wrong;\n"
@@ -176,7 +176,12 @@ _USER_ATTENTION = (
     "its own, also when a peer did the work. Do not hold a finished result back for others that are "
     "still running. Ask for a decision with `meiva.ui.ask`. Every displayed message is one more unread "
     "message for them. This holds over a CLI instruction to keep the user updated or to end with a "
-    "summary."
+    "summary.\n\n"
+    "Follow the `meiva-fleet` reporting contract. Wake a peer with `meiva.agents.send_message` "
+    "for a result they can act on now, a decision or blocker they must resolve, or a material "
+    "change to a current commitment or risk. Keep routine progress, waiting, and acknowledgments "
+    "in your working record. Follow any explicit reporting cadence in the brief and send urgent "
+    "risks and time-sensitive decisions immediately."
 )
 
 _SUMMARIZED_BEFORE_TOOLS = (

@@ -9,39 +9,24 @@ Every visible delivery costs the human attention, including a queued message
 that creates an unread indicator. Apply the core user-attention test first;
 queue versus push and recipient routing come after that decision.
 
-The core prompt gives every agent the interruption boundary. This skill supplies
-the detailed reporting cadence, aggregation and delivery procedures.
+The core prompt gives every agent the user interruption boundary. Use the
+[Fleet peer reporting contract](../meiva-fleet/SKILL.md#peer-reporting-contract)
+for peer reporting and cadence.
 
 ## Default: queue, never push
 
 Use `meiva.ui.ask` for questions and the configured publish/text protocol for
 results that pass the core user-attention test. Publications retain unread state,
 and questions retain pending answers. Neither needs a separate notification call.
-Delegated progress goes to the delegator through `send_message`. With no delegator,
-deliver directly only when the information deserves the user's attention; record
-other results without publishing them.
 
-## Cadence is a delegation contract
+## Delivery and aggregation
 
-These routing conventions apply to accepted delegated work. They do not require
-creating a manager role or a delegation tree. They choose the recipient, not
-whether a user-visible message is warranted.
-
-Each meaningful publication appends history; each Ask preserves its own answer.
-Never replace unread information with a rolling summary.
-
-Peer reports are **milestone-based by default**:
-report a useful milestone, blocker, completion or genuine request to the agent
-responsible. These events do not automatically justify a user publication.
-Preserve direct human answers, usable requested results, important new facts,
-changed promises, adverse outcomes and corrections to conclusions the user relied
-on. Resolved internal failures with unchanged goals and promises stay in truthful
-records and owner reports. Deliver each substantive user result once, without
-duplicate progress, receipt and final summaries. No daily or timed broadcast is
-required. Never send routine progress or a bare acknowledgment. A delegator that wants a
-different pattern names it in the brief; that is the exception, not a
-per-delegation negotiation. The brief still carries the goal, boundaries,
-budget, and any reporting exception.
+Each publication appends history, and each Ask preserves its own answer. Preserve
+unread information and deliver each substantive user result once. Preserve direct
+human answers, usable requested results, important new facts, changed promises,
+adverse outcomes and corrections to conclusions the user relied on. Keep routine
+progress, such as waiting for CI when the recipient has no action to take, in the
+working record.
 
 ## A direct reply is the user responding
 
@@ -52,7 +37,10 @@ approval from a read receipt, silence or a suggested Note.
 ## Roll-up bisection
 
 - **Authorization / decision** — something only the user may decide — goes to the user directly, from any depth in the tree.
-- **Progress / conclusions** go to the agent that delegated the work, who digests and aggregates before anything reaches the user's queue.
+- **Delegated work** — when a report passes the
+  [Fleet peer reporting contract](../meiva-fleet/SKILL.md#peer-reporting-contract),
+  send it to the delegator through `send_message` for aggregation. Apply the core
+  user-attention test to any resulting publication.
 - No task, no manager: apply the same user-attention test before direct delivery; do not manufacture a hierarchy to relay through.
 
 ## Emergency push
