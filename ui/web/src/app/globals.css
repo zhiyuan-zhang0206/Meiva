@@ -425,10 +425,10 @@ body:has([data-app-notices] > *) :is(main, [data-testid="sidebar-footer"]:not(.f
   .quote-card-source:focus-visible::after {
     @apply outline-2 outline-offset-2 outline-ring;
   }
-  .quote-card-jump-label {
+  .quote-card-jump-icon {
     @apply text-neutral-700 dark:text-neutral-200;
   }
-  .quote-card-source:is(:hover, :focus-visible) .quote-card-jump-label {
+  .quote-card-source:is(:hover, :focus-visible) .quote-card-jump-icon {
     @apply text-neutral-950 dark:text-white;
   }
   .quote-card-jump .quote-markdown {

@@ -17,9 +17,11 @@ it("exposes a native jump button and keeps expansion and removal independent", (
   renderWithBrowser(<QuoteBlock quote={quote} testId="quote" expandable onOpenSource={open}
     action={<button type="button" onClick={remove}>Remove quote</button>} />, { browser });
   const card = within(screen.getByTestId("quote"));
-  const jump = card.getByRole("button", { name: /jump to message/i });
+  const jump = card.getByRole("button", { name: "Quoted · Agent · Jump to message" });
   const excerpt = card.getByTestId("quote-content");
   expect(jump.tagName).toBe("BUTTON");
+  expect(jump.textContent).toBe("Quoted · Agent");
+  expect(jump.title).toBe("Quoted · Agent · Jump to message");
   jump.focus();
   expect(document.activeElement).toBe(jump);
   fireEvent.click(jump);

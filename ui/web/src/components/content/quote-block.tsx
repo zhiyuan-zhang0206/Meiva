@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { ArrowUpLeft, ArrowUpRight, ChevronDown } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
@@ -44,7 +44,8 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
   const source = file
     ? `Quoted · ${quote.path}${quote.line_range ? `#${quote.line_range}` : ""}`
     : `Quoted · ${quote.author}`;
-  const jumpLabel = file ? "Open file" : "Jump to message";
+  const JumpIcon = file ? ArrowUpRight : ArrowUpLeft;
+  const jumpLabel = `${source} · ${file ? "Open file" : "Jump to message"}`;
   return (
     <div
       data-quote-exclude
@@ -58,13 +59,16 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
         {onOpenSource ? (
           <button
             type="button"
-            className={cn("quote-card-source w-full cursor-pointer items-center justify-between gap-2 rounded-sm text-left text-xs leading-5 focus-visible:outline-none", FLEX)}
+            aria-label={jumpLabel}
+            title={jumpLabel}
+            className={cn(
+              "quote-card-source w-full cursor-pointer items-center gap-1.5 rounded-sm text-left text-xs leading-5 focus-visible:outline-none",
+              FLEX, file && "flex-row-reverse justify-between",
+            )}
             onClick={() => { if (viewport.current) onOpenSource(viewport.current); }}
           >
-            <span className="truncate font-medium text-neutral-900 dark:text-neutral-100" title={source}>{source}</span>
-            <span className={cn("quote-card-jump-label shrink-0 items-center gap-1 font-medium", FLEX)}>
-              {jumpLabel}<ArrowUpRight aria-hidden="true" className="size-3.5" />
-            </span>
+            <JumpIcon aria-hidden="true" className="quote-card-jump-icon size-3.5 shrink-0" />
+            <span className="truncate font-medium text-neutral-900 dark:text-neutral-100">{source}</span>
           </button>
         ) : (
           <div className="truncate text-xs font-medium leading-5 text-neutral-900 dark:text-neutral-100" title={source}>{source}</div>

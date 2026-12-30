@@ -16,3 +16,7 @@ The quote card uses neutral grays in both themes. Warm color is reserved for the
 temporary jump highlight. The highlight paints one rectangle per visual line
 so inline code padding cannot interrupt the mark. It follows the message as the
 reader scrolls and is remeasured when the row reflows.
+
+Message quotes show a leading return arrow and file quotes show a trailing
+arrow toward the Workbench. Both actions retain their accessible names and
+hover hints while the card shows only the source and the icon.
