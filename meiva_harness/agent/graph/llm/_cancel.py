@@ -64,7 +64,7 @@ from .goto import LlmGoto
 # Classify the provider exception (meiva_harness.lm.errors.classify_error) and
 # log the structured (error_class, provider, status) for the postmortem.
 # A PERMANENT class (400 context length / schema, 401/402/403 auth /
-# billing / forbidden, 404 unknown model, 422 schema) or a configured
+# billing / forbidden, 404 unknown model, 413 request too large, 422 schema) or a configured
 # fatal error type (e.g. engine_overloaded_error returned by the stream) becomes a FatalProviderError:
 # the retry policy skips it and the host settles the turn to idle
 # instead of exhausting the full backoff budget and dying into

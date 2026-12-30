@@ -8,7 +8,7 @@ They do not establish current vendor behavior.
 
 Behavior owner: [LLM Provider Errors](../../../../../../meiva_harness/docs/lm/provider-errors.md).
 
-Billing classification is independent of retry class. A specific billing code can coexist with a generic error type; reporting preserves the original type. A Google prepayment rejection remains distinguishable from ordinary rate limiting with the same HTTP status.
+Billing classification is independent of retry class. A specific billing code can coexist with a generic error type; reporting preserves the original type. A Google prepayment rejection remains distinguishable from ordinary rate limiting with the same HTTP status, and an Anthropic credit-balance 400 from an ordinary schema 400. An HTTP 413 is a permanent context overflow.
 
 ## Fail-fast waiting
 

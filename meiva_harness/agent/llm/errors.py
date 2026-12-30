@@ -141,7 +141,7 @@ def classify_and_log_provider_error(
     so the caller re-raises the original for the node's explicit retry predicate.
 
     Two fail-fast triggers fold together here (see `FatalProviderError`): the
-    `classify_error` `PERMANENT` class (400/401/402/403/404/422 — deterministic
+    `classify_error` `PERMANENT` class (400/401/402/403/404/413/422 — deterministic
     rejection) and a configured fatal error *type* (`llm_fatal_provider_error_types`,
     e.g. Kimi K3's transient-but-in-turn-futile `engine_overloaded_error`). The
     structured log fires for every class, including UNKNOWN errors that propagate

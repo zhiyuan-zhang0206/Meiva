@@ -24,6 +24,11 @@ def test_verify_rejects_malformed_scheme() -> None:
     assert verify_bearer("Basic s3cret", "s3cret") is False
 
 
+def test_verify_compares_non_ascii_tokens_instead_of_raising() -> None:
+    assert verify_bearer("Bearer s3crét", "s3cret") is False
+    assert verify_bearer("Bearer tökén", "tökén") is True
+
+
 def test_verify_fails_closed_on_empty_secret() -> None:
     assert verify_bearer("Bearer ", "") is False
     assert verify_bearer("Bearer ", "") is False

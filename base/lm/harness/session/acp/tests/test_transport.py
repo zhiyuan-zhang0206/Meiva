@@ -77,6 +77,8 @@ async def _with_a_child(
     tmp_path: Path, control: ProcessControl
 ) -> tuple[AcpTransport, psutil.Process, list[psutil.Process]]:
     marker = ("ACP_TEST_GENERATION", str(tmp_path))
+    fork = tmp_path / "fork"
+    os.mkfifo(fork)
     transport = AcpTransport(
         cwd=tmp_path,
         environ={**os.environ, marker[0]: marker[1]},
@@ -87,9 +89,15 @@ async def _with_a_child(
         executable_label="fixture",
         process_control=control,
     )
+    # `start` lowers the priority of the new session's group after the spawn. A child the kernel
+    # is still copying at that moment joins the group too late and keeps the old priority (seen on
+    # Linux CI), so the shell forks only once `start` has returned and the FIFO lets it go.
     await transport.start(
-        ("/bin/sh", "-c", "sleep 60 & wait"), secrets=(), on_stderr=lambda _line: None
+        ("/bin/sh", "-c", 'read _ < "$1"; sleep 60 & wait', "sh", str(fork)),
+        secrets=(),
+        on_stderr=lambda _line: None,
     )
+    _ = fork.write_text("go\n")
     assert transport.pid is not None
     root = psutil.Process(transport.pid)
     async with asyncio.timeout(5):
