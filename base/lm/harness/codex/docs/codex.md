@@ -45,7 +45,7 @@ the command line. A Host turn names the
 | `frames.py` | the JSON-RPC wire: frames, the compact one-line encoding, what an inbound line is (`classify`), the reply-to-result rule, the two errors |
 | `requests.py` | what the session sends (`initialize`, `thread/*`, `turn/start`, `turn/steer`, `turn/interrupt`) and the frame it answers a server request with |
 | `operations.py` | operations outside a turn: the `thread/compact/start` request, pending-compaction state and process-tree gated background commands |
-| `turns.py` | what a message means and what a settled turn is: `inbound`, `item`, `binding`, `error_report`, `TurnRecord`, `settle` |
+| `turns.py` | what a message means and what a settled turn is: `inbound`, `item`, `error_report`, `TurnRecord`, `settle` |
 | `mapping.py` | pure `ThreadItem` → event translation and single-pass `tokenUsage` → `Usage`/`ContextUsage` extraction |
 | `config.py` | `CodexConfig` and the command line |
 | `transport.py`/`session.py` | the explicit child environment (closed by the process owner); the adapter owns process framing and log redaction of the auth names |
@@ -90,30 +90,21 @@ caller opts into it.
 
 ## Foreground input
 
-`deliver()` first waits for a turn of ours that is still starting to become interruptible, then sends the
-stable `turn/steer` RPC to the running turn (a turn the server began on its own counts), with
-`expectedTurnId` set to that turn. When no turn runs and the session is idle it sends `turn/start`
-instead; when a turn it cannot steer (being interrupted, or its id not yet known) is in the way, the
-input is refused as `InputRejected`, never started beside it. Both requests carry the Meiva input key as
-`clientUserMessageId`, and Codex rejects a steer whose turn is no longer active. Images go as
-`image` data URLs (recorded against app-server 0.166.0 between text items, with the `userMessage` echo carrying
-our `clientId`). The two
-acknowledgements are separate events: the RPC response naming the expected turn is ACK 1
-(`InputReceived`, strong), and `item/completed` of a `userMessage` whose `clientId` is the key is ACK 2
-(`InputInContext`, attributed to the turn named by the notification). A turn that completes while a
-steered input has no ACK 2 declares it `InputLost` before `TurnCompleted`. `-32600 no active turn to
-steer`, a missing method and invalid params are `InputRejected` (the rest of the batch is refused with
-it); any other RPC error raises. `clientUserMessageId` carries no replay guarantee, so a lost input may
-be handed over again, and only after the host proves from the rollout that it is not there
-(matching `item_completed.item.client_id`; the rollout format was observed on
-app-server 0.166 and is not a published interface). The same file is the source of the agent's timeline, read from disk
-when it is asked for ([what the rollout holds](rollout.md)).
+`deliver()` submits one RPC at a time in batch order. Each input selects
+`turn/start` when the thread is idle or `turn/steer(expectedTurnId)` when an eligible
+turn is running. An autonomous turn can take a steer. An interrupt in progress can
+make the current turn ineligible. Each refusal concerns the input that encountered it,
+and the next input resolves its own target. The explicit `-32600 no active turn to
+steer` response confirms rejection. Other steer RPC failures raise.
 
-A `turn/started` for a turn this session did not start, with `status: inProgress`, while none of ours runs,
-is observed as a harness turn (`TurnStarted(origin=HARNESS, cause=UNKNOWN)`): its text, tools and usage are
-attributed to it, it completes once, and an input delivered meanwhile is steered into it. Frames are attributed by
-provider turn id, so a late command completion of an interrupted turn never lands on the next turn.
-Details: [delivery](../../docs/delivery.md).
+Both requests carry the Meiva key as `clientUserMessageId`. Images go as
+`image` data URLs, recorded against app-server 0.166.0. A successful RPC or a
+matching opening user item establishes strong `InputReceived`. A parent
+`item/completed` of a `userMessage` with that `clientId` establishes `InputInContext`
+for its native turn. A turn that completes with an unconfirmed input reports
+`InputLost` before `TurnCompleted`. The host can submit it again after proving absence from its
+[rollout](rollout.md). Live completion carries the latest reply and aggregate usage for diagnostics.
+Rollout rows supply the sequence of replies, tool activity and model calls.
 
 ## Compaction and context usage
 
@@ -174,7 +165,9 @@ EOF, ending its commands.
 from `item/started` to `item/completed`; open ones count as pending background work only
 while the process tree shows a descendant the app-server did not start with (the app-server does send
 `item/completed` when a background command ends after its turn; the check covers an item
-whose completion never comes). A turn that ends
+whose completion never comes). A missing PID or unavailable before/after tree keeps
+the session resident with `BackgroundWork.unverified` while the item is open. Observed
+child threads still report confirmed work during this gap. A turn that ends
 interrupted or failed drops its open items (its interrupt ended them,
 [what an interrupt stops](../../docs/harness.md#what-an-interrupt-stops)). See [background work](../../docs/background-work.md).
 

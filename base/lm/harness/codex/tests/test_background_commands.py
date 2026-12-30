@@ -9,7 +9,7 @@ from base.clock.tests.manual_timers import ManualTimers
 from base.lm.harness.codex.app_server.commands import OpenCommands, started_at_seconds
 from base.lm.harness.codex.tests.fake_app_server import FakeAppServer
 from base.lm.harness.codex.tests.support import Harness, start
-from base.lm.harness.delivery.tests.sent import send
+from base.lm.harness.delivery.tests.sent import send, send_nowait
 from base.lm.harness.session import BackgroundKind
 
 
@@ -102,12 +102,59 @@ async def test_an_item_the_process_tree_does_not_back_is_not_kept_alive(tmp_path
         await stop(harness)
 
 
-async def test_an_unobservable_app_server_is_taken_at_its_word(tmp_path: Path) -> None:
+async def test_missing_app_server_pid_keeps_an_open_command_unverified(tmp_path: Path) -> None:
     harness = await start(tmp_path, server=FakeAppServer(pid=None))
     try:
         await run_turn_starting(harness)
 
-        assert harness.session.background_work()
+        work = harness.session.background_work()
+        assert work and work.unverified
+        assert work.items == ()
+        await harness.session.close()
+        assert not harness.session.background_work()
+    finally:
+        await stop(harness)
+
+
+async def test_unobservable_process_tree_does_not_erase_native_child_activity(
+    tmp_path: Path,
+) -> None:
+    harness = await start(tmp_path, observe_pid=False, server=FakeAppServer())
+    try:
+        await run_turn_starting(harness)
+        harness.server.emit(
+            "item/started",
+            {
+                "threadId": harness.server.thread_id,
+                "turnId": harness.server.current_turn,
+                "item": {"type": "subAgentActivity", "kind": "started", "agentThreadId": "child"},
+            },
+        )
+        work = harness.session.background_work()
+        assert work.unverified
+        assert [(item.item_id, item.working) for item in work.items] == [("child", True)]
+
+        emit_item(harness, "item/completed", command_item(status="completed"))
+        work = harness.session.background_work()
+        assert work and not work.unverified
+        assert [item.item_id for item in work.items] == ["child"]
+    finally:
+        await stop(harness)
+
+
+async def test_an_ended_turns_command_can_finish_during_a_new_turn_launch(tmp_path: Path) -> None:
+    harness = await start(tmp_path, observe_pid=False)
+    try:
+        await run_turn_starting(harness)
+        assert harness.session.background_work().unverified
+        gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        harness.server.turn_start_gate = gate
+        second = send_nowait(harness, "start something else")
+        await harness.wait_until(lambda: len(harness.server.params_for("turn/start")) == 2)
+        emit_item(harness, "item/completed", command_item(status="completed"))
+        assert not harness.session.background_work()
+        gate.set_result(None)
+        await second.started()
     finally:
         await stop(harness)
 

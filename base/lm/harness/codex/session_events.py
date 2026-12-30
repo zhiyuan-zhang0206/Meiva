@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from base.api_contracts.harness.arp.events import (
+    AckSignal,
     AssistantText,
     HarnessCause,
     TurnFaulted,
@@ -18,7 +19,7 @@ from base.lm.harness.codex.app_server.transport import (
     AppServerTransport,
     OpeningNotifications,
 )
-from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
+from base.lm.harness.codex.frames import JsonObject, as_object, as_text
 from base.lm.harness.codex.mapping import item_event, text_delta, token_usage_from
 from base.lm.harness.codex.notifications import (
     auth_recovery_from,
@@ -31,45 +32,48 @@ from base.lm.harness.codex.turns import (
     Inbound,
     NotificationKind,
     TurnRecord,
-    binding,
     error_report,
     inbound,
     item,
     settle,
+    user_message_key,
 )
 from base.lm.harness.process import tool_snapshot
 from base.log import logger
 
 
 # meiva:note
-# Inbound notification routing for CodexSession: buffers frames arriving before
-# thread/start or turn/start completes, attributes notifications to the active or
-# server-started turn, updates command/subagent/compaction state, and emits ARP events.
+# App-server notifications route by native identity. Only a thread opening or an
+# unbound turn launch needs attribution evidence from a later frame.
 # meiva:link base/lm/harness/codex/docs/codex.md
 class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
     _transport: AppServerTransport
-    _starting: bool
     _opening: OpeningNotifications | None
-    _early_notifications: list[tuple[Inbound, JsonObject]]
+    _launch_frames: list[tuple[Inbound, JsonObject]] | None
+    _ended_turn_names: set[str]
+    _turn_baselines: dict[str, dict[int, str]]
     _records: dict[str, TurnRecord]
     _interrupting: set[str]
     _commands: OpenCommands
     _subagents: SubagentThreads
     _compact: PendingCompact | None
 
-    def _bind_turn(self, ticket: ActiveTurn, announce: RequestParams, *, starting: bool) -> bool:
-        bound = binding(announce, previous=ticket.provider_turn_id, starting=starting)
-        if bound is None:
-            return False
-        if bound.discard:
-            # meiva:note
-            # A name that changed mid-turn is the provider replaying another turn's
-            # transcript: the partial state gathered under the old name is not ours.
-            # meiva:link base/lm/harness/docs/attribution.md
-            _ = self._records.pop(ticket.turn_id, None)
-        ticket.provider_turn_id = bound.name
+    def _accept_start(self, ticket: ActiveTurn, name: str) -> None:
+        ticket.provider_turn_id = name
+        key = ticket.input_key
+        self._ledger = self._ledger.bind_turn(name, ticket.turn_id).scoped(key, name)
         ticket.interrupt_ready.set()
-        return True
+        self._emit(
+            TurnStarted(
+                ticket.turn_id, TurnOrigin.INPUT, (key,), self.generation, provider_turn_id=name
+            )
+        )
+        self._apply(self._ledger.received(key, AckSignal.STRONG))
+        if self._launch_frames is not None:
+            for message, params in self._launch_frames:
+                if message.turn_id == name:
+                    self._dispatch_notification(message, params)
+            self._launch_frames.clear()
 
     def _on_notification(self, method: str, params: JsonObject) -> None:
         if self._opening is not None and as_text(params.get("threadId")) is not None:
@@ -84,26 +88,40 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
         if self._subagents.background(now) != held:
             self.on_change()
         message = inbound(method, params, session_id=self._session_id)
-        if message is None:
-            return
-        if self._starting and message.kind not in (
-            NotificationKind.TURN_STARTED,
-            NotificationKind.RATE_LIMITS,
-        ):
-            self._buffer_early_notification(message, params)
-            return
-        self._dispatch_notification(message, params)
+        if message is not None and not self._stage_launch_frame(message, params):
+            self._dispatch_notification(message, params)
 
-    def _buffer_early_notification(self, message: Inbound, params: JsonObject) -> None:
-        if not message.turn_id or params.get("threadId") != self._session_id:
-            return
+    def _stage_launch_frame(self, message: Inbound, params: JsonObject) -> bool:
+        """Keep only frames that still need evidence linking a native turn to the input."""
+        frames = self._launch_frames
+        ticket = self._active
+        name = message.turn_id
+        if (
+            frames is None
+            or ticket is None
+            or not name
+            or self._ledger.local_turn(name) is not None
+            or name in self._ended_turn_names
+            or self._ledger.scope_of(ticket.input_key) is not None
+        ):
+            return False
+        if not message.explicit_parent_scope:
+            return True
+        payload = as_object(params.get("item"))
+        if (
+            as_text(payload.get("id"))
+            and user_message_key(message.kind, payload) == ticket.input_key
+        ):
+            self._accept_start(ticket, name)
+            return False
         if (
             message.kind is NotificationKind.TEXT_DELTA
-            and len(self._early_notifications) >= self.config.max_buffered_events
+            and len(frames) >= self.config.max_buffered_events
         ):
             self._dropped_deltas += 1
-            return
-        self._early_notifications.append((message, params))
+        else:
+            frames.append((message, params))
+        return True
 
     def _dispatch_notification(self, message: Inbound, params: JsonObject) -> None:
         # A text delta only adds text; everything else may change what the session holds.
@@ -132,15 +150,12 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
                 self._on_error(params)
 
     # meiva:note
-    # The local turn id a provider turn name belongs to: the running ticket's own turn (it may still
-    # hold the name only provisionally, see `_bind_turn`), or a turn the server began on its own that
-    # `turn/started` made known. A name that is neither is another turn's speech and belongs to no
-    # turn here, so a late frame of a turn that already ended never lands on the next one.
+    # An unnamed frame can use a confirmed input turn for ordinary telemetry.
+    # An explicit native ID must resolve on its own.
     # meiva:link base/lm/harness/docs/delivery.md
     def _attribute(self, name: str | None) -> str | None:
-        ticket = self._claim(name)
-        if ticket is not None:
-            return ticket.turn_id
+        if name is None and self._active is not None:
+            name = self._ledger.scope_of(self._active.input_key)
         return self._ledger.local_turn(name)
 
     def _on_text_delta(self, message: Inbound, params: JsonObject) -> None:
@@ -153,24 +168,31 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
         for event in text_delta(params, turn_id=local, reply=reply):
             self._emit(event)
 
+    def _on_compaction_item(self, message: Inbound, params: JsonObject) -> bool:
+        pending = self._compact
+        if pending is None or not pending.owns(message.turn_id):
+            return False
+        completed = message.kind is NotificationKind.ITEM_COMPLETED
+        if (event := pending.item(params, completed=completed)) is not None:
+            self._emit(event)
+            pending.completion.mark_compacted()
+        pending.settle()
+        return True
+
     def _on_item(self, message: Inbound, params: JsonObject) -> None:
-        if (pending := self._compact) is not None and pending.owns(message.turn_id):
-            completed = message.kind is NotificationKind.ITEM_COMPLETED
-            if (event := pending.item(params, completed=completed)) is not None:
-                self._emit(event)
-                pending.completion.mark_compacted()
-            pending.settle()
+        if self._on_compaction_item(message, params):
             return
         phase = "completed" if message.kind is NotificationKind.ITEM_COMPLETED else "started"
         item_payload = as_object(params.get("item"))
-        self._commands = self._commands.seen(
-            phase,
-            message.turn_id,
-            item_payload,
-            started_at=started_at_seconds(item_payload, params),
-            now=self._clock.now().timestamp(),
-        )
         local = self._attribute(message.turn_id)
+        if local is not None or phase == "completed":
+            self._commands = self._commands.seen(
+                phase,
+                message.turn_id,
+                item_payload,
+                started_at=started_at_seconds(item_payload, params),
+                now=self._clock.now().timestamp(),
+            )
         if local is None:
             return
         if message.explicit_parent_scope and self._claim(message.turn_id) is not None:
@@ -258,27 +280,34 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
             self._emit(TurnFaulted(turn_id=local, error=report.text))
 
     # meiva:note
-    # `turn/started` names the turn the server is about to run, and it can arrive
-    # before `turn/start` has answered. Only a turn this session is in the middle
-    # of starting may provisionally take the name so interruption can target it. A turn
-    # that starts while this session has none of its own running is the server's: a
-    # background wake-up, a queued message. It is observed as a turn of its own, so its
-    # text and tools are attributed to it and the next turn we submit waits for it.
+    # A start notification alone does not identify a pending input: app-server
+    # may replay another turn. Use it as an interrupt target until input evidence arrives.
     # meiva:link base/lm/harness/docs/delivery.md
     def _on_turn_started(self, params: JsonObject) -> None:
-        if (pending := self._compact) is not None and pending.start(observed_turn_name(params)):
+        name = observed_turn_name(params)
+        if (
+            name is None
+            or params.get("threadId") != self._session_id
+            or name in self._ledger.open_turns
+            or name in self._ended_turn_names
+            or self._closed
+        ):
+            return
+        if (pending := self._compact) is not None and pending.start(name):
             return
         ticket = self._active
-        if ticket is not None:
-            _ = self._bind_turn(ticket, params, starting=self._starting)
-            return
-        name = observed_turn_name(params)
-        if name is None or name in self._ledger.open_turns or self._closed:
+        if (
+            self._launch_frames is not None
+            and ticket is not None
+            and self._ledger.scope_of(ticket.input_key) is None
+        ):
+            ticket.provider_turn_id = name
+            ticket.interrupt_ready.set()
             return
         local = self._mint_turn_id()
         self._ledger = self._ledger.bind_turn(name, local)
         self._observed.add(local)
-        self._baseline = tool_snapshot(self._probe, self._transport.pid)
+        self._turn_baselines[local] = tool_snapshot(self._probe, self._transport.pid)
         self._emit(
             TurnStarted(
                 local,
@@ -299,27 +328,27 @@ class CodexSessionEvents(BaseHarnessSession[CodexConfig]):
             return
         survived = message.turn.get("status") == "completed"
         self._commands = self._commands.turn_ended(name, survived=survived)
-        ticket = self._claim(name)
-        local = ticket.turn_id if ticket is not None else self._ledger.local_turn(name)
-        if local is None:
+        local = self._ledger.local_turn(name)
+        if name is None or local is None:
             return
-        provider_name = name or ""
+        ticket = self._claim(name)
+        provider_name = name
         self._apply(self._ledger.lose_unsettled(provider_name))
         self._ledger, first = self._ledger.end_turn(provider_name)
         if first is None:
             return
-        settlement = settle(
+        completed = settle(
             turn_id=local,
             session_id=self._session_id,
             turn=message.turn,
             record=self._turn_record(local),
-            totals=self._totals,
         )
         _ = self._records.pop(local, None)
-        self._totals = settlement.totals
+        _ = self._turn_baselines.pop(local, None)
+        self._ended_turn_names.add(provider_name)
+        self._totals = self._totals.with_turn(completed.usage, None)
         self._interrupting.discard(provider_name)
-        completed = replace(settlement.completed, generation=self.generation)
-        self._emit(completed)
+        self._emit(replace(completed, generation=self.generation))
         if ticket is not None:
             self._complete(ticket)
         else:

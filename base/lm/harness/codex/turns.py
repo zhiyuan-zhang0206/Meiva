@@ -6,7 +6,6 @@ from enum import StrEnum
 from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import TurnFields, assistant_text, codex_error_code
-from base.lm.harness.session import SessionTotals
 
 
 class NotificationKind(StrEnum):
@@ -72,17 +71,6 @@ class ItemStep:
 
 
 # meiva:note
-# A provider turn name this session may adopt: the name itself, and whether adopting it discards
-# the partial state gathered under an older name — a name that changed mid-turn is the provider
-# replaying another turn's transcript, and what was gathered under the old name is not ours.
-# meiva:link base/lm/harness/docs/attribution.md
-@dataclass(frozen=True, slots=True)
-class Bind:
-    name: str
-    discard: bool
-
-
-# meiva:note
 # An error the server will not retry: its text, and the turn it names (None when it names none).
 @dataclass(frozen=True, slots=True)
 class ErrorReport:
@@ -92,32 +80,22 @@ class ErrorReport:
 
 
 # meiva:note
-# Everything one turn of this session has produced so far: the usage it reported step by step,
-# its streamed and final reply parts, and the denials it collected. The session holds one
-# of these per running turn, so an incoming message changes a value instead of three maps.
+# Live diagnostics and open preview block identities for one turn.
 @dataclass(frozen=True, slots=True)
 class TurnRecord:
     usage: Usage = field(default_factory=Usage)
-    steps: tuple[Usage, ...] = ()
-    parts: tuple[str, ...] = ()
-    finals: tuple[str, ...] = ()
+    text: str = ""
+    has_final: bool = False
     denials: tuple[str, ...] = ()
     reply_blocks: frozenset[str] = frozenset()
 
-    # meiva:note
-    # A token report of nothing says nothing: `thread/tokenUsage/updated` also arrives for a turn
-    # that has not spent tokens yet, and counting it as a step would report a turn that did not run.
-    def with_usage(self, step: Usage) -> TurnRecord:
-        if step.input_tokens == 0 and step.output_tokens == 0:
-            return self
-        return replace(self, usage=self.usage + step, steps=(*self.steps, step))
+    def with_usage(self, usage: Usage) -> TurnRecord:
+        return replace(self, usage=self.usage + usage)
 
     def with_text(self, text: str, *, final: bool) -> TurnRecord:
-        return replace(
-            self,
-            parts=(*self.parts, text),
-            finals=(*self.finals, text) if final else self.finals,
-        )
+        if not final and self.has_final:
+            return self
+        return replace(self, text=text, has_final=final)
 
     def with_reply_item(self, kind: NotificationKind, params: RequestParams) -> TurnRecord:
         payload = as_object(params.get("item"))
@@ -131,22 +109,6 @@ class TurnRecord:
 
     def with_denial(self, denial: str) -> TurnRecord:
         return replace(self, denials=(*self.denials, denial))
-
-    # meiva:note
-    # The reply a settled turn carries: its final answers when it named any, else everything it
-    # streamed — one long reply can arrive in several `agentMessage` items.
-    @property
-    def text(self) -> str:
-        return "\n".join(self.finals or self.parts).strip()
-
-
-# meiva:note
-# What a `turn/completed` naming our turn settles it with: the event
-# that records it, and the session totals after the turn.
-@dataclass(frozen=True, slots=True)
-class Settlement:
-    completed: TurnCompleted
-    totals: SessionTotals
 
 
 # meiva:note
@@ -163,9 +125,16 @@ def inbound(method: str, params: RequestParams, *, session_id: str | None) -> In
         return None
     if kind is NotificationKind.TURN_COMPLETED:
         turn = as_object(params.get("turn"))
-        return Inbound(kind, as_text(turn.get("id")) or "", turn)
+        turn_id = as_text(turn.get("id")) or ""
+        return Inbound(kind, turn_id, turn, explicit_parent_scope=bool(thread_id and turn_id))
     turn_id = as_text(params.get("turnId"))
     return Inbound(kind, turn_id, explicit_parent_scope=bool(thread_id and turn_id))
+
+
+def user_message_key(kind: NotificationKind, payload: RequestParams) -> str | None:
+    if kind is NotificationKind.ITEM_COMPLETED and payload.get("type") == "userMessage":
+        return as_text(payload.get("clientId"))
+    return None
 
 
 def item(kind: NotificationKind, params: RequestParams) -> ItemStep:
@@ -176,27 +145,8 @@ def item(kind: NotificationKind, params: RequestParams) -> ItemStep:
         phase="completed" if completed else "started",
         text=text,
         final=text is not None and assistant_text(payload, final_only=True) is not None,
-        user_message_key=(
-            as_text(payload.get("clientId"))
-            if completed and payload.get("type") == "userMessage"
-            else None
-        ),
+        user_message_key=user_message_key(kind, payload),
     )
-
-
-# meiva:note
-# `turn/started` names the turn the server is about to run, and it can arrive before `turn/start`
-# has answered. Binding that name is what lets the items that follow be attributed without
-# guessing: only a turn this session is in the middle of starting may take a name, so a name
-# announced at any other moment belongs to a turn we did not start.
-# meiva:link base/lm/harness/docs/attribution.md
-def binding(container: RequestParams, *, previous: str | None, starting: bool) -> Bind | None:
-    if not starting:
-        return None
-    name = as_text(as_object(container.get("turn")).get("id"))
-    if not name:
-        return None
-    return Bind(name=name, discard=previous is not None and previous != name)
 
 
 def error_report(params: RequestParams) -> ErrorReport | None:
@@ -208,39 +158,30 @@ def error_report(params: RequestParams) -> ErrorReport | None:
 
 
 # meiva:note
-# The server status settles the outcome, and the streamed usage is what the turn spent.
-# `steps` counts the reports it sent, so providers that report once or per tool call
-# both name their own number of steps.
+# The server status settles the outcome. Token usage and the last reply are diagnostics.
 def settle(
     *,
     turn_id: str,
     session_id: str | None,
     turn: RequestParams,
     record: TurnRecord,
-    totals: SessionTotals,
-) -> Settlement:
+) -> TurnCompleted:
     fields = TurnFields.parse(turn)
-    usage = record.usage
-    steps = record.steps
-    num_turns = max(len(steps), 1)
-    text = record.text
     interrupted = fields.status == "interrupted"
     is_error = fields.status in {"failed", "interrupted"} or fields.error_message is not None
-    completed = TurnCompleted(
+    return TurnCompleted(
         turn_id=turn_id,
         session_id=session_id,
-        text=text,
+        text=record.text,
         subtype=fields.status,
         is_error=is_error,
         interrupted=interrupted,
         stop_reason=fields.error_message,
         error_code=fields.error_code,
-        num_turns=num_turns,
+        num_turns=1,
         duration_ms=fields.duration_ms,
-        usage=usage,
+        usage=record.usage,
         cost_usd=None,
         cumulative_cost_usd=None,
         permission_denials=record.denials,
-        steps=steps,
     )
-    return Settlement(completed=completed, totals=totals.with_turn(usage, None))

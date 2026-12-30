@@ -28,12 +28,15 @@ def observed_interrupt_target(
     observed: set[str],
     interrupting: set[str],
 ) -> str | None:
-    name = next((name for name, local in open_turns.items() if local in observed), None)
-    if name is None or name in interrupting:
-        return None
-    if turn_id is not None and open_turns[name] != turn_id:
-        return None
-    return name
+    name = next(
+        (
+            name
+            for name, local in open_turns.items()
+            if local in observed and turn_id in (None, local)
+        ),
+        None,
+    )
+    return None if name in interrupting else name
 
 
 # Codex's explicit no-active-turn refusal establishes that it did not take the steer.

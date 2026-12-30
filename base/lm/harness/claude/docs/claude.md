@@ -16,7 +16,7 @@ protocol decides differently from another provider.
 | `session.py` | the effect shell of `ClaudeSession`: start / resume / close, `deliver()`, the observed-turn model, one event stream, interrupt, totals — it drives the transport and holds the state, and every decision it makes comes from the modules below |
 | `client.py` | the transport boundary `ClaudeSession` drives: `ClaudeTransportProtocol`, `ClaudeTransportFactory`, and what the CLI says of itself when it starts: `initialized_subscription_account` and `unmounted_servers` |
 | `mapping.py` | how one raw CLI stream-json frame maps to bridge events. `StreamedMessage` holds the one fact a delta lacks: `message_start` names the API message and a delta gives only a block index, so the delta's `block` is `<message.id>:<index>`, which is what the record's rows carry as `message.id` and `apiBlockIndex`; an `assistant` frame names the message and no index, so it also keeps the index of the block the next frame reports ([streaming reconciliation](../../docs/streaming-reconciliation.md)) |
-| `inbound.py` | what one inbound JSON frame is (dispatch by `(type, subtype)`), what an input is sent as and which echo opens a turn (`delivery.py`), what a step and a turn's text are, the background-task set, and the wait for the CLI's own answer to a task report |
+| `inbound.py` | what one inbound JSON frame is (dispatch by `(type, subtype)`), what an input is sent as and which echo opens a turn (`delivery.py`), the background-task set, and the wait for the CLI's own answer to a task report |
 | `fields.py` | shared scalar coercions and raw JSON message field readers |
 | `usage.py` | the one Anthropic whole-prompt usage fold (`Usage.input_tokens` includes cache reads and writes) |
 | `options.py` | pure `build_cli_args()` and `build_child_env()` builders for spawning `claude` over `stream-json` stdio |
@@ -120,15 +120,17 @@ the window unknown rather than guessing another model's window.
 - **Turns open on provider evidence.** Claude 2.1.322 can write the opening user row
   before it starts the model request, then hold the replay echo until the model sends its
   first stream event. For an idle submission with an existing transcript, the session
-  remembers the file identity and end before writing the prompt. On resume it uses the
-  requested session ID for this snapshot and waits for Claude to confirm the same ID.
-  It checks one bounded
+  locates a resumed record at startup, including records in its previous project
+  directory. The send only samples the file identity and fixed-size tail before writing.
+  The async append scan waits for the CLI to bind the same session and checks one bounded
   window of new bytes at 50, 150, 350, 750 and 1,550 ms after the write, stopping as soon
   as the stream settles the input or the session starts another turn. The first complete
   top-level user row must belong to that session and match the submitted UUID. This admits
   the ordinary input turn once, and a later echo does not reopen it. A fresh transcript,
   a file that changed identity, an opening row outside the 256 KiB read window, or an
   input submitted during an open turn still relies on the stream.
+  Live assistant blocks stream as they arrive. The result supplies native diagnostics
+  and errors, and timeline replay reads from the transcript.
   A turn may also open at an echo that names an origin (`task-notification`, a timer word)
   or at the first content received with no turn open. A `ResultMessage` ends it.
   Echoes that are not ours (`[Request interrupted by user]`) are ignored.

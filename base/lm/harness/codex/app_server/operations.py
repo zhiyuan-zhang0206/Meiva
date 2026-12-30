@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+import psutil
+
 from base.api_contracts.harness.arp.events import ContextCompacted
-from base.lm.harness.cancel import spawned_since
 from base.lm.harness.codex.frames import (
     JsonObject,
     JsonRpcError,
@@ -14,8 +15,8 @@ from base.lm.harness.codex.frames import (
     as_text,
 )
 from base.lm.harness.codex.mapping import TurnFields
-from base.lm.harness.process import ChildProbe, snapshot
-from base.lm.harness.session import BackgroundItem
+from base.lm.harness.process import ChildProbe
+from base.lm.harness.session import BackgroundItem, BackgroundWork
 from base.lm.harness.session.failure import CompactCompletion, HarnessCompactError
 
 type RequestCall = Callable[[str, RequestParams], Awaitable[JsonObject]]
@@ -59,22 +60,43 @@ async def compact_operation(call: RequestCall, thread_id: str, pending: PendingC
 
 
 # meiva:note
-# A command item still `inProgress` is pending only while the process tree agrees: the
-# app-server's descendants beyond those it had when it started. An app-server whose tree
-# cannot be observed (no pid) is taken at its word, because forgetting a live command is the
-# failure this exists to prevent.
+# A missing before/after tree cannot corroborate an open command. The resident
+# app-server still owns it until a native completion or an observable tree resolves it.
 # meiva:link base/lm/harness/codex/docs/codex.md
 def pending_commands(
     items: tuple[BackgroundItem, ...],
     *,
     pid: int | None,
-    probe: ChildProbe,
-    start_tree: dict[int, str],
-) -> tuple[BackgroundItem, ...]:
-    if not items or pid is None:
-        return items
-    grown = spawned_since(snapshot(probe, pid), start_tree)
-    return items if grown else ()
+    probe: ChildProbe | None,
+    start_tree: frozenset[int] | None,
+) -> BackgroundWork:
+    if not items:
+        return BackgroundWork()
+    current = command_tree(probe, pid)
+    if current is None or start_tree is None:
+        return BackgroundWork(unverified=True)
+    return BackgroundWork(items if current - start_tree else ())
+
+
+def command_tree(probe: ChildProbe | None, pid: int | None) -> frozenset[int] | None:
+    if pid is None:
+        return None
+    if probe is not None:
+        started = probe.started_at(pid)
+        if started is None:
+            return None
+        try:
+            current = frozenset(probe.descendants(pid))
+        except OSError:
+            return None
+        return current if probe.started_at(pid) == started else None
+    # The shared cancellation probe collapses observation failures to an empty tree.
+    try:
+        peer = psutil.Process(pid)
+        children = frozenset(child.pid for child in peer.children(recursive=True))
+        return children if peer.is_running() else None
+    except (psutil.Error, OSError):
+        return None
 
 
 @dataclass(slots=True)

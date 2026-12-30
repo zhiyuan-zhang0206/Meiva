@@ -5,6 +5,7 @@ import contextlib
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 from typing import assert_never
 
 from base.api_contracts.harness.arp.commands import SteerCommand
@@ -56,15 +57,13 @@ from base.lm.harness.claude.delivery import (
     key_uuid,
     user_message,
 )
-from base.lm.harness.claude.fields import origin_kind, task_id, text
+from base.lm.harness.claude.fields import origin_kind, task_id
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.inbound import (
     AwaitedAnswer,
     BackgroundTasks,
     MessageKind,
     ScheduledWork,
-    assistant_texts,
-    counts_as_step,
     cron_zone_name,
     is_tool_result,
     message_kind,
@@ -80,8 +79,13 @@ from base.lm.harness.claude.mapping import (
     task_update_status,
 )
 from base.lm.harness.claude.options import build_child_env, build_cli_args
-from base.lm.harness.claude.settle import PendingCompact, RunningTurn, settle_result
-from base.lm.harness.claude.transcript.window import OpeningInputRecord
+from base.lm.harness.claude.settle import PendingCompact, settle_result
+from base.lm.harness.claude.transcript.window import (
+    OpeningInputRecord,
+    claude_home,
+    project_record_path,
+    transcript_path,
+)
 from base.lm.harness.claude.transport import ClaudeSubprocessTransport
 from base.lm.harness.delivery import HarnessInput, InputPhase, validated_batch
 from base.lm.harness.faults import session_recycle_reason
@@ -92,11 +96,8 @@ from base.lm.harness.process import (
     wait_gone,
 )
 from base.lm.harness.session import (
-    BackgroundItem,
-    BackgroundKind,
     BackgroundWork,
     SessionClosedError,
-    describe,
 )
 from base.lm.harness.session.failure import (
     CompactWhileRunningError,
@@ -137,6 +138,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._transport: ClaudeTransportProtocol | None = None
         self._subscription_account_key: str | None = None
         self._resume_candidate: str | None = None
+        self._resume_record_path: Path | None = None
         self._cli_pid: int | None = None
         self._background = BackgroundTasks()
         self._claimed_by_background: frozenset[int] = frozenset()
@@ -160,6 +162,12 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         resume = await self._resolve_resume(resume)
         _ = self._begin_generation()
         self._resume_candidate = resume
+        if resume is not None:
+            # A resumed record can belong to a different project directory.
+            with contextlib.suppress(OSError, ValueError):
+                self._resume_record_path = await asyncio.to_thread(
+                    transcript_path, claude_home(self._environ), self.config.cwd, resume
+                )
         self._cli_cost = 0.0 if resume is None else None
         transport = self._build_transport(resume)
         try:
@@ -235,14 +243,14 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         return None
 
     async def _send(self, entry: HarnessInput) -> None:
-        sequence = self._turn_seq
-        record = await self._capture_opening_record() if self._send_scope() is None else None
         if self._closed:
             raise SessionClosedError("session is closed")
         if self._auth_invalidated:
             raise SessionClosedError("Claude session authentication failed; start a new session")
         transport = self._require_transport()
         scope = self._send_scope()
+        sequence = self._turn_seq
+        record = self._capture_opening_record() if scope is None else None
         self._ledger = self._ledger.sent(entry.key, scope=scope)
         wire_id = key_uuid(entry.key)
         self._uuid_keys[wire_id] = entry.key
@@ -253,19 +261,19 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             raise
         submitted_at = self._monotonic()
         self._apply(self._ledger.received(entry.key, AckSignal.WEAK))
-        if record is not None and scope is None and not self._answering:
+        if record is not None:
             _ = self._spawn(self._observe_opening_record(record, entry.key, sequence, submitted_at))
 
-    async def _capture_opening_record(self) -> OpeningInputRecord | None:
+    def _capture_opening_record(self) -> OpeningInputRecord | None:
         session_id = self._session_id or self._resume_candidate
-        if not session_id or self._answering:
+        if session_id is None or self._answering:
             return None
-        return await asyncio.to_thread(
-            OpeningInputRecord.capture,
-            self._environ,
-            self.config.cwd,
-            session_id,
-        )
+        path = self._resume_record_path if session_id == self._resume_candidate else None
+        if path is None:
+            path = project_record_path(claude_home(self._environ), self.config.cwd, session_id)
+        # The write needs a before-image to exclude replayed rows. Only the fixed
+        # tail anchor is read here, with project lookup and append scanning off the write path.
+        return OpeningInputRecord.capture(path, session_id)
 
     def _awaiting_opening_record(self, session_id: str, key: str, sequence: int) -> bool:
         return (
@@ -495,11 +503,8 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         assistant_error = parse_assistant_error(message)
         turn = self._open or self._open_harness_turn(None)
         mapped = map_message(message, turn_id=turn.turn_id, streamed=self._streamed)
-        self._open = turn.with_parts(
-            assistant_texts(mapped),
-            stepped=counts_as_step(message, mapped),
-            errors=(assistant_error,) if assistant_error is not None else (),
-        )
+        if assistant_error is not None:
+            self._open = replace(turn, assistant_errors=(*turn.assistant_errors, assistant_error))
         for event in mapped:
             self._emit(event)
         if (
@@ -525,21 +530,14 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._echo_seen = True
         if self._open is None:
             self._open_input_turn(key)
-        else:
-            self._absorb(key)
         if self._open is not None:
             self._apply(self._ledger.in_context(key, self._open.turn_id))
-
-    def _absorb(self, key: str) -> None:
-        turn = self._open
-        if turn is not None:
-            self._open = turn.absorbing(key)
 
     def _open_input_turn(self, key: str) -> None:
         self._invalidate_compact("Claude input turn opened during compaction")
         turn_id = self._mint_turn_id()
         self._baseline = tool_snapshot(self._probe, self._cli_pid)
-        self._open = OpenTurn(turn_id, (key,))
+        self._open = OpenTurn(turn_id)
         revived = self._ledger.scope_of(key) is not None
         self._emit(
             TurnStarted(
@@ -583,18 +581,7 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         self._background = self._background.reported(reported_id)
         if self._open is not None or message.get("status") == "stopped":
             return
-        summary = text(message.get("summary"))
-        output_file = text(message.get("output_file"))
-        if not summary:
-            summary = f"Output file: {output_file}" if output_file else f"task {reported_id}"
-        self._expect_answer(summary.splitlines()[0])
-
-    def _expect_answer(self, summary: str) -> None:
-        deadline = self._clock.now().timestamp() + ANSWER_WAIT_SECONDS
-        item = BackgroundItem(
-            BackgroundKind.TURN, describe(f"the CLI did not answer yet: {summary}")
-        )
-        awaited = AwaitedAnswer(item, deadline)
+        awaited = AwaitedAnswer(self._clock.now().timestamp() + ANSWER_WAIT_SECONDS)
         self._answering = (*self._answering, awaited)
         _ = self._spawn(self._lapse_answer(awaited))
 
@@ -666,9 +653,9 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
                 *self._scheduled.reported_at(
                     now, self._next_fire, timezone=cron_zone_name(self.config.cron_timezone)
                 ),
-                *(a.item for a in self._answering if now < a.deadline),
                 *self._observed_turn_items(),
-            )
+            ),
+            unverified=any(now < answer.deadline for answer in self._answering),
         )
 
     def _handle_result(self, message: dict[str, object]) -> None:
@@ -702,22 +689,17 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
             )
         ) is not None:
             self._emit(update)
-        settlement = settle_result(
+        completed = settle_result(
             fields,
-            turn=RunningTurn(
-                turn_id=turn.turn_id,
-                parts=turn.parts,
-                steps=turn.steps,
-                assistant_errors=turn.assistant_errors,
-            ),
+            turn_id=turn.turn_id,
             session_id=self._session_id,
-            totals=self._totals,
+            assistant_errors=turn.assistant_errors,
             cost_before=self._cli_cost,
         )
         self._cli_cost = fields.total_cost_usd
-        self._totals = settlement.totals
-        self._session_id = settlement.session_id
-        completed = replace(settlement.completed, generation=self.generation)
+        self._totals = self._totals.with_turn(completed.usage, completed.cost_usd)
+        self._session_id = completed.session_id
+        completed = replace(completed, generation=self.generation)
         self._open = None
         if session_recycle_reason(completed) is not None:
             self._auth_invalidated = True

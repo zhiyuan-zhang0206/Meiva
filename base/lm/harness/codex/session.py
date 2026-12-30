@@ -10,8 +10,6 @@ from base.api_contracts.harness.arp.events import (
     SessionStarted,
     StreamEnd,
     StreamEndReason,
-    TurnOrigin,
-    TurnStarted,
 )
 from base.lm.harness.base_session import ActiveTurn, SessionBinding
 from base.lm.harness.cancel import (
@@ -29,6 +27,7 @@ from base.lm.harness.codex.app_server.commands import OpenCommands
 from base.lm.harness.codex.app_server.config import CodexConfig
 from base.lm.harness.codex.app_server.operations import (
     PendingCompact,
+    command_tree,
     compact_operation,
     pending_commands,
 )
@@ -53,6 +52,7 @@ from base.lm.harness.codex.frames import (
     JsonRpcError,
     RequestParams,
     TransportClosedError,
+    as_object,
     as_text,
 )
 from base.lm.harness.codex.probe import CodexAppServerProbe as CodexAppServerProbe
@@ -62,10 +62,9 @@ from base.lm.harness.codex.probe import (
 from base.lm.harness.codex.session_events import CodexSessionEvents
 from base.lm.harness.codex.subagents import SubagentThreads
 from base.lm.harness.codex.turns import Inbound, TurnRecord
-from base.lm.harness.delivery import HarnessInput, InputPhase, validated_batch
+from base.lm.harness.delivery import HarnessInput, validated_batch
 from base.lm.harness.process import (
     ChildProbe,
-    snapshot,
     terminate,
     tool_snapshot,
     wait_gone,
@@ -124,9 +123,11 @@ class CodexSession(CodexSessionEvents):
             oom_score_adj=config.oom_score_adj,
         )
         self._home_environ = dict(environ)
-        self._starting = False
         self._opening: OpeningNotifications | None = None
-        self._early_notifications: list[tuple[Inbound, JsonObject]] = []
+        self._launch_frames: list[tuple[Inbound, JsonObject]] | None = None
+        self._launch_task: asyncio.Task[None] | None = None
+        self._ended_turn_names: set[str] = set()
+        self._turn_baselines: dict[str, dict[int, str]] = {}
         self._records: dict[str, TurnRecord] = {}
         self._delivery_lock = asyncio.Lock()
         self._interrupting: set[str] = set()
@@ -134,7 +135,8 @@ class CodexSession(CodexSessionEvents):
         self._commands = OpenCommands()
         self._subagents = SubagentThreads()
         self._app_server_gone = False
-        self._start_tree: dict[int, str] = {}
+        self._command_probe = probe
+        self._start_tree: frozenset[int] | None = None
         self._compact: PendingCompact | None = None
 
     async def start(self, *, resume: str | None = None, fork_from: str | None = None) -> None:
@@ -163,7 +165,7 @@ class CodexSession(CodexSessionEvents):
         self._transport.on_request(self._on_request)
         self._transport.on_closed(self._on_transport_closed)
         await self._transport.start()
-        self._start_tree = snapshot(self._probe, self._transport.pid)
+        self._start_tree = command_tree(self._command_probe, self._transport.pid)
         await self._enter_tasks()
         self._started = True
         resolved_resume = None if fork_from is not None else await self._resolve_resume(resume)
@@ -199,7 +201,7 @@ class CodexSession(CodexSessionEvents):
         self._closed = True
         self._commands = OpenCommands()
         if self._active is not None:
-            # The turn's start is about to be cancelled, and a delivery may be waiting for it.
+            # Wake an interrupt waiting for a target before cancelling the launch.
             self._active.interrupt_ready.set()
         if self._compact is not None:
             self._compact.fail("Codex session closed during compaction")
@@ -242,7 +244,7 @@ class CodexSession(CodexSessionEvents):
         pid = self._transport.pid
         turn_id = ticket.turn_id if ticket is not None else self._ledger.local_turn(name)
         observed = tool_snapshot(self._probe, pid)
-        spawned = foreground_work(observed, self._baseline)
+        spawned = foreground_work(observed, self._turn_baselines.get(turn_id or "", {}))
         started = self._monotonic()
         self._interrupting.add(name)
         try:
@@ -315,17 +317,14 @@ class CodexSession(CodexSessionEvents):
 
     def _steer_target(self, expected: str | None = None) -> tuple[str, str] | None:
         thread_id = self._session_id
-        if self._closed or self._starting or not thread_id:
+        if self._closed or not thread_id:
             return None
         ticket = self._active
-        if ticket is not None:
-            if (
-                expected not in (None, ticket.turn_id)
-                or ticket.interrupt_requested
-                or not ticket.provider_turn_id
-            ):
+        if ticket is not None and expected in (None, ticket.turn_id):
+            name = self._ledger.scope_of(ticket.input_key)
+            if ticket.interrupt_requested or name is None:
                 return None
-            return thread_id, ticket.provider_turn_id
+            return thread_id, name
         name = observed_interrupt_target(
             expected,
             open_turns=self._ledger.open_turns,
@@ -337,60 +336,52 @@ class CodexSession(CodexSessionEvents):
         return thread_id, name
 
     # meiva:note
-    # Hand a batch to the foreground, in order. Each input either joins the running turn
-    # (`turn/steer`, whichever turn is running — ours or one the server began) or, when none runs,
-    # begins one (`turn/start`); both carry the input's key as `clientUserMessageId`, which the server
-    # echoes on the `userMessage` item that puts it in the model's context. The receipt of the request
-    # is the first acknowledgement, that item is the second, and a turn that ends without it has lost the
-    # input. A refusal (`no active turn to steer`) is a fact about the input, so it becomes an event, and
-    # once one input is refused the rest of the batch is refused with it, so order is never inverted.
+    # Serialize the app-server requests. Each input gets the result of its own
+    # submission, and each request selects its target from the current native state.
     # meiva:link base/lm/harness/docs/delivery.md
     async def deliver(self, inputs: Sequence[HarnessInput]) -> None:
         batch = validated_batch(inputs)
-        if self._closed:
-            raise SessionClosedError("session is closed")
-        for entry in batch:
-            self._ledger = self._ledger.sent(entry.key)
         async with self._delivery_lock:
-            for index, entry in enumerate(batch):
-                if not await self._deliver_one(entry):
-                    for later in batch[index + 1 :]:
-                        self._apply(
-                            self._ledger.rejected(later.key, "an earlier input was rejected")
-                        )
-                    return
+            for entry in batch:
+                await self._deliver_one(entry)
 
     async def steer(self, command: SteerCommand) -> bool:
         async with self._delivery_lock:
+            if self._launch_task is not None:
+                _ = await asyncio.wait({self._launch_task})
             if (
                 self.generation != command.generation
                 or (target := self._steer_target(command.turn_id)) is None
             ):
                 return False
             self._ledger = self._ledger.sent(command.input.key)
-            _ = await self._steer_input(command.input, *target)
+            await self._steer_input(command.input, *target)
             return True
 
-    async def _deliver_one(self, item: HarnessInput) -> bool:
-        ticket = self._active
-        if ticket is not None:
-            _ = await ticket.interrupt_ready.wait()
+    async def _deliver_one(self, item: HarnessInput) -> None:
+        if self._launch_task is not None:
+            _ = await asyncio.wait({self._launch_task})
         if self._closed:
             raise SessionClosedError("session is closed")
-        target = self._steer_target()
-        if target is not None:
-            return await self._steer_input(item, *target)
-        if self._idle():
-            return await self._start_input(item)
-        self._apply(self._ledger.rejected(item.key, "the foreground is not accepting input"))
-        return False
+        self._ledger = self._ledger.sent(item.key)
+        if (target := self._steer_target()) is not None:
+            await self._steer_input(item, *target)
+        elif self._idle():
+            ticket = ActiveTurn(
+                turn_id=self._mint_turn_id(),
+                key=item.key,
+                blocks=item.blocks,
+                accepted_input_watermark=item.accepted_input_watermark,
+            )
+            self._active = ticket
+            # The request lives with the session, so close cancels it even when
+            # the submitting caller is still waiting for the native RPC result.
+            self._launch_task = self._spawn(self._begin(ticket))
+            _ = await asyncio.wait({self._launch_task})
+        else:
+            self._apply(self._ledger.rejected(item.key, "the foreground is not accepting input"))
 
-    async def _start_input(self, item: HarnessInput) -> bool:
-        turn = self._start_input_turn(item)
-        _ = await turn.interrupt_ready.wait()
-        return self._ledger.phase(item.key) is not InputPhase.REJECTED
-
-    async def _steer_input(self, item: HarnessInput, thread_id: str, turn_name: str) -> bool:
+    async def _steer_input(self, item: HarnessInput, thread_id: str, turn_name: str) -> None:
         self._ledger = self._ledger.scoped(item.key, turn_name)
         try:
             response = await self._call(*steer_request(thread_id, turn_name, item))
@@ -399,57 +390,56 @@ class CodexSession(CodexSessionEvents):
             if reason is None:
                 raise
             self._apply(self._ledger.rejected(item.key, reason))
-            return False
+            return
         if response.get("turnId") != turn_name:
             raise RuntimeError("Codex steer response did not name the expected turn")
         self._apply(self._ledger.received(item.key, AckSignal.STRONG))
-        return True
 
     async def _begin(self, ticket: ActiveTurn) -> None:
         ticket.started_at = self._monotonic()
-        self._baseline = tool_snapshot(self._probe, self._transport.pid)
-        key = ticket.input_key
-        if self._ledger.phase(key) in (None, InputPhase.REJECTED, InputPhase.LOST):
-            self._ledger = self._ledger.sent(key)
-        item = HarnessInput(key, ticket.blocks)
-        # meiva:note
-        # `turn/started` can beat this response and supply the interrupt target.
-        # Activity waits for the response to certify its Meiva Harness turn id.
-        # meiva:link base/lm/harness/docs/attribution.md
-        self._starting = True
+        self._turn_baselines[ticket.turn_id] = tool_snapshot(self._probe, self._transport.pid)
+        self._launch_frames = []
         try:
             result = await self._call(
                 *turn_start_request(
                     self._session_id,
-                    item,
+                    ticket.prepare_input(),
                     model=self.config.model,
                     reasoning_effort=self.config.reasoning_effort,
                     service_tier=self.config.service_tier,
                 )
             )
         except Exception as exc:
-            self._starting_failed(ticket, key, exc)
-            return
+            self._starting_failed(ticket, exc)
+        else:
+            if self._active is ticket or self._ledger.scope_of(ticket.input_key) is not None:
+                self._confirm_start_response(ticket, result)
         finally:
-            self._starting = False
-            early, self._early_notifications = self._early_notifications, []
-        if self._active is not ticket:
-            return
-        if not self._bind_turn(ticket, result, starting=True):
-            self._fail_turn(ticket, RuntimeError("Codex turn/start response did not name a turn"))
-            return
-        name = ticket.provider_turn_id or ""
-        self._ledger = self._ledger.bind_turn(name, ticket.turn_id).scoped(key, name)
-        self._emit(
-            TurnStarted(
-                ticket.turn_id, TurnOrigin.INPUT, (key,), self.generation, provider_turn_id=name
-            )
-        )
-        self._apply(self._ledger.received(key, AckSignal.STRONG))
-        for message, params in early:
-            self._dispatch_notification(message, params)
+            self._launch_frames = None
+            self._launch_task = None
+            ticket.interrupt_ready.set()
 
-    def _starting_failed(self, ticket: ActiveTurn, key: str, exc: Exception) -> None:
+    def _confirm_start_response(self, ticket: ActiveTurn, result: RequestParams) -> None:
+        name = as_text(as_object(result.get("turn")).get("id"))
+        confirmed = self._ledger.scope_of(ticket.input_key)
+        if not name:
+            self._starting_failed(
+                ticket, RuntimeError("Codex turn/start response did not name a turn")
+            )
+        elif confirmed is None:
+            self._accept_start(ticket, name)
+        elif confirmed != name:
+            self._starting_failed(
+                ticket,
+                RuntimeError("Codex turn/start response disagreed with the opening input item"),
+            )
+
+    def _starting_failed(self, ticket: ActiveTurn, exc: Exception) -> None:
+        key = ticket.input_key
+        if self._ledger.scope_of(key) is not None:
+            self._emit(SessionFailed(error=f"Codex turn/start failed after input pickup: {exc}"))
+            return
+        _ = self._turn_baselines.pop(ticket.turn_id, None)
         if isinstance(exc, JsonRpcError):
             reason = rejection_reason(exc.code, exc.message)
             if reason is not None:
@@ -459,18 +449,16 @@ class CodexSession(CodexSessionEvents):
     def background_work(self) -> BackgroundWork:
         if self._closed or self._app_server_gone:
             return BackgroundWork()
+        commands = pending_commands(
+            self._commands.items,
+            pid=self._transport.pid,
+            probe=self._command_probe,
+            start_tree=self._start_tree,
+        )
         now = self._clock.now().timestamp()
         return BackgroundWork(
-            (
-                *pending_commands(
-                    self._commands.items,
-                    pid=self._transport.pid,
-                    probe=self._probe,
-                    start_tree=self._start_tree,
-                ),
-                *self._subagents.background(now),
-                *self._observed_turn_items(),
-            )
+            (*commands.items, *self._subagents.background(now), *self._observed_turn_items()),
+            unverified=commands.unverified,
         )
 
     def _on_request(self, method: str, params: JsonObject) -> JsonObject:
