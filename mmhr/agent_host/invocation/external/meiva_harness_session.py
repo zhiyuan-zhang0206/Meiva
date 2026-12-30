@@ -305,17 +305,38 @@ class MeivaHarnessSession:
             await self._send_input(command)
         return True
 
+    async def refresh_standing(self, command: SteerCommand) -> bool:
+        """Offer a newer snapshot from the event reader, without waiting on stdin drain."""
+        if (self._turn_id, self.generation) != (command.turn_id, command.generation):
+            return False
+        try:
+            writer = self._writer()
+        except InputsNotWrittenError:
+            return False
+        # Allow one refresh in the transport buffer. When it is still draining, the
+        # context window leaves the revision due so the next offer carries it.
+        if writer.transport.get_write_buffer_size():
+            return False
+        self._write_input(command, writer)
+        return True
+
     async def _send_input(self, command: HarnessInput | SteerCommand) -> None:
+        key = command.input.key if isinstance(command, SteerCommand) else command.key
+        writer = self._writer(frozenset({key}))
+        self._write_input(command, writer)
+        await writer.drain()
+
+    def _write_input(
+        self, command: HarnessInput | SteerCommand, writer: asyncio.StreamWriter
+    ) -> None:
         entry = command.input if isinstance(command, SteerCommand) else command
         prompt = entry.prompt
         joins = isinstance(command, SteerCommand)
         if (prompt is None and not joins) or entry.key in self._offered:
             raise ValueError(f"Meiva Harness input {entry.key!r} is not ready for delivery")
-        writer = self._writer(frozenset({entry.key}))
         line = dump_command(command)
         self._offered[entry.key] = None if prompt is None else prompt.inbox_id
         writer.write(line)
-        await writer.drain()
 
     def _writer(self, keys: frozenset[str] = frozenset()) -> asyncio.StreamWriter:
         process = self._process

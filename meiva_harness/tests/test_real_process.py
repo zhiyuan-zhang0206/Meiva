@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Error as SQLiteError
+from uuid import uuid4
 
 import psutil
+import pytest
 
+from base.api_contracts.harness import ForkThreadRequest
 from base.api_contracts.harness.arp.commands import HarnessInput, SteerCommand
 from base.api_contracts.harness.arp.events import (
     AckSignal,
     ArpEvent,
+    CompactionFailed,
     ContextCompacted,
     ContextUsage,
     InputInContext,
@@ -34,6 +39,7 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.api_contracts.harness.arp.jsonl import (
     ArpCommand,
+    CallUsage,
     CompactFrame,
     InterruptFrame,
     MeivaPrompt,
@@ -57,8 +63,8 @@ from base.paths import chrome_mcp_socket, computer_mcp_socket, run_dir
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
     read_meiva_harness_checkpoint,
 )
-from meiva_harness.record_wire import database_path, read_records
-from meiva_harness.storage.schema import MEIVA_HARNESS_DB
+from meiva_harness.record_wire import call_journal_path, database_path, fork_thread, read_records
+from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 from meiva_harness.tests.consumed_inputs import consumed_input_keys
 from meiva_harness.tests.spec_fixture import THREAD, make_launch_spec
 
@@ -107,7 +113,9 @@ def _real_spec(
     return spec
 
 
-async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subprocess.Process:
+async def _spawn_real(
+    spec: HarnessLaunchSpec, spec_path: Path, *, stdout: int = asyncio.subprocess.PIPE
+) -> asyncio.subprocess.Process:
     _ = spec_path.write_bytes(dump_launch_spec(spec))
     return await asyncio.create_subprocess_exec(
         sys.executable,
@@ -121,7 +129,7 @@ async def _spawn_real(spec: HarnessLaunchSpec, spec_path: Path) -> asyncio.subpr
         "--spec",
         str(spec_path),
         stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
+        stdout=stdout,
         stderr=asyncio.subprocess.PIPE,
         cwd=str(spec.workspace),
         env=dict(spec.environment),
@@ -249,6 +257,165 @@ async def test_real_process_stdin_eof_mid_turn_writes_a_clean_interrupted_checkp
         assert read_records(request).turns == (frame.committed,)
     finally:
         await _stop_real(process)
+
+
+def _records(spec: HarnessLaunchSpec, *keys: str, after_seq: int | None = None) -> RecordRequest:
+    return RecordRequest(
+        version=3,
+        type="read_records",
+        agent=spec.agent,
+        thread_id=spec.thread_id,
+        meiva_home=spec.meiva_home,
+        input_keys=keys,
+        turn_refs=(),
+        after_seq=after_seq,
+    )
+
+
+async def test_real_pipe_backpressure_keeps_stdin_interrupt_and_timer_live(tmp_path: Path) -> None:
+    gate = tmp_path / "timer-ran"
+    spec = _real_spec(
+        tmp_path / "pressure",
+        llm_override="meiva_harness.tests.fake_model:make_backpressured_model",
+    )
+    spec = spec.model_copy(
+        update={"environment": {**spec.environment, "MEIVA_HARNESS_TEST_GATE": str(gate)}}
+    )
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as stdout, os.fdopen(write_fd, "wb") as child_stdout:
+        process = await _spawn_real(spec, tmp_path / "pressure.json", stdout=child_stdout.fileno())
+        child_stdout.close()
+        key = "p" * 64
+        request = _records(spec, key)
+        try:
+            # The Host deliberately never drains the pipe until the interrupt is durable.
+            await _write_frame(process, _input_frame(key))
+            async with asyncio.timeout(10):
+                while not gate.exists():
+                    await asyncio.sleep(0.02)
+                await _write_frame(process, InterruptFrame(turn_id=key))
+                while not (turns := (await asyncio.to_thread(read_records, request)).turns):
+                    await asyncio.sleep(0.02)
+            assert [turn.status for turn in turns] == ["interrupted"]
+            assert process.returncode is None
+            draining = asyncio.create_task(asyncio.to_thread(stdout.read))
+            assert await _wait_real_exit(process) == 0
+            events = [parse_event(line) for line in (await draining).splitlines()]
+            assert events[1:4] == [
+                InputReceived(key, AckSignal.STRONG, 1),
+                TurnStarted(key, TurnOrigin.INPUT, (key,), 1),
+                InputInContext(key, key, 1),
+            ]
+            assert any(
+                isinstance(event, TextDelta) and len(event.text) == 524_288 for event in events
+            )
+            assert [event.committed for event in events if isinstance(event, TurnCompleted)] == [
+                turns[0]
+            ]
+        finally:
+            await _stop_real(process)
+
+
+async def test_zero_input_compact_on_a_fork_is_found_by_the_offline_call_cursor(
+    tmp_path: Path,
+) -> None:
+    spec = _real_spec(tmp_path / "source")
+    source = await _spawn_real(spec, tmp_path / "source.json")
+    try:
+        _ = await _run_real_turn(source, "s" * 64, inbox_id=1)
+        assert await _wait_real_exit(source) == 0
+    finally:
+        await _stop_real(source)
+
+    agent = uuid4()
+    target = spec.model_copy(update={"agent": agent, "thread_id": str(agent)})
+    _ = fork_thread(
+        ForkThreadRequest(
+            version=3,
+            type="fork_thread",
+            source_agent=spec.agent,
+            source_thread_id=spec.thread_id,
+            target_agent=target.agent,
+            target_thread_id=target.thread_id,
+            meiva_home=spec.meiva_home,
+            darwin=spec.darwin,
+        )
+    )
+    fork = await _spawn_real(target, tmp_path / "fork.json")
+    try:
+        await _write_frame(
+            fork,
+            CompactFrame(
+                command_id=1, claimed_at=datetime(2026, 1, 1, tzinfo=UTC), open_questions=()
+            ),
+        )
+        [call] = await _read_compaction_calls(fork)
+        assert call.inbox_id is None
+        assert await _wait_real_exit(fork) == 0
+    finally:
+        await _stop_real(fork)
+
+    with CALL_JOURNAL_DB.read(call_journal_path(target.meiva_home, agent), timeout_s=1) as conn:
+        assert conn.execute("SELECT input_key FROM model_calls").fetchall() == [(None,)]
+    offline = read_records(_records(target, after_seq=0))
+    assert offline.calls == (call,)
+    assert offline.turns == () and offline.next_seq is None and offline.unreadable_calls is None
+
+
+async def _read_compaction_calls(process: asyncio.subprocess.Process) -> list[CallUsage]:
+    calls: list[CallUsage] = []
+    while True:
+        frame = await _read_real_frame(process, all_events=True)
+        match frame:
+            case ModelCallFinished(call=call):
+                calls.append(call)
+            case ContextCompacted(command_id=1):
+                return calls
+            case SessionFailed() | CompactionFailed():
+                raise AssertionError(frame)
+            case _:
+                pass
+
+
+@pytest.mark.parametrize("mode", ["auto_compacted", "self_compacting"])
+async def test_real_compaction_replays_pre_reset_work_from_sqlite(
+    tmp_path: Path, mode: str
+) -> None:
+    spec = _real_spec(
+        tmp_path / "replay", llm_override=f"meiva_harness.tests.fake_model:make_{mode}_model"
+    )
+    process = await _spawn_real(spec, tmp_path / "replay.json")
+    key = "c" * 64
+    try:
+        _ = await _run_real_turn(process, "h" * 64, inbox_id=1)
+        await _assert_real_turn_started(process, key, inbox_id=2)
+        assert isinstance(await _read_real_frame(process), ContextCompacted)
+        assert isinstance(await _read_real_frame(process), TurnCompleted)
+        assert await _wait_real_exit(process) == 0
+    finally:
+        await _stop_real(process)
+
+    # Reconstruct from the record alone. The live frames (including its terminal) were discarded.
+    [turn] = read_records(_records(spec, key)).turns
+    assert turn.reply is not None and "summary=True" in turn.reply
+    timeline = [(item.kind, item.payload) for item in turn.items]
+    milestones = [
+        ("reasoning", "A completed thought before compaction"),
+        ("assistant_message", "A completed step before compaction"),
+        ("tool_call", "print('worked')"),
+        ("tool_call_output", "worked"),
+        ("assistant_message", turn.reply),
+    ]
+    positions: list[int] = []
+    for wanted, text in milestones:
+        matched = [
+            i for i, (kind, payload) in enumerate(timeline) if kind == wanted and text in payload
+        ]
+        assert matched, (wanted, text, timeline)
+        positions.append(matched[0])
+    assert positions == sorted(positions)
+    assert all("a reply from before the compaction" not in payload for _, payload in timeline)
+    assert len({item.item_id for item in turn.items}) == len(turn.items)
 
 
 async def test_real_process_self_stops_on_a_stall_with_a_stall_receipt(tmp_path: Path) -> None:

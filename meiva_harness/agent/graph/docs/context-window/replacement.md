@@ -30,4 +30,12 @@ Automatic compaction raises CompactionFailedError on exhaustion, without replaci
 
 ## Retained boundary checkpoints
 
-The full pre-compaction snapshot remains recoverable.
+The full pre-compaction snapshot remains recoverable. A running Meiva Harness can rebuild
+the model window from the last standing context it has received. This keeps the first claim
+independent of stdout consumption. The Host can offer a newer snapshot when it observes the
+compaction.
+
+Record replay follows the committed turn's checkpoint ancestry across compactions. For
+`meiva.self.compact`, the checkpoint write that clears the window also retains the
+tool result that completed the reset. The full turn can therefore be replayed from SQLite
+even when the Host missed the live timeline.

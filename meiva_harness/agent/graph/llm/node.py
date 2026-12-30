@@ -330,14 +330,14 @@ async def _llm_node_impl(
         agent_id,
         turn_progress=ctx.turn_progress,
         now_utc=ctx.require_clock().now,
-        on_chunk=None if ctx.observe_message is None else partial(ctx.observe_message, message_id),
+        on_chunk=None if ctx.observe_preview is None else partial(ctx.observe_preview, message_id),
     )
 
     chunks: list[AIMessageChunk] = []
 
     messages = list(state.messages)
     if ctx.observe_context is not None:
-        ctx.observe_context(messages)
+        await ctx.observe_context(messages)
 
     catalog = require_model_catalog(ctx.require_catalog())
 
@@ -379,7 +379,7 @@ async def _llm_node_impl(
         logger.info("[text] {body}", event="text", body=text)
     ctx.turn_progress.mark(agent_id)
     if ctx.observe_message is not None:
-        ctx.observe_message(message_id, final_msg)
+        await ctx.observe_message(message_id, final_msg)
 
     notes = _dropped_thinking_notes(state.messages, final_msg, ctx)
     if not final_msg.tool_calls:

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from pathlib import Path
+from uuid import UUID
 
 from base.api_contracts.harness import ForkThreadRequest, ForkThreadResult
 from base.api_contracts.harness.arp.jsonl import RecordBatch, RecordRequest
@@ -16,6 +17,32 @@ def read_records(
     )
     batch.check_request(request)
     return batch
+
+
+def read_call_page(
+    executable: Path,
+    environment: Mapping[str, str],
+    *,
+    agent: UUID,
+    thread_id: str,
+    meiva_home: Path,
+    after_seq: int,
+) -> RecordBatch:
+    """Read agent-wide usage evidence without opening the checkpoint database."""
+    return read_records(
+        executable,
+        environment,
+        RecordRequest(
+            version=3,
+            type="read_records",
+            agent=agent,
+            thread_id=thread_id,
+            meiva_home=meiva_home,
+            input_keys=(),
+            turn_refs=(),
+            after_seq=after_seq,
+        ),
+    )
 
 
 def fork_thread(

@@ -4,10 +4,10 @@ import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from base.api_contracts.harness.arp.jsonl import CallUsage
+from base.api_contracts.harness.arp.jsonl import RECORD_BATCH_LIMIT, CallUsage
 from base.host.env.agent_env import HOST_SDK_SOCKET_ENV
 from meiva_harness.sdk.booking import host_recorder
-from meiva_harness.storage.call_journal import CallJournal, journaled_calls
+from meiva_harness.storage.call_journal import CallJournal, CallPage, journaled_calls
 
 
 def _call(call_id: str) -> CallUsage:
@@ -27,20 +27,20 @@ def _call(call_id: str) -> CallUsage:
     )
 
 
-def test_a_call_between_turns_is_found_with_the_input_before_it(tmp_path: Path) -> None:
+def test_call_pages_follow_insertion_order_independently_of_input_keys(tmp_path: Path) -> None:
     database = tmp_path / "model_calls.db"
-    assert journaled_calls(database, ("first",)) == ((), None)
+    assert journaled_calls(database, 0) == CallPage()
     journal = CallJournal(database, darwin=False)
     journal.ensure()
-    for call_id, key in (("a", "first"), ("compaction", None), ("b", "second")):
-        journal.record(_call(call_id), key)
+    calls = tuple(_call(str(n)) for n in range(RECORD_BATCH_LIMIT + 1))
+    for index, call in enumerate(calls):
+        journal.record(call, "first" if index % 2 else None)
+    journal.record(calls[0], "different input")
 
-    assert journaled_calls(database, ("first",)) == ((_call("a"), _call("compaction")), None)
-    assert journaled_calls(database, ("second", "first", "other"))[0] == (
-        _call("a"),
-        _call("compaction"),
-        _call("b"),
-    )
+    first = journaled_calls(database, 0)
+    assert first.calls == calls[:-1]
+    assert first.next_seq is not None and first.unreadable is None
+    assert journaled_calls(database, first.next_seq) == CallPage(calls[-1:])
 
 
 def test_an_operation_goes_on_without_a_host_to_book_with() -> None:

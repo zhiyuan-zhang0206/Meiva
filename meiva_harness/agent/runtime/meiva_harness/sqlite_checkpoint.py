@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from sqlite3 import Connection
 from typing import Annotated, NamedTuple
 
+from langchain_core.messages import BaseMessage, RemoveMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import (
     WRITES_IDX_MAP,
@@ -18,12 +19,14 @@ from langgraph.checkpoint.base import (
 )
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.serde.types import _DeltaSnapshot
+from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from pydantic import JsonValue, TypeAdapter, ValidatorFunctionWrapHandler, WrapValidator
 
 from base.host.boundary.untyped import object_mapping, object_of, object_sequence
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import (
     DELTA_COUNTERS_KEY,
     DeltaHistoryReader,
+    fold_messages,
     reconstruct_delta_messages,
 )
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_messages as as_messages
@@ -486,3 +489,64 @@ def _restore_checkpoint(reader: DeltaHistoryReader, result: CheckpointTuple) -> 
             (scope["thread_id"], scope["checkpoint_ns"], result.checkpoint["id"]),
             str(exc),
         ) from exc
+
+
+_WINDOW_BOUNDARIES = """
+WITH RECURSIVE turn_lineage(id, parent, source) AS (
+    SELECT checkpoint_id, parent_checkpoint_id, metadata ->> 'source'
+    FROM meiva_harness_checkpoints
+    WHERE thread_id = :thread AND checkpoint_ns = '' AND checkpoint_id = :final
+    UNION ALL
+    SELECT p.checkpoint_id, p.parent_checkpoint_id, p.metadata ->> 'source'
+    FROM turn_lineage AS c
+    JOIN meiva_harness_checkpoints AS p
+      ON p.thread_id = :thread AND p.checkpoint_ns = '' AND p.checkpoint_id = c.parent
+    WHERE c.source != 'input'
+)
+SELECT c.id FROM turn_lineage AS c
+WHERE c.id != :final AND EXISTS (
+    SELECT 1 FROM meiva_harness_checkpoint_writes AS w
+    WHERE w.thread_id = :thread AND w.checkpoint_ns = '' AND w.checkpoint_id = c.id
+      AND w.channel = 'context_reset'
+)
+ORDER BY c.id
+"""
+_BOUNDARIES = TypeAdapter(list[tuple[str]])
+_PENDING_WRITES = TypeAdapter(list[tuple[str, str, object]])
+
+
+def compacted_message_windows(
+    conn: Connection, *, thread_id: str, checkpoint_id: str
+) -> Iterator[list[BaseMessage]]:
+    """Read the finished windows discarded by compaction during this graph invocation.
+
+    A LangGraph write belongs to the checkpoint it ran from. The reset write and its parent
+    therefore retain both the last window and any tool result completed by the reset itself.
+    """
+    _require_transaction(conn)
+    reader = SQLiteCheckpointStore(conn, None)
+    rows = _BOUNDARIES.validate_python(
+        conn.execute(_WINDOW_BOUNDARIES, {"thread": thread_id, "final": checkpoint_id}).fetchall()
+    )
+    for (parent,) in rows:
+        current = reader.get_tuple(_config(thread_id, "", parent))
+        if current is None:
+            raise ValueError("Compaction checkpoint is missing")
+        before = _messages_before_reset(current)
+        if before is not None:
+            _restore_checkpoint(reader, current)
+            values = object_mapping(current.checkpoint["channel_values"])
+            yield fold_messages(values.get("messages", []), (before,))
+
+
+def _messages_before_reset(checkpoint: CheckpointTuple) -> list[BaseMessage] | None:
+    writes = _PENDING_WRITES.validate_python(object_of(lambda: checkpoint.pending_writes) or [])
+    resets = {task for task, channel, _ in writes if channel == "context_reset"}
+    for task, channel, value in writes:
+        if task not in resets or channel != "messages":
+            continue
+        messages = as_messages(value)
+        for index, message in enumerate(messages):
+            if isinstance(message, RemoveMessage) and message.id == REMOVE_ALL_MESSAGES:
+                return messages[:index]
+    return None

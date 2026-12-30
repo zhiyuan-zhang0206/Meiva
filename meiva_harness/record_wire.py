@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 from collections.abc import Iterator
+from contextlib import AbstractContextManager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from sqlite3 import Connection, DatabaseError
@@ -17,7 +18,6 @@ from pydantic import TypeAdapter
 from base.agents.messages.reply_intent import evaluate_assistant_payload_visibility
 from base.api_contracts.harness import ForkThreadRequest, ForkThreadResult
 from base.api_contracts.harness.arp.jsonl import (
-    CallUsage,
     CommittedInput,
     CommittedTurn,
     ContextReading,
@@ -38,12 +38,13 @@ from base.native_process.runtime_incarnation import (
 from base.paths import harness_root
 from meiva_harness.agent.runtime.meiva_harness.checkpoint_messages import as_messages
 from meiva_harness.agent.runtime.meiva_harness.sqlite_checkpoint import (
+    compacted_message_windows,
     read_meiva_harness_checkpoint,
 )
 from meiva_harness.history.live_items import record_items
 from meiva_harness.lm.content import message_addl_kwargs
 from meiva_harness.messages.occupancy import last_input_tokens
-from meiva_harness.storage.call_journal import CALL_JOURNAL_FILENAME, journaled_calls
+from meiva_harness.storage.call_journal import CALL_JOURNAL_FILENAME, CallPage, journaled_calls
 from meiva_harness.storage.record import (
     HARNESS_DB_FILENAME,
     consumed_inputs_for_checkpoint,
@@ -82,12 +83,14 @@ def read_committed_turn(
     values = object_mapping(checkpoint.checkpoint["channel_values"])
     messages = as_messages(values["messages"]) if "messages" in values else []
     interrupted = stop_seal_interrupted(seal)
-    selected, reply = _timeline_evidence(
-        messages,
-        {item.inbox_id for item in inputs},
-        include_prefix=_owns_prefix(messages, {item.inbox_id for item in inputs}),
-        interrupted=interrupted,
-    )
+    inbox_ids = {item.inbox_id for item in inputs}
+    older = compacted_message_windows(conn, thread_id=session_id, checkpoint_id=checkpoint_id)
+    timeline: list[TimelineItem] = []
+    for window in older:
+        timeline.extend(_timeline_evidence(window, inbox_ids))
+    final_items = _timeline_evidence(messages, inbox_ids)
+    timeline.extend(final_items)
+    reply = None if interrupted else _visible_reply(final_items)
     ended = datetime.fromisoformat(checkpoint.checkpoint["ts"])
     used = last_input_tokens(messages)
     return CommittedTurn(
@@ -97,7 +100,7 @@ def read_committed_turn(
         ended_at=ended,
         inputs=inputs,
         reply=reply,
-        items=selected,
+        items=tuple(timeline),
         context=None
         if used is None
         else ContextReading(used_tokens=used, window_tokens=seal.context_window),
@@ -119,35 +122,32 @@ def _owns_prefix(messages: list[BaseMessage], inbox_ids: set[int | None]) -> boo
 
 
 def _timeline_evidence(
-    messages: list[BaseMessage],
-    inbox_ids: set[int | None],
-    *,
-    include_prefix: bool,
-    interrupted: bool,
-) -> tuple[tuple[TimelineItem, ...], str | None]:
+    messages: list[BaseMessage], inbox_ids: set[int | None]
+) -> list[TimelineItem]:
     selected: list[TimelineItem] = []
-    included = include_prefix
+    included = _owns_prefix(messages, inbox_ids)
     for item in record_items(messages):
         if item.kind == "user_message":
             included = item.inbound_id in inbox_ids
         if included:
             selected.append(item)
-    reply: str | None = None
-    if not interrupted:
-        for item in reversed(selected):
-            if item.kind != "assistant_message" or item.activity_pending:
-                continue
-            vis = evaluate_assistant_payload_visibility(
-                item.payload,
-                reply_mode=item.reply_mode,
-                non_human_wake=bool(item.non_human_wake),
-                explicit_visibility=bool(item.explicit_visibility),
-                source=item.source,
-            )
-            if vis.user_facing and vis.display_text.strip():
-                reply = vis.display_text
-                break
-    return tuple(selected), reply
+    return selected
+
+
+def _visible_reply(items: list[TimelineItem]) -> str | None:
+    for item in reversed(items):
+        if item.kind != "assistant_message" or item.activity_pending:
+            continue
+        vis = evaluate_assistant_payload_visibility(
+            item.payload,
+            reply_mode=item.reply_mode,
+            non_human_wake=bool(item.non_human_wake),
+            explicit_visibility=bool(item.explicit_visibility),
+            source=item.source,
+        )
+        if vis.user_facing and vis.display_text.strip():
+            return vis.display_text
+    return None
 
 
 def _record_rows(conn: Connection, keys: tuple[str, ...]) -> Iterator[tuple[str, str | None]]:
@@ -215,8 +215,7 @@ def _requested_turns(
 def _batch(
     conn: Connection,
     request: RecordRequest,
-    calls: tuple[CallUsage, ...],
-    unreadable_calls: str | None,
+    calls: CallPage,
 ) -> RecordBatch:
     rows = dict(_record_rows(conn, request.input_keys))
     consumed = {key: checkpoint for key, checkpoint in rows.items() if checkpoint is not None}
@@ -238,8 +237,9 @@ def _batch(
         agent=request.agent,
         thread_id=request.thread_id,
         turns=tuple(turns.values()),
-        calls=calls,
-        unreadable_calls=unreadable_calls,
+        calls=calls.calls,
+        unreadable_calls=calls.unreadable,
+        next_seq=calls.next_seq,
         consumed_without_final=tuple(
             key for key in request.input_keys if key in consumed and consumed[key] not in found
         ),
@@ -255,12 +255,18 @@ def _verify_refs(turns: dict[str, CommittedTurn], refs: tuple[TurnRef, ...]) -> 
             raise ValueError("Checkpoint belongs to a different turn")
 
 
+def _record_database(
+    database: Path, request: RecordRequest
+) -> AbstractContextManager[Connection | None]:
+    if not (request.input_keys or request.turn_refs):
+        return nullcontext(None)
+    return MEIVA_HARNESS_DB.read_if_installed(database, timeout_s=5)
+
+
 def read_records(request: RecordRequest) -> RecordBatch:
     database = database_path(request.meiva_home, request.agent)
-    calls, unreadable_calls = journaled_calls(
-        call_journal_path(request.meiva_home, request.agent), request.input_keys
-    )
-    with MEIVA_HARNESS_DB.read_if_installed(database, timeout_s=5) as conn:
+    calls = journaled_calls(call_journal_path(request.meiva_home, request.agent), request.after_seq)
+    with _record_database(database, request) as conn:
         if conn is None:
             return RecordBatch(
                 version=3,
@@ -268,14 +274,15 @@ def read_records(request: RecordRequest) -> RecordBatch:
                 agent=request.agent,
                 thread_id=request.thread_id,
                 turns=(),
-                calls=calls,
-                unreadable_calls=unreadable_calls,
+                calls=calls.calls,
+                unreadable_calls=calls.unreadable,
+                next_seq=calls.next_seq,
                 consumed_without_final=(),
                 unreadable=(),
                 missing_input_keys=request.input_keys,
                 missing_turn_refs=request.turn_refs,
             )
-        batch = _batch(conn, request, calls, unreadable_calls)
+        batch = _batch(conn, request, calls)
     batch.check_request(request)
     return batch
 

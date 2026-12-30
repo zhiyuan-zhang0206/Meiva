@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from itertools import groupby
 from pathlib import Path
 from typing import Self
@@ -16,7 +16,7 @@ import openai
 from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessageChunk, BaseMessage
-from langchain_core.outputs import ChatResult
+from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from pydantic import Field
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
@@ -177,10 +177,21 @@ def _compacted_model(step: AIMessageChunk) -> CompactedModel:
     return CompactedModel(responses=[_response(BEFORE_COMPACTION), step])
 
 
+def _compaction_step(code: str) -> AIMessageChunk:
+    return _execute_code(code).model_copy(
+        update={
+            "content": [
+                {"type": "thinking", "thinking": "A completed thought before compaction"},
+                {"type": "text", "text": "A completed step before compaction"},
+            ]
+        }
+    )
+
+
 def make_self_compacting_model(model: str, *, agent_id: UUID | None = None) -> CompactedModel:
     _ = model, agent_id
-    code = f"import meiva\nmeiva.self.compact({COMPACT_SUMMARY!r})"
-    return _compacted_model(_execute_code(code))
+    code = f"import meiva\nprint('worked')\nmeiva.self.compact({COMPACT_SUMMARY!r})"
+    return _compacted_model(_compaction_step(code))
 
 
 # meiva:note
@@ -189,7 +200,7 @@ def make_self_compacting_model(model: str, *, agent_id: UUID | None = None) -> C
 def make_auto_compacted_model(model: str, *, agent_id: UUID | None = None) -> CompactedModel:
     _ = model, agent_id
     full = reading_kwargs(UsageReading(100_000_000, 1))
-    step = _execute_code("print('worked')").model_copy(update={"additional_kwargs": full})
+    step = _compaction_step("print('worked')").model_copy(update={"additional_kwargs": full})
     return _compacted_model(step)
 
 
@@ -403,3 +414,24 @@ def make_parallel_model(model: str, *, agent_id: UUID | None = None) -> Scripted
     return ScriptedHarnessModel(
         responses=[_code_step("call_one", one, call_two=two), _response("Both are done")]
     )
+
+
+class BackpressuredModel(ScriptedHarnessModel):
+    async def _astream(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: object,
+    ) -> AsyncIterator[ChatGenerationChunk]:
+        del messages, stop, run_manager, kwargs
+        # More bytes than the OS pipe can buffer without a reader.
+        yield ChatGenerationChunk(message=AIMessageChunk(content="x" * 524_288))
+        await asyncio.sleep(0.05)
+        Path(os.environ["MEIVA_HARNESS_TEST_GATE"]).touch()
+        await asyncio.Future[None]()
+
+
+def make_backpressured_model(model: str, *, agent_id: UUID | None = None) -> ScriptedHarnessModel:
+    _ = model, agent_id
+    return BackpressuredModel(responses=[])

@@ -21,13 +21,15 @@ class RecordRequest(HarnessWire):
     meiva_home: Path
     input_keys: tuple[InputKey, ...]
     turn_refs: tuple[TurnRef, ...]
+    after_seq: Annotated[int, Field(ge=0)] | None = None
 
     @model_validator(mode="after")
     def validate_query(self) -> Self:
         if not self.meiva_home.is_absolute():
             raise ValueError("Record request meiva_home must be absolute")
-        if not 0 < len(self.input_keys) + len(self.turn_refs) <= RECORD_BATCH_LIMIT:
-            raise ValueError("Record request must query a bounded nonempty batch")
+        size = len(self.input_keys) + len(self.turn_refs)
+        if size > RECORD_BATCH_LIMIT or (not size and self.after_seq is None):
+            raise ValueError("Record request must query turns or a page of calls")
         if len(set(self.input_keys)) != len(self.input_keys) or len(set(self.turn_refs)) != len(
             self.turn_refs
         ):
@@ -48,9 +50,10 @@ class UnreadableTurn(HarnessWire):
 
 class RecordBatch(HarnessWire):
     """The committed turns behind the requested items, those that cannot be read, and every model
-    call made while the requested inputs were worked on, whether or not their turn was committed.
+    call on the requested journal page, including calls without an input.
 
-    `unreadable_calls` says why some of those calls are missing. It tells nothing of the turns."""
+    `next_seq` continues an incomplete page sequence. `unreadable_calls` describes missing call
+    evidence independently of the turn evidence."""
 
     version: HarnessVersion
     type: Literal["record_batch"]
@@ -59,6 +62,7 @@ class RecordBatch(HarnessWire):
     turns: tuple[CommittedTurn, ...]
     calls: tuple[CallUsage, ...]
     unreadable_calls: str | None
+    next_seq: Annotated[int, Field(gt=0)] | None = None
     consumed_without_final: tuple[InputKey, ...]
     unreadable: tuple[UnreadableTurn, ...]
     missing_input_keys: tuple[InputKey, ...]
@@ -67,6 +71,7 @@ class RecordBatch(HarnessWire):
     def check_request(self, request: RecordRequest) -> None:
         if (self.agent, self.thread_id) != (request.agent, request.thread_id):
             raise ValueError("Record response belongs to a different agent thread")
+        self._check_call_page(request.after_seq)
         refs = {turn.ref for turn in self.turns}
         keys = set(request.input_keys)
         refs_requested = set(request.turn_refs)
@@ -81,6 +86,12 @@ class RecordBatch(HarnessWire):
             raise ValueError("Record response does not partition the requested input keys")
         if Counter(accounted_refs) != Counter(request.turn_refs):
             raise ValueError("Record response does not partition the requested turn references")
+
+    def _check_call_page(self, after: int | None) -> None:
+        if after is None and (self.calls or self.unreadable_calls or self.next_seq is not None):
+            raise ValueError("Record response contains an unsolicited call page")
+        if self.next_seq is not None and (after is None or self.next_seq <= after):
+            raise ValueError("Record call cursor did not advance")
 
     def _accounted_keys(self, requested: set[str]) -> Counter[str]:
         committed = (key for turn in self.turns for key in turn.input_keys if key in requested)

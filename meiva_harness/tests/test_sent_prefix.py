@@ -11,6 +11,7 @@ import itertools
 import json
 import sys
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,7 @@ from meiva_harness.tests.prefix_checking_api import (
     Say,
     prefix_checking_api,
 )
-from meiva_harness.tests.spec_fixture import make_launch_spec
+from meiva_harness.tests.spec_fixture import make_launch_spec, write_memory_event
 
 _MODEL = "claude-opus-5-6"
 _AT = datetime(2026, 1, 1, tzinfo=UTC)
@@ -114,7 +115,7 @@ async def _session(
         # Message ids come from here, and a restored conversation already holds the first ones.
         rng=seeded_rng(len(api.requests)),
         reader=host.reader,
-        output=host,
+        write_event=partial(write_memory_event, host),
         bind_model=bind,
     )
     assert (code, len(host.completed)) == (0, len(commands)), host.getvalue()[-2000:]

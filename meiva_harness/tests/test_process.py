@@ -7,6 +7,7 @@ import io
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -47,7 +48,7 @@ from meiva_harness.runtime import build_slices, harness_environment
 from meiva_harness.storage.record import ConsumedInput, record_consumed_inputs
 from meiva_harness.storage.schema import CALL_JOURNAL_DB, MEIVA_HARNESS_DB
 from meiva_harness.tests.fake_model import make_slow_model
-from meiva_harness.tests.spec_fixture import MODEL, make_launch_spec
+from meiva_harness.tests.spec_fixture import MODEL, make_launch_spec, write_memory_event
 
 
 def _clock() -> Clock:
@@ -123,7 +124,7 @@ async def test_process_completes_a_turn_and_records_consumed_inputs(tmp_path: Pa
         clock=_clock(),
         rng=seeded_rng(),
         reader=reader,
-        output=output,
+        write_event=partial(write_memory_event, output),
         bind_model=_binder,
     )
     assert code == 0
@@ -205,7 +206,7 @@ async def test_process_rejects_wrong_harness_schema_before_accepting(tmp_path: P
             clock=_clock(),
             rng=seeded_rng(),
             reader=_reader(dump_command(_input_frame("d" * 64))),
-            output=output,
+            write_event=partial(write_memory_event, output),
             bind_model=_binder,
         )
 
@@ -226,7 +227,7 @@ async def test_a_session_starts_on_the_empty_file_a_killed_one_left(tmp_path: Pa
         clock=_clock(),
         rng=seeded_rng(),
         reader=reader,
-        output=output,
+        write_event=partial(write_memory_event, output),
         bind_model=_binder,
     )
     assert code == 0
@@ -243,7 +244,7 @@ async def test_process_reports_unavailable_model_before_accepting(tmp_path: Path
         clock=_clock(),
         rng=seeded_rng(),
         reader=_reader(dump_command(_input_frame("e" * 64))),
-        output=output,
+        write_event=partial(write_memory_event, output),
     )
     assert code == 1
     frames = [parse_event(line) for line in output.getvalue().splitlines()]
@@ -276,7 +277,7 @@ async def test_process_interrupts_a_running_turn_and_exits_after_drain(tmp_path:
             clock=_clock(),
             rng=seeded_rng(),
             reader=reader,
-            output=output,
+            write_event=partial(write_memory_event, output),
             bind_model=slow_binder,
         )
     )
@@ -411,7 +412,7 @@ async def _run_one_turn(spec: HarnessLaunchSpec, key: str) -> None:
         clock=_clock(),
         rng=seeded_rng(),
         reader=reader,
-        output=_SessionOutput(reader),
+        write_event=partial(write_memory_event, _SessionOutput(reader)),
         bind_model=_binder,
     )
     assert code == 0
@@ -432,6 +433,7 @@ def _read_records(spec: HarnessLaunchSpec, *keys: str) -> RecordBatch:
                 meiva_home=spec.meiva_home,
                 input_keys=keys,
                 turn_refs=(),
+                after_seq=0,
             )
         ),
         capture_output=True,

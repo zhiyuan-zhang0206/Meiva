@@ -108,7 +108,7 @@ def _live_key(
             )
             return None if caller_id is None else call_key(caller_id, message.tool_call_id)
         case _:
-            return message_id if kind == "system_note" else None
+            return message_id if kind in ("system_note", "user_message") else None
 
 
 def _set_span(item: TimelineItem, ended_at: str | None) -> None:

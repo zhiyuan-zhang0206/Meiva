@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 import random
 from collections.abc import Awaitable, Callable, Generator, Mapping, Sequence
@@ -14,12 +15,11 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import (
-    BaseMessage,
-)
+from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 
 from base.agents.messages.inbound import ClaimedInbound, InboundKind
+from base.api_contracts.harness.arp.events import ArpEvent
 from base.api_contracts.harness.arp.jsonl import (
     CompactFrame,
     MeivaPrompt,
@@ -169,6 +169,7 @@ class HarnessRuntime:
         questions_provider: Callable[[], Sequence[OpenQuestion]],
         stop_authority: LocalStopAuthority,
         observer: MessageEvents | None,
+        send_event: Callable[[ArpEvent], Awaitable[None]],
         on_compaction: Callable[[], None],
     ) -> None:
         self._spec = spec
@@ -185,6 +186,7 @@ class HarnessRuntime:
         self._questions_provider = questions_provider
         self._stops = stop_authority
         self._observer = observer
+        self._send_event = send_event
         self._on_compaction = on_compaction
         self._inputs: dict[int, DeliveredInput] = {}
         self._order: list[DeliveredInput] = []
@@ -286,6 +288,17 @@ class HarnessRuntime:
     def _context(self, resources: HostedTurnResources) -> HarnessContext:
         spec = self._spec
         observer = self._observer
+
+        async def observe_message(message_id: str, message: AIMessage | ToolMessage) -> None:
+            if observer is not None:
+                for event in observer.observe(message_id, message):
+                    await self._send_event(event)
+
+        async def observe_context(messages: Sequence[BaseMessage]) -> None:
+            if observer is not None:
+                for event in observer.observe_context(messages):
+                    await self._send_event(event)
+
         skills: Callable[[], Sequence[Skill]] = (
             _no_skills
             if "skills" in self._slices.prompt.sdk_disable
@@ -310,8 +323,9 @@ class HarnessRuntime:
             user_home=spec.user_home,
             rng=self._rng,
             llm=self._llm,
-            observe_message=None if observer is None else observer.observe,
-            observe_context=None if observer is None else observer.observe_context,
+            observe_preview=None if observer is None else observer.observe_chunk,
+            observe_message=None if observer is None else observe_message,
+            observe_context=None if observer is None else observe_context,
             observe_compaction=self._on_compaction,
         )
 
@@ -338,7 +352,11 @@ class HarnessRuntime:
 
     async def run(self) -> HarnessOutcome:
         spec = self._spec
-        before = self._checkpoint_messages() if isinstance(self._first, CompactFrame) else []
+        before = (
+            await asyncio.to_thread(self._checkpoint_messages)
+            if isinstance(self._first, CompactFrame)
+            else []
+        )
         resources = HostedServiceResources()
         scope = await resources.turn()
         saver = SQLiteMeivaHarnessSaver(
@@ -385,7 +403,7 @@ class HarnessRuntime:
             )
         checkpoint_id, seal, keys = self._final
         interrupted = stop_seal_interrupted(seal)
-        messages = self._checkpoint_messages(checkpoint_id)
+        messages = await asyncio.to_thread(self._checkpoint_messages, checkpoint_id)
         detail = "The turn was interrupted" if interrupted else None
         if isinstance(self._first, CompactFrame) and detail is None:
             detail = _compact_failure(before, messages)
