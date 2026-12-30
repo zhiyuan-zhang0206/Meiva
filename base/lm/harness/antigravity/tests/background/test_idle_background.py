@@ -5,7 +5,14 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from base.api_contracts.harness.arp.events import ToolResult, ToolUse, TurnCompleted
+from base.api_contracts.harness.arp.events import (
+    AssistantText,
+    ToolResult,
+    ToolUse,
+    TurnCompleted,
+    TurnOrigin,
+    TurnStarted,
+)
 from base.clock import SYSTEM_TIMERS, Clock, ClockConfig
 from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -78,7 +85,9 @@ def _wake_row(step: int, sender: str, content: str) -> dict[str, object]:
     }
 
 
-def _timer_launch_row(step: int, task_id: str, prompt: str) -> dict[str, object]:
+def _timer_launch_row(
+    step: int, task_id: str, prompt: str, *, duration_seconds: int = 1500
+) -> dict[str, object]:
     return {
         "step_index": step,
         "type": "GENERIC",
@@ -87,7 +96,7 @@ def _timer_launch_row(step: int, task_id: str, prompt: str) -> dict[str, object]
         "content": (
             "Created At: 2026-12-27T01:33:00+08:00\n"
             f"Tool is running as a background task with task id: {task_id}\n"
-            f"Task Description: Timer: 1500s, Prompt: {prompt}\n"
+            f"Task Description: Timer: {duration_seconds}s, Prompt: {prompt}\n"
         ),
     }
 
@@ -291,6 +300,80 @@ async def test_idle_background_turn_tracks_schedule_command_subagent_and_foregro
         assert not (
             session._idle_replies._running_tool_rows or session._idle_replies._running_notice_rows
         )
+    finally:
+        await harness.stop()
+
+
+async def test_native_reply_arming_a_future_timer_allows_foreground_input(tmp_path: Path) -> None:
+    wall = ManualTimers()
+    clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
+    harness = await start(tmp_path, clock=clock)
+    try:
+        session = harness.session
+        await session.deliver([HarnessInput.of("init", "next")])
+        initial = await harness.wait_for_type(TurnCompleted)
+        sid = session.session_id
+        assert sid is not None
+        record = transcript_path(sid, home=harness.home)
+        assert record is not None
+        base = len(session.transcript().rows)
+        task_id = f"{sid}/task-{base + 2}"
+        planner = _planner_call(
+            base + 1, ("schedule", {"DurationSeconds": "6360", "Prompt": '"check later"'})
+        )
+        reply = {**_planner_call(base + 3), "content": "OK"}
+        _append_jsonl(
+            record,
+            _wake_row(base, f"{sid}/task-0", "initial wake"),
+            planner,
+            _timer_launch_row(base + 2, task_id, "check later", duration_seconds=6360),
+            reply,
+        )
+        _echo_planner_frames(session, planner)
+        session._replay_idle()
+        native = await harness.wait_for_type(TurnStarted, lambda e: e.origin is TurnOrigin.HARNESS)
+        _ = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == native.turn_id)
+        [timer] = session.background_work().items
+        assert (timer.item_id, timer.scheduled_at) == (task_id, wall.now().timestamp() + 6360)
+        assert session._projection is not None and session._projection.has_undrained_native
+
+        async with asyncio.timeout(3):
+            await session.deliver([HarnessInput.of("followup", "next")])
+            start_event = await harness.wait_for_type(
+                TurnStarted, lambda e: e.origin is TurnOrigin.INPUT and e.keys == ("followup",)
+            )
+            _ = await harness.wait_for_prompts(2)
+            done = await harness.wait_for_type(
+                TurnCompleted, lambda e: e.turn_id == start_event.turn_id
+            )
+        assert done.text == "OK" and not done.usage_uncertain
+        assert done.generation == native.generation
+        assert [
+            e.text
+            for e in harness.events
+            if isinstance(e, AssistantText) and e.turn_id == done.turn_id
+        ] == ["OK"]
+        assert session.background_work().items == (timer,)
+
+        # The delayed original echo drains without publishing the native reply again.
+        _echo_planner_frames(session, reply)
+        session._replay_idle()
+        assert session._projection is not None and not session._projection.has_undrained_native
+
+        wall.advance(6360)
+        wake = len(session.transcript().rows)
+        timer_reply = {**_planner_call(wake + 1), "content": "Timer fired"}
+        _append_jsonl(record, _wake_row(wake, task_id, "check later"), timer_reply)
+        _echo_planner_frames(session, timer_reply)
+        session._replay_idle()
+        fired = await harness.wait_for_type(TurnCompleted, lambda e: e.text == "Timer fired")
+        assert fired.generation == native.generation and not session.background_work().items
+        assert [e.turn_id for e in harness.events if isinstance(e, TurnStarted)] == [
+            initial.turn_id,
+            native.turn_id,
+            done.turn_id,
+            fired.turn_id,
+        ]
     finally:
         await harness.stop()
 

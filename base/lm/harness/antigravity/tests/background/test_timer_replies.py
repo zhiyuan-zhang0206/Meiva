@@ -80,41 +80,44 @@ async def _wait_for_keepalive_removal(harness: Harness) -> None:
 
 
 @pytest.mark.parametrize("expires", [False, True])
-async def test_native_echo_fence_preserves_another_live_timer(
-    tmp_path: Path, expires: bool
-) -> None:
+async def test_native_echo_fence_waits_for_a_due_timer(tmp_path: Path, expires: bool) -> None:
     wall = ManualTimers()
     clock = Clock(ClockConfig("UTC", "UTC"), timers=SYSTEM_TIMERS, now=wall.now)
-    harness = await start(tmp_path, clock=clock, reply_seconds=0.2)
+    harness = await start(tmp_path, clock=clock)
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
-        await harness.wait_for_type(TurnCompleted)
+        _ = await harness.wait_for_type(TurnCompleted)
         assert harness.session.background_work().items
         pid = harness.session.cli_pid
         await harness.session.deliver([HarnessInput.of("first", "unresolved-attribution")])
-        await harness.wait_for(
+        _ = await harness.wait_for(
             lambda e: isinstance(e, TurnCompleted) and e.text == "" and e.usage_uncertain
         )
         harness.release("delay-native-frame")
         harness.release("release-native")
-        await harness.wait_for(
+        _ = await harness.wait_for(
             lambda e: isinstance(e, TurnCompleted) and e.text == "LATE NATIVE REPLY"
         )
+        [timer] = harness.session.background_work().items
+        assert timer.scheduled_at is not None
+        wall.advance(timer.scheduled_at - wall.now().timestamp() + 0.1)
+        assert harness.session._background.reply_deadline() is not None
         started = asyncio.Event()
 
         async def send() -> TurnCompleted:
             started.set()
             return await _next_prompt(harness)
 
-        async with asyncio.TaskGroup() as tasks:
+        async with asyncio.timeout(5), asyncio.TaskGroup() as tasks:
             delivery = tasks.create_task(send())
-            await started.wait()
+            _ = await started.wait()
             assert not delivery.done() and len(harness.prompts()) == 2
             assert harness.session.cli_pid == pid and harness.session.background_work().items
             if expires:
-                wall.advance(6)
+                # The peer sends no timer frames. The transcript watcher expires the wait.
+                wall.advance(31)
             else:
-                await release_timer(harness)
+                _ = await release_timer(harness)
                 harness.release()
                 native = await harness.wait_for_type(
                     TurnCompleted, lambda e: e.text == "BACKGROUND"
