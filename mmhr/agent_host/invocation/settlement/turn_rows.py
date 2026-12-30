@@ -86,11 +86,12 @@ class BridgeRows:
 
 
 def later_turns(conn: Connection, turn_key: str) -> tuple[ProviderTurn, ...]:
-    """The turns that came after a recorded one, with the one that runs now.
+    """The turns that came after a recorded one, including a distinct turn that runs now.
 
     Turns do not overlap, so one time of each tells their order, and a turn that starts at the time
     at which another ends comes after it. The order in which the Host recorded them decides only
-    when their times do not."""
+    when their times do not. Compare the session and provider turn ID of the open turn because a
+    later turn can take up the same input again."""
     rows = conn.execute(
         """
         WITH turns AS (
@@ -107,7 +108,8 @@ def later_turns(conn: Connection, turn_key: str) -> tuple[ProviderTurn, ...]:
             WHEN (t.began, t.ended, t.starts) < (own.began, own.ended, own.starts) THEN 0
             ELSE t.place > own.place END
         UNION ALL
-        SELECT session_id, provider_turn_id FROM host_open_turn WHERE EXISTS (SELECT 1 FROM own)
+        SELECT o.session_id, o.provider_turn_id FROM host_open_turn AS o, own
+        WHERE NOT (o.session_id IS own.session AND o.provider_turn_id = own.turn)
         """,
         (turn_key,),
     )

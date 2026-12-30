@@ -135,9 +135,12 @@ available while that preview is in memory.
 A turn can also be read first after a later turn already was, for example when an upgrade
 teaches the reader a kind of turn that it skipped before. Such a turn is history: its new rows go
 directly before the first row of the turns that came after it, also of one that runs now
-(`first_row_of`), and the user's read position moves down with the rows it covers. The turn therefore makes no chat unread, notifies nobody, shows no
-hidden Agent, and does not ask the Agent to resend a reply. When no later turn was read, the turn
-is the newest one and its reply is new. Making room for such a turn rewrites each later row once.
+(`first_row_of`), and the user's read position moves down with the rows it covers. An open turn
+with the same session and provider turn ID is already the turn being placed. Different turns
+can take up the same inbox input after a retry. A historical replay makes no chat unread, notifies
+nobody, shows no hidden Agent, and does not ask the Agent to resend a reply. When no later turn
+was read, the turn is the newest one and its reply is new. Making room for such a turn rewrites
+each later row once.
 
 Existing databases can still have old persisted streaming rows. While one is open,
 projection leaves its revision in place and can finish the remaining writes during

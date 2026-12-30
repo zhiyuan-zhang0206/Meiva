@@ -5,6 +5,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequ
 from dataclasses import dataclass, replace
 from types import TracebackType
 from typing import ClassVar, Self
+from uuid import uuid4
 
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
@@ -216,7 +217,8 @@ class BaseHarnessSession[ConfigT: SessionConfig](ExitStatus):
 
     def _mint_turn_id(self) -> str:
         self._turn_seq += 1
-        return f"turn-{self._turn_seq}"
+        # The provider session and its timeline can outlive this adapter's counter.
+        return f"turn-{uuid4().hex}"
 
     # meiva:note
     # Each process this session starts takes the next generation from its ledger, so a respawn

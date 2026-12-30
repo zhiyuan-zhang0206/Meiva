@@ -42,3 +42,18 @@ reply, and matching text could point to a different reply. Keeping the source
 optional lets the quote remain useful without storing preview IDs, correlating
 their lifetimes, or guessing a jump destination. The Host still verifies every
 supplied source against the committed record.
+
+## Keep a newly projected turn at its place in the timeline
+
+Legacy live timeline rows can carry a turn name from an earlier run of the
+adapter. If the adapter resumes the same provider session and repeats that name,
+an old row can look like the beginning of a later turn. In Antigravity, a
+transcript update can also project an input and its reply while the delivery lane
+still has that turn open under its live name. Together these put new messages
+before unrelated historical rows and force the timeline to renumber those rows.
+
+Mint a fresh live turn ID across adapter restarts, since the provider session and
+its timeline persist across them. Exclude an open turn from its own successors
+using its session and provider turn ID. A retry can take up the same inbox input,
+so input overlap cannot identify a turn. A cutoff based on time or recent row
+count would also limit legitimate replay when the recorded turn has no rows yet.
