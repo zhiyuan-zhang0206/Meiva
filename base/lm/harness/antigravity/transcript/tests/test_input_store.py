@@ -72,6 +72,33 @@ def test_prompt_blocks_strip_non_whitespace_control_chars_before_hashing() -> No
     assert prompt_text_sha256(blocks) == text_sha256("abcdefgh\ti\nj\rk")
 
 
+@pytest.mark.parametrize(
+    ("sent_text", "stored_text", "canonical"),
+    [
+        ("SS\u200b\u200bE", "SSE", "SSE"),
+        ("\ufeff  \u4e2d\u6587\u200c\u200d\u2060  ", "\u4e2d\u6587", "\u4e2d\u6587"),
+        ("a\u200eb\u202ac\u202c", "ab\u202ac", "abc"),
+        ("a\x00b\x7f\tc\nd\re", "a\x1bb\tc\nd\re", "ab\tc\nd\re"),
+    ],
+)
+def test_input_binds_when_provider_strips_invisible_characters(
+    sent_text: str, stored_text: str, canonical: str
+) -> None:
+    blocks = [{"type": "text", "text": sent_text}]
+    digest = prompt_text_sha256(blocks)
+    entry = SentInput("message", 0, digest, 0)
+
+    assert digest == text_sha256(canonical)
+    assert resolved([request(canonical + "!"), request(stored_text)], entry) == {1: "message"}
+
+
+@pytest.mark.parametrize("text", ["plain text", "\u4f60\u597d \U0001f319", "a\tb\nc\rd"])
+def test_ordinary_input_hash_is_unchanged(text: str) -> None:
+    blocks = [{"type": "text", "text": text}]
+    assert prompt_text_sha256(blocks) == text_sha256(text)
+    assert resolved([request(text)], sent("existing", text)) == {0: "existing"}
+
+
 def test_a_row_is_bound_by_the_digest_of_its_whole_text_never_by_a_part_of_it() -> None:
     rows = [request("[2026-11-26 Thu 15:06:52]\n\nB"), request("B")]
     assert resolved(rows, sent("one", "B")) == {1: "one"}

@@ -9,10 +9,9 @@ from base.host.boundary.json_values import is_object_dict
 from base.lm.harness.antigravity.transcript import ParseState, parse_row
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
-from base.lm.harness.antigravity.turns.foreground import PromptTurn
 from base.lm.harness.antigravity.turns.session_events import SessionEvents
 from base.lm.harness.base_session import wait_compact_completion
-from base.lm.harness.session import BackgroundKind, SessionClosedError
+from base.lm.harness.session import SessionClosedError
 from base.lm.harness.session.failure import (
     CompactCompletion,
     CompactWhileRunningError,
@@ -169,23 +168,3 @@ class SessionOperations(SessionEvents):
             self._emit(ContextCompacted(turn_id=turn_id))
         if emit and self._compact is not None:
             self._compact.completion.mark_compacted()
-
-    def _replay_idle(self) -> None:
-        if result := self._subagents.replay_idle(
-            self._idle_replies, self._projection, self._session_id
-        ):
-            projection, replies, needed = result
-            for reply in replies:
-                self._finish_background_reply(reply)
-            timer_armed = any(
-                item.kind is BackgroundKind.SCHEDULE for item in self.background_work().items
-            )
-            self._projection = (
-                projection if needed or timer_armed or self._schedule_is_open() else None
-            )
-
-    def _observe_parent_activity(
-        self, turn: PromptTurn, rows: list[dict[str, object]] | None
-    ) -> None:
-        if rows is not None:
-            self._subagents.emit_parent_spawns(turn, rows, self._emit)

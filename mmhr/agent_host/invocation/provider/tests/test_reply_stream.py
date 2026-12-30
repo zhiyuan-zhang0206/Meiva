@@ -20,7 +20,7 @@ async def test_draft_requires_the_harness_evidence_and_an_explicitly_public_firs
     )
     for event in (
         TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nunproven", "progress"),
-        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nwrong proof", "other", "agy_foreground_record"),
+        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nwrong proof", "other"),
         TextDelta("unrelated", "MEIVA_DISPLAY_TO_USER\nwrong turn", "final", "codex_reply"),
         TextDelta("turn", "MEIVA_HIDE_FROM_USER\nprivate", "hidden", "codex_reply"),
         TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nlate prefix", "early", "codex_reply"),
@@ -33,27 +33,23 @@ async def test_draft_requires_the_harness_evidence_and_an_explicitly_public_firs
     assert received == [("final", "first "), ("final", "second")]
 
 
-async def test_antigravity_flushes_bounded_early_text_only_after_same_block_proof() -> None:
+async def test_antigravity_draft_uses_the_live_block_visibility_prefix() -> None:
     received: list[tuple[str, str]] = []
 
     async def publish(block: str, text: str) -> None:
         received.append((block, text))
 
     drafts = ProviderReplyDrafts(Harness.ANTIGRAVITY, publish)
-    proof = "agy_foreground_record"
     for event in (
-        TextDelta("turn", "MEIVA_DIS", "progress"),
-        TextDelta("turn", "PLAY_TO_USER\nWorking ", "progress"),
-        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nUnproven", "private"),
-        TextDelta("turn", "×" * (64 << 10), "overflow"),
-        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nLate", "overflow", proof),
-        TextDelta("other", "wrong turn", "progress", proof),
+        TextDelta("turn", "MEIVA_DIS", "reply"),
+        TextDelta("turn", "MEIVA_HIDE_FROM_USER\nprivate", "hidden"),
+        TextDelta("turn", "MEIVA_DISPLAY_TO_USER\nbackground", None),
+        TextDelta("other", "MEIVA_DISPLAY_TO_USER\nwrong turn", "reply"),
+        TextDelta("turn", "PLAY_TO_USER\nWorking ", "reply"),
+        TextDelta("turn", "on it.", "reply"),
     ):
         await drafts.observe(event, "turn", admitted=True)
-    assert received == []
-    await drafts.observe(TextDelta("turn", "on it", "progress", proof), "turn", admitted=True)
-    await drafts.observe(TextDelta("turn", " now.", "progress", proof), "turn", admitted=True)
-    assert received == [("progress", "Working on it"), ("progress", " now.")]
+    assert received == [("reply", "Working "), ("reply", "on it.")]
 
 
 @pytest.mark.parametrize(

@@ -4,18 +4,17 @@ import asyncio
 import json
 import os
 import sys
-from collections.abc import AsyncGenerator, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import TypeGuard
 from uuid import uuid4
 
-from base.api_contracts.harness.arp.events import ArpEvent, ToolResult
+from base.api_contracts.harness.arp.events import ArpEvent
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.config import AntigravityConfig
-from base.lm.harness.antigravity.mapping import OutputProjection
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from base.lm.harness.antigravity.session import AgySession
 from base.lm.harness.antigravity.transcript.input_store import (
@@ -23,13 +22,8 @@ from base.lm.harness.antigravity.transcript.input_store import (
     record_sent_input,
     text_sha256,
 )
-from base.lm.harness.antigravity.transcript.snapshot import (
-    PrefixReader,
-    TranscriptSnapshot,
-)
 from base.lm.harness.antigravity.transport import AgyTransport
-from base.lm.harness.antigravity.turns.foreground import PromptTurn
-from base.lm.harness.base_session import ActiveTurn, SessionAuthority, SessionBinding
+from base.lm.harness.base_session import SessionAuthority, SessionBinding
 from base.lm.harness.registry import SessionRegistry
 from base.lm.harness.session import BackgroundItem, SessionClock
 from base.lm.harness.session.transcript.record_file import RecordFile
@@ -176,9 +170,9 @@ class Harness:
         await asyncio.wait_for(self._drain, timeout=10)
 
 
-async def release_timer(harness: Harness) -> ToolResult:
+async def release_timer(harness: Harness) -> None:
     harness.release("release-tool")
-    return await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
+    await harness.wait_for_marker("timer-returned")
 
 
 def make_session(
@@ -192,9 +186,9 @@ def make_session(
     agent_id: int | None = None,
     registry: SessionRegistry | None = None,
     authority: SessionAuthority | None = None,
-    count_prefix: PrefixReader = TranscriptSnapshot.count_prefix,
     rpc_address: str | None = None,
     process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
+    on_process: Callable[[int], Awaitable[None]] | None = None,
 ) -> AgySession:
     env = {"HOME": str(tmp_path / "home")}
     clock = clock if clock is not None else system_clock()
@@ -233,38 +227,8 @@ def make_session(
         ),
         clock=clock,
         home=tmp_path / "home",
-        count_prefix=count_prefix,
+        on_process=on_process,
     )
-
-
-def streaming_session(
-    tmp_path: Path, *, session_id: str = "conv-stream", key: str = "k1"
-) -> tuple[AgySession, PromptTurn, list[ArpEvent], Path]:
-    session = make_session(tmp_path)
-    emitted: list[ArpEvent] = []
-    session._session_id = session_id
-    ticket = ActiveTurn(turn_id="turn-1", key=key, blocks=())
-    ticket.started_at = 0.0
-    turn = PromptTurn(ticket, 0, requires_output_attribution=False)
-    turn.register_request(1, key)
-    session._active, session._prompt_turn = ticket, turn
-    session._projection = OutputProjection(0, fences_replay=False, keys=[key])
-    assert session._home is not None
-    record = (
-        session._home
-        / ".gemini/antigravity-cli/brain"
-        / session_id
-        / ".system_generated/logs/transcript_full.jsonl"
-    )
-    record.parent.mkdir(parents=True, exist_ok=True)
-    _ = record.write_text(
-        json.dumps(
-            {"type": "USER_INPUT", "status": "DONE", "content": sent_request(record, key, "hello")}
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    return session, turn, emitted, record
 
 
 async def start(

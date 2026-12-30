@@ -19,7 +19,7 @@ from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.session.failure import HarnessConfigurationError
 
 
-def _make_session(tmp_path: Path, *extra_args: str, require_attribution: bool = True) -> AgySession:
+def _make_session(tmp_path: Path, *extra_args: str) -> AgySession:
     fake = Path(__file__).with_name("fake_agy.py")
     worktree_root = Path(__file__).resolve().parents[5]
     env = {
@@ -31,7 +31,6 @@ def _make_session(tmp_path: Path, *extra_args: str, require_attribution: bool = 
         cwd=tmp_path,
         executable=(sys.executable, str(fake)),
         extra_args=extra_args,
-        require_output_attribution=require_attribution,
     )
     return AgySession(
         cfg,

@@ -6,12 +6,10 @@ import pytest
 
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
-    AssistantText,
     InputInContext,
     InputLost,
     TurnCompleted,
     TurnFaulted,
-    TurnOrigin,
     TurnStarted,
 )
 from base.lm.harness.antigravity.tests.support import seed_replay_history, start
@@ -102,30 +100,5 @@ async def test_a_stop_without_a_known_error_does_not_fail_the_turn(
     try:
         await harness.session.deliver([HarnessInput.of("first", command)])
         assert not (await harness.wait_for_type(TurnCompleted)).is_error
-    finally:
-        await harness.stop()
-
-
-@pytest.mark.parametrize("order", ["native-first", "foreground-first"])
-async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order: str) -> None:
-    seed_replay_history(tmp_path)
-    harness = await start(tmp_path, resume="conv-acp")
-    try:
-        await harness.session.deliver([HarnessInput.of("first", "unresolved-attribution")])
-        first = await harness.wait_for_type(TurnCompleted)
-        assert first.text == "" and first.usage_uncertain
-        pid = harness.session.cli_pid
-        await harness.session.deliver([HarnessInput.of("second", f"usage-tie-{order}")])
-        second = await harness.wait_for_type(
-            TurnCompleted, lambda event: event.turn_id != first.turn_id
-        )
-        assert second.text == "" and second.usage_uncertain
-        assert second.stop_reason == "end_turn" and not second.is_error
-        assert [e.origin for e in harness.events if isinstance(e, TurnStarted)] == [
-            TurnOrigin.INPUT,
-            TurnOrigin.INPUT,
-        ]
-        assert not any(isinstance(e, AssistantText) for e in harness.events)
-        assert harness.session.cli_pid == pid
     finally:
         await harness.stop()

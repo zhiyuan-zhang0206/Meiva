@@ -242,7 +242,6 @@ def open_host_agy_session(
         cwd=config.workspace,
         executable=(str(config.executable),),
         skip_permissions=config.harness_skip_permissions,
-        require_output_attribution=True,
     )
     if config.model is not None:
         settings = replace(

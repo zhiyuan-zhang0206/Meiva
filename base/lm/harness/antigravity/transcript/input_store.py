@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -90,6 +91,16 @@ def text_sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _canonical_input_text(text: str) -> str:
+    # agy can omit invisible characters from USER_INPUT while preserving the submitted prompt.
+    return "".join(
+        char
+        for char in text
+        if unicodedata.category(char) != "Cf"
+        and (char in "\t\n\r" or (ord(char) >= 32 and char != "\x7f"))
+    ).strip()
+
+
 def prompt_text_sha256(blocks: Sequence[Mapping[str, object]]) -> str:
     parts: list[str] = []
     for block in blocks:
@@ -97,7 +108,7 @@ def prompt_text_sha256(blocks: Sequence[Mapping[str, object]]) -> str:
             text = block.get("text")
             if isinstance(text, str):
                 parts.append(text)
-    return text_sha256("".join(parts).strip())
+    return text_sha256(_canonical_input_text("".join(parts)))
 
 
 def prompt_image_count(blocks: Sequence[Mapping[str, object]]) -> int:
@@ -495,6 +506,7 @@ def answer_signature(row: Mapping[str, object]) -> tuple[str, int | None] | None
     body = request_body(content)
     if body is None or legacy_marker_digest(content) is not None:
         return None
+    body = _canonical_input_text(body)
     media = row.get("media")
     return text_sha256(body), None if body else len(media) if is_object_list(media) else 0
 

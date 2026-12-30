@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from base.lm.harness.antigravity.mapping import BackgroundNotice
+from base.lm.harness.antigravity.transcript.snapshot import is_record_notice
 from base.lm.harness.session.evidence.record import RecordRow
 from base.lm.harness.session.transcript.record_file import MAX_BLOCK_BYTES
 
@@ -15,7 +15,7 @@ def background_planners(
         or not offsets
         or rows[-1].offset != offsets[-1]
         or rows[-1].end - rows[0].offset > MAX_BLOCK_BYTES
-        or BackgroundNotice.from_record(dict(rows[0].fields), rows[0].offset) is None
+        or not is_record_notice(rows[0].fields)
     ):
         return ()
     planners = tuple(

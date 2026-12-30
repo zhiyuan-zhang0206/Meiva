@@ -21,3 +21,26 @@ repeating side effects when a provider wrote the command but lost or delayed the
 
 The Host continues to use native EOF shutdown and explicit interrupt for external
 front turns. Each adapter requests its own shutdown behavior through the shared lane.
+
+## Antigravity preview and record ownership
+
+The Host now reads provider records for all durable replies and publication.
+Antigravity can keep its ACP process and accept the next prompt even when
+earlier requests have pending output. In an isolated agy 1.6.5 probe, prompts
+sent during a timer wake or child callback were accepted immediately. Agy
+sometimes merged the background and foreground text in one planner and
+sometimes omitted the background reply.
+
+Attempting to reconstruct that boundary from the ordering and counters of ACP
+frames required matching echoed text, reconciling tool output and sometimes
+closing a healthy process. The preview now follows the foreground stream,
+where a late frame can be transiently visible. The provider record governs
+persistent output and model-call usage. A record change can wake the projector
+on its own, so an idle callback needs no synthetic foreground lifecycle.
+
+Agy 1.6.5 also omitted zero-width format characters from a real user input on
+disk. Normalizing the sent and recorded text symmetrically restores the
+input binding while preserving existing ordinary-text digests and the proof
+of a particular provider row.
+
+[Antigravity adapter rationale](../../../base/lm/harness/antigravity/docs/antigravity.md)

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import re
 import threading
 from bisect import bisect_left
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event
@@ -40,8 +39,6 @@ from base.lm.harness.antigravity.wire.acp import (
 )
 from base.lm.harness.session import home_in
 from base.lm.harness.session.transcript.record_file import FileRow, RecordFile, RecordPrefix
-
-PrefixReader = Callable[[str, Path | None, Event], RecordPrefix | None]
 
 _GENERIC_KEYS = ("type", "status", "source", "step_index")
 _USER_INPUT_KEYS = ("type", "status", "source", "step_index")
@@ -107,29 +104,6 @@ def projected_block_key(offsets: Sequence[int], evidence: Evidence | None) -> st
     return planner_block_key(offsets[row], field, ordinal)
 
 
-async def read_startup_prefix(
-    read: PrefixReader, session_id: str, home: Path | None
-) -> RecordPrefix | None:
-    started, cancelled = Event(), Event()
-
-    def scan() -> RecordPrefix | None:
-        started.set()
-        return None if cancelled.is_set() else read(session_id, home, cancelled)
-
-    async with asyncio.TaskGroup() as group:
-        worker = group.create_task(asyncio.to_thread(scan))
-        try:
-            return await asyncio.shield(worker)
-        except asyncio.CancelledError:
-            cancelled.set()
-            if not started.is_set():
-                _ = worker.cancel()
-            _ = await asyncio.gather(worker, return_exceptions=True)
-            raise
-        finally:
-            cancelled.set()
-
-
 def transcript_paths(conversation_id: str, *, home: Path) -> tuple[Path, Path]:
     return record_paths(cli_record_root(home), conversation_id)
 
@@ -190,6 +164,18 @@ def _keep_done_model_generic(head: str, content: str) -> bool:
     return len(content) <= _MAX_LIST_GENERIC_CHARS and (
         _TASK_LIST_RE.match(head) is not None or _SUBAGENT_LIST_RE.match(head) is not None
     )
+
+
+def is_record_notice(row: Mapping[str, object]) -> bool:
+    if row.get("type") != "SYSTEM_MESSAGE" or row.get("status") not in ("DONE", None):
+        return False
+    content = row.get("content")
+    if not isinstance(content, str):
+        return False
+    try:
+        return classify_system_message(content) is not None
+    except UnrecognisedError:
+        return False
 
 
 def _keep_system_content(row: Mapping[str, object]) -> bool:
@@ -426,6 +412,7 @@ class TranscriptSnapshot:
     fresh: FreshInputBindings | None = None
     file_id: tuple[int, int] | None = None
     matches_prefix: bool = False
+    revision: tuple[int, ...] | None = None
 
     def persist_bindings(self) -> None:
         if self.fresh is not None:
@@ -655,7 +642,7 @@ class IncrementalTranscriptReader:
         if self._offsets_tuple is None:
             self._offsets_tuple = tuple(self._offsets)
         return TranscriptSnapshot(
-            list(self._rows), self._offsets_tuple, fresh, self._file_id, matches_prefix=False
+            list(self._rows), self._offsets_tuple, fresh, self._file_id, revision=self._watch_sig
         )
 
     def _append_tail(
