@@ -4,7 +4,7 @@ import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from base.api_contracts.harness.arp.events import RateLimitObserved, ToolProgress
+from base.api_contracts.harness.arp.events import RateLimitObserved
 from base.host.boundary.json_values import is_object_dict, is_object_list
 
 type JsonObject = dict[str, object]
@@ -96,14 +96,6 @@ def model_reroute_from(params: RequestParams) -> ModelReroute | None:
     raw_reason = _as_text(params.get("reason"))
     reason = raw_reason.strip() if raw_reason and raw_reason.strip() else None
     return ModelReroute(from_model=from_model, to_model=raw_to.strip(), reason=reason)
-
-
-def mcp_tool_progress_from(params: RequestParams, *, turn_id: str) -> ToolProgress | None:
-    item_id = _as_text(params.get("itemId"))
-    message = _as_text(params.get("message"))
-    if not item_id or message is None:
-        return None
-    return ToolProgress(turn_id=turn_id, tool_use_id=item_id, message=message)
 
 
 @dataclass(frozen=True, slots=True)

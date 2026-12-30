@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TypeGuard
 from uuid import uuid4
 
-from base.api_contracts.harness.arp.events import ArpEvent, ToolResult, UnsolicitedSink
+from base.api_contracts.harness.arp.events import ArpEvent, ToolResult
 from base.clock.tests.fakes import system_clock
 from base.host.boundary.json_values import is_object_dict
 from base.host.boundary.untyped import object_of
@@ -174,7 +174,6 @@ async def release_timer(harness: Harness) -> ToolResult:
 def make_session(
     tmp_path: Path,
     *,
-    unsolicited: UnsolicitedSink | None = None,
     extra_args: tuple[str, ...] = (),
     cancel_seconds: float = 1.0,
     write_seconds: float = 1.0,
@@ -221,7 +220,6 @@ def make_session(
         binding=SessionBinding(
             agent_id=agent_id if agent_id is not None else (1 if registry is not None else None),
             registry=registry,
-            unsolicited=unsolicited,
             authority=authority,
         ),
         clock=clock,
@@ -265,7 +263,6 @@ async def start(
     *,
     pre_rows: Sequence[dict[str, object]] = (),
     resume: str | None = None,
-    unsolicited: UnsolicitedSink | None = None,
     extra_args: tuple[str, ...] = (),
     cancel_seconds: float = 1.0,
     write_seconds: float = 1.0,
@@ -289,7 +286,6 @@ async def start(
         )
     session = make_session(
         tmp_path,
-        unsolicited=unsolicited,
         extra_args=extra_args,
         cancel_seconds=cancel_seconds,
         write_seconds=write_seconds,

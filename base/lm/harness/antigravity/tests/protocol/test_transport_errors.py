@@ -13,7 +13,6 @@ from base.api_contracts.harness.arp.events import (
     TurnFaulted,
     TurnOrigin,
     TurnStarted,
-    UnsolicitedOutput,
 )
 from base.lm.harness.antigravity.tests.support import seed_replay_history, start
 from base.lm.harness.delivery import HarnessInput
@@ -110,8 +109,7 @@ async def test_a_stop_without_a_known_error_does_not_fail_the_turn(
 @pytest.mark.parametrize("order", ["native-first", "foreground-first"])
 async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order: str) -> None:
     seed_replay_history(tmp_path)
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, resume="conv-acp", unsolicited=sink.append, reply_seconds=0.2)
+    harness = await start(tmp_path, resume="conv-acp", reply_seconds=0.2)
     try:
         await harness.session.deliver([HarnessInput.of("first", "unresolved-attribution")])
         first = await harness.wait_for_type(TurnCompleted)
@@ -128,6 +126,6 @@ async def test_equal_usage_leaves_both_replies_unassigned(tmp_path: Path, order:
             TurnOrigin.INPUT,
         ]
         assert not any(isinstance(e, AssistantText) for e in harness.events)
-        assert sink == [] and harness.session.cli_pid == pid
+        assert harness.session.cli_pid == pid
     finally:
         await harness.stop()

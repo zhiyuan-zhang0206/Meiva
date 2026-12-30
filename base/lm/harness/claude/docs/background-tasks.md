@@ -5,23 +5,17 @@ the agent answers and goes idle, and the CLI reports the command's end later. Tw
 messages carry that report, and the adapter treats them differently because they
 mean different things.
 
-- `TaskNotificationMessage` is the report itself. It maps to
-  `UnsolicitedOutput(source="task-notification", text=..., tool_use_id=...)`. The adapter
-  retains the provider's call identifier and records the task ID, status, summary and output file
-  path in the event stream. What else happens depends on whether a turn is running:
-  - While one is, the running turn already received the notification in its own context, so
-    nothing more happens (recorded: a `TaskStop` inside the model's own turn). The record files it as
-    an `attachment/queued_command` row with the `task-notification` origin and a `source_uuid` the CLI
-    made up, which matches none of our inputs, so it stays part of the turn.
-  - While none is, the CLI is expected to read it and answer in a turn of its own (below), so the
-    session keeps the report and waits for that turn instead of delivering it.
+- `TaskNotificationMessage` retires the task from background tracking. With a
+  turn already running, the CLI can read the notification in that turn's context.
+  While idle, the adapter waits for the CLI to open its own turn in response to
+  a completion or failure.
 - **The CLI's own turn.** For a finished command, a failed command (non-zero exit) and a Monitor that
   ended by itself, all idle, the CLI answered the notification: `task_updated`, `task_notification`,
   `background_tasks_changed`, a fresh `init`, the answer's content, and a `ResultMessage` with
   `origin = {kind: task-notification, producer: session-task, runId}`, with no echoed user message.
   An async sub-agent's report is answered the same way. That turn is observed like any other ([delivery](../../docs/delivery.md)):
   `TurnStarted(origin=HARNESS, cause=BACKGROUND_TASK)`, its text and tools attributed to it, one
-  `TurnCompleted`. It is not read as our turn's boundary and not recorded as unsolicited output.
+  `TurnCompleted`. The provider record supplies the turn's durable output.
 - **The wait.** The gap between the notification and the first frame of that turn is a model call
   (longer when the CLI adds its own nudge). The task is already reported
   and no observed turn exists, so for that gap the session counts one `turn` item per notification
@@ -29,17 +23,10 @@ mean different things.
   whose command ran longer than the TTL before the CLI answers. A turn ends the wait of the oldest item
   when the CLI opens it with no origin or with the `task-notification` origin; a turn of ours or a timer's
   does not. After `ANSWER_WAIT_SECONDS` (120 s, several times the recorded wait) with no such turn, the
-  wait item is dropped. The report stays in the event stream only: it is never handed to a sink or
-  written to the agent as an input, because the CLI reads its own notifications.
-- **A task stopped while idle is neither waited for nor delivered.** Stopped through the CLI's
-  `stop_task` control request with the session idle, the CLI sent `task_updated(killed)` and `task_notification(stopped)`
-  and then nothing more; the next input's turn knew the task had been stopped, so the CLI carries the
-  notification into the next turn's context without a turn of its own. The session only records the report: delivering it would repeat what the CLI says
-  itself and wake the agent for a task stopped on purpose.
-- **Persistence.** The wait item is written to the session record, without an end time, with the other
-  pending work, and stays there until the CLI answers or the wait lapses. A process lost before that
-  leaves it: the next session tells the agent once what was pending (the summary line of the report)
-  and clears the record. Once answered or lapsed the item is removed.
+  wait item is dropped.
+- **A task stopped while idle.** A `task_notification(stopped)` retires the task
+  immediately. In the recorded `stop_task` sequence, the next input's turn
+  already knew the task had been stopped.
 - **Known limits.** A turn the CLI opens by itself usually carries no origin when it opens (the
   origin is only on its `Result`), so the pairing cannot tell the turn that answers a notification
   from another CLI-started parent turn, such as a Monitor's per-line event turn. Such a parent turn

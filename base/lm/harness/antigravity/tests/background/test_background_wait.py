@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,61 +13,41 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     Usage,
 )
-from base.clock.tests.fakes import clock_over
-from base.clock.tests.manual_timers import ManualTimers
 from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.lm.harness.antigravity.tests.support import (
-    Harness,
     start,
     trajectory_http_stub,
 )
 from base.lm.harness.delivery import HarnessInput, ImageBlock
 
 
-class _ProbeTimers(ManualTimers):
-    async def asleep(self, seconds: float) -> None:
-        await asyncio.sleep(seconds)
-
-
-async def _start_wait(
-    tmp_path: Path, *, watermark: int = 0, extra_args: tuple[str, ...] = ()
-) -> tuple[Harness, list[str], ManualTimers]:
-    timers = _ProbeTimers()
-    harness = await start(tmp_path, clock=clock_over(timers), extra_args=extra_args)
-    try:
-        await harness.session.deliver(
-            [replace(HarnessInput.of("wait", "reactive"), accepted_input_watermark=watermark)]
-        )
-        reply = await harness.wait_for_type(AssistantText)
-        return harness, [reply.turn_id], timers
-    except BaseException:
-        await harness.stop()
-        raise
-
-
 async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_path: Path) -> None:
-    harness, turns, clock = await _start_wait(tmp_path)
+    harness = await start(tmp_path)
     session = harness.session
     try:
+        await session.deliver([HarnessInput.of("wait", "reactive")])
+        reply = await harness.wait_for_type(AssistantText)
         turn = session._prompt_turn
         assert turn is not None
         rows = session.transcript().rows
         session._observe_parent_activity(turn, rows)
         session._background.observe_tool(
             ToolUse(
-                turns[0], "timer", "schedule", {"DurationSeconds": 120, "TimerCondition": "any"}
+                reply.turn_id,
+                "timer",
+                "schedule",
+                {"DurationSeconds": 120, "TimerCondition": "any"},
             )
         )
         session._background.observe_tool(
             ToolResult(
-                turns[0],
+                reply.turn_id,
                 "timer",
                 is_error=False,
                 content="Tool is running as a background task with task id: conv-acp/task-10",
             )
         )
-        floor = clock.monotonic() + 120
-        assert session.silence_floor_monotonic(turns) == floor
+        assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
 
         notice = {
             "status": "DONE",
@@ -80,11 +58,11 @@ async def test_conditional_timer_uses_a_real_parent_notice_as_its_wakeup(tmp_pat
         }
         rows.append({**notice, "type": "USER_INPUT"})
         session._observe_parent_activity(turn, rows)
-        assert session.silence_floor_monotonic(turns) == floor
+        assert session._background.open_timer_task_ids == {"conv-acp/task-10"}
 
         rows.append({**notice, "type": "SYSTEM_MESSAGE"})
         session._observe_parent_activity(turn, rows)
-        assert session.silence_floor_monotonic(turns) is None
+        assert not session._background.open_timer_task_ids
     finally:
         await harness.stop()
 

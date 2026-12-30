@@ -140,8 +140,7 @@ class AntigravityConfig:
     max_buffered_events: int = 256
     descendant_rpc_timeout_seconds: float = 1.5
     # meiva:note
-    # Upper bound for extending the foreground stall-watchdog silence floor for one explicit timed
-    # `schedule(DurationSeconds=...)` call; defaults to `UNBOUNDED_SCHEDULE_SECONDS` (24h).
+    # Bound the due time tracked for an explicit `schedule(DurationSeconds=...)` call.
     max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
     subagent_silence_seconds: float = SUBAGENT_SILENCE_SECONDS
     subagent_descendant_refresh_seconds: float = 5.0

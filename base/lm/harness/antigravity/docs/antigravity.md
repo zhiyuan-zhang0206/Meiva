@@ -339,8 +339,7 @@ While the old process is still handling the active prompt, a verified timer
 reply first matches by task ID. A prompt can release one eligible unidentified
 timer when the identity is distinct from expired candidates. A verified late
 reply consumes an expired identity when it is distinguishable from live
-timers. Cron-like calls retain the existing one-day bound. Timers also
-supply the session's silence floor while a prompt is active.
+timers. Cron-like calls retain the existing one-day bound.
 
 In addition to schedules, `AgySession.background_work()` collects two other
 process-owned background classes so idle eviction does not kill live work. At the harness
@@ -388,10 +387,6 @@ A foreground turn interrupt (`session/cancel`) cancels in-flight foreground
 tools without clearing already-backgrounded commands or sub-agents. Process
 retirement or restart clears all three collectors. See
 [background work](../../docs/background-work.md).
-
-The timer silence floor covers timers in the current input wave. A steer removes
-that floor from older timers while preserving their background work; the session
-exposes the floor through `silence_floor_monotonic()`.
 
 After draining frames queued before stdout EOF, a naturally observed exit code
 of zero is reported as a clean EOF and other exits as a process error. Once the CLI is gone,
@@ -478,7 +473,7 @@ A server that hangs in its handshake still runs, so it is not reported.
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
 | `descendant_rpc_timeout_seconds` | 1.5 s | Bounds the `GetAllCascadeTrajectories` metadata snapshot used to roll up active sub-agent descendants. |
-| `max_schedule_timer_seconds` | 86400 s | Caps the wait declared by any one schedule so malformed durations cannot disable stall detection indefinitely. |
+| `max_schedule_timer_seconds` | 86400 s | Caps the tracked due time of an individual schedule. |
 | `subagent_silence_seconds` | 7200 s | Caps how long an active Antigravity sub-agent holds the session without a spawn, wake, `manage_subagents(Action="list")` confirmation, or parent callback (mirrors Codex's `CHILD_SILENCE_SECONDS`), preventing orphaned sub-agents from pinning a runtime forever. |
 | `subagent_descendant_refresh_seconds` | 5 s | Base interval for single-flight `GetAllCascadeTrajectories` metadata refreshes while direct sub-agents are active. Consecutive unchanged refreshes back off exponentially up to `6x` (30 s, max shift 3: 5 s → 10 s → 20 s → 30 s) so steady-state sub-agents do not trigger polling storms over large historical conversation stores; any sub-agent tool event, callback verification, or state transition immediately resets the interval to `1x`. |
 | `background_command_ttl_seconds` | 7200 s | Caps how long a non-daemon background `run_command` task holds the session without a completion notice, still-running progress wakeup, or `manage_task` status/list confirmation. |

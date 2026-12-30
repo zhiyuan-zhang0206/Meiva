@@ -14,13 +14,12 @@ from base.api_contracts.harness.arp.events import (
     SessionFailed,
     TurnCompleted,
     TurnStarted,
-    UnsolicitedOutput,
 )
 from base.api_contracts.harness.arp.jsonl import dump_event, parse_event
 from base.api_contracts.host.transport.status import subscription_account_key
 from base.clock.tests.fakes import clock_over, system_clock
 from base.clock.tests.manual_timers import ManualTimers
-from base.lm.harness.base_session import SessionBinding
+from base.lm.harness.base_session import SessionBinding, SessionClock
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.context import context_window_from
 from base.lm.harness.claude.frames import TransportClosedError
@@ -73,14 +72,18 @@ async def _wait_for_query(transport: FakeClaudeTransport, text: str) -> None:
 
 
 async def _started_session(
-    tmp_path: Path, factory: FakeTransportFactory, *, compact_boundary_seconds: float = 0.05
+    tmp_path: Path,
+    factory: FakeTransportFactory,
+    *,
+    compact_boundary_seconds: float = 0.05,
+    clock: SessionClock | None = None,
 ) -> tuple[ClaudeSession, list[object], asyncio.Task[None]]:
     session = ClaudeSession(
         BridgeConfig(cwd=tmp_path, compact_boundary_seconds=compact_boundary_seconds),
         environ={"HOME": str(tmp_path)},
         binding=SessionBinding(),
         transport_factory=factory,
-        clock=system_clock(),
+        clock=clock if clock is not None else system_clock(),
     )
     events, drain = await _events(session)
     await session.start()
@@ -179,9 +182,20 @@ async def test_compact_refuses_after_deliver_before_the_echo(tmp_path: Path) -> 
 
 
 async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Path) -> None:
+    sleeping = asyncio.Event()
+    expire = asyncio.Event()
+
+    class AnswerTimers(ManualTimers):
+        async def asleep(self, seconds: float) -> None:
+            self.sleeps.append(seconds)
+            sleeping.set()
+            _ = await expire.wait()
+
+    timers = AnswerTimers()
     factory = FakeTransportFactory()
-    session, events, drain = await _started_session(tmp_path, factory)
+    session, _, drain = await _started_session(tmp_path, factory, clock=clock_over(timers))
     try:
+        assert not session.background_work().items
         factory.transports[-1].push(
             system_frame(
                 "task_notification",
@@ -190,10 +204,19 @@ async def test_compact_refuses_while_a_background_answer_is_pending(tmp_path: Pa
                 summary="Background command completed",
             )
         )
-        await _wait_for(events, UnsolicitedOutput)
-        assert session.background_work().items
+        _ = await asyncio.wait_for(sleeping.wait(), 2)
+        assert timers.sleeps == [120]
+        timers.advance(119)
+        (answer,) = session.background_work().items
+        assert answer.description == "the CLI did not answer yet: Background command completed"
         with pytest.raises(CompactWhileRunningError):
             await session.compact()
+        timers.advance(1)
+        changed = asyncio.Event()
+        session.on_change = changed.set
+        expire.set()
+        _ = await asyncio.wait_for(changed.wait(), 2)
+        assert not session.background_work().items
     finally:
         await _close(session, drain)
 

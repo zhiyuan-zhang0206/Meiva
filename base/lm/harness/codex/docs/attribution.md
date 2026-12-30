@@ -15,24 +15,20 @@ This also covers frames read from the same stdout write as the response.
 Startup fails explicitly if the opening buffer exceeds `max_buffered_events`.
 
 During launch, notifications without a turn ID or the matching thread ID
-cannot be attributed. The early buffer applies `max_buffered_events` to text
-and reasoning deltas while retaining control notifications. A rejected launch
+cannot be attributed. The early buffer applies `max_buffered_events` to assistant text
+deltas while retaining control notifications. A rejected launch
 discards the buffer.
 
-| Notification | Becomes |
+| Notification | Effect |
 |---|---|
-| `turn/started` while this session is starting a turn | provisional interrupt target |
-| `turn/start` response naming a turn | authoritative turn binding |
-| `turn/completed` naming our turn | `TurnCompleted` |
-| `turn/completed` naming any other turn | `UnsolicitedOutput(source="turn/completed")` carrying that turn's reply |
-| `error` with `willRetry=false` naming our turn | `TurnFaulted` |
-| `error` with `willRetry=false` naming any other turn | `UnsolicitedOutput(source="error")` |
-| any turn-scoped notification whose `threadId` is another thread | nothing |
+| `turn/started` while an input turn is starting | Provides a provisional interrupt target. |
+| `turn/start` response | Binds the authoritative provider turn ID. |
+| `turn/started` without an input turn in progress | Opens an observed `HARNESS` turn when the ID is new. |
+| `turn/completed` naming a known turn | Emits `TurnCompleted` for the bound or observed turn and settles that turn's inputs. |
+| Non-retrying `error` attributed to a turn | Emits `TurnFaulted`, except for a usage-limit error. |
+| A terminal notification whose turn is unknown | Leaves the live turn and its event stream untouched. |
 
-`UnsolicitedOutput` is recorded and handed to the session's sink; codex sessions
-are opened without one, so such a report is recorded, not delivered — the runtime
-has nothing here it must answer. A transport close is `SessionFailed`, the shape
-that says the session died rather than a turn.
-
-The rule and the three events are [[base/lm/harness/docs/attribution.md|Who
-a provider message belongs to]]; `tests/test_unsolicited.py` pins the codex half.
+A pending compaction consumes its own completion and error notifications. A
+transport close reports `SessionFailed` for the session. See
+[shared attribution](../../docs/attribution.md) and the adapter tests in
+`tests/test_attribution.py`.

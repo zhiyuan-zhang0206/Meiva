@@ -4,7 +4,6 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from base.api_contracts.harness.arp.events import TurnCompleted, Usage
-from base.host.boundary.json_values import is_object_list
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import TurnFields, assistant_text, codex_error_code
 from base.lm.harness.session import SessionTotals
@@ -17,7 +16,6 @@ class NotificationKind(StrEnum):
     USAGE = "usage"
     RATE_LIMITS = "rate_limits"
     MODEL_REROUTED = "model_rerouted"
-    MCP_TOOL_PROGRESS = "mcp_tool_progress"
     SAFETY_BUFFERING = "safety_buffering"
     AUTH_RECOVERY_STARTED = "auth_recovery_started"
     AUTH_RECOVERY_COMPLETED = "auth_recovery_completed"
@@ -34,7 +32,6 @@ _KINDS = {
     "item/agentMessage/delta": NotificationKind.TEXT_DELTA,
     "item/started": NotificationKind.ITEM_STARTED,
     "item/completed": NotificationKind.ITEM_COMPLETED,
-    "item/mcpToolCall/progress": NotificationKind.MCP_TOOL_PROGRESS,
     "thread/tokenUsage/updated": NotificationKind.USAGE,
     "account/rateLimits/updated": NotificationKind.RATE_LIMITS,
     "model/rerouted": NotificationKind.MODEL_REROUTED,
@@ -202,30 +199,12 @@ def binding(container: RequestParams, *, previous: str | None, starting: bool) -
     return Bind(name=name, discard=previous is not None and previous != name)
 
 
-# meiva:note
-# An error the server will not retry, on a turn this session is not running, is news about the
-# provider rather than a verdict on our turn: the caller routes it to the sink instead of ending a
-# wait it has nothing to do with.
-# meiva:link base/lm/harness/docs/attribution.md
 def error_report(params: RequestParams) -> ErrorReport | None:
     if bool(params.get("willRetry", False)):
         return None
     error = as_object(params.get("error"))
     message = as_text(error.get("message")) or "app-server reported an error"
     return ErrorReport(message, as_text(params.get("turnId")), codex_error_code(error))
-
-
-# meiva:note
-# The reply a completed turn carries, read out for a turn this session did not run: it is content
-# nobody here has read, and the only part of such a turn worth handing on.
-# meiva:link base/lm/harness/docs/attribution.md
-def unclaimed_text(turn: RequestParams) -> str:
-    items = turn.get("items")
-    if not is_object_list(items):
-        return ""
-    return "\n".join(
-        text for entry in items if (text := assistant_text(as_object(entry))) is not None
-    ).strip()
 
 
 # meiva:note

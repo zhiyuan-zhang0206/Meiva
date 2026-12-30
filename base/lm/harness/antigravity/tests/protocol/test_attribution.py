@@ -13,7 +13,6 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnOrigin,
     TurnStarted,
-    UnsolicitedOutput,
     Usage,
 )
 from base.clock import SYSTEM_TIMERS
@@ -52,8 +51,7 @@ async def test_native_task_reply_is_a_harness_turn_without_inbound(
     tmp_path: Path, extra_args: tuple[str, ...], cause: HarnessCause
 ) -> None:
     command, prefix = "native-HIDE", "MEIVA_HIDE_FROM_USER"
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, unsolicited=sink.append, extra_args=extra_args)
+    harness = await start(tmp_path, extra_args=extra_args)
     try:
         await harness.session.deliver([HarnessInput.of("foreground", command)])
         foreground = await harness.wait_for_type(TurnCompleted)
@@ -65,18 +63,16 @@ async def test_native_task_reply_is_a_harness_turn_without_inbound(
         assert done.text == f"{prefix}\nTIMER_PURPLE"
         assert done.usage == Usage(267, 3, 0, 30)
         assert not done.usage_uncertain
-        assert len(harness.prompts()) == 1 and sink == []
+        assert len(harness.prompts()) == 1
     finally:
         await harness.stop()
 
 
 async def test_load_discards_replay_and_sets_model_and_effort_before_prompt(tmp_path: Path) -> None:
-    sink: list[UnsolicitedOutput] = []
     seed_replay_history(tmp_path)
     harness = await start(
         tmp_path,
         resume="conv-acp",
-        unsolicited=sink.append,
         extra_args=("--test-late-load-replay",),
     )
     try:
@@ -93,7 +89,6 @@ async def test_load_discards_replay_and_sets_model_and_effort_before_prompt(tmp_
             "session/prompt",
         ]
         assert frames[2]["params"] == {"sessionId": "conv-acp", "modelId": "gemini-4-hydrogen-low"}
-        assert sink == []
     finally:
         await harness.stop()
 
@@ -111,10 +106,7 @@ async def test_load_discards_replay_and_sets_model_and_effort_before_prompt(tmp_
 async def test_subagent_completion_overlaps_a_prompt_without_using_its_usage(
     tmp_path: Path, command: str, usage: Usage
 ) -> None:
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(
-        tmp_path, unsolicited=sink.append, extra_args=("--test-native-child",), reply_seconds=1
-    )
+    harness = await start(tmp_path, extra_args=("--test-native-child",), reply_seconds=1)
     try:
         await harness.session.deliver([HarnessInput.of("seed", "child-seed")])
         seed = await harness.wait_for_type(TurnCompleted)
@@ -133,7 +125,7 @@ async def test_subagent_completion_overlaps_a_prompt_without_using_its_usage(
         assert child.text == "CHILD CALLBACK" and child.usage == Usage(267, 3, 0, 30)
         assert foreground.usage == usage
         assert foreground.usage_uncertain == command.endswith("-incomplete")
-        assert native.cause is HarnessCause.BACKGROUND_TASK and sink == []
+        assert native.cause is HarnessCause.BACKGROUND_TASK
         if command == "child-late":
             harness.release()
             await harness.wait_for_marker("child-frame-sent")
@@ -160,24 +152,19 @@ async def test_resumed_textless_turn_completes_despite_late_replay(
     tmp_path: Path, command: str
 ) -> None:
     seed_replay_history(tmp_path)
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, resume="conv-acp", unsolicited=sink.append, reply_seconds=1)
+    harness = await start(tmp_path, resume="conv-acp", reply_seconds=1)
     try:
         await harness.session.deliver([HarnessInput.of("textless", command)])
         done = await harness.wait_for_type(TurnCompleted)
         assert not done.text and done.usage_uncertain
         assert not any(isinstance(event, AssistantText) for event in harness.events)
-        assert sink == []
     finally:
         await harness.stop()
 
 
 async def test_resumed_cancel_keeps_proven_partial_text_and_usage(tmp_path: Path) -> None:
     seed_replay_history(tmp_path)
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(
-        tmp_path, resume="conv-acp", unsolicited=sink.append, extra_args=("--test-cancel-partial",)
-    )
+    harness = await start(tmp_path, resume="conv-acp", extra_args=("--test-cancel-partial",))
     try:
         await harness.session.deliver([HarnessInput.of("cancel", "hold")])
         tool = await harness.wait_for_type(ToolUse)
@@ -191,7 +178,6 @@ async def test_resumed_cancel_keeps_proven_partial_text_and_usage(tmp_path: Path
             TurnCompleted, lambda event: event.turn_id != done.turn_id
         )
         assert again.text == "OK" and harness.session.cli_pid == pid
-        assert sink == []
     finally:
         await harness.stop()
 
@@ -231,8 +217,7 @@ async def test_resumed_multi_step_command_completion(
     native_timing: str,
 ) -> None:
     seed_replay_history(tmp_path)
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, resume="conv-acp", unsolicited=sink.append, reply_seconds=0.2)
+    harness = await start(tmp_path, resume="conv-acp", reply_seconds=0.2)
     try:
         await harness.session.deliver([HarnessInput.of("first", command)])
         done = await harness.wait_for(
@@ -247,7 +232,6 @@ async def test_resumed_multi_step_command_completion(
         assert sum(isinstance(e, ToolUse) for e in harness.events) == tool_count
 
         await _assert_reused_prompt(harness, done.turn_id, native_timing=native_timing)
-        assert sink == []
     finally:
         await harness.stop()
 

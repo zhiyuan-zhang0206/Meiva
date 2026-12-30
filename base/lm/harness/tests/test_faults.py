@@ -4,8 +4,7 @@
 
 from __future__ import annotations
 
-from base.api_contracts.harness.arp.events import Usage
-from base.lm.harness.engine import HarnessTurn
+from base.api_contracts.harness.arp.events import TurnCompleted, Usage
 from base.lm.harness.faults import (
     session_recycle_reason,
 )
@@ -21,12 +20,17 @@ def turn(
     error_code: str | None = None,
     is_error: bool = True,
     interrupted: bool = False,
-) -> HarnessTurn:
-    return HarnessTurn(
+) -> TurnCompleted:
+    return TurnCompleted(
         turn_id="turn-1",
+        session_id=None,
         text=text,
         usage=Usage(input_tokens=1, output_tokens=1),
         cost_usd=None,
+        cumulative_cost_usd=None,
+        permission_denials=(),
+        num_turns=1,
+        duration_ms=0,
         subtype=subtype,
         is_error=is_error,
         interrupted=interrupted,
@@ -37,7 +41,7 @@ def turn(
     )
 
 
-def _recycles(candidate: HarnessTurn) -> bool:
+def _recycles(candidate: TurnCompleted) -> bool:
     return session_recycle_reason(candidate) is not None
 
 

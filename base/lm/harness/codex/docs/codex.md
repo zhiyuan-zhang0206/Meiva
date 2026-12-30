@@ -45,7 +45,7 @@ the command line. A Host turn names the
 | `frames.py` | the JSON-RPC wire: frames, the compact one-line encoding, what an inbound line is (`classify`), the reply-to-result rule, the two errors |
 | `requests.py` | what the session sends (`initialize`, `thread/*`, `turn/start`, `turn/steer`, `turn/interrupt`) and the frame it answers a server request with |
 | `operations.py` | operations outside a turn: the `thread/compact/start` request, pending-compaction state and process-tree gated background commands |
-| `turns.py` | what a message means and what a settled turn is: `inbound`, `item`, `binding`, `error_report`, `unclaimed_text`, `TurnRecord`, `settle` |
+| `turns.py` | what a message means and what a settled turn is: `inbound`, `item`, `binding`, `error_report`, `TurnRecord`, `settle` |
 | `mapping.py` | pure `ThreadItem` → event translation and single-pass `tokenUsage` → `Usage`/`ContextUsage` extraction |
 | `config.py` | `CodexConfig` and the command line |
 | `transport.py`/`session.py` | the explicit child environment (closed by the process owner); the adapter owns process framing and log redaction of the auth names |

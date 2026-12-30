@@ -10,7 +10,6 @@ from base.lm.harness.codex.turns import (
     error_report,
     inbound,
     settle,
-    unclaimed_text,
 )
 from base.lm.harness.session import SessionTotals
 
@@ -23,7 +22,6 @@ def test_every_read_notification_is_classified_by_its_method() -> None:
         ("thread/tokenUsage/updated", NotificationKind.USAGE),
         ("account/rateLimits/updated", NotificationKind.RATE_LIMITS),
         ("model/rerouted", NotificationKind.MODEL_REROUTED),
-        ("item/mcpToolCall/progress", NotificationKind.MCP_TOOL_PROGRESS),
         ("model/safetyBuffering/updated", NotificationKind.SAFETY_BUFFERING),
         ("modelProvider/authRecoveryStarted", NotificationKind.AUTH_RECOVERY_STARTED),
         ("modelProvider/authRecoveryCompleted", NotificationKind.AUTH_RECOVERY_COMPLETED),
@@ -72,17 +70,6 @@ def test_a_name_that_changed_mid_turn_discards_the_old_partial_state() -> None:
     bound = binding({"turn": {"id": "codex-turn-3"}}, previous="codex-turn-2", starting=True)
     assert bound is not None
     assert bound.discard is True
-
-
-def test_the_reply_of_a_foreign_turn_is_every_message_it_carries() -> None:
-    turn = {
-        "items": [
-            {"type": "agentMessage", "text": "first"},
-            {"type": "commandExecution", "id": "e1"},
-            {"type": "agentMessage", "text": "second"},
-        ]
-    }
-    assert unclaimed_text(turn) == "first\nsecond"
 
 
 def test_a_usage_report_accumulates_and_counts_a_step() -> None:

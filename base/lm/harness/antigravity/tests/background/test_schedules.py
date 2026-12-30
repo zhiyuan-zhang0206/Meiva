@@ -156,7 +156,7 @@ def test_timer_duration_parsing_caps_bounds_and_rejects_non_finite_values() -> N
         turn_id="t1",
         monotonic_now=mono,
     )
-    assert work.silence_floor_monotonic(("t1",)) == 1001.5
+    assert work.timers[0].due_monotonic == 1001.5
 
     capped = Schedules(max_timer_seconds=60.0).tool_used(
         "s2",
@@ -165,7 +165,7 @@ def test_timer_duration_parsing_caps_bounds_and_rejects_non_finite_values() -> N
         turn_id="t1",
         monotonic_now=mono,
     )
-    assert capped.silence_floor_monotonic(("t1",)) == 1060.0
+    assert capped.timers[0].due_monotonic == 1060.0
 
     for bad in (-5, True, float("inf"), "abc"):
         invalid = Schedules().tool_used(
@@ -175,7 +175,7 @@ def test_timer_duration_parsing_caps_bounds_and_rejects_non_finite_values() -> N
             turn_id="t1",
             monotonic_now=mono,
         )
-        assert invalid.silence_floor_monotonic(("t1",)) is None
+        assert not invalid.timer_ids
 
 
 def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_kill() -> None:
@@ -195,13 +195,11 @@ def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_k
         content="Tool is running as a background task with task id: conv-1/task-384",
         monotonic_now=mono + 1.0,
     )
-    assert work.silence_floor_monotonic(("t1",)) == mono + 1800.0
-    steered = work.release_silence_floor("t1")
-    assert steered.silence_floor_monotonic(("t1",)) is None
+    assert work.timer_ids == {"s1"}
     work = work.on_assistant_text("t1", monotonic_now=mono + 10.0)
     work = work.on_input("t1", monotonic_now=mono + 60.0)
     work = work.on_assistant_text("t1", monotonic_now=mono + 65.0)
-    assert work.silence_floor_monotonic(("t1",)) == mono + 1800.0
+    assert work.timer_ids == {"s1"}
 
     work = work.tool_used(
         "k-other",
@@ -211,7 +209,7 @@ def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_k
         monotonic_now=mono + 70.0,
     )
     work = work.tool_returned("k-other", is_error=False, now=NOW, monotonic_now=mono + 71.0)
-    assert work.silence_floor_monotonic(("t1",)) == mono + 1800.0
+    assert work.timer_ids == {"s1"}
 
     work = work.tool_used(
         "k-fail",
@@ -221,7 +219,7 @@ def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_k
         monotonic_now=mono + 72.0,
     )
     work = work.tool_returned("k-fail", is_error=True, now=NOW, monotonic_now=mono + 73.0)
-    assert work.silence_floor_monotonic(("t1",)) == mono + 1800.0
+    assert work.timer_ids == {"s1"}
 
     work = work.tool_used(
         "k-ok",
@@ -231,10 +229,10 @@ def test_async_timer_survives_unconditional_activity_and_clears_on_manage_task_k
         monotonic_now=mono + 74.0,
     )
     work = work.tool_returned("k-ok", is_error=False, now=NOW, monotonic_now=mono + 75.0)
-    assert work.silence_floor_monotonic(("t1",)) is None
+    assert not work.timer_ids
 
 
-def test_conditional_timer_evicts_on_early_wakeup_and_floors_are_isolated_per_turn() -> None:
+def test_conditional_timer_evicts_on_early_wakeup() -> None:
     mono = 100.0
     work = Schedules()
     work = work.tool_used(
@@ -251,16 +249,15 @@ def test_conditional_timer_evicts_on_early_wakeup_and_floors_are_isolated_per_tu
         content="Tool is running as a background task with task id: conv-1/task-10",
         monotonic_now=mono + 1.0,
     )
-    assert work.silence_floor_monotonic(("t1",)) == mono + 1800.0
-    assert work.silence_floor_monotonic(("t1", "t2")) is None
+    assert work.timer_ids == {"s1"}
 
     after_input = work.on_input("t1", monotonic_now=mono + 30.0)
-    assert after_input.silence_floor_monotonic(("t1",)) is None
+    assert not after_input.timer_ids
 
     after_tool = work.tool_used(
         "r1", "read_file", {"Path": "/x"}, turn_id="t1", monotonic_now=mono + 30.0
     )
-    assert after_tool.silence_floor_monotonic(("t1",)) is None
+    assert not after_tool.timer_ids
 
     uncond = Schedules().tool_used(
         "u1",
@@ -272,14 +269,10 @@ def test_conditional_timer_evicts_on_early_wakeup_and_floors_are_isolated_per_tu
     uncond = uncond.tool_returned(
         "u1", is_error=False, now=NOW, content="task id: conv-1/task-11", monotonic_now=mono + 1.0
     )
-    assert uncond.silence_floor_monotonic(("t1",)) == mono + 60.0
-    assert (
-        uncond.on_assistant_text("t1", monotonic_now=mono + 65.0).silence_floor_monotonic(("t1",))
-        is None
-    )
-    assert (
-        uncond.finish_turn("t1", now=0, monotonic_now=mono).silence_floor_monotonic(("t1",)) is None
-    )
+    assert uncond.timer_ids == {"u1"}
+    assert not uncond.on_assistant_text("t1", monotonic_now=mono + 65.0).timer_ids
+    detached = uncond.finish_turn("t1", now=NOW, monotonic_now=mono)
+    assert not detached.timer_ids and detached.has_detached
 
 
 def test_parent_schedule_tasks_filters_to_schedule_launch_rows() -> None:

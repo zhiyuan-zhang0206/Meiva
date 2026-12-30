@@ -12,7 +12,6 @@ from base.api_contracts.harness.arp.events import (
     AckSignal,
     ContextCompacted,
     HarnessCause,
-    InterruptConfirmed,
     RateLimitObserved,
     SessionFailed,
     SessionStarted,
@@ -22,7 +21,6 @@ from base.api_contracts.harness.arp.events import (
     ToolUse,
     TurnOrigin,
     TurnStarted,
-    UnsolicitedOutput,
     eof_reason,
 )
 from base.clock.recurring import cron_fire_after
@@ -58,7 +56,7 @@ from base.lm.harness.claude.delivery import (
     key_uuid,
     user_message,
 )
-from base.lm.harness.claude.fields import origin_kind, task_id
+from base.lm.harness.claude.fields import origin_kind, task_id, text
 from base.lm.harness.claude.frames import TransportClosedError
 from base.lm.harness.claude.inbound import (
     AwaitedAnswer,
@@ -581,19 +579,20 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         return turn is not None and (turn_id is None or turn_id == turn.turn_id)
 
     def _handle_task_notification(self, message: dict[str, object]) -> None:
-        self._background = self._background.reported(task_id(message))
-        events = map_message(message, turn_id=None)
-        for event in events:
-            self._emit(event)
-        report = next((event for event in events if isinstance(event, UnsolicitedOutput)), None)
-        if self._open is None and report is not None and message.get("status") != "stopped":
-            self._expect_answer(task_id(message), report.text)
+        reported_id = task_id(message)
+        self._background = self._background.reported(reported_id)
+        if self._open is not None or message.get("status") == "stopped":
+            return
+        summary = text(message.get("summary"))
+        output_file = text(message.get("output_file"))
+        if not summary:
+            summary = f"Output file: {output_file}" if output_file else f"task {reported_id}"
+        self._expect_answer(summary.splitlines()[0])
 
-    def _expect_answer(self, task_id: str, report: str) -> None:
+    def _expect_answer(self, summary: str) -> None:
         deadline = self._clock.now().timestamp() + ANSWER_WAIT_SECONDS
-        summary = report.splitlines()[1:2] or [f"task {task_id}"]
         item = BackgroundItem(
-            BackgroundKind.TURN, describe(f"the CLI did not answer yet: {summary[0]}")
+            BackgroundKind.TURN, describe(f"the CLI did not answer yet: {summary}")
         )
         awaited = AwaitedAnswer(item, deadline)
         self._answering = (*self._answering, awaited)
@@ -723,8 +722,6 @@ class ClaudeSession(BaseHarnessSession[BridgeConfig]):
         if session_recycle_reason(completed) is not None:
             self._auth_invalidated = True
         self._emit(completed)
-        if completed.interrupted:
-            self._emit(InterruptConfirmed(turn.turn_id, self.generation))
         self._observed.discard(turn.turn_id)
 
     def _is_compact_result(self, fields: ResultFields) -> bool:

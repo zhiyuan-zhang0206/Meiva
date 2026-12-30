@@ -97,11 +97,3 @@ class TurnStarted:
     record_reply: int | None = None
     provider_turn_id: str | None = None
     type: Literal["turn_started"] = field(default="turn_started", kw_only=True)
-
-
-@with_config(ARP_CONFIG)
-@dataclass(frozen=True, slots=True)
-class InterruptConfirmed:
-    turn_id: Nonempty
-    generation: int
-    type: Literal["interrupt_confirmed"] = field(default="interrupt_confirmed", kw_only=True)

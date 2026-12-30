@@ -16,7 +16,6 @@ from base.api_contracts.harness.arp.events import (
     TextDelta,
     ToolResult,
     ToolUse,
-    UnsolicitedOutput,
     Usage,
 )
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -129,8 +128,7 @@ def map_message(
     streamed: StreamedMessage | None = None,
 ) -> list[ArpEvent]:
     frame_type = message.get("type")
-    is_task_notification = frame_type == "system" and message.get("subtype") == "task_notification"
-    if not is_task_notification and is_subagent_message(message):
+    if is_subagent_message(message):
         return []
     if frame_type == "stream_event":
         return _stream(message, turn_id, streamed or StreamedMessage())
@@ -227,8 +225,6 @@ def _system(message: Mapping[str, object], turn_id: str | None) -> list[ArpEvent
     subtype = message.get("subtype")
     if subtype == "compact_boundary":
         return [ContextCompacted(turn_id=turn_id)]
-    if subtype == "task_notification":
-        return _task_notification(message)
     if subtype != "init":
         return []
     return [
@@ -399,24 +395,6 @@ def _unified_rate_limit_windows(
             )
         )
     return events
-
-
-def _task_notification(message: Mapping[str, object]) -> list[ArpEvent]:
-    task_id = text(message.get("task_id")) or "unknown"
-    status = text(message.get("status")) or "unknown"
-    lines = [f"Background task {task_id} reported {status}."]
-    summary = text(message.get("summary"))
-    if summary:
-        lines.append(summary)
-    output_file = text(message.get("output_file"))
-    if output_file:
-        lines.append(f"Output file: {output_file}")
-    return [
-        UnsolicitedOutput(
-            source="task-notification",
-            text="\n".join(lines),
-        )
-    ]
 
 
 # meiva:note

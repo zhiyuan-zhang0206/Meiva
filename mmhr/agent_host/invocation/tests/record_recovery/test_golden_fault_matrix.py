@@ -32,10 +32,7 @@ from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemStatus,
 )
 from base.api_contracts.harness.arp.events import (
-    ModelRerouted,
     RateLimitObserved,
-    ToolProgress,
-    is_droppable,
 )
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -55,7 +52,6 @@ from base.lm.harness.claude.transcript.window import EntryParser as ClaudeEntryP
 from base.lm.harness.claude.transcript.window import project_record_path
 from base.lm.harness.codex.notifications import (
     auth_recovery_from,
-    mcp_tool_progress_from,
     model_reroute_from,
     rate_limits_from,
     safety_buffering_from,
@@ -450,15 +446,7 @@ def _check_codex_0180_frame(method: str, params: dict[str, object]) -> str | Non
     if method == "model/rerouted":
         reroute = model_reroute_from(params)
         assert reroute is not None and reroute.to_model == "gpt-6-safe"
-        assert isinstance(ModelRerouted("t-1", "gpt-6", "gpt-6-safe", "capacity"), ModelRerouted)
         return "reroute"
-    if method == "item/mcpToolCall/progress":
-        progress = mcp_tool_progress_from(params, turn_id="t-1")
-        assert progress == ToolProgress(
-            turn_id="t-1", tool_use_id="call_lab_01", message="50% done"
-        )
-        assert is_droppable(progress) is True
-        return "progress"
     if method == "model/safetyBuffering/updated":
         assert safety_buffering_from(params).model == "gpt-6-safe"
         return "buffering"
@@ -479,7 +467,6 @@ def _verify_codex_0180_notifications(stream_path: Path) -> None:
     assert seen == {
         "rate_limit",
         "reroute",
-        "progress",
         "buffering",
         "modelProvider/authRecoveryStarted",
         "modelProvider/authRecoveryCompleted",

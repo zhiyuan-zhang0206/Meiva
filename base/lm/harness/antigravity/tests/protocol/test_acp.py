@@ -14,14 +14,12 @@ from base.api_contracts.harness.arp.events import (
     InputLost,
     InputReceived,
     InputRejected,
-    InterruptConfirmed,
     SessionFailed,
     ToolResult,
     ToolUse,
     TurnCompleted,
     TurnFaulted,
     TurnStarted,
-    UnsolicitedOutput,
     Usage,
 )
 from base.host.boundary.json_values import is_object_dict
@@ -101,7 +99,10 @@ async def test_cancel_keeps_process_and_next_turn_works(
         assert cancel == [
             {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "conv-acp"}}
         ]
-        _ = await harness.wait_for_type(InterruptConfirmed)
+        cancelled = await harness.wait_for_type(
+            TurnCompleted, lambda event: event.turn_id == tool.turn_id
+        )
+        assert cancelled.interrupted
         assert harness.session.background_work().items
         timer = await release_timer(harness)
         assert timer.turn_id == timer_turn.turn_id and not timer.is_error
@@ -127,8 +128,7 @@ async def test_cancel_keeps_process_and_next_turn_works(
 
 
 async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path) -> None:
-    sink: list[UnsolicitedOutput] = []
-    harness = await start(tmp_path, unsolicited=sink.append)
+    harness = await start(tmp_path)
     try:
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         done = await harness.wait_for_type(TurnCompleted)
@@ -153,7 +153,7 @@ async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path
         new = await harness.wait_for_type(
             TurnCompleted, lambda e: e.text == "OK" and e.turn_id != done.turn_id
         )
-        assert background.text == "BACKGROUND" and sink == []
+        assert background.text == "BACKGROUND"
         assert new.text == "OK" and new.usage == Usage(40, 3, 0, 30)
         assert not harness.session.background_work().items
         assert len(harness.prompts()) == 2
@@ -217,7 +217,6 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Pa
         _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
         assistant = await harness.wait_for_type(AssistantText, lambda e: e.text == "FOREGROUND")
         assert assistant.turn_id == foreground_turn_id
-        assert not any(isinstance(e, UnsolicitedOutput) for e in harness.events)
         assert harness.session.background_work().items
         harness.release()
         harness.release("release-front-result")
