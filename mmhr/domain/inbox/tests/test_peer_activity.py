@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from shlex import quote
 from sqlite3 import Connection
 from uuid import UUID
 
@@ -122,6 +125,21 @@ def _tool(
     [
         ("Bash", '{"command":"git status --short"}', "completed", "idle"),
         (
+            "command",
+            '["/bin/zsh","-lc","cd /tmp && git status && gh pr checks"]',
+            "completed",
+            "idle",
+        ),
+        ("list_dir", "{}", "completed", "idle"),
+        ("meiva.ui.set_steps", "{}", "completed", "idle"),
+        ("grep_search", "{}", "completed", "substantive"),
+        ("command", "cd /tmp && git diff | head -20", "completed", "substantive"),
+        ("command", "tail -40 service.log", "completed", "idle"),
+        ("command", "gh pr checks | jq '.[]'", "completed", "idle"),
+        ("command", "sqlite3 -readonly state.db 'select id from item'", "completed", "substantive"),
+        ("command", "python -c 'import meiva; meiva.agents.list_agents()'", "completed", "idle"),
+        ("command", "cqlsh --diagnose", "completed", "substantive"),
+        (
             "Bash",
             '{"command":"git merge-tree --write-tree HEAD main >/tmp/fixture"}',
             "completed",
@@ -228,3 +246,53 @@ def test_owner_exclusion_keeps_ordinary_metrics(tmp_path: Path) -> None:
     assert result.peer_activity is not None
     assert result.peer_activity.agents == ()
     assert result.metrics.turns == 1
+
+
+def test_nested_shell_preserves_each_literal_sdk_send(tmp_path: Path) -> None:
+    db = tmp_path / str(_AGENT) / "agent.db"
+    db.parent.mkdir()
+    AGENT_DB.ensure(db, darwin=False, timeout_s=2)
+    code = (
+        "from meiva.agents import send_message as send\n"
+        "target = 101\nkey = 'first-send'\n"
+        f"send(agent_id=target, content={_PRIVATE_BODY!r}, operation_key=key)\n"
+        f"send('{_SENDER}', {_PRIVATE_BODY!r}, operation_key='second-send')"
+    )
+    inner = f"uv run python -u -c{quote(code)}"
+    args = json.dumps({"argv": ["/bin/zsh", "-lc", inner]})
+    with AGENT_DB.write(db, darwin=False, timeout_s=2) as conn:
+        _turn(conn, "fixture-turn", _START, _END)
+        _input(conn, "peer", "coordination", 0, 0)
+        _tool(conn, "command", args, _START)
+        _ = conn.execute(
+            "UPDATE timeline_items SET created_at = ? WHERE kind = 'tool_call_output'",
+            (_END.isoformat(),),
+        )
+    result = read_local_fleet_activity(tmp_path, observed_at=_END, include_peer_activity=True)
+    assert result.peer_activity is not None
+    (agent,) = result.peer_activity.agents
+    assert [send.recipient for send in agent.sends] == [101, _SENDER]
+    assert all(send.ended_at == _END for send in agent.sends)
+    assert len({send.operation for send in agent.sends}) == 2
+    assert "first-send" not in result.peer_activity.model_dump_json()
+
+
+def test_peer_tail_adds_clock_slack_to_database_mtime_cutoff(tmp_path: Path) -> None:
+    db = tmp_path / str(_AGENT) / "agent.db"
+    db.parent.mkdir()
+    AGENT_DB.ensure(db, darwin=False, timeout_s=2)
+    with AGENT_DB.write(db, darwin=False, timeout_s=2) as conn:
+        _turn(conn, "fixture-turn", _START, _END)
+        _input(conn, "peer", "coordination", 0, 0)
+    since = _START + timedelta(seconds=59)
+    mtime = (_START - timedelta(seconds=1, milliseconds=1)).timestamp()
+    os.utime(db, (mtime, mtime))
+    newer = read_local_fleet_activity(
+        tmp_path,
+        since=since,
+        observed_at=since + timedelta(minutes=2),
+        include_peer_activity=True,
+    )
+    assert newer.peer_activity is not None
+    assert newer.peer_activity.agents[0].receipts[0].received_at == _START
+    assert newer.metrics.turns == 0

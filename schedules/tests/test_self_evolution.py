@@ -418,7 +418,7 @@ def test_non_message_trigger_writes_three_private_files_and_holds_offline_cursor
     assert summary.unavailable_hosts == ["node-b"]
     manifest = BatchManifest.model_validate_json((target / job.MANIFEST_FILENAME).read_bytes())
     assert summary.peer_activity.coverage == manifest.peer_activity
-    assert manifest.peer_activity.method_version == "projected-peer-v1"
+    assert manifest.peer_activity.method_version == "projected-peer-v2"
     assert summary.peer_activity.turns.idle_rate is None
     assert summary.question_answers.model_dump() == {
         "overall": {"total_answers": 0, "direct_approvals": 0, "direct_approval_rate": None},

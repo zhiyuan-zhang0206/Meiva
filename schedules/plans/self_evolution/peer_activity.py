@@ -31,7 +31,10 @@ _SEND_SLOP = timedelta(seconds=3)
 _CLOCK_JITTER = timedelta(milliseconds=50)
 
 type Match = Literal["operation_key", "target_time", "send_time", "active_turn", "unmatched"]
-type Continuation = Literal["same_turn", "next_harness_turn", "unobserved", "provisional"]
+type Continuation = Literal[
+    "same_turn", "next_harness_turn", "no_work", "unobserved", "provisional"
+]
+_SEND_MATCHES = frozenset({"operation_key", "target_time", "send_time"})
 
 
 class _Summary(BaseModel):
@@ -90,6 +93,9 @@ class PeerDeliveryBreakdown(_Summary):
     continuation: dict[str, int]
     worker_continuation: dict[str, int]
     worker_continuation_rate: float | None
+    worker_strong_link_continuation_rate: float | None
+    worker_active_turn_continuation_rate: float | None
+    worker_continuation_by_match: dict[str, dict[str, int]]
     progress_candidates: int
     audited_progress: None = None
     per_birth_message_count: dict[str, int]
@@ -229,7 +235,12 @@ def _turn_breakdown(
 
 
 def _within(send: PeerSend, receipt: PeerReceipt, slop: timedelta) -> bool:
-    return send.sent_at is not None and abs(send.sent_at - receipt.received_at) <= slop
+    start = send.sent_at
+    end = send.ended_at
+    if start is None:
+        return end is not None and abs(end - receipt.received_at) <= slop
+    end = max(start, end) if end is not None else start
+    return start - slop <= receipt.received_at <= end + slop
 
 
 def _sending_turn(
@@ -252,14 +263,13 @@ def _sending_turn(
     exact_turns = {send.turn_key for send in exact}
     if len(exact_turns) == 1:
         return origin.turns.get(next(iter(exact_turns))), "operation_key"
+    timed = [send for send in candidates if send.operation in {None, receipt.operation}]
     timed_targets = [
-        send
-        for send in candidates
-        if send.recipient in targets and _within(send, receipt, _TARGET_SLOP)
+        send for send in timed if send.recipient in targets and _within(send, receipt, _TARGET_SLOP)
     ]
     if len(timed_targets) == 1:
         return origin.turns.get(timed_targets[0].turn_key), "target_time"
-    near = [send for send in candidates if _within(send, receipt, _SEND_SLOP)]
+    near = [send for send in timed if _within(send, receipt, _SEND_SLOP)]
     if len(near) == 1:
         return origin.turns.get(near[0].turn_key), "send_time"
     active = [
@@ -271,11 +281,11 @@ def _sending_turn(
 
 
 def _continuation(
-    receipt: PeerReceipt, turn: PeerTurn | None, mature_through: datetime, match: Match
+    receipt: PeerReceipt, turn: PeerTurn | None, mature_through: datetime
 ) -> Continuation:
     if receipt.received_at > mature_through:
         return "provisional"
-    if turn is None or match == "active_turn":
+    if turn is None:
         return "unobserved"
     if turn.last_work_at is not None and turn.last_work_at >= receipt.received_at - _CLOCK_JITTER:
         return "same_turn"
@@ -284,7 +294,12 @@ def _continuation(
         and receipt.received_at < turn.followup_work_at <= receipt.received_at + PEER_ACTIVITY_TAIL
     ):
         return "next_harness_turn"
-    return "unobserved"
+    uncertain_at = turn.last_uncertain_work_at
+    if not turn.work_observed or (
+        uncertain_at is not None and uncertain_at >= receipt.received_at - _CLOCK_JITTER
+    ):
+        return "unobserved"
+    return "no_work"
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +348,9 @@ class _Deliveries:
     worker_matches: Counter[str] = field(default_factory=Counter)
     continuation: Counter[str] = field(default_factory=Counter)
     worker_continuation: Counter[str] = field(default_factory=Counter)
+    worker_continuation_by_match: dict[Match, Counter[str]] = field(
+        default_factory=lambda: defaultdict(Counter)
+    )
     births: Counter[UUID] = field(default_factory=Counter)
     progress: Counter[str] = field(default_factory=Counter)
 
@@ -351,7 +369,7 @@ class _Deliveries:
             mature_before is None or not mature_before < receipt.received_at <= mature_at
         ):
             return None
-        continuation = _continuation(receipt, turn, mature_at, match)
+        continuation = _continuation(receipt, turn, mature_at)
         worker = source.agent.role == "worker"
         if current:
             self.matches[match] += 1
@@ -366,6 +384,7 @@ class _Deliveries:
         self.continuation[continuation] += 1
         if worker:
             self.worker_continuation[continuation] += 1
+            self.worker_continuation_by_match[match][continuation] += 1
             if (
                 continuation in {"same_turn", "next_harness_turn"}
                 and receipt.candidate == "progress"
@@ -375,6 +394,11 @@ class _Deliveries:
 
     def result(self) -> PeerDeliveryBreakdown:
         counts = self.worker_continuation
+        by_match = self.worker_continuation_by_match
+        strong: Counter[str] = Counter()
+        for match, outcomes in by_match.items():
+            if match in _SEND_MATCHES:
+                strong.update(outcomes)
         distribution = Counter(
             str(count) if count < 6 else "6-9" if count < 10 else "10+"
             for count in self.births.values()
@@ -389,13 +413,22 @@ class _Deliveries:
             worker_sender_match=dict(sorted(self.worker_matches.items())),
             continuation=dict(sorted(self.continuation.items())),
             worker_continuation=dict(sorted(counts.items())),
-            worker_continuation_rate=_rate(
-                counts["same_turn"] + counts["next_harness_turn"],
-                counts.total() - counts["provisional"],
+            worker_continuation_rate=_continuation_rate(counts),
+            worker_strong_link_continuation_rate=_continuation_rate(strong),
+            worker_active_turn_continuation_rate=_continuation_rate(
+                by_match.get("active_turn", Counter())
             ),
+            worker_continuation_by_match={
+                key: dict(sorted(value.items())) for key, value in sorted(by_match.items())
+            },
             progress_candidates=self.progress["progress"],
             per_birth_message_count=dict(sorted(distribution.items())),
         )
+
+
+def _continuation_rate(outcomes: Counter[str]) -> float | None:
+    continued = outcomes["same_turn"] + outcomes["next_harness_turn"]
+    return _rate(continued, continued + outcomes["no_work"])
 
 
 def _delivery_breakdown(
@@ -514,7 +547,7 @@ def summarize_peer_activity(
     confirmed = {
         (item.sender.agent.agent, item.turn.turn_key)
         for item in sent
-        if item.sender is not None and item.turn is not None and item.match == "operation_key"
+        if item.sender is not None and item.turn is not None and item.match in _SEND_MATCHES
     }
     turns = _turn_breakdown(origins, observed, samples, confirmed)
     deliveries = _delivery_breakdown(origins, sent, samples)

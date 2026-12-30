@@ -32,6 +32,7 @@ from base.api_contracts.host.agents.peer_activity import (
 from base.host.boundary.untyped import object_of
 from mmhr.domain.inbox.peer_activity_tools import (
     PEER_TOOL_BODY_LIMIT,
+    ToolEvidence,
     agent_id,
     is_probe,
     operation_digest,
@@ -48,9 +49,10 @@ _INPUT_ROWS = TypeAdapter(list[tuple[int, str, str, str, str | None, str, str | 
 _TURN_ROWS = TypeAdapter(
     list[tuple[str, str, str, ActivityTime | None, ActivityTime | None, str | None, str | None]]
 )
-_TOOL_ROWS = TypeAdapter(
-    list[tuple[str, str, str | None, str | None, str, str, str, str | None, bool | None]]
-)
+type _ToolRow = tuple[
+    str, str, str | None, str | None, str, str, str, str | None, bool | None, str | None
+]
+_TOOL_ROWS: TypeAdapter[list[_ToolRow]] = TypeAdapter(list[_ToolRow])
 _USAGE_ROWS = TypeAdapter(
     list[
         tuple[
@@ -157,6 +159,8 @@ class _Turn:
     effective: bool = False
     substantial: bool = False
     uncertain: bool = False
+    work_uncertain: bool = False
+    uncertain_work_at: list[datetime] = field(default_factory=list)
     artifacts: int = 0
 
 
@@ -303,7 +307,8 @@ def _scan_timeline_rows(conn: Connection, window: PeerWindow, turns: dict[str, _
         """
         SELECT i.turn_id, i.kind, i.source, COALESCE(i.started_at, i.created_at), substr(i.payload, 1, ?),
             i.meta_json, CASE WHEN length(i.payload) > ? THEN 'truncated' ELSE i.body_state END,
-            o.status, json_extract(o.meta_json, '$.tool_is_error')
+            o.status, json_extract(o.meta_json, '$.tool_is_error'),
+            COALESCE(o.ended_at, o.created_at, i.ended_at)
         FROM host_projected_turns t
         JOIN timeline_items i ON i.turn_id = t.turn_key
         LEFT JOIN timeline_items o ON o.seq = (
@@ -326,10 +331,10 @@ def _scan_timeline_rows(conn: Connection, window: PeerWindow, turns: dict[str, _
 
 
 def _observe_timeline(
-    rows: list[tuple[str, str, str | None, str | None, str, str, str, str | None, bool | None]],
+    rows: list[_ToolRow],
     turns: dict[str, _Turn],
 ) -> None:
-    for key, kind, source, at, payload, meta, body, result, error in rows:
+    for key, kind, source, at, payload, meta, body, result, error, ended in rows:
         if key not in turns:
             continue
         turn = turns[key]
@@ -338,23 +343,61 @@ def _observe_timeline(
             reply = reply_evidence(payload, meta, source)
             turn.effective |= reply.visible
             turn.substantial |= reply.substantive
-            turn.uncertain |= reply.unavailable or body != "available"
+            if reply.unavailable or body != "available":
+                turn.uncertain = True
+                _record_uncertain_work(turn, _activity_time(at))
             continue
         tool = tool_evidence(source, payload, available=body == "available")
-        when = _activity_time(at)
-        if tool.kind == "send":
-            turn.sends.append(
-                PeerSend(
-                    turn_key=key, sent_at=when, operation=tool.operation, recipient=tool.recipient
-                )
-            )
-        if result == "completed" and not error and tool.kind in {"effect", "send", "verification"}:
-            turn.effective |= tool.kind in {"effect", "send"}
-            turn.substantial |= tool.kind == "verification"
-            if when is not None and tool.kind != "send":
-                turn.work_at.append(when)
-        elif tool.kind != "routine":
-            turn.uncertain = True
+        _observe_tool(
+            turn,
+            tool,
+            _activity_time(at),
+            _activity_time(ended),
+            success=result == "completed" and not error,
+        )
+
+
+def _observe_tool(
+    turn: _Turn,
+    tool: ToolEvidence,
+    started: datetime | None,
+    ended: datetime | None,
+    *,
+    success: bool,
+) -> None:
+    turn.sends.extend(
+        PeerSend(
+            turn_key=turn.key,
+            sent_at=started,
+            ended_at=ended,
+            operation=send.operation,
+            recipient=send.recipient,
+        )
+        for send in tool.sends
+    )
+    if tool.kind == "routine":
+        return
+    if tool.kind == "send":
+        turn.effective |= success
+        turn.uncertain |= not success
+        return
+    if not success or tool.kind == "unknown":
+        turn.uncertain = True
+        _record_uncertain_work(turn, started)
+        return
+    turn.effective |= tool.kind == "effect"
+    turn.substantial |= tool.kind in {"verification", "other"}
+    if started is not None and tool.kind in {"effect", "verification"}:
+        turn.work_at.append(started)
+    else:
+        _record_uncertain_work(turn, started)
+
+
+def _record_uncertain_work(turn: _Turn, started: datetime | None) -> None:
+    if started is None:
+        turn.work_uncertain = True
+    else:
+        turn.uncertain_work_at.append(started)
 
 
 def _action(turn: _Turn) -> PeerAction:
@@ -371,9 +414,10 @@ def _action(turn: _Turn) -> PeerAction:
     return "substantive" if turn.substantial else "idle"
 
 
-def _followup(turn: _Turn, next_turns: list[_Turn], after: int) -> datetime | None:
+def _followup(turn: _Turn, next_turns: list[_Turn], after: int) -> tuple[datetime | None, bool]:
     if turn.ended is None or turn.session is None:
-        return None
+        return None, False
+    complete = True
     for index in range(after, len(next_turns)):
         other = next_turns[index]
         if other.started is None or other.started < turn.ended:
@@ -382,12 +426,26 @@ def _followup(turn: _Turn, next_turns: list[_Turn], after: int) -> datetime | No
             break
         if other.inputs or other.origin == "input":
             break
-        if other.session == turn.session and other.work_at:
-            return min(other.work_at)
-    return None
+        if other.session == turn.session:
+            if other.work_at:
+                return min(other.work_at), complete
+            complete &= _has_complete_work_trace(other) and not other.uncertain_work_at
+    return None, complete
 
 
-def _project_turn(turn: _Turn, followup: datetime | None, observed_at: datetime) -> PeerTurn | None:
+def _has_complete_work_trace(turn: _Turn) -> bool:
+    return (
+        turn.status == "completed"
+        and turn.started is not None
+        and turn.ended is not None
+        and (turn.artifacts > 0 or turn.ended - turn.started <= _MAX_SILENT_TURN)
+        and not turn.work_uncertain
+    )
+
+
+def _project_turn(
+    turn: _Turn, followup: tuple[datetime | None, bool], observed_at: datetime
+) -> PeerTurn | None:
     end = turn.ended or turn.started
     if end is None:
         return None
@@ -401,7 +459,11 @@ def _project_turn(turn: _Turn, followup: datetime | None, observed_at: datetime)
         action="uncertain" if len(sources) > 32 else _action(turn),
         sources=tuple(sources[:32]),
         last_work_at=max((at for at in turn.work_at if at <= observed_at), default=None),
-        followup_work_at=followup,
+        followup_work_at=followup[0],
+        work_observed=_has_complete_work_trace(turn) and followup[1],
+        last_uncertain_work_at=max(
+            (at for at in turn.uncertain_work_at if at <= observed_at), default=None
+        ),
     )
 
 
@@ -508,6 +570,7 @@ def scan_peer_agent(
     if timeline_rows > _ROWS_PER_AGENT or len(inputs) > _ROWS_PER_AGENT:
         for turn in turns.values():
             turn.uncertain = True
+            turn.work_uncertain = True
         saturated += int(timeline_rows > _ROWS_PER_AGENT)
     return AgentPeerScan(
         agent=agent,
@@ -563,7 +626,7 @@ def _project_turns(
     for index, turn in enumerate(ordered):
         if any(excludes(item.source) for item in turn.inputs):
             continue
-        followup = _followup(turn, ordered, index + 1) if turn.sends else None
+        followup = _followup(turn, ordered, index + 1)
         fact = _project_turn(turn, followup, observed_at)
         if fact is not None:
             result.append(fact)

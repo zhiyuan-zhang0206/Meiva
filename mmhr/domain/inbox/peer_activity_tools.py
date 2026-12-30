@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
-import shlex
+from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Literal
@@ -13,8 +13,15 @@ from uuid import UUID
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from base.agents.messages.reply_intent import evaluate_assistant_payload_visibility
+from mmhr.domain.inbox.peer_activity_shell import (
+    ShellKind,
+    argument_text,
+    python_sources,
+    shell_command,
+    shell_kind,
+)
 
-type ToolKind = Literal["send", "effect", "verification", "routine", "unknown"]
+type ToolKind = ShellKind | Literal["send"]
 
 _SEND_NAMES = frozenset({"meiva.agents.send_message", "agents.send_message"})
 _EFFECT_NAMES = frozenset(
@@ -27,11 +34,6 @@ _EFFECT_NAMES = frozenset(
         "ui.ask",
     }
 )
-_PYTHON = re.compile(
-    r"""(?:^|[;&|\n]\s*|\$\()\s*(?:[A-Za-z_]+=[^\s]+\s+)*"""
-    r"""(?:["']?\$(?:MEIVA_PYTHON|\{MEIVA_PYTHON\})["']?|(?:[^\s]*/)?python[0-9.]*)\s+"""
-)
-_HEREDOC = re.compile(r"""\s*(?:-\s+)?<<-?\s*['"]?([A-Za-z]\w*)['"]?[^\n]*\n""")
 _ACK = re.compile(
     r"^(?:ack(?:nowledged)?|received|noted|got it|waiting|\u6536\u5230|\u5df2\u9605|\u5df2\u77e5\u6089|\u4e86\u89e3|\u7b49\u5f85)"
 )
@@ -48,7 +50,9 @@ _ACTIONABLE = re.compile(
     r"\b(?:blocker|blocked|decision|approve|approval|urgent|risk|ready|delivered|completed|"
     r"please|handoff|corrected|breaking)\b|\u963b\u585e|\u98ce\u9669|\u8bf7|\u4ea4\u4ed8|\u5df2\u5b8c\u6210|\u53ef\u7528|\u66f4\u6b63|\u88c1\u5b9a"
 )
-_SHELL_TOOLS = frozenset({"bash", "command", "run_command", "exec_command", "shell"})
+_SHELL_TOOLS = frozenset(
+    {"bash", "command", "run_command", "exec_command", "shell", "terminal", "run_terminal_command"}
+)
 _EDIT_TOOLS = frozenset(
     {
         "edit",
@@ -64,31 +68,47 @@ _EDIT_TOOLS = frozenset(
     }
 )
 _VERIFY_TOOLS = frozenset(
-    {"read", "read_file", "view_file", "grep", "rg", "webfetch", "websearch", "web_search"}
+    {
+        "read",
+        "read_file",
+        "view_file",
+        "grep",
+        "rg",
+        "webfetch",
+        "websearch",
+        "web_search",
+        "glob",
+        "grep_search",
+        "find_by_name",
+        "search_files",
+    }
 )
-_VERIFY_COMMAND = re.compile(
-    r"(?:^|[;&|\n]\s*)(?:(?:nice\s+-n\s+\d+|uv\s+run)\s+)?"
-    r"(?:\S*/)?(?:pytest|ruff|basedpyright|rg|cat|sed|diff|"
-    r"git\s+(?:show|diff|merge-tree)|pnpm\s+(?:test|typecheck)|"
-    r"python\s+-m\s+(?:pytest|meizel))\b"
-)
-_ROUTINE_COMMAND = re.compile(
-    r"^(?:git\s+(?:status|log|rev-parse)|gh\s+(?:pr\s+(?:checks|view|status)|run\s+view)"
-    r"|ls\b|pwd\b|date\b|sleep\b|true\b|echo\b)"
-)
-_WRITE_COMMAND = re.compile(
-    r"(?:^|[;&|\n]\s*)(?:git\s+(?:commit|merge|push|apply|rebase)(?=\s|$)"
-    r"|gh\s+pr\s+(?:create|merge|edit)(?=\s|$)|tee\s+(?!/tmp/|\$\()[^\s]+)"
+_ROUTINE_TOOLS = frozenset(
+    {
+        "update_plan",
+        "set_steps",
+        "list_dir",
+        "list_directory",
+        "ls",
+        "command_status",
+        "get_status",
+        "list_agents",
+    }
 )
 _SHELL_ARGS = TypeAdapter(dict[str, object])
 PEER_TOOL_BODY_LIMIT = 64_000
 
 
 @dataclass(frozen=True, slots=True)
-class ToolEvidence:
-    kind: ToolKind
+class SendCall:
     operation: str | None = None
     recipient: UUID | int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ToolEvidence:
+    kind: ToolKind
+    sends: tuple[SendCall, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,23 +172,9 @@ def reply_evidence(payload: str, meta: str, source: str | None) -> ReplyEvidence
     )
 
 
-def _argument_text(payload: str, *names: str) -> str:
-    if not payload.lstrip().startswith("{"):
-        return payload.strip()
-    try:
-        arguments = _SHELL_ARGS.validate_json(payload)
-    except ValidationError:
-        return ""
-    for key in names:
-        value = arguments.get(key)
-        if isinstance(value, str):
-            return value.strip()
-    return ""
-
-
 def _target(value: object) -> UUID | int | None:
     if isinstance(value, str):
-        return agent_id(value)
+        return agent_id(value) or (int(value) if re.fullmatch(r"[1-9][0-9]{0,17}", value) else None)
     return value if type(value) is int and 0 < value < 2**63 else None
 
 
@@ -180,97 +186,154 @@ def _qualified_name(expr: ast.expr) -> str:
     return ".".join((expr.id, *reversed(names))) if isinstance(expr, ast.Name) else ""
 
 
-def _argument(node: ast.Call, name: str, position: int | None = None) -> object:
-    expr = (
-        node.args[position]
-        if position is not None and len(node.args) > position
-        else next((kw.value for kw in node.keywords if kw.arg == name), None)
-    )
+def _operation(value: object) -> str | None:
+    return operation_digest(value) if isinstance(value, str) and value else None
+
+
+def _argument_expr(node: ast.Call, names: tuple[str, ...], position: int | None) -> ast.expr | None:
+    if position is not None and len(node.args) > position:
+        return node.args[position]
+    return next((kw.value for kw in node.keywords if kw.arg in names), None)
+
+
+def _literal(expr: ast.expr | None) -> object:
     if isinstance(expr, ast.Call) and _qualified_name(expr.func) in {"UUID", "uuid.UUID"}:
         expr = expr.args[0] if len(expr.args) == 1 else None
     return expr.value if isinstance(expr, ast.Constant) else None
 
 
+def _bindings(tree: ast.Module) -> dict[str, tuple[int, object]]:
+    # A single preceding module-level binding can supply a literal. Dynamic calls, reassignment
+    # and local scope shadowing stay unbound instead of guessing an operation key.
+    stores = Counter(
+        node.id
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+    )
+    stores.update(node.arg for node in ast.walk(tree) if isinstance(node, ast.arg))
+    return {
+        target.id: (statement.lineno, _literal(statement.value))
+        for statement in tree.body
+        if isinstance(statement, ast.Assign)
+        for target in statement.targets
+        if isinstance(target, ast.Name) and stores[target.id] == 1
+    }
+
+
+def _imports(tree: ast.Module) -> dict[str, str]:
+    names: dict[str, str] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module in {
+            "meiva",
+            "meiva.agents",
+            "meiva.ui",
+        }:
+            names.update(
+                {item.asname or item.name: f"{node.module}.{item.name}" for item in node.names}
+            )
+        elif isinstance(node, ast.Import):
+            names.update({item.asname: item.name for item in node.names if item.asname})
+    return names
+
+
+def _argument(
+    node: ast.Call,
+    bindings: dict[str, tuple[int, object]],
+    *names: str,
+    position: int | None = None,
+) -> object:
+    expr = _argument_expr(node, names, position)
+    if isinstance(expr, ast.Name):
+        binding = bindings.get(expr.id)
+        return binding[1] if binding and binding[0] < node.lineno else None
+    return _literal(expr)
+
+
+def _sdk_name(expr: ast.expr, imports: dict[str, str]) -> str:
+    path = _qualified_name(expr)
+    root, dot, tail = path.partition(".")
+    return imports.get(root, root) + dot + tail
+
+
 def _sdk_evidence(code: str) -> ToolEvidence | None:
-    # Only an AST call can supply a strong join key. Quoted SDK examples and message text
-    # sometimes contain another operation_key.
-    if not any(name in code for name in _SEND_NAMES | _EFFECT_NAMES):
+    # The AST separates executable call expressions from SDK examples printed by a command.
+    if not any(
+        token in code
+        for token in (
+            "send_message",
+            "spawn",
+            "interrupt",
+            "ask",
+            "set_steps",
+            "get_status",
+            "list_agents",
+        )
+    ):
         return None
     try:
         tree = ast.parse(code)
     except (SyntaxError, ValueError, RecursionError):
         return None
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
-    sends = [node for node in calls if _qualified_name(node.func) in _SEND_NAMES]
-    if len(sends) > 1:
-        return ToolEvidence("send")
-    if sends:
-        node = sends[0]
-        key = _argument(node, "operation_key")
-        return ToolEvidence(
-            "send",
-            operation_digest(key) if isinstance(key, str) and key else None,
-            _target(_argument(node, "target", 0)),
+    imports = _imports(tree)
+    bindings = _bindings(tree)
+    calls = [
+        (node, _sdk_name(node.func, imports))
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+    ]
+    sends = tuple(
+        SendCall(
+            _operation(_argument(node, bindings, "operation_key")),
+            _target(_argument(node, bindings, "target", "agent_id", position=0)),
         )
-    if any(_qualified_name(node.func) in _EFFECT_NAMES for node in calls):
+        for node, name in sorted(calls, key=lambda entry: (entry[0].lineno, entry[0].col_offset))
+        if name in _SEND_NAMES
+    )
+    if sends:
+        return ToolEvidence("send", sends)
+    if any(name in _EFFECT_NAMES for _, name in calls):
         return ToolEvidence("effect")
+    if any(name.rsplit(".", 1)[-1] in _ROUTINE_TOOLS for _, name in calls):
+        return ToolEvidence("routine")
     return None
 
 
-def _python_source(suffix: str) -> str:
-    heredoc = _HEREDOC.match(suffix)
-    if heredoc:
-        body = suffix[heredoc.end() :]
-        delimiter = re.search(rf"(?m)^\s*{re.escape(heredoc[1])}\s*$", body)
-        return body[: delimiter.start()] if delimiter else ""
-    if suffix.startswith("-c "):
-        try:
-            args = shlex.split(suffix)
-        except ValueError:
-            return ""
-        return args[1] if len(args) > 1 else ""
-    return ""
+def _direct_send(payload: str) -> ToolEvidence:
+    try:
+        args = _SHELL_ARGS.validate_json(payload)
+    except ValidationError:
+        return ToolEvidence("send", (SendCall(),))
+    target = args.get("target", args.get("agent_id"))
+    return ToolEvidence("send", (SendCall(_operation(args.get("operation_key")), _target(target)),))
 
 
 def tool_evidence(name: str | None, payload: str, *, available: bool) -> ToolEvidence:
-    name = (name or "").lower().removeprefix("functions.")
-    if name in _EDIT_TOOLS or name in _EFFECT_NAMES:
-        return ToolEvidence("effect")
-    if name in _VERIFY_TOOLS:
-        return ToolEvidence("verification")
-    if name == "update_plan":
-        return ToolEvidence("routine")
+    key = (name or "").lower().removeprefix("functions.")
     if not available or len(payload) > PEER_TOOL_BODY_LIMIT:
         return ToolEvidence("unknown")
-    if name in _SEND_NAMES:
-        try:
-            args = _SHELL_ARGS.validate_json(payload)
-        except ValidationError:
-            return ToolEvidence("send")
-        key, target = args.get("operation_key"), args.get("target")
-        return ToolEvidence(
-            "send",
-            operation_digest(key) if isinstance(key, str) else None,
-            _target(target),
-        )
-    if name == "execute_code":
-        return _sdk_evidence(_argument_text(payload, "code")) or ToolEvidence("unknown")
-    if name not in _SHELL_TOOLS:
-        return ToolEvidence("unknown")
-    return _shell_evidence(_argument_text(payload, "command", "cmd", "CommandLine"))
+    if key in _EDIT_TOOLS or key in _EFFECT_NAMES:
+        return ToolEvidence("effect")
+    if key in _VERIFY_TOOLS:
+        return ToolEvidence("verification")
+    if key.rsplit(".", 1)[-1] in _ROUTINE_TOOLS:
+        return ToolEvidence("routine")
+    if key in _SEND_NAMES:
+        return _direct_send(payload)
+    if key == "execute_code":
+        return _sdk_evidence(argument_text(payload, "code")) or ToolEvidence("other")
+    if key not in _SHELL_TOOLS:
+        return ToolEvidence("other" if key else "unknown")
+    return _shell_evidence(shell_command(payload))
 
 
 def _shell_evidence(command: str) -> ToolEvidence:
-    # The whole recorded call is inspected on its owning Host. A send remains a send even
-    # when its wrapper also looks like work, since the record lacks inner execution timings.
-    for python in _PYTHON.finditer(command):
-        evidence = _sdk_evidence(_python_source(command[python.end() :]))
-        if evidence is not None:
-            return evidence
-    if _WRITE_COMMAND.search(command):
+    evidence = tuple(item for source in python_sources(command) if (item := _sdk_evidence(source)))
+    sends = tuple(send for item in evidence for send in item.sends)
+    if sends:
+        # An outer shell-call timestamp does not order work inside its SDK program.
+        return ToolEvidence("send", sends)
+    if any(item.kind == "effect" for item in evidence):
         return ToolEvidence("effect")
-    if _VERIFY_COMMAND.search(command):
-        return ToolEvidence("verification")
-    if _ROUTINE_COMMAND.match(command):
+    if evidence and all(item.kind == "routine" for item in evidence):
         return ToolEvidence("routine")
-    return ToolEvidence("unknown")
+    return ToolEvidence(shell_kind(command))

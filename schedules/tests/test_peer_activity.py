@@ -3,6 +3,8 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import pytest
+
 from base.api_contracts.host.agents.peer_activity import (
     HostPeerActivity,
     PeerAgentFacts,
@@ -130,3 +132,48 @@ def test_missing_host_and_empty_denominators_remain_visible() -> None:
     assert panel.turns.idle_rate is None
     assert panel.deliveries.worker_continuation_rate is None
     assert panel.unassigned_usage_rows == 0
+
+
+@pytest.mark.parametrize(
+    ("recipient", "outcome", "match", "classification"),
+    [
+        (101, "continue", "target_time", "same_turn"),
+        (None, "continue", "send_time", "same_turn"),
+        (101, "no_work", "target_time", "no_work"),
+        (None, "unknown", "send_time", "unobserved"),
+        (None, "continue", "active_turn", "same_turn"),
+        (None, "unknown", "active_turn", "unobserved"),
+    ],
+)
+def test_send_interval_and_outcome_denominators(
+    recipient: int | None, outcome: str, match: str, classification: str
+) -> None:
+    facts = _fixture(_START - timedelta(seconds=1), _MATURE)
+    host = facts["sender"]
+    worker, silent = host.agents
+    send = PeerSend(
+        turn_key="sending", sent_at=_START, ended_at=_SEND, operation=None, recipient=recipient
+    )
+    updates = {
+        "kind": "pure_peer",
+        "action": "uncertain",
+        "followup_work_at": None,
+        "last_work_at": _CUT if outcome == "continue" else None,
+        "work_observed": outcome != "unknown",
+    }
+    updated = worker.model_copy(
+        update={
+            "turns": (worker.turns[0].model_copy(update=updates),),
+            "sends": () if match == "active_turn" else (send,),
+        }
+    )
+    facts["sender"] = host.model_copy(update={"agents": (updated, silent)})
+    panel = summarize_peer_activity(facts, {}, (), {})
+    deliveries = panel.deliveries
+    rate = 1.0 if outcome == "continue" else 0.0 if outcome == "no_work" else None
+    assert deliveries.worker_continuation_by_match == {match: {classification: 1}}
+    assert deliveries.worker_continuation_rate == rate
+    strong = match != "active_turn"
+    assert deliveries.worker_strong_link_continuation_rate == (rate if strong else None)
+    assert deliveries.worker_active_turn_continuation_rate == (None if strong else rate)
+    assert panel.turns.pure_peer.effective == int(strong)

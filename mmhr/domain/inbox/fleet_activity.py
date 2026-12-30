@@ -495,7 +495,8 @@ def _scan_agent_dbs(
     birth_label: Callable[[UUID], str | None],
     peer: PeerActivityScan | None,
 ) -> _ScannedDb:
-    cutoff_mtime = None if since_utc is None else since_utc.timestamp() - _MTIME_SLACK_S
+    scan_since = peer.window.lower if peer is not None else since_utc
+    cutoff_mtime = None if scan_since is None else scan_since.timestamp() - _MTIME_SLACK_S
     all_messages: list[LocalUserMessage] = []
     all_turns: list[_TurnRow] = []
     all_usage: list[_UsageRow] = []

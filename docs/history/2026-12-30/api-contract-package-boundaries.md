@@ -26,3 +26,10 @@ routine update may prompt real work. The initial method retains unresolved
 outcomes, distinguishes exact ledger links from time estimates, and reevaluates
 the previous batch's last minute as it matures. The existing trigger determines
 when to export these diagnostics.
+
+The continuation rate uses mature, observable sender traces. A projected tool
+call may cover several seconds and several SDK sends, so the diagnostic keeps
+each SDK call's identity and the outer tool's time interval. A receipt matched
+to a send tool can confirm an effect. A receipt matched only to an active turn
+supplies a separate time-estimated continuation rate. Unmatched and incomplete
+traces remain visible as coverage gaps.

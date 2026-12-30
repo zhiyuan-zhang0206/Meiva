@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-PEER_ACTIVITY_METHOD = "projected-peer-v1"
+PEER_ACTIVITY_METHOD = "projected-peer-v2"
 PEER_ACTIVITY_TAIL = timedelta(seconds=60)
 # Keep opt-in peer replies comfortably within the existing 16 MiB peer transport budget.
 PEER_ACTIVITY_FACT_LIMIT = 8_000
@@ -61,11 +61,14 @@ class PeerTurn(_Fact):
     sources: Annotated[tuple[AgentId, ...], Field(max_length=32)]
     last_work_at: ActivityTime | None = None
     followup_work_at: ActivityTime | None = None
+    work_observed: bool = False
+    last_uncertain_work_at: ActivityTime | None = None
 
 
 class PeerSend(_Fact):
     turn_key: TurnKey
     sent_at: ActivityTime | None
+    ended_at: ActivityTime | None = None
     operation: OperationDigest | None
     recipient: AgentId | Annotated[int, Field(gt=0)] | None
 
@@ -105,7 +108,7 @@ class PeerAgentFacts(_Fact):
 
 
 class HostPeerActivity(_Fact):
-    method_version: Literal["projected-peer-v1"] = PEER_ACTIVITY_METHOD
+    method_version: Literal["projected-peer-v2"] = PEER_ACTIVITY_METHOD
     since: ActivityTime | None
     until: ActivityTime
     observed_at: ActivityTime
