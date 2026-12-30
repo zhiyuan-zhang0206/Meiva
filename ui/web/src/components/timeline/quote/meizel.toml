@@ -1,4 +1,7 @@
-exports = ["quote.tsx"]
+exports = ["quote-range.ts", "quote.tsx"]
 
 [uses]
+"quote-range.ts" = []
+"quote-range.test.ts" = ["quote-range.ts"]
+"quote.tsx" = ["quote-range.ts"]
 "quote.test.ts" = ["quote.tsx"]

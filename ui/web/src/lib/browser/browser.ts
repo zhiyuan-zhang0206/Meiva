@@ -72,7 +72,7 @@ export interface BrowserDialogs {
 }
 
 export interface BrowserView {
-  highlight(target: Element): void;
+  highlight(target: HTMLElement, ranges?: readonly Range[]): () => void;
   scrollIntoView(target: Element, block: ScrollLogicalPosition): void;
 }
 

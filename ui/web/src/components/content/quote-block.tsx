@@ -1,6 +1,7 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useBrowser } from "@/lib/browser/browser-provider";
 import { isHostFileQuote, type ChatQuote } from "@/lib/contracts/types";
@@ -16,13 +17,14 @@ import { ChatMarkdown } from "./markdown";
 export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, action }: {
   quote: ChatQuote;
   testId: string;
-  onOpenSource?: () => void;
+  onOpenSource?: (excerpt: HTMLElement) => void;
   expandable?: boolean;
   /** A control at the block's right edge. */
   action?: ReactNode;
 }) {
   const browser = useBrowser();
   const viewport = useRef<HTMLDivElement>(null);
+  const excerptId = useId();
   const [expanded, setExpanded] = useState(false);
   const [overflow, setOverflow] = useState(false);
   useLayoutEffect(() => {
@@ -38,22 +40,37 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
       stopContent();
     };
   }, [browser, expanded, quote.text]);
-  const source = isHostFileQuote(quote)
+  const file = isHostFileQuote(quote);
+  const source = file
     ? `Quoted · ${quote.path}${quote.line_range ? `#${quote.line_range}` : ""}`
     : `Quoted · ${quote.author}`;
+  const jumpLabel = file ? "Open file" : "Jump to message";
   return (
     <div
       data-quote-exclude
       data-testid={testId}
-      className={cn("items-start gap-2 border-l-2 border-muted-foreground/40 pl-2.5 text-[13px] leading-5 text-muted-foreground", FLEX, MIN_W_0)}
+      className={cn(
+        "quote-card relative isolate items-start gap-2 rounded-lg border px-3 py-2 text-[13px] leading-5 text-muted-foreground",
+        FLEX, MIN_W_0, onOpenSource && "quote-card-jump",
+      )}
     >
       <div className={cn(FLEX_1, MIN_W_0)}>
         {onOpenSource ? (
-          <button type="button" className="block max-w-full truncate text-left text-xs leading-5 underline-offset-2 hover:underline" onClick={onOpenSource}>{source}</button>
+          <button
+            type="button"
+            className={cn("quote-card-source w-full cursor-pointer items-center justify-between gap-2 rounded-sm text-left text-xs leading-5 focus-visible:outline-none", FLEX)}
+            onClick={() => { if (viewport.current) onOpenSource(viewport.current); }}
+          >
+            <span className="truncate font-medium text-foreground" title={source}>{source}</span>
+            <span className={cn("quote-card-jump-label shrink-0 items-center gap-1 font-medium", FLEX)}>
+              {jumpLabel}<ArrowUpRight aria-hidden="true" className="size-3.5" />
+            </span>
+          </button>
         ) : (
-          <div className="truncate text-xs leading-5">{source}</div>
+          <div className="truncate text-xs font-medium leading-5 text-foreground" title={source}>{source}</div>
         )}
         <div
+          id={excerptId}
           ref={viewport}
           data-testid={`${testId}-content`}
           className={cn("quote-markdown", !expanded && ["max-h-15", OVERFLOW_HIDDEN],
@@ -62,13 +79,19 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
           <ChatMarkdown content={quote.text} />
         </div>
         {expandable && (overflow || expanded) && (
-          <button type="button" aria-expanded={expanded} className="text-xs leading-5 underline-offset-2 hover:underline"
-            onClick={() => setExpanded((value) => !value)}>
+          <button
+            type="button"
+            aria-expanded={expanded}
+            aria-controls={excerptId}
+            className="relative z-10 mt-0.5 inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium leading-5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            onClick={() => setExpanded((value) => !value)}
+          >
+            <ChevronDown aria-hidden="true" className={cn("size-3", expanded && "rotate-180")} />
             {expanded ? "Collapse quote" : "Show full quote"}
           </button>
         )}
       </div>
-      {action}
+      {action && <div className="relative z-10 shrink-0">{action}</div>}
     </div>
   );
 }
