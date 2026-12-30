@@ -2,7 +2,8 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import { isHostFileQuote, type BackendTimelineItem, type ChatQuote, type ConversationAddress, type HostFileQuote } from "@/lib/contracts/types";
+import type { BackendTimelineItem, ChatQuote, ConversationAddress, HostFileQuote } from "@/lib/contracts/types";
+import { useBrowser } from "@/lib/browser/browser-provider";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { findOldestTimelineCursor, isReattachedTimelineContext, standingHeadNoteIds } from "@/lib/timeline/timeline";
 import type { OlderLoadOrigin } from "@/lib/timeline/timeline-plan";
@@ -10,13 +11,14 @@ import { BAR_CLEAR_TOP_PADDING_CLASS, BAR_HEIGHT_PX, FLEX_1, MIN_H_0, OVERFLOW_H
 import { cn } from "@/lib/format/utils";
 
 import { mayBeMarkdownMetadata, useMarkdownMetadataClassifier } from "@/components/content/chat-markdown/markdown-source";
-import { QuoteNavigation, QuoteSelection, QuoteTarget } from "./quote/quote";
+import { QuoteNavigation, QuoteSelection } from "./quote/quote";
+import { findQuoteRanges, quoteStartInViewport } from "./quote/quote-range";
 import { TimelineGroupList, useTimelineGroupWindow } from "./view/group-list";
 import { ServerClockOffset } from "./model/reasoning-clock";
 import type { ReloadRestoreConfig } from "./model/reading-position";
 import { useTimelineExpansion } from "./view/use-timeline-expansion";
 import { useStickyThresholds } from "./model/sticky-thresholds";
-import { findRowNode, READING_TOP_PX, readTurnAnchor, TAIL, type RowRef, type ViewAnchor } from "./anchor/dom";
+import { findRowNode, READING_TOP_PX, readTurnAnchor, TAIL, turnHeaderInset, type RowRef, type ViewAnchor } from "./anchor/dom";
 import { rankOf } from "./anchor/rows";
 import { usePlacement, type RevealDecision } from "./anchor/use-placement";
 import { useViewportAnchor, type AnchorChangeCause } from "./anchor/use-viewport-anchor";
@@ -107,9 +109,11 @@ export const TimelineView = memo(function TimelineView({
 }: Props) {
   const markdownClassifier = useMarkdownMetadataClassifier();
   const isMetadataOnly = markdownClassifier ?? undefined;
-  const [quoteRequest, setQuoteRequest] = useState<{ quote: ChatQuote; pages: number } | null>(null);
+  const browser = useBrowser();
+  const [quoteRequest, setQuoteRequest] = useState<{ quote: Exclude<ChatQuote, HostFileQuote>; excerpt: string; pages: number } | null>(null);
   const [quoteStatus, setQuoteStatus] = useState<string | null>(null);
-  const [quoteTarget, setQuoteTarget] = useState<{ itemId: string; token: number } | null>(null);
+  const quoteDestination = useRef<{ row: RowRef; excerpt: string } | null>(null);
+  const clearQuoteHighlight = useRef<(() => void) | null>(null);
   const resolvingMarkdown = markdownClassifier === undefined &&
     items.some((item) => item.kind === "assistant_message" && mayBeMarkdownMetadata(item.payload));
 
@@ -309,25 +313,18 @@ export const TimelineView = memo(function TimelineView({
     request(TAIL, { smooth: true });
   }, [request, scrollToBottomSignal]);
 
-  const navigateQuote = useCallback((quote: ChatQuote) => {
-    if (isHostFileQuote(quote)) {
-      onOpenFileQuote?.(quote);
-      return;
-    }
+  const openMessageQuote = useCallback((quote: Exclude<ChatQuote, HostFileQuote>, excerpt: string) => {
     if (typeof quote.source_agent_id === "number" && !quote.source_seq && quote.source_inbound_id == null) {
       setQuoteStatus("Original message is currently unavailable.");
       return;
     }
     setQuoteStatus(null);
-    setQuoteRequest({ quote, pages: 0 });
-  }, [onOpenFileQuote]);
+    setQuoteRequest({ quote, excerpt, pages: 0 });
+  }, []);
+  const quoteNavigation = useMemo(() => ({ openMessage: openMessageQuote, openFile: onOpenFileQuote }), [openMessageQuote, onOpenFileQuote]);
   useEffect(() => {
     if (!quoteRequest) return;
-    const { quote, pages } = quoteRequest;
-    if (isHostFileQuote(quote)) {
-      setQuoteRequest(null);
-      return;
-    }
+    const { quote, excerpt, pages } = quoteRequest;
     const item = items.find((candidate) =>
       quote.source_agent_id === (quoteAgent ?? Number(threadKey)) &&
       (typeof quote.source_agent_id === "string" ? candidate.item_id === quote.source_item_id :
@@ -337,17 +334,52 @@ export const TimelineView = memo(function TimelineView({
       const entry = groupEntries.find(({ group }) => group.kind === "single" ? group.member.item === item : group.members.some((member) => member.item === item));
       if (entry && !entry.runExpanded) toggleTurn(entry.groupKey, false);
       toggleExpanded(item.item_id, false);
-      setQuoteTarget((previous) => ({ itemId: item.item_id, token: (previous?.token ?? 0) + 1 }));
-      placement.request({ kind: "row", row: { itemId: item.item_id, rank: rankOf(item) }, offset: READING_TOP_PX, clearTurnHeader: true });
+      const row = { itemId: item.item_id, rank: rankOf(item) };
+      quoteDestination.current = { row, excerpt };
+      placement.request({ kind: "row", row, offset: READING_TOP_PX, clearTurnHeader: true });
       setQuoteRequest(null);
     } else if (!loadingOlder && hasMoreOlder && onLoadOlder && pages < 3) {
-      setQuoteRequest({ quote, pages: pages + 1 });
+      setQuoteRequest({ quote, excerpt, pages: pages + 1 });
       onLoadOlder("reader");
     } else if (!loadingOlder) {
       setQuoteStatus("Original message is currently unavailable.");
       setQuoteRequest(null);
     }
   }, [quoteRequest, items, threadKey, quoteAgent, groupEntries, placement, toggleTurn, toggleExpanded, loadingOlder, hasMoreOlder, onLoadOlder]);
+
+  useLayoutEffect(() => () => {
+    quoteDestination.current = null;
+    clearQuoteHighlight.current?.();
+    clearQuoteHighlight.current = null;
+  }, [threadKey]);
+
+  useLayoutEffect(() => {
+    const destination = quoteDestination.current;
+    const viewport = controls.viewport();
+    if (!destination || !viewport) return;
+    const hit = findRowNode(viewport, destination.row);
+    if (!hit || hit.collapsed) return;
+    quoteDestination.current = null;
+
+    // Placement first opens and pins the row. With the DOM mounted we can keep the
+    // usual timeline anchor, with an offset into the row instead of its top edge.
+    const ranges = findQuoteRanges(hit.node, destination.excerpt);
+    const bounds = ranges.map((range) => range.getBoundingClientRect()).filter((rect) => rect.height > 0);
+    if (bounds.length) {
+      const top = Math.min(...bounds.map((rect) => rect.top));
+      const bottom = Math.max(...bounds.map((rect) => rect.bottom));
+      const header = turnHeaderInset(hit.node);
+      const visibleTop = READING_TOP_PX + header;
+      const visibleBottom = viewport.clientHeight - normalizedOverlayHeight;
+      const start = quoteStartInViewport(visibleTop, visibleBottom, bottom - top);
+      controls.place({
+        kind: "row", row: destination.row, clearTurnHeader: true,
+        offset: start - header - (top - hit.node.getBoundingClientRect().top),
+      });
+    }
+    clearQuoteHighlight.current?.();
+    clearQuoteHighlight.current = browser.view.highlight(hit.node, ranges);
+  });
 
   const [announcedTurnActive, setAnnouncedTurnActive] = useState(turnActive);
   const [turnAnnouncement, setTurnAnnouncement] = useState<string | null>(null);
@@ -359,8 +391,7 @@ export const TimelineView = memo(function TimelineView({
   const showRing = loading || !visible;
   return (
     <TimelineImageScope value={imageScope}>
-    <QuoteNavigation.Provider value={navigateQuote}>
-    <QuoteTarget.Provider value={quoteTarget}>
+    <QuoteNavigation.Provider value={quoteNavigation}>
     <div ref={wrapperRef} className={cn("relative z-0", FLEX_1, MIN_H_0, OVERFLOW_HIDDEN)}>
       {onQuote ? <QuoteSelection scope={wrapperRef} items={items} agentId={quoteAgent ?? Number(threadKey)} onQuote={onQuote}
         topInset={BAR_HEIGHT_PX} bottomInset={normalizedOverlayHeight} /> : null}
@@ -429,7 +460,6 @@ export const TimelineView = memo(function TimelineView({
       </ScrollArea>
       <ScrollToBottomButton atBottom={visible ? atEnd : !placement.searching} onClick={handleScrollToBottom} />
     </div>
-    </QuoteTarget.Provider>
     </QuoteNavigation.Provider>
     </TimelineImageScope>
   );

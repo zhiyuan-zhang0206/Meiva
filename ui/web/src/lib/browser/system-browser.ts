@@ -25,6 +25,7 @@ import type {
   ViewportCause,
 } from "./browser";
 import { pageLocation } from "./browser";
+import { paintQuoteRanges } from "./quote-highlight";
 
 export interface LiveNavigator {
   readonly clipboard?: { writeText(text: string): Promise<void> } | undefined;
@@ -265,10 +266,24 @@ export function beaconOver(navigator: LiveNavigator | null): BrowserBeacon {
 // Scrolling an element into view is an action on the page, not a read of it: the element scrolls
 // itself, and the port's job is to be the one place a component asks, so a test can see what was
 // scrolled where without a DOM spy.
+const QUOTE_HIGHLIGHT_MS = 2200;
+
 export function viewOver(page: LivePage | null): Browser["view"] {
   return {
-    highlight(target) {
-      target.animate([{ outline: "2px solid currentColor", outlineOffset: "4px" }, { outline: "2px solid transparent", outlineOffset: "4px" }], { duration: 1600, easing: page?.matchMedia("(prefers-reduced-motion: reduce)").matches ? "steps(1, end)" : "ease-out" });
+    highlight(target, ranges) {
+      if (page === null) throw new Error("a server render has no view to highlight");
+      const reducedMotion = page.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (ranges?.length) {
+        return paintQuoteRanges(target, ranges, sizeOver(page), QUOTE_HIGHLIGHT_MS, reducedMotion);
+      }
+      const animation = target.animate([
+        { outline: "2px solid var(--quote-highlight)", outlineOffset: "4px" },
+        { outline: "2px solid transparent", outlineOffset: "4px" },
+      ], {
+        duration: QUOTE_HIGHLIGHT_MS,
+        easing: reducedMotion ? "steps(1, end)" : "ease-out",
+      });
+      return () => animation.cancel();
     },
     scrollIntoView(target, block) {
       if (page === null) throw new Error("a server render has no view to scroll");

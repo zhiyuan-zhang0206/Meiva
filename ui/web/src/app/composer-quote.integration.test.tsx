@@ -165,11 +165,14 @@ it("renders file quote labels, submits file quotes, and navigates to to_user.md 
   expect(submit.mock.calls[0][3]).toEqual(FILE_QUOTE);
   await act(() => Promise.resolve());
 
-  fireEvent.click(screen.getByRole("button", { name: "Quoted · to_user.md" }));
+  const openSummary = screen.getByRole("button", { name: "Quoted · to_user.md · Open file" });
+  expect(openSummary.textContent).toBe("Quoted · to_user.md");
+  expect(openSummary.title).toBe("Quoted · to_user.md · Open file");
+  fireEvent.click(openSummary);
   expect(openWorkspaceFile).toHaveBeenLastCalledWith(undefined);
   expect(setContextOpen).toHaveBeenLastCalledWith(true);
 
-  fireEvent.click(screen.getByRole("button", { name: "Quoted · src/app.py#L10-L12" }));
+  fireEvent.click(screen.getByRole("button", { name: "Quoted · src/app.py#L10-L12 · Open file" }));
   expect(openWorkspaceFile).toHaveBeenLastCalledWith("src/app.py", "10-12", undefined, undefined);
   expect(setContextOpen).toHaveBeenLastCalledWith(true);
 });

@@ -1,4 +1,4 @@
-import { BAR_HEIGHT_PX } from "@/lib/layout/layout";
+import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 import { isDisplayOnlyItemId } from "@/lib/timeline/timeline";
 
 // meiva:note
@@ -67,6 +67,11 @@ export function offsetOf(viewport: HTMLElement, node: HTMLElement): number {
 export function expandedTurnHeader(node: HTMLElement): HTMLElement | null {
   const turn = node.closest('[data-turn-expanded="true"]');
   return turn && turn !== node ? turn.querySelector<HTMLElement>(":scope > [data-turn-header]") : null;
+}
+
+export function turnHeaderInset(node: HTMLElement): number {
+  const height = expandedTurnHeader(node)?.getBoundingClientRect().height ?? 0;
+  return height > 0 ? height + BAR_STICKY_TOP_GAP_PX : 0;
 }
 
 const READABLE_ROWS = ".timeline-item[data-item-id], [data-turn-expanded='false'][data-item-id]";

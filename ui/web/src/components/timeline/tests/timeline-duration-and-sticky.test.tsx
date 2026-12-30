@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanupTimelineTest, makeItem, renderTimeline as render, timelineLayout } from "../view/timeline-test-mock";
 import { TimelineView } from "..";
 import { streamingParseIntervalMs } from "../item";
+import { fakeBrowser } from "@/lib/browser/testing";
 import { BAR_HEIGHT_PX, BAR_STICKY_TOP_GAP_PX } from "@/lib/layout/layout";
 afterEach(() => {
   vi.useRealTimers();
@@ -500,7 +501,11 @@ describe("TimelineView header scrolling scope", () => {
     makeItem({ item_id: "2.2", kind: "tool_call_output", payload: "result" }),
     makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Agent reply" }),
   ];
-  it("opens a quote source below the 100px sticky header measured on a 390px timeline", () => {
+  it.each([
+    ["Step 4", true],
+    ["A passage that has been removed", false],
+  ])("opens a quote for %j below the 100px sticky header on a 390px timeline", (text, matches) => {
+    const browser = fakeBrowser();
     let headerHeight = 100;
     const layout = timelineLayout({
       rowHeight: 100,
@@ -514,10 +519,14 @@ describe("TimelineView header scrolling scope", () => {
       ...work,
       makeItem({ item_id: "3.0", kind: "assistant_message", payload: "Ready" }),
       { ...makeItem({ item_id: "4.0", kind: "user_message", source: "user", payload: "Question" }), quote: {
-        source_agent_id: 42, source_item_id: "2.4", source_inbound_id: 104, author: "Agent", created_at: "", text: "Step 4",
+        source_agent_id: 42, source_item_id: "2.4", source_inbound_id: 104, author: "Agent", created_at: "", text,
       } },
-    ]} /></div>);
-    fireEvent.click(container.querySelector('[data-quote-exclude] button')!);
+    ]} /></div>, { browser });
+    fireEvent.click(screen.getByRole("button", { name: /jump to message/i }));
+    const target = container.querySelector('.timeline-item[data-item-id="2.4"]');
+    expect(browser.actions.highlighted).toHaveLength(1);
+    expect(browser.actions.highlighted[0]?.target).toBe(target);
+    expect(browser.actions.highlighted[0]?.ranges?.map(String)).toEqual(matches ? ["Step 4"] : []);
     expect(screen.getByTestId("turn-toggle").getAttribute("aria-expanded")).toBe("true");
     expect(layout.rowTop("2.4")).toBe(BAR_HEIGHT_PX + 12 + BAR_STICKY_TOP_GAP_PX + 100);
     headerHeight = 76;

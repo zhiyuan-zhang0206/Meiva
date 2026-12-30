@@ -1,14 +1,13 @@
 "use client";
 
-import { memo, useContext, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { cn } from "@/lib/format/utils";
 import { FLEX, HUMAN_MESSAGE_TEXT_CLASS, MIN_W_0 } from "@/lib/layout/layout";
 
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
-import { useBrowser } from "@/lib/browser/browser-provider";
-import { QuoteCard, QuoteTarget } from "./quote/quote";
+import { QuoteCard } from "./quote/quote";
 import { isChatQuote } from "@/lib/transport/host/live";
 
 import { CopyButton } from "./buttons";
@@ -75,12 +74,6 @@ export const TimelineRow = memo(function TimelineRow({
   displayRank?: number;
   onUnknownKind?: (kind: string) => void;
 }) {
-  const browser = useBrowser();
-  const quoteTarget = useContext(QuoteTarget);
-  const rowRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (quoteTarget?.itemId === item.item_id && rowRef.current) browser.view.highlight(rowRef.current);
-  }, [quoteTarget, item.item_id, browser]);
   const handleToggle = useCallback(
     () => onToggle(item.item_id, expanded),
     [onToggle, item.item_id, expanded],
@@ -118,7 +111,7 @@ export const TimelineRow = memo(function TimelineRow({
 
   if (config === null) {
     return (
-      <div ref={rowRef} data-item-id={item.item_id} data-display-rank={displayRank} aria-live="off" className="timeline-item">
+      <div data-item-id={item.item_id} data-display-rank={displayRank} aria-live="off" className="timeline-item">
         <ItemErrorBoundary resetKey={item.payload}>
           <ItemView item={item} />
         </ItemErrorBoundary>
@@ -157,9 +150,7 @@ export const TimelineRow = memo(function TimelineRow({
   if (isHumanBubble) {
     return (
       <div
-        ref={rowRef}
         data-item-id={item.item_id}
-
         data-display-rank={displayRank}
         data-message-role="user"
         aria-live="off"
@@ -207,9 +198,7 @@ export const TimelineRow = memo(function TimelineRow({
   if (isAgentProse) {
     return (
       <div
-        ref={rowRef}
         data-item-id={item.item_id}
-
         data-display-rank={displayRank}
         data-message-role="assistant"
         aria-live="off"
@@ -242,9 +231,7 @@ export const TimelineRow = memo(function TimelineRow({
 
   return (
     <div
-      ref={rowRef}
       data-item-id={item.item_id}
-
       data-display-rank={displayRank}
       aria-live="off"
       className={cn(

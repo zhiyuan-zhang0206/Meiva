@@ -11,10 +11,11 @@ import {
   type QuoteViewport,
 } from "@/components/quote/quote-popover";
 import { parentElement, quoteExcluded, selectionMarkdown } from "@/components/quote/selection-markdown";
+import { quoteExcerptText } from "./quote-range";
 import { inboundChatAuthor, messageCardConfig } from "../card";
 import { useSenderRoster } from "../sender-roster";
 import type { SenderRoster } from "@/lib/format/inbound-source";
-import type { BackendTimelineItem, ChatQuote, ConversationAddress } from "@/lib/contracts/types";
+import { isHostFileQuote, type BackendTimelineItem, type ChatQuote, type ConversationAddress, type HostFileQuote } from "@/lib/contracts/types";
 
 export {
   QUOTE_POPOVER_ESTIMATED_HEIGHT,
@@ -24,14 +25,21 @@ export {
   type QuoteViewport,
 };
 
-export const QuoteTarget = createContext<{ itemId: string; token: number } | null>(null);
-export const QuoteNavigation = createContext<((quote: ChatQuote) => void) | null>(null);
+type MessageQuote = Exclude<ChatQuote, HostFileQuote>;
+export const QuoteNavigation = createContext<{
+  openMessage: (quote: MessageQuote, excerpt: string) => void;
+  openFile?: (quote: HostFileQuote) => void;
+} | null>(null);
 
 export function QuoteCard({ quote }: { quote: ChatQuote }) {
-  const navigate = useContext(QuoteNavigation);
+  const navigation = useContext(QuoteNavigation);
+  const openFile = navigation?.openFile;
+  const onOpenSource = isHostFileQuote(quote)
+    ? openFile && (() => openFile(quote))
+    : navigation && ((excerpt: HTMLElement) => navigation.openMessage(quote, quoteExcerptText(excerpt)));
   return (
     <div className="mb-2">
-      <QuoteBlock quote={quote} testId="quote-card" expandable onOpenSource={() => navigate?.(quote)} />
+      <QuoteBlock quote={quote} testId="quote-card" expandable onOpenSource={onOpenSource ?? undefined} />
     </div>
   );
 }

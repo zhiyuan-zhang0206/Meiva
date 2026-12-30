@@ -37,6 +37,7 @@ export interface FakeActions {
   readonly pushed: { readonly url: string; readonly state: unknown }[];
   readonly replaced: { readonly url: string; readonly state: unknown }[];
   readonly scrolled: { readonly target: Element; readonly block: ScrollLogicalPosition }[];
+  readonly highlighted: { readonly target: HTMLElement; readonly ranges?: readonly Range[] }[];
   readonly copied: string[];
   readonly beaconed: { readonly url: string; readonly body: string }[];
   // meiva:note
@@ -218,6 +219,7 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
     pushed: [],
     replaced: [],
     scrolled: [],
+    highlighted: [],
     copied: [],
     beaconed: [],
     confirmed: [],
@@ -341,7 +343,10 @@ export function fakeBrowser(options: FakeBrowserOptions = {}): FakeBrowser {
       },
     },
     view: {
-      highlight: () => undefined,
+      highlight(target, ranges) {
+        actions.highlighted.push({ target, ranges });
+        return () => undefined;
+      },
       scrollIntoView(target, block) {
         actions.scrolled.push({ target, block });
       },
