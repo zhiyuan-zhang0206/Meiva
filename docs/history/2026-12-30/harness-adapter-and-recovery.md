@@ -44,3 +44,16 @@ input binding while preserving existing ordinary-text digests and the proof
 of a particular provider row.
 
 [Antigravity adapter rationale](../../../base/lm/harness/antigravity/docs/antigravity.md)
+
+## Replace retained timeline history after a stream resync
+
+A large historical insert can shift more rows than the Host can replay. The
+newest page can still overlap the old cache by sequence number while rows
+outside the page have moved or changed status. Treating that overlap as proof
+of continuity left old user inputs in the current conversation and allowed
+work summaries to use those inputs as their start.
+
+A resync makes the next successful tail read authoritative for the loaded
+history. The last readable rows remain visible while it loads. Older reads
+belong to the set of pages they were requested from, since a fresh snapshot
+can reuse the same numeric paging cursor after a reorder.

@@ -18,9 +18,15 @@ import {
 } from "./timeline";
 import { isTimelinePreview } from "./timeline-view-model";
 
+export interface HistoryCursor {
+  readonly beforeSeq: string;
+}
+
 export interface CachedTimeline {
   readonly itemsById: TimelineStateMap;
-  readonly nextBeforeSeq: string | null;
+  readonly historyCursor: HistoryCursor | null;
+  // Retained rows stay readable until a tail page replaces them after a stream gap.
+  readonly resyncRequired?: true;
   // meiva:note
   // The revision of the last tail read: the stream replays every change after it.
   readonly headRev: string;
@@ -86,8 +92,8 @@ export function reconcileTail(
     run: cached === undefined || cached.run === atRequest?.run ? runStateOf(page) : cached.run,
     serverClockOffsetMs,
   };
-  if (cached === undefined || supersedes(page, cached, atRequest ?? cached)) {
-    return { ...tail, itemsById: createTimelineState(page.items), nextBeforeSeq: page.next_before_seq ?? null };
+  if (cached === undefined || cached.resyncRequired || supersedes(page, cached, atRequest ?? cached)) {
+    return { ...tail, itemsById: createTimelineState(page.items), historyCursor: historyCursorOf(page) };
   }
   return {
     ...tail,
@@ -96,19 +102,23 @@ export function reconcileTail(
       (item) => item.turn_id !== tail.run.activeTurnId,
     ),
     // Older pages already read stay loaded, so their cursor stands.
-    nextBeforeSeq: page.next_before_seq == null ? null : cached.nextBeforeSeq,
+    historyCursor: page.next_before_seq == null ? null : cached.historyCursor,
   };
 }
 
+function historyCursorOf(page: TimelinePageV4): HistoryCursor | null {
+  return page.next_before_seq == null ? null : { beforeSeq: page.next_before_seq };
+}
+
 // meiva:note
-// `beforeSeq` is the cursor the page was read at. A tail read that replaced the rows meanwhile
-// moved the cursor, and the older page no longer adjoins them.
-export function prependOlder(cached: CachedTimeline, beforeSeq: string, page: TimelinePageV4): CachedTimeline {
-  if (cached.nextBeforeSeq !== beforeSeq) return cached;
+// A cursor belongs to a retained set of pages. A replacement snapshot can give the same
+// sequence number a different meaning while an older page is in flight.
+export function prependOlder(cached: CachedTimeline, cursor: HistoryCursor, page: TimelinePageV4): CachedTimeline {
+  if (cached.resyncRequired || cached.historyCursor !== cursor) return cached;
   return {
     ...cached,
     itemsById: mergeTimelinePage(cached.itemsById, page),
-    nextBeforeSeq: page.next_before_seq ?? null,
+    historyCursor: historyCursorOf(page),
   };
 }
 
