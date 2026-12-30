@@ -162,7 +162,7 @@ async def _verify_cancel(client: httpx.AsyncClient, timeline: str) -> None:
             r.is_success
             and _VALUES.validate_json(r.content)["active_turn_id"] is not None
             and any(
-                e["inbox_id"] == inbox_id and e["status"] == "completed" for e in timeline_rows(r)
+                e["inbox_id"] == inbox_id and e["status"] == "pending" for e in timeline_rows(r)
             )
         ),
     )
@@ -433,13 +433,17 @@ def _item_visibility(item: dict[str, JsonValue]) -> tuple[str, bool]:
     return vis.display_text, vis.user_facing
 
 
-async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> None:
+async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> list[str]:
+    shown: list[str] = []
     items: dict[str, dict[str, JsonValue]] = {}
     buffers: dict[str, str] = {}
     while True:
         name, data = await _next_event(lines)
         if name == "item_upsert":
             item = _VALUES.validate_python(data["item"])
+            if not str(item["item_id"]).startswith("preview:"):
+                continue
+            shown.append(str(item["payload"]))
             if item["kind"] != "assistant_message":
                 continue
             item_id = str(item["item_id"])
@@ -448,7 +452,7 @@ async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> N
                 buffers[item_id] = str(item["payload"])
             display_text, user_facing = _item_visibility(item)
             if user_facing and expected in display_text:
-                return
+                return shown
         elif name == "item_delta":
             item_id = str(data["item_id"])
             if item_id in buffers:
@@ -457,7 +461,7 @@ async def _wait_for_streamed_text(lines: AsyncIterator[str], expected: str) -> N
                     {**items[item_id], "payload": buffers[item_id]}
                 )
                 if user_facing and expected in display_text:
-                    return
+                    return shown
 
 
 async def test_live_chat_stream_forwards_only_scoped_provider_items(
@@ -511,11 +515,12 @@ async def _exercise_live_chat(
             )
             assert reply.status_code == 200, reply.text
             async with asyncio.timeout(15):
-                await _wait_for_streamed_text(local_lines, "first second")
-                await _wait_for_streamed_text(remote_lines, "first second")
+                local_steps = await _wait_for_streamed_text(local_lines, "first second")
+                remote_steps = await _wait_for_streamed_text(remote_lines, "first second")
+            _assert_scoped_preview(local_steps)
+            _assert_scoped_preview(remote_steps)
             before = timeline_rows(await client.get(f"{ingress}{_AGENT_ROUTE}/timeline"))
-            assert any("private plan" in str(item["payload"]) for item in before)
-            assert all("private child" not in str(item["payload"]) for item in before)
+            assert {item["kind"] for item in before} == {"user_message"}
             await _assert_queued_live_head(client, ingress, host, local_lines, remote_lines)
         (workspace_dir,) = (target / ".claude" / "projects").iterdir()
         (workspace_dir / "release-stream-fixture").touch()
@@ -534,6 +539,11 @@ async def _exercise_live_chat(
     )
     user_items = [item for item in timeline_rows(settled) if item["kind"] == "user_message"]
     assert len(user_items) == 2
+
+
+def _assert_scoped_preview(shown: list[str]) -> None:
+    assert any("private plan" in text for text in shown)
+    assert all("private child" not in text for text in shown)
 
 
 async def _assert_queued_live_head(

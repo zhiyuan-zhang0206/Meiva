@@ -632,7 +632,7 @@ async def test_host_shutdown_interrupts_active_turn_and_preserves_queued_input(
             users = [row for row in page["items"] if row["inbox_id"] is not None]
             return page["run_status"] == "running" and [
                 (row["inbox_id"], row["status"]) for row in users
-            ] == [(first["inbox_id"], "completed"), (queued["inbox_id"], "pending")]
+            ] == [(first["inbox_id"], "pending"), (queued["inbox_id"], "pending")]
 
         _ = await get_when(web, timeline, taken)
         host.terminate()

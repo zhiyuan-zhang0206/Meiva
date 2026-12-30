@@ -63,12 +63,18 @@ def _running(items: list[dict[str, JsonValue]]) -> bool:
     )
 
 
-async def _wait_event(lines: AsyncIterator[str]) -> str:
+async def _wait_event(lines: AsyncIterator[str]) -> tuple[str, dict[str, JsonValue]]:
+    name = ""
     async for line in lines:
         if line.startswith("event: "):
             name = line.removeprefix("event: ")
-            if name in ("item_upsert", "item_delta", "run_state", "resync"):
-                return name
+        if line.startswith("data: ") and name in (
+            "item_upsert",
+            "item_delta",
+            "run_state",
+            "resync",
+        ):
+            return name, _OBJECT.validate_json(line.removeprefix("data: "))
     raise AssertionError("SSE closed before a Timeline v4 event")
 
 
@@ -85,14 +91,11 @@ async def _live_transition(client: httpx.AsyncClient, ingress: str, target: Path
         assert stream.status_code == 200
         lines = stream.aiter_lines()
         await _send(client, ingress, "fixture work step")
-        while True:
-            _ = await _wait_event(lines)
-            response = await client.get(f"{ingress}{_TIMELINE}")
-            page = _page(response)
-            items = _ROWS.validate_python(page["items"])
-            if _running(items):
-                _assert_live_work(page, items)
-                break
+        preview: dict[str, dict[str, JsonValue]] = {}
+        items = await _wait_preview(lines, preview, _running)
+        page = _page(await client.get(f"{ingress}{_TIMELINE}"))
+        _assert_live_work(page, items)
+        assert not _calls(_ROWS.validate_python(page["items"]))
         (project,) = (target / ".claude" / "projects").iterdir()
         (project / "release-work-fixture").touch()
         while True:
@@ -168,18 +171,23 @@ def _agy_fixture(config: dict[str, object], target: Path, provider: str) -> Path
     return target
 
 
-async def _agy_state(
-    client: httpx.AsyncClient,
-    ingress: str,
+async def _wait_preview(
     lines: AsyncIterator[str],
-    matches: Callable[[dict[str, JsonValue], list[dict[str, JsonValue]]], bool],
-) -> tuple[dict[str, JsonValue], list[dict[str, JsonValue]]]:
+    preview: dict[str, dict[str, JsonValue]],
+    matches: Callable[[list[dict[str, JsonValue]]], bool],
+) -> list[dict[str, JsonValue]]:
     while True:
-        _ = await _wait_event(lines)
-        page = _page(await client.get(f"{ingress}{_TIMELINE}"))
-        items = _ROWS.validate_python(page["items"])
-        if matches(page, items):
-            return page, items
+        event, frame = await _wait_event(lines)
+        item = frame.get("item")
+        if event != "item_upsert" or not isinstance(item, dict):
+            continue
+        item_id = item.get("item_id")
+        if not isinstance(item_id, str) or not item_id.startswith("preview:"):
+            continue
+        preview[item_id] = item
+        items = sorted(preview.values(), key=_seq)
+        if matches(items):
+            return items
 
 
 async def _release_agy_evidence(client: httpx.AsyncClient, ingress: str, home: Path) -> None:
@@ -210,16 +218,17 @@ async def _agy_transition(
         await _send(client, ingress, "fixture agy work step")
         if provider == "agy-notification-first":
             await _release_agy_evidence(client, ingress, home)
-        running_page, _ = await _agy_state(
-            client, ingress, lines, lambda _p, items: _running(items)
-        )
-        assert running_page["run_status"] == "running"
+        preview: dict[str, dict[str, JsonValue]] = {}
+        _ = await _wait_preview(lines, preview, _running)
+        running = _page(await client.get(f"{ingress}{_TIMELINE}"))
+        assert running["run_status"] == "running"
+        assert not _calls(_ROWS.validate_python(running["items"]))
         (home / "release-agy-work-result").touch()
         count = 3 if provider == "agy-record-first" else 1
-        worked_page, _worked_items = await _agy_state(
-            client, ingress, lines, lambda _p, items: _completed_outputs(items, count)
-        )
-        assert worked_page["run_status"] == "running"
+        _ = await _wait_preview(lines, preview, lambda items: _completed_outputs(items, count))
+        worked = _page(await client.get(f"{ingress}{_TIMELINE}"))
+        assert worked["run_status"] == "running"
+        assert not _outputs(_ROWS.validate_python(worked["items"]))
         if provider == "agy-message-joins":
             while not (home / "agy-work-joinable").is_file():
                 await asyncio.sleep(0.025)
