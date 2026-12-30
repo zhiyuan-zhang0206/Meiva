@@ -88,17 +88,20 @@ _SQLITE_TIMEOUT_S = 5.0
 _GENERATION = 1
 
 
-def _standing_note(text: str) -> str | None:
-    """Extract the standing note without caching recall or handoff notes from its offer."""
-    while text.startswith(SYSTEM_NOTE_LEAD):
-        body, end, text = text[len(SYSTEM_NOTE_LEAD) :].partition(SYSTEM_NOTE_TRAIL)
+def _standing_parts(text: str) -> tuple[str | None, str]:
+    """Separate the standing snapshot from recall and handoff notes in the same offer."""
+    remaining = text
+    earlier: list[str] = []
+    while remaining.startswith(SYSTEM_NOTE_LEAD):
+        body, end, remaining = remaining[len(SYSTEM_NOTE_LEAD) :].partition(SYSTEM_NOTE_TRAIL)
         if not end:
             break
         note = f"{SYSTEM_NOTE_LEAD}{body}{end}"
+        remaining = remaining.lstrip()
         if has_standing_context(note):
-            return note
-        text = text.lstrip()
-    return None
+            return note, "\n\n".join(filter(None, (*earlier, remaining)))
+        earlier.append(note)
+    return None, text
 
 
 @dataclass(slots=True)
@@ -145,6 +148,7 @@ class _Connection:
         self.wake = asyncio.Event()
         self.active: _Command | None = None
         self.standing: str | None = None
+        self.window_standing: str | None = None
         self.eof = False
         self.error: asyncio.Future[Exception] = asyncio.get_running_loop().create_future()
 
@@ -183,9 +187,20 @@ class _Connection:
                 raise ValueError("Meiva Harness requires a Meiva prompt for delivery")
 
     def _add(self, command: _Command, entry: HarnessInput) -> None:
-        if (note := _standing_note(entry.text)) is not None:
+        note, _ = _standing_parts(entry.text)
+        if note is not None:
             self.standing = note
         command.add(entry)
+
+    def context_input(self, entry: HarnessInput, spec: HarnessLaunchSpec) -> DeliveredInput | None:
+        text = entry.text
+        standing, lead = _standing_parts(text)
+        if standing is not None:
+            if standing == self.window_standing:
+                text = lead
+            else:
+                self.window_standing = standing
+        return DeliveredInput(entry.key, _context(text, spec)) if text else None
 
     def _open(self, prompt: MeivaPrompt | CompactFrame, *, turn_id: str | None) -> _Command:
         command = _Command(
@@ -270,6 +285,7 @@ class _Resources:
             batch: list[DeliveredInput] = []
             if command.compacted and turn_id is not None:
                 command.compacted = False
+                connection.window_standing = None
                 await output.send(ContextCompacted(turn_id=turn_id))
                 standing = connection.standing
                 if (
@@ -277,10 +293,12 @@ class _Resources:
                     and (not ending or taken)
                     and not any(has_standing_context(entry.text) for entry in taken)
                 ):
+                    connection.window_standing = standing
                     batch.append(DeliveredInput(turn_id, _context(standing, self.spec)))
             for entry in taken:
-                if entry.text:
-                    batch.append(DeliveredInput(entry.key, _context(entry.text, self.spec)))
+                context = connection.context_input(entry, self.spec)
+                if context is not None:
+                    batch.append(context)
                 if entry.prompt is not None:
                     claimed = _claimed(entry.prompt, self.spec, timestamps)
                     batch.append(DeliveredInput(entry.key, claimed))
@@ -407,7 +425,7 @@ async def _serve_commands(
         try:
             result = await _run_command(connection, resources, command, output)
             command.settling = True
-            await _send_outcome(output, command, result, resources)
+            await _send_outcome(connection, output, command, result, resources)
         except Exception as error:
             logger.opt(exception=True).error("Meiva Harness session failed")
             text = model_failure_text(error, model=resources.spec.model, catalog=resources.catalog)
@@ -447,6 +465,7 @@ async def run_harness(
 
     connection = _Connection(spec, clock, frames)
     connection.standing = await asyncio.to_thread(_resumed_standing_context, spec)
+    connection.window_standing = connection.standing
     await frames.send(
         SessionStarted(
             spec.thread_id,
@@ -467,7 +486,7 @@ async def run_harness(
 
 
 def _resumed_standing_context(spec: HarnessLaunchSpec) -> str | None:
-    """Recover the last Host snapshot alongside the resumed working window."""
+    """Recover the last Host snapshot from the resumed working window."""
     database = database_path(spec.meiva_home, spec.agent)
     try:
         messages = checkpoint_messages(database, spec.thread_id)
@@ -480,9 +499,10 @@ def _resumed_standing_context(spec: HarnessLaunchSpec) -> str | None:
             isinstance(message, HumanMessage)
             and read_meiva_kwargs(message).get("meiva_note_tag") == NoteTag.CONTEXT
             and isinstance(message.content, str)
-            and (note := _standing_note(message.content))
         ):
-            return note
+            note, _ = _standing_parts(message.content)
+            if note is not None:
+                return note
     return None
 
 
@@ -530,7 +550,11 @@ def _detail(error: BaseException) -> str:
 
 
 async def _send_outcome(
-    output: FrameOutput, command: _Command, outcome: HarnessOutcome, resources: _Resources
+    connection: _Connection,
+    output: FrameOutput,
+    command: _Command,
+    outcome: HarnessOutcome,
+    resources: _Resources,
 ) -> None:
     first = command.first
     spec = resources.spec
@@ -543,6 +567,7 @@ async def _send_outcome(
             )
         )
         if outcome.detail is None:
+            connection.window_standing = None
             await output.send(ContextCompacted(command_id=first.command_id))
         else:
             await output.send(CompactionFailed(first.command_id, outcome.detail))

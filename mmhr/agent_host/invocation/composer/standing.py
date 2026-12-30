@@ -52,7 +52,7 @@ _AFTER_COMPACTION = (
     "for the new window."
 )
 _CHECK_DOCUMENT = (
-    f"First compare `{DOCUMENT_FILENAME}` below with where the work stands, and update it if it is out "
+    f"compare `{DOCUMENT_FILENAME}` below with where the work stands, and update it if it is out "
     "of date."
 )
 _CONTINUE = "Continue your current work."
@@ -74,10 +74,20 @@ async def window_note(
     agent = partial(_agent_text, turn, config, node)
     zone = timezone_text(inputs.timezone, now.astimezone(ZoneInfo(inputs.timezone)))
     sections = await asyncio.to_thread(_sections, turn, config, chain, agent, zone)
-    lead = (_after_compaction(config.settings.slices),) if revision else ()
+    lead = _compaction_guidance(config, revision)
     unreadable = unreadable_inherited_text(chain) if turn.hosted_context is not None else None
     banner = () if unreadable is None else (f"# Inherited memory unavailable\n\n{unreadable}",)
     return context_window_note("\n\n".join((*lead, *banner, *sections)))
+
+
+def _compaction_guidance(config: AgentProfile, revision: int) -> tuple[str, ...]:
+    # Meiva reuses this snapshot at the reset boundary. The summary announces the reset,
+    # so its standing guidance can keep the same wording before and after compaction.
+    if config.harness is Harness.MEIVA:
+        if _keeps_files(config.settings.slices):
+            return (f"After a context compaction, first {_CHECK_DOCUMENT} {_CONTINUE}",)
+        return ("After a context compaction, continue your current work.",)
+    return (_after_compaction(config.settings.slices),) if revision else ()
 
 
 def _keeps_files(slices: AgentSlices) -> bool:
@@ -85,7 +95,7 @@ def _keeps_files(slices: AgentSlices) -> bool:
 
 
 def _after_compaction(slices: AgentSlices) -> str:
-    check = (_CHECK_DOCUMENT,) if _keeps_files(slices) else ()
+    check = (f"First {_CHECK_DOCUMENT}",) if _keeps_files(slices) else ()
     return " ".join((_AFTER_COMPACTION, *check, _CONTINUE))
 
 

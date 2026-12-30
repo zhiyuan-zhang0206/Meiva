@@ -24,3 +24,9 @@ The checkpoint store already retains the parent of each reset. Cold turn replay
 reads those parents and the final window from the same SQLite snapshot. Keeping
 the completing self-compact tool result in the reset write makes the boundary
 recoverable without a second timeline store.
+
+Integration verification showed that a delayed refresh could append a second
+standing note after the model saw the cached snapshot. Native standing
+guidance now uses one wording across compactions so identical snapshots are
+recognized as already present. Substantive updates append at a claim boundary
+and preserve the provider's existing message prefix.

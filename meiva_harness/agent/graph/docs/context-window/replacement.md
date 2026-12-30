@@ -33,7 +33,7 @@ Automatic compaction raises CompactionFailedError on exhaustion, without replaci
 The full pre-compaction snapshot remains recoverable. A running Meiva Harness can rebuild
 the model window from the last standing context it has received. This keeps the first claim
 independent of stdout consumption. The Host can offer a newer snapshot when it observes the
-compaction.
+compaction. Identical snapshots leave the existing prefix intact.
 
 Record replay follows the committed turn's checkpoint ancestry across compactions. For
 `meiva.self.compact`, the checkpoint write that clears the window also retains the

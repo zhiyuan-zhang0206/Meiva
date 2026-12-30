@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
 
-from langchain_core.messages import HumanMessage, RemoveMessage
+from langchain_core.messages import HumanMessage, RemoveMessage, ToolMessage
 
 from base.host.boundary.json_values import is_object_dict
 from base.tests.langgraph_views import command_update, update_messages
@@ -142,7 +142,8 @@ async def test_exec_node_compact_path_drops_notes_and_findings(tmp_path: Path):
     )
 
     update = command_update(cmd)
-    [removal] = update_messages(update)
+    [result, removal] = update_messages(update)
+    assert isinstance(result, ToolMessage)
     assert isinstance(removal, RemoveMessage)
     reset = update["context_reset"]
     assert isinstance(reset, ContextReset)

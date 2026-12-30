@@ -351,10 +351,9 @@ async def test_executed_code_sees_every_sdk_member_that_works(
 
 # meiva:note
 # A real session over its checkpoint file. The context is compacted in the second turn's first step,
-# by the Agent or by the harness. The Host then gives the new window its standing context inside the
-# same turn, so the next model call reads the standing head, the summary (with the note naming the
-# history dump) and MMHR's note, and nothing of the old history: not the step that compacted, its call
-# or its result. The next turn adds only what came after.
+# by the Agent or by the harness. The process restores MMHR's standing snapshot without waiting
+# for the Host. The new window holds the standing head, summary, history dump notice and MMHR note.
+# Later calls add only the new work.
 @pytest.mark.parametrize("model", [_SELF_COMPACTING, _AUTO_COMPACTED])
 async def test_a_compacted_agent_goes_on_from_its_summary(tmp_path: Path, model: str) -> None:
     home = tmp_path.resolve()
@@ -540,9 +539,9 @@ async def test_a_call_of_a_turn_cut_short_is_booked_once(tmp_path: Path, killed:
     finally:
         await session.close()
 
-    reread = factory.scan_record(AGENT, (offer.key,)).calls
-    assert reread == (live,)
-    for calls in ((live,), reread):
+    reread = factory.read_call_page(AGENT, after_seq=0)
+    assert reread is not None and reread.calls == (live,)
+    for calls in ((live,), reread.calls):
         book_model_calls(writes, AGENT, calls)
     assert _booked(writes) == [(live.call_id, offer.members[0].receipt.inbox_id, 1, 1)]
 

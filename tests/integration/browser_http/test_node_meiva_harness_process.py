@@ -160,11 +160,11 @@ def _projected(response: httpx.Response, replies: int) -> bool:
     projected key."""
     if response.status_code != 200:
         return False
-    done = [
-        row
+    done = {
+        str(row["turn_id"])
         for row in _rows(response)
         if row["kind"] == "assistant_message" and str(row["turn_id"]).startswith("meiva:")
-    ]
+    }
     return _OBJECT.validate_json(response.content)["run_status"] == "idle" and len(done) >= replies
 
 
@@ -294,6 +294,8 @@ async def test_a_compaction_adds_its_summary_and_keeps_the_history_it_replaced(
     ]
     assert steps == [
         "user_message",
+        "reasoning",
+        "assistant_message",
         "tool_call",
         "tool_call_output",
         "compact_summary",
@@ -422,8 +424,7 @@ async def test_every_model_call_around_a_compaction_is_booked_once(
             _ = await get_when(client, timeline, partial(_projected, replies=turn))
         assert _ledger(home) == calls
 
-    # A Host that heard none of these calls books them from the harness's journal when the Agent
-    # next runs: every turn is settled, so the start itself does not read its records.
+    # A clean cold Host books the journal even when every turn is already settled.
     with closing(sqlite3.connect(_agent_db(home))) as conn, conn:
         _ = conn.execute("DELETE FROM host_llm_usage_ledger")
     ran = len(_harness_commands(home))
@@ -436,6 +437,11 @@ async def test_every_model_call_around_a_compaction_is_booked_once(
         ) as client,
     ):
         _ = await get_when(client, timeline, lambda response: response.status_code == 200)
+        async with asyncio.timeout(WAIT_S):
+            while len(_ledger(home)) < len(calls):
+                await asyncio.sleep(0.05)
+        assert _ledger(home) == calls
+        assert _harness_commands(home)[ran] == "--records"
         sent = await client.post(
             f"{base}/inbox", json={"operation_key": user_key("More"), "content": "More"}
         )
@@ -445,7 +451,6 @@ async def test_every_model_call_around_a_compaction_is_booked_once(
             while len(_ledger(home)) < len(calls) + 1:
                 await asyncio.sleep(0.05)
     assert _ledger(home) == [*calls, (1, 1)]
-    assert _harness_commands(home)[ran] == "session"
 
 
 # Runs the real command, with the DeepSeek endpoint moved to this machine.

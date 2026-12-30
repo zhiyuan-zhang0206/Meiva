@@ -297,6 +297,15 @@ async def test_a_restarted_session_can_reuse_the_checkpointed_snapshot(tmp_path:
     assert started.standing_context
     assert _holds(model, -1, _STANDING) == 1
 
+    # A repeated snapshot on a later offer leaves the model prefix alone. Recall notes
+    # arriving beside it still enter the new turn.
+    recall = wrap_system_note("The next turn's recall")
+    next_model = make_model(MODEL)
+    wake = _chat(lead=f"{_STANDING}\n\n{recall}", key="t" * 64, inbox_id=3)
+    _ = await _serve(spec, next_model, _Host(_script((SessionStarted, wake))))
+    assert _holds(next_model, 0, _STANDING) == 1
+    assert _holds(next_model, 0, recall) == 1
+
 
 async def test_a_note_alone_does_not_continue_a_finished_turn(tmp_path: Path) -> None:
     model = make_model(MODEL)
