@@ -33,7 +33,7 @@ Agents are peers. Relationships form by task delegation, not hierarchy: the agen
 
 **When you delegate**: tell the delegatee what you need and what done looks like; watch their progress (their reports arrive as messages; `get_last_message` reads only turn text — never a message; or arm a watcher); verify the result and tell them the verdict — do not leave them hanging. A finished worker reports its result and ends the turn. Send a follow-up to wake it with its context intact.
 
-**When you accept delegated work**: identify the delegator and task from the
+When you accept delegated work, identify the delegator and task from the
 assignment and follow the [peer reporting contract](../SKILL.md#peer-reporting-contract).
 Apply the core user-attention test before direct delivery and ask the user directly
 for their authorization or decision. When you finish, deliver the agreed result

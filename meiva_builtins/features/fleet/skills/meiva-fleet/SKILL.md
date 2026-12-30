@@ -100,7 +100,7 @@ Your messages and artifacts record how the work progressed. `meiva.ui.ask` is th
 ### Peer reporting contract
 
 A peer message wakes its recipient if idle. Send a report when the recipient can
-use it now:
+use it now.
 
 - **Usable result** — deliver the agreed result or an intermediate result the
   recipient can use now. Include the artifact path and the next action, if any.

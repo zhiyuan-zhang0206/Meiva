@@ -56,7 +56,7 @@ failure, and speed findings, read the original agent timelines, associated PRs
 Establish the semantic task and what verified completion required before
 combining signals to diagnose root cause.
 
-Every round, check:
+Run these checks in every round.
 
 - **Approval friction.** Read `question_answers` for the overall and per-category
   recommended-without-comment rate and answer counts. Use high rates to find
@@ -135,11 +135,11 @@ Expand the guidance to standing and one-off tasks once noise declines and both
 guardrails are stable on mature cohorts. If the failure recurs across two
 checks, escalate to the platform owner under Step 3 with the original traces.
 Keep both scenarios when evaluating edits to the
-[peer reporting contract](../../../features/fleet/skills/meiva-fleet/SKILL.md#peer-reporting-contract):
+[peer reporting contract](../../../features/fleet/skills/meiva-fleet/SKILL.md#peer-reporting-contract).
 
-- **Keep in the work record:** an intermediate check passed, remaining
+- **Keep in the work record.** An intermediate check passed, remaining
   validation is in flight, and the delegator has no action to take.
-- **Send immediately:** work exceeded the authorized scope and auto-merge is
+- **Send immediately.** Work exceeded the authorized scope and auto-merge is
   enabled. Tell the action owner what changed and ask them to prevent the merge.
 
 ## Method context and optional replay

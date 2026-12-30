@@ -15,8 +15,7 @@ user message. Unread publications and unanswered questions
 remain durable. New entries never overwrite them. The bundled skill owns
 delegation routing and follows the
 [Fleet peer reporting contract](../meiva-fleet/SKILL.md#peer-reporting-contract)
-for cadence. Explicit answers settle questions; reading or ignoring an entry
-never grants authorization.
+for cadence. Questions stay pending until explicitly answered or closed.
 
 ## Push Posture: Only Push for Truly Urgent Matters
 

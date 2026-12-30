@@ -24,7 +24,7 @@ You decide *how* to achieve the goal. Your spawner gave you the what and the bou
 
 ### To Your Delegator
 
-Deliver the agreed result to your delegator with `meiva.agents.send_message`:
+Deliver the agreed result to your delegator with `meiva.agents.send_message`.
 
 ```python
 meiva.agents.send_message(spawner_id, "Done. Output at ~/path/to/result.md. Key findings: ...")

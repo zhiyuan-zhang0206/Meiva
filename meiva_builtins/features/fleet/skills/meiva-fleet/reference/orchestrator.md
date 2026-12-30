@@ -22,11 +22,10 @@ An agent's context — the files it has read, the analysis it has run, the desig
 
 - **Give missions, not micro-tasks.** A spawn prompt should be a complete mission the agent owns end to end: "Design the agent directory, serve it to the user, then wait for my review" — not "Design the agent directory." The agent carries its context through every step; no rediscovery, no wasted tokens.
 
-Every spawn brief carries three fields: (1) the **mission** — the outcome
-and what done looks like; (2) the **skill(s)** the worker must use, named
-explicitly so the worker loads the right one first; and (3) the
-[**peer reporting contract**](../SKILL.md#peer-reporting-contract), with any
-task-specific cadence stated in the brief.
+Every spawn brief states the **mission** and its completion criteria, names the
+**skills** the worker should load, and points to the
+[**peer reporting contract**](../SKILL.md#peer-reporting-contract) with any
+task-specific cadence.
 
 - **Preserve useful context across a mission.** Reuse a suitable agent when it
   is available for related follow-up work. A message wakes an idle agent
@@ -51,8 +50,8 @@ One agent, one mission, one context — no rediscovery.
 
 A worker is as smart as you. You hand it a *piece* of the work and the context to do it; it owns that piece end to end. What makes a delegation work is a clean assignment and a clear way back to you — not supervision of its every step.
 
-- **Give goals, not recipes.** State the outcome, constraints, and areas the
-  worker must leave alone. Give the worker latitude to choose the implementation.
+- **State the goal and its boundaries.** Give the worker latitude to choose the
+  implementation within those constraints.
 - **Assign each shared handoff one reporter and one action owner.** Follow the
   [peer reporting contract](../SKILL.md#peer-reporting-contract).
 - **Tier the worker to the sub-task.** A worker's model is an Effort choice — overlay it with `meiva.agents.spawn(label="...", config_overlay={"llm_model": "...", "reasoning_effort": "..."})` (name the model's effort with it). Fresh spawns require an explicit model. A cheaper model cross-checked by a second run and a single stronger run are two ways to spend the same Effort.
