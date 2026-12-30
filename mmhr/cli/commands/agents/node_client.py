@@ -186,7 +186,7 @@ def _node_document(home: Path) -> dict[str, object]:
     return host_json_document(config_path.read_bytes(), home=home)
 
 
-def _node_deploy(document: Mapping[str, object], home: Path) -> LocalDeployConfig:
+def _deploy_config(document: Mapping[str, object], home: Path) -> LocalDeployConfig:
     deploy = document.get("deploy")
     if deploy is None:
         raise ValueError(
@@ -202,7 +202,7 @@ def discover_node_connection(
     token_file = meiva_token_file(home)
     if _usable_token(token_file) is None:
         return None
-    deploy = _node_deploy(_node_document(home), home)
+    deploy = _deploy_config(_node_document(home), home)
     return LocalHostConnection(token_file=token_file, browser_port=deploy.browser_port)
 
 
@@ -366,17 +366,17 @@ def _print_agent_path(client: httpx.Client, host: LocalHostConnection, opts: _Pa
         raise ValueError(f"no agent matches {opts.agent_id}")
     home = host.token_file.parent
     document = _node_document(home)
-    local_node = document.get("node")
-    if not isinstance(local_node, str) or not local_node:
+    host_name = document.get("node")
+    if not isinstance(host_name, str) or not host_name:
         raise ValueError(f"{host_config_path(home)} does not name its node")
     agent = str(row.agent) if row.alias is None else f"#{row.alias} ({row.agent})"
     if row.has_workspace is False:
         raise ValueError(f"Agent {agent} has no local workspace (registered on host {row.node}).")
-    if row.node != local_node:
-        raise ValueError(f"Agent {agent} is on host {row.node}, not this host ({local_node}).")
+    if row.node != host_name:
+        raise ValueError(f"Agent {agent} is on host {row.node}, not this host ({host_name}).")
     if row.has_workspace is None:
-        raise ValueError(f"Host {local_node} did not report whether Agent {agent} has a workspace.")
-    meiva_home = _node_deploy(document, home).meiva_home_for(user_home=user_home()).resolve()
+        raise ValueError(f"Host {host_name} did not report whether Agent {agent} has a workspace.")
+    meiva_home = _deploy_config(document, home).meiva_home_for(user_home=user_home()).resolve()
     print(agent_workspace_path(meiva_home, row.agent))
 
 
