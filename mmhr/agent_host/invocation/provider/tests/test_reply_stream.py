@@ -61,7 +61,7 @@ async def test_antigravity_flushes_bounded_early_text_only_after_same_block_proo
     [
         "  \nMEIVA_DISPLAY_TO_USER \r\n  indent",
         "MEIVA_DISPLAY_TO_USER    legacy inline",
-        "MEIVA_DISPLAY_TO_USER你好",
+        "MEIVA_DISPLAY_TO_USER\u4f60\u597d",
         "MEIVA_DISPLAY_TO_USER_suffix remains a legacy body",
         "MEIVA_HIDE_FROM_USER\nprivate",
         "MEIVA_DISPLAY_TO_USER",
