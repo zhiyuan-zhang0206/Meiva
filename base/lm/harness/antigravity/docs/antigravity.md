@@ -298,8 +298,9 @@ source metadata.
 The ACP adapter and attached Bridge use this observation for timers, commands
 and the descendant tree. Omitted zero-valued summary fields are accepted.
 A missing snapshot or unresolved activity keeps an ACP peer resident until a
-later observation. Older providers can omit item detail, and unverified work
-can appear as an unnamed item when the provider reports activity. A timer's
+later observation. The work list and lost-work notices contain confirmed items.
+Older providers can omit task detail; known descendant activity can be shown
+under its owner without a specific task name. A timer's
 fire time describes when it is due, and provider step status determines
 whether it remains active. Transcript rows still provide durable output and
 work history.

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
@@ -25,12 +23,6 @@ from .core.antigravity_record import AntigravityRecord
 from .core.antigravity_session import AntigravitySession
 from .core.attached_sender import AttachedSender, sender_lock
 from .core.bridge_client import BridgeClient
-
-
-@dataclass(frozen=True, slots=True)
-class AntigravityEndpoint:
-    home_dir: Path
-    clock: Callable[[], float]
 
 
 def _discover_cascade(cascade: str, home: Path) -> AntigravityServer:
@@ -63,15 +55,13 @@ def _full_record(cascade: str, home: Path) -> Path:
     )
 
 
-async def run_antigravity(
-    bridge: BridgeClient, endpoint: AntigravityEndpoint, state_dir: Path
-) -> None:
+async def run_antigravity(bridge: BridgeClient, home_dir: Path, state_dir: Path) -> None:
     binding = bridge.binding
     session_id = binding.native_session_id
-    record = _full_record(session_id, endpoint.home_dir)
+    record = _full_record(session_id, home_dir)
 
     async def connect() -> AntigravityServer:
-        return await asyncio.to_thread(_discover_cascade, session_id, endpoint.home_dir)
+        return await asyncio.to_thread(_discover_cascade, session_id, home_dir)
 
     with sender_lock(record.with_name(".meiva-attached-sender.lock")):
         async with httpx.AsyncClient(trust_env=False) as app:

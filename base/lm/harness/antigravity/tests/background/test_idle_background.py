@@ -80,7 +80,9 @@ async def test_native_reply_arming_a_future_timer_allows_foreground_input(tmp_pa
         session._replay_idle()
         native = await harness.wait_for_type(TurnStarted, lambda e: e.origin is TurnOrigin.HARNESS)
         _ = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == native.turn_id)
-        [timer] = await harness.wait_for_work(bool)
+        [timer] = await harness.wait_for_work(
+            lambda items: [item.item_id for item in items] == [task_id]
+        )
         assert (timer.item_id, timer.scheduled_at) == (task_id, wall.now().timestamp() + 6360)
         assert session._projection is not None and session._projection.has_undrained_native
 

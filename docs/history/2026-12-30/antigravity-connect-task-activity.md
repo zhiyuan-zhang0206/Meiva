@@ -16,3 +16,7 @@ We dropped local timer, command and descendant expiry. In ACP an unreadable
 activity snapshot keeps the peer resident, and the next observation can settle
 it. We kept the timer-only foreground detach because the provider can keep an
 armed timer's prompt open after the foreground reply completes.
+
+CI exposed a second boundary. The Host used the work list both for idle eviction
+and for naming lost tasks at shutdown. Unverified activity now retains the
+resident through a separate flag, while the task list carries confirmed items.

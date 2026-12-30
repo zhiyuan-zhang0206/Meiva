@@ -17,7 +17,7 @@ from base.lm.harness.antigravity.rpc import (
     read_trajectory_steps,
     read_trajectory_summaries,
 )
-from base.lm.harness.antigravity.task_snapshot import read_background_work, unknown_background_item
+from base.lm.harness.antigravity.task_snapshot import read_background_work
 from base.lm.harness.antigravity.trajectory import (
     RunStatus,
     TrajectoryStep,
@@ -142,7 +142,7 @@ class AntigravitySession:
         )
         try:
             async with asyncio.timeout(_STATUS_TIMEOUT):
-                self.background_items = await read_background_work(
+                work = await read_background_work(
                     server,
                     self.cascade,
                     summaries,
@@ -150,8 +150,9 @@ class AntigravitySession:
                     client=self.http,
                     app_data_dir=self.app_data_dir,
                 )
+                self.background_items = work.items
         except TimeoutError:
-            self.background_items = (unknown_background_item(),)
+            self.background_items = ()
         status: AttachedRunStatus = "running" if parent_busy else "idle"
         return status, ids
 

@@ -56,12 +56,18 @@ class BackgroundItem:
 @dataclass(frozen=True, slots=True)
 class BackgroundWork:
     items: tuple[BackgroundItem, ...] = ()
+    # Keep a resident peer when activity cannot be verified. Only actual items
+    # can be published or named in a lost-work notice.
+    unverified: bool = False
 
     def __bool__(self) -> bool:
-        return bool(self.items)
+        return bool(self.items) or self.unverified
 
     def pending_at(self, now: float) -> BackgroundWork:
-        return BackgroundWork(tuple(item for item in self.items if item.pending_at(now)))
+        return BackgroundWork(
+            tuple(item for item in self.items if item.pending_at(now)),
+            unverified=self.unverified,
+        )
 
 
 def describe(text: str, *, limit: int = _DESCRIPTION_LIMIT) -> str:

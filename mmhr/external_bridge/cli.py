@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from base.api_contracts.host.transport.external_bridge import BridgeBinding
 from base.api_contracts.runtime.agent.agent_contract import Harness
-from mmhr.external_bridge.antigravity_cli import AntigravityEndpoint, run_antigravity
+from mmhr.external_bridge.antigravity_cli import run_antigravity
 from mmhr.external_bridge.claude_cli import ClaudeEndpoint, run_claude
 from mmhr.external_bridge.codex_cli import CodexEndpoint, run_codex
 from mmhr.external_bridge.core.bridge_client import BridgeClient, BridgeHost
@@ -91,8 +91,7 @@ async def _serve_session(
             codex = CodexEndpoint(ctx.uid, servers, ctx.clock)
             await run_codex(bridge, codex, state_dir)
         case Harness.ANTIGRAVITY:
-            antigravity = AntigravityEndpoint(ctx.home_dir, ctx.clock)
-            await run_antigravity(bridge, antigravity, state_dir)
+            await run_antigravity(bridge, ctx.home_dir, state_dir)
         case _:
             raise ValueError(f"The Bridge has no {binding.provider} sessions")
 

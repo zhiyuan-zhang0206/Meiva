@@ -19,21 +19,17 @@ from base.lm.harness.antigravity.trajectory import (
     live_step_status,
 )
 from base.lm.harness.antigravity.trajectory_fields import summary_activity, timestamp
-from base.native_process.background_work import BackgroundItem, BackgroundKind, describe
+from base.native_process.background_work import (
+    BackgroundItem,
+    BackgroundKind,
+    BackgroundWork,
+    describe,
+)
 
 # A live task can be older than the transcript tail. Bound each full step read
 # independently of the foreground and keep partial observations safe.
 TASK_SNAPSHOT_MAX_BYTES = 32 * 1024 * 1024
 _MAX_CONCURRENT_STEP_READS = 8
-
-
-def unknown_background_item(parent: str | None = None) -> BackgroundItem:
-    return BackgroundItem(
-        BackgroundKind.TURN,
-        "Antigravity background work unverified",
-        item_id=f"unverified:{parent}" if parent else "unverified",
-        parent_id=parent,
-    )
 
 
 def _task_item(step: TrajectoryStep, parent: str | None) -> BackgroundItem | None:
@@ -63,25 +59,24 @@ def _local_work(
     summary: object,
     steps: Sequence[TrajectoryStep] | None,
     parent: str | None,
-) -> tuple[BackgroundItem, ...]:
+) -> BackgroundWork:
     if steps is None:
-        return (unknown_background_item(parent),)
-    work = tuple(item for step in steps if (item := _task_item(step, parent)) is not None)
+        return BackgroundWork(unverified=True)
+    items = tuple(item for step in steps if (item := _task_item(step, parent)) is not None)
     count = summary_activity(summary).background_task_count
-    if count > len(work) and (
+    # The summary can precede terminal steps, particularly after cancel.
+    # Keep uncertainty when the native steps cannot explain the active count.
+    unverified = count > len(items) and (
         not any(step.task is not None and not live_step_status(step.status) for step in steps)
         or any(live_step_status(step.status) and step.task is None for step in steps)
-    ):
-        # The summary can precede terminal steps (especially after cancel). Keep
-        # activity unknown only when native steps cannot explain the active work.
-        return (*work, unknown_background_item(parent))
-    return work
+    )
+    return BackgroundWork(items, unverified=unverified)
 
 
 def _descendant_work(
     summaries: Mapping[str, object],
     parent: str,
-    work: Mapping[str, tuple[BackgroundItem, ...]],
+    work: Mapping[str, BackgroundWork],
     steps_by_id: Mapping[str, Sequence[TrajectoryStep] | None],
     *,
     app_data_dir: Path | None,
@@ -107,7 +102,7 @@ def _descendant_work(
             started_at=timestamp(sub.started_at),
             working=sub.working,
         )
-        local = work.get(sub.external_id, ())
+        local = work.get(sub.external_id, BackgroundWork()).items
         yield from local
         if not local and not sub.working and sub.has_live_background:
             yield BackgroundItem(
@@ -124,24 +119,26 @@ def _project_work(
     steps_by_id: Mapping[str, Sequence[TrajectoryStep] | None],
     *,
     app_data_dir: Path | None,
-) -> tuple[BackgroundItem, ...]:
+) -> BackgroundWork:
     work = {
         cid: _local_work(summaries.get(cid), steps, None if cid == parent else cid)
         for cid, steps in steps_by_id.items()
     }
-    items = [
-        *work.get(parent, ()),
+    items = (
+        *work.get(parent, BackgroundWork()).items,
         *_descendant_work(summaries, parent, work, steps_by_id, app_data_dir=app_data_dir),
-    ]
+    )
     summary = summaries.get(parent)
     activity = summary_activity(summary)
-    if not items and (
-        activity.has_running_subagents
-        or (activity.not_fully_idle and not activity.background_task_count)
-        or RunStatus.summary_is_waiting_for_dependents(summary)
-    ):
-        items.append(unknown_background_item())
-    return tuple(items)
+    unverified = any(report.unverified for report in work.values()) or (
+        not items
+        and (
+            activity.has_running_subagents
+            or (activity.not_fully_idle and not activity.background_task_count)
+            or RunStatus.summary_is_waiting_for_dependents(summary)
+        )
+    )
+    return BackgroundWork(items, unverified=unverified)
 
 
 async def read_background_work(
@@ -152,9 +149,9 @@ async def read_background_work(
     timeout: float,
     client: httpx.AsyncClient,
     app_data_dir: Path | None = None,
-) -> tuple[BackgroundItem, ...]:
+) -> BackgroundWork:
     if not is_object_dict(summaries.get(parent)):
-        return (unknown_background_item(),)
+        return BackgroundWork(unverified=True)
     candidates = tuple(
         cid
         for cid in (parent, *descendant_cascade_ids(summaries, parent))

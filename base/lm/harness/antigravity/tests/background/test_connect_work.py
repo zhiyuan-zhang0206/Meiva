@@ -63,19 +63,12 @@ async def test_deliver_writes_on_same_peer_with_due_or_returned_timer(
         )
         wall.advance(6)
         if returned:
-            _ = await release_timer(harness)
             write_summaries(
                 tmp_path,
-                {
-                    _SID: {
-                        "status": "CASCADE_RUN_STATUS_RUNNING",
-                        "notFullyIdle": True,
-                    }
-                },
+                {_SID: {"status": "CASCADE_RUN_STATUS_RUNNING", "notFullyIdle": True}},
             )
-            _ = await harness.wait_for_work(
-                lambda items: any(i.item_id == "unverified" for i in items)
-            )
+            _ = await release_timer(harness)
+            assert session.background_work().unverified
 
         # The background reply stays withheld on the fake peer. A successful
         # flush and a second frame during that interval prove write admission.

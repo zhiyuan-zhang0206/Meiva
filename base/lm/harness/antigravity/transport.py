@@ -53,7 +53,7 @@ from base.lm.harness.session.acp.transport import (
 from base.lm.harness.session.failure import HarnessConfigurationError
 from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.log import logger
-from base.native_process.background_work import BackgroundItem
+from base.native_process.background_work import BackgroundWork
 from base.native_process.process_control import SYSTEM_PROCESS_CONTROL, ProcessControl
 
 CANCEL_POLL_SECONDS = 0.02
@@ -480,7 +480,7 @@ class AgyTransport:
             return None
         return steps[-1].error or "Antigravity ended the turn with an error and gave no reason."
 
-    async def background_work(self) -> tuple[BackgroundItem, ...]:
+    async def background_work(self) -> BackgroundWork:
         server, parent = await self._rpc_target(None)
         client = self._http_client()
         timeout = self._config.background_rpc_timeout_seconds

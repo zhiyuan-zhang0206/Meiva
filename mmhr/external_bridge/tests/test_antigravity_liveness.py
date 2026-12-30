@@ -123,7 +123,7 @@ async def test_bridge_projects_connect_tasks_and_their_descendant_owners(tmp_pat
         assert {item.item_id for item in session.background_items} >= {
             "holder",
             "command",
-            "unverified:command",
+            "waiting:command",
             "timer/task-2",
         }
 

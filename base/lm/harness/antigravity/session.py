@@ -35,7 +35,6 @@ from base.lm.harness.antigravity.session_ops import (
     CompactionWatcher,
     SessionOperations,
 )
-from base.lm.harness.antigravity.task_snapshot import unknown_background_item
 from base.lm.harness.antigravity.trajectory import (
     RunStatus,
     Trajectory,
@@ -73,7 +72,6 @@ from base.lm.harness.delivery import (
 )
 from base.lm.harness.process import ChildProbe
 from base.lm.harness.session import (
-    BackgroundItem,
     BackgroundWork,
     InputsNotWrittenError,
     SessionClosedError,
@@ -156,7 +154,7 @@ class AgySession(SessionOperations):
         self._tools = ToolUpdates()
         self._idle_replies = IdleReplies(0, config.max_buffered_events)
         self._subagents = SubagentReader(self._home, watch_record=config.require_output_attribution)
-        self._background_items: tuple[BackgroundItem, ...] | None = None
+        self._work_snapshot = BackgroundWork(unverified=True)
         self._work_task: asyncio.Task[None] | None = None
         self._next_work_check = 0.0
         self._compactions = CompactionWatcher()
@@ -401,7 +399,7 @@ class AgySession(SessionOperations):
             self._transport is not None
             and self._projection is not None
             and self._projection.has_undrained_native
-            and self._background_items == ()
+            and not self._work_snapshot
             and not self._schedule_is_open()
         ):
             self._retire_transport(self._transport)
@@ -690,7 +688,7 @@ class AgySession(SessionOperations):
     def _invalidate_work(self) -> None:
         if self._work_task is not None:
             _ = self._work_task.cancel()
-        self._background_items = None
+        self._work_snapshot = BackgroundWork(unverified=True)
         self._work_task = None
         self._next_work_check = 0.0
 
@@ -705,18 +703,17 @@ class AgySession(SessionOperations):
 
     async def _refresh_work(self, transport: AgyTransport) -> None:
         try:
-            items = await transport.background_work()
+            snapshot = await transport.background_work()
         except (OSError, RuntimeError, ValueError, httpx.HTTPError):
-            items = None
-        if self._transport is transport and items != self._background_items:
-            self._background_items = items
+            snapshot = BackgroundWork(unverified=True)
+        if self._transport is transport and snapshot != self._work_snapshot:
+            self._work_snapshot = snapshot
             self.on_change()
 
     def background_work(self) -> BackgroundWork:
         if self._closed or self._transport is None:
             return BackgroundWork()
-        items = self._background_items
-        return BackgroundWork(items if items is not None else (unknown_background_item(),))
+        return self._work_snapshot
 
     def _live_transport(self) -> AgyTransport | None:
         transport = self._transport

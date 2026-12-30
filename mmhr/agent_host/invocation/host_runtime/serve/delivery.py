@@ -560,7 +560,7 @@ class DeliveryService(SessionEvents):
         if (
             state.session is not None
             and idle_for >= self._policy.idle_ttl_seconds
-            and not self.schedule_work(agent)
+            and not state.session.background_work().pending_at(self.now().timestamp())
         ):
             async with state.uncut:
                 await self._close(agent, state, reason="idle session")

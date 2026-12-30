@@ -31,7 +31,8 @@ async def test_truncated_trajectory_response_leaves_acp_usable(tmp_path: Path) -
             with pytest.raises(RuntimeError):
                 await transport.trajectory()
             assert rpc.requests >= 1
-            assert session.background_work().items[0].item_id == "unverified"
+            work = session.background_work()
+            assert work.unverified and work and not work.items
             assert transport.alive and not transport.stdout_ended
             await session.deliver([HarnessInput.of("prompt", "reactive")])
             reply = await harness.wait_for_type(AssistantText)

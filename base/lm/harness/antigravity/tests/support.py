@@ -166,9 +166,9 @@ class Harness:
     ) -> tuple[BackgroundItem, ...]:
         async with asyncio.timeout(5):
             while True:
-                items = self.session.background_work().items
-                if predicate(items):
-                    return items
+                work = self.session.background_work()
+                if not work.unverified and predicate(work.items):
+                    return work.items
                 await asyncio.sleep(0.01)
 
     async def stop(self) -> None:
