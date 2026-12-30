@@ -50,7 +50,7 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
       data-quote-exclude
       data-testid={testId}
       className={cn(
-        "quote-card relative isolate items-start gap-2 rounded-lg border px-3 py-2 text-[13px] leading-5 text-muted-foreground",
+        "quote-card relative isolate items-start gap-2 rounded-lg border px-3 py-2 text-[13px] leading-5",
         FLEX, MIN_W_0, onOpenSource && "quote-card-jump",
       )}
     >
@@ -61,13 +61,13 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
             className={cn("quote-card-source w-full cursor-pointer items-center justify-between gap-2 rounded-sm text-left text-xs leading-5 focus-visible:outline-none", FLEX)}
             onClick={() => { if (viewport.current) onOpenSource(viewport.current); }}
           >
-            <span className="truncate font-medium text-foreground" title={source}>{source}</span>
+            <span className="truncate font-medium text-neutral-900 dark:text-neutral-100" title={source}>{source}</span>
             <span className={cn("quote-card-jump-label shrink-0 items-center gap-1 font-medium", FLEX)}>
               {jumpLabel}<ArrowUpRight aria-hidden="true" className="size-3.5" />
             </span>
           </button>
         ) : (
-          <div className="truncate text-xs font-medium leading-5 text-foreground" title={source}>{source}</div>
+          <div className="truncate text-xs font-medium leading-5 text-neutral-900 dark:text-neutral-100" title={source}>{source}</div>
         )}
         <div
           id={excerptId}
@@ -83,7 +83,7 @@ export function QuoteBlock({ quote, testId, onOpenSource, expandable = false, ac
             type="button"
             aria-expanded={expanded}
             aria-controls={excerptId}
-            className="relative z-10 mt-0.5 inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium leading-5 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="relative z-10 mt-0.5 inline-flex cursor-pointer items-center gap-1 rounded-sm text-xs font-medium leading-5 hover:text-neutral-950 dark:hover:text-white focus-visible:outline-2 focus-visible:outline-ring"
             onClick={() => setExpanded((value) => !value)}
           >
             <ChevronDown aria-hidden="true" className={cn("size-3", expanded && "rotate-180")} />

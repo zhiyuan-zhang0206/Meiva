@@ -9,3 +9,10 @@ is used. The row remains reachable if its passage has been edited away.
 The quote card advertises its destination and gives the reader a larger click
 target. Expansion and removal keep their own controls so reading or removing a
 quote leaves the reader in place.
+
+## Visual follow-up
+
+The quote card uses neutral grays in both themes. Warm color is reserved for the
+temporary jump highlight. The highlight paints one rectangle per visual line
+so inline code padding cannot interrupt the mark. It follows the message as the
+reader scrolls and is remeasured when the row reflows.

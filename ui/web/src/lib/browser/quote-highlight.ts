@@ -1,50 +1,76 @@
-const QUOTE_HIGHLIGHT = "quote-jump";
-const styledDocuments = new WeakSet<Document>();
+import type { BrowserSize } from "./browser";
 
-export function paintQuoteRanges(target: HTMLElement, ranges: readonly Range[]): () => void {
-  const document = target.ownerDocument;
-  const page: {
-    CSS?: { highlights?: HighlightRegistry };
-    Highlight?: typeof Highlight;
-    CSSStyleSheet: typeof CSSStyleSheet;
-  } | null = document.defaultView;
-  const highlights = page?.CSS?.highlights;
-  if (highlights && page.Highlight) {
-    // Adopt the browser's selector directly, as the CSS optimizer does not parse ::highlight().
-    if (!styledDocuments.has(document)) {
-      const sheet = new page.CSSStyleSheet();
-      sheet.replaceSync(`::highlight(${QUOTE_HIGHLIGHT}) { background-color: var(--quote-highlight); }`);
-      document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-      styledDocuments.add(document);
+interface LineBounds {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export function quoteLineBounds(rects: readonly LineBounds[]): LineBounds[] {
+  const lines: LineBounds[] = [];
+  const ordered = rects
+    .filter((rect) => rect.right > rect.left && rect.bottom > rect.top)
+    .sort((a, b) => a.top - b.top);
+  for (const rect of ordered) {
+    const line = lines.at(-1);
+    if (line && rect.top < line.bottom) {
+      // Fill the gap between text runs, including padding around inline code.
+      line.left = Math.min(line.left, rect.left);
+      line.right = Math.max(line.right, rect.right);
+      line.bottom = Math.max(line.bottom, rect.bottom);
+    } else {
+      lines.push({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom });
     }
-    const highlight = new page.Highlight();
-    for (const range of ranges) highlight.add(range);
-    highlights.set(QUOTE_HIGHLIGHT, highlight);
-    return () => {
-      if (highlights.get(QUOTE_HIGHLIGHT) === highlight) highlights.delete(QUOTE_HIGHLIGHT);
-    };
   }
+  return lines;
+}
 
-  // The box moves with the row on scroll. Only the matched text's line rectangles are painted.
+export function paintQuoteRanges(
+  target: HTMLElement,
+  ranges: readonly Range[],
+  size: BrowserSize,
+  durationMs: number,
+  reducedMotion: boolean,
+): () => void {
+  const document = target.ownerDocument;
   const overlay = document.createElement("div");
   overlay.className = "quote-jump-overlay";
   overlay.setAttribute("aria-hidden", "true");
-  const origin = target.getBoundingClientRect();
-  for (const range of ranges) {
-    for (const rect of range.getClientRects()) {
-      if (rect.width === 0 || rect.height === 0) continue;
-      const mark = document.createElement("span");
-      mark.style.left = `${rect.left - origin.left}px`;
-      mark.style.top = `${rect.top - origin.top}px`;
-      mark.style.width = `${rect.width}px`;
-      mark.style.height = `${rect.height}px`;
-      overlay.append(mark);
-    }
-  }
   target.classList.add("quote-jump-overlay-host");
   target.append(overlay);
-  return () => {
+
+  // Row-relative positions move with the timeline. Reflow and nested scroll
+  // areas can change the line boxes within the row while the highlight fades.
+  const draw = () => {
+    const origin = overlay.getBoundingClientRect();
+    const lines = quoteLineBounds(ranges.flatMap((range) => Array.from(range.getClientRects())));
+    overlay.replaceChildren(...lines.map((line) => {
+      const mark = document.createElement("span");
+      mark.style.left = `${line.left - origin.left}px`;
+      mark.style.top = `${line.top - origin.top}px`;
+      mark.style.width = `${line.right - line.left}px`;
+      mark.style.height = `${line.bottom - line.top}px`;
+      return mark;
+    }));
+  };
+  draw();
+  const stopSizeWatch = size.observe(target, draw);
+  target.addEventListener("scroll", draw, true);
+
+  const animation = overlay.animate([
+    { opacity: 1 },
+    { opacity: 1, offset: 0.5, easing: reducedMotion ? "steps(1, end)" : "ease-out" },
+    { opacity: 0 },
+  ], { duration: durationMs, fill: "forwards" });
+  const clear = () => {
+    if (overlay.parentElement !== target) return;
     overlay.remove();
     target.classList.remove("quote-jump-overlay-host");
+    target.removeEventListener("scroll", draw, true);
+    stopSizeWatch();
+    animation.cancel();
   };
+  animation.addEventListener("finish", clear, { once: true });
+  return clear;
 }

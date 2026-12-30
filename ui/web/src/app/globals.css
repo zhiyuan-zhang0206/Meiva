@@ -89,7 +89,6 @@
   --input: #E5E5E5;
   --ring: #737373;
   --quote-highlight: rgb(245 178 78 / 44%);
-  --quote-jump-ink: #875130;
   --chart-1: #D4D4D4;
   --chart-2: #737373;
   --chart-3: #525252;
@@ -149,7 +148,6 @@
   --input: #4D4B45;
   --ring: #A3A3A3;
   --quote-highlight: rgb(237 135 85 / 38%);
-  --quote-jump-ink: #f1ab86;
   --chart-1: #F0F2F4;
   --chart-2: #B2B4B8;
   --chart-3: #858688;
@@ -409,16 +407,15 @@ body:has([data-app-notices] > *) :is(main, [data-testid="sidebar-footer"]:not(.f
   .chat-md :is(h1, h2, h3, h4, h5, h6) { @apply scroll-mt-2; }
 
   .quote-card {
-    border-color: var(--border);
-    background-color: color-mix(in oklab, var(--card) 84%, var(--secondary));
-    box-shadow: inset 2px 0 color-mix(in oklab, var(--meiva-sunset-orange) 55%, transparent);
+    @apply border-neutral-200 bg-neutral-50 text-neutral-600 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300;
+    box-shadow: inset 2px 0 var(--color-neutral-300);
+    @variant dark { box-shadow: inset 2px 0 var(--color-neutral-600); }
   }
   .quote-card-jump {
     @apply motion-safe:transition-colors;
   }
   .quote-card-jump:has(.quote-card-source:is(:hover, :focus-visible)) {
-    border-color: color-mix(in oklab, var(--meiva-sunset-orange) 48%, var(--border));
-    background-color: color-mix(in oklab, var(--meiva-sunset-orange) 7%, var(--card));
+    @apply border-neutral-400 bg-neutral-100 dark:border-neutral-500 dark:bg-neutral-700;
   }
   .quote-card-source::after {
     /* Stretch the native jump button over the preview without nesting controls. */
@@ -429,7 +426,10 @@ body:has([data-app-notices] > *) :is(main, [data-testid="sidebar-footer"]:not(.f
     @apply outline-2 outline-offset-2 outline-ring;
   }
   .quote-card-jump-label {
-    color: var(--quote-jump-ink);
+    @apply text-neutral-700 dark:text-neutral-200;
+  }
+  .quote-card-source:is(:hover, :focus-visible) .quote-card-jump-label {
+    @apply text-neutral-950 dark:text-white;
   }
   .quote-card-jump .quote-markdown {
     @apply pointer-events-none relative z-1;
@@ -442,7 +442,7 @@ body:has([data-app-notices] > *) :is(main, [data-testid="sidebar-footer"]:not(.f
     position: relative;
   }
   .quote-jump-overlay {
-    @apply pointer-events-none absolute inset-0;
+    @apply pointer-events-none absolute inset-0 z-10 mix-blend-multiply dark:mix-blend-screen;
   }
   .quote-jump-overlay > span {
     @apply absolute rounded-xs;

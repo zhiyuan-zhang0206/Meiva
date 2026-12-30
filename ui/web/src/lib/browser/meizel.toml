@@ -2,6 +2,8 @@ exports = ["browser.ts", "browser-provider.tsx", "navigation", "system-browser.t
 
 [uses]
 "browser-provider.tsx" = ["browser.ts"]
+"quote-highlight.test.ts" = ["quote-highlight.ts"]
+"quote-highlight.ts" = ["browser.ts"]
 "system-browser.test.ts" = ["browser.ts", "system-browser.ts"]
 "system-browser.ts" = ["browser.ts", "quote-highlight.ts"]
 "testing.ts" = ["browser-provider.tsx", "browser.ts"]

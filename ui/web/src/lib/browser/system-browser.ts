@@ -272,20 +272,16 @@ export function viewOver(page: LivePage | null): Browser["view"] {
   return {
     highlight(target, ranges) {
       if (page === null) throw new Error("a server render has no view to highlight");
+      const reducedMotion = page.matchMedia("(prefers-reduced-motion: reduce)").matches;
       if (ranges?.length) {
-        const clear = paintQuoteRanges(target, ranges);
-        const timer = page.setTimeout(clear, QUOTE_HIGHLIGHT_MS);
-        return () => {
-          page.clearTimeout(timer);
-          clear();
-        };
+        return paintQuoteRanges(target, ranges, sizeOver(page), QUOTE_HIGHLIGHT_MS, reducedMotion);
       }
       const animation = target.animate([
         { outline: "2px solid var(--quote-highlight)", outlineOffset: "4px" },
         { outline: "2px solid transparent", outlineOffset: "4px" },
       ], {
         duration: QUOTE_HIGHLIGHT_MS,
-        easing: page.matchMedia("(prefers-reduced-motion: reduce)").matches ? "steps(1, end)" : "ease-out",
+        easing: reducedMotion ? "steps(1, end)" : "ease-out",
       });
       return () => animation.cancel();
     },
