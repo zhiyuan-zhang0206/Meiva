@@ -41,7 +41,7 @@ def _google_wrapper(message: str, cause: GoogleAPIError | None) -> Exception:
     raise AssertionError("official handler must raise")
 
 
-@pytest.mark.parametrize("status", [400, 401])
+@pytest.mark.parametrize("status", [400, 401, 413])
 def test_permanent_statuses(status: int) -> None:
     result = classify_error(_sdk_status_error(status))
     assert result.error_class is ErrorClass.PERMANENT
@@ -155,6 +155,37 @@ def test_context_overflow_400_with_length_message() -> None:
 def test_context_overflow_error_type_vocabulary() -> None:
     exc = _sdk_status_error(400, {"error": {"type": "context_length_exceeded"}})
     assert classify_error(exc).context_overflow is True
+
+
+def test_request_too_large_413_is_context_overflow() -> None:
+    exc = _sdk_status_error(
+        413,
+        {
+            "type": "error",
+            "error": {
+                "type": "request_too_large",
+                "message": "Request exceeds the maximum allowed number of bytes.",
+            },
+        },
+    )
+    result = classify_error(exc)
+    assert result.error_class is ErrorClass.PERMANENT
+    assert result.context_overflow is True
+    assert result.billing is False
+
+
+def test_anthropic_credit_balance_400_is_billing() -> None:
+    message = (
+        "Your credit balance is too low to access the Anthropic API. "
+        "Please go to Plans & Billing to upgrade or purchase credits."
+    )
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    result = classify_error(_sdk_status_error(400, body))
+    assert result.error_class is ErrorClass.PERMANENT
+    assert result.billing is True
+    assert result.context_overflow is False
+    # The phrase counts only under the status its vendor sends it with.
+    assert classify_error(_sdk_status_error(429, body)).billing is False
 
 
 def test_schema_400_is_not_context_overflow() -> None:

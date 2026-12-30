@@ -409,6 +409,8 @@ def test_cluster_token_auth_guards_v1_and_stats_but_not_healthz(tmp_path: Path) 
         assert (
             client.get("/stats", headers={"Authorization": "Bearer wrong-token"}).status_code == 401
         )
+        non_ascii = {b"Authorization": "Bearer tökén".encode()}
+        assert client.get("/stats", headers=non_ascii).status_code == 401
         assert client.get("/stats", headers={"Authorization": f"Bearer {token}"}).status_code == 200
         assert (
             client.get(

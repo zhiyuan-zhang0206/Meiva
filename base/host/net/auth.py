@@ -71,7 +71,9 @@ def verify_bearer(authorization: str | None, secret: str) -> bool:
     if not secret or not authorization or not authorization.startswith(_SCHEME):
         return False
     presented = authorization[len(_SCHEME) :]
-    return hmac.compare_digest(presented, secret)
+    # `compare_digest` raises on a `str` with non-ASCII characters, and a header can carry any
+    # byte, so the comparison runs on the encoded bytes: a stray character is a wrong token.
+    return hmac.compare_digest(presented.encode(), secret.encode())
 
 
 def verify_bearer_digest(authorization: str | None, digests: Collection[str]) -> bool:

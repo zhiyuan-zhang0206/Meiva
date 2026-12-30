@@ -6,10 +6,15 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from collections.abc import Coroutine
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock
 
+from langgraph.runtime import Runtime
+
+from base.clock import Clock, ClockConfig
 from base.cluster.tests.machine_identity import machine_identity as machine_identity
 from meiva.sdk_surface.context.process import process_context
 from meiva_harness.agent.graph.exec.node import exec_node_impl
@@ -29,6 +34,26 @@ _TID = 7
 # A fresh seeded generator for each use, so no test sees another's draws.
 def _rng() -> random.Random:
     return random.Random(0)  # noqa: S311
+
+
+# meiva:note
+# Deadline time stands still while every sleep is real, so the grace the node gives a cancelled
+# child never runs out and the node waits for the child to exit on its own. On a loaded CI runner
+# the child's cleanup after the interrupt (traceback, result envelope write) outlasted the 2.0s
+# wall-clock grace; the node then hard-stopped it before it published its state update, which is
+# the grace working as designed and not what this test is about.
+class _StillDeadlineTimers:
+    def __init__(self) -> None:
+        self._now = time.monotonic()
+
+    def monotonic(self) -> float:
+        return self._now
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def asleep(self, seconds: float) -> Coroutine[object, object, None]:
+        return asyncio.sleep(seconds)
 
 
 # meiva:note
@@ -58,6 +83,13 @@ async def test_exec_node_preserves_state_update_on_cancel(
         AsyncMock(),
         agent_id=agent_id,
         hosted_resources=stops.bind(hosted_resources),
+    )
+    timers = _StillDeadlineTimers()
+    runtime = Runtime(
+        context=replace(
+            runtime.context,
+            clock_factory=lambda: Clock(ClockConfig("UTC", "UTC"), timers=timers),
+        )
     )
 
     node_task = asyncio.create_task(

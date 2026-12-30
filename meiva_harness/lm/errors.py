@@ -38,8 +38,9 @@ class ErrorClass(enum.Enum):
 # 400 (bad request / context length / malformed / schema) + 422 (unprocessable)
 # are the headline additions over the old 401/402/403-only permanent set: a
 # context-overflow 400 used to burn the whole 6-retry (~16-min) budget and then
-# kill the agent, when it should fail fast and idle.
-_PERMANENT_STATUSES: frozenset[int] = frozenset({400, 401, 402, 403, 404, 422})
+# kill the agent, when it should fail fast and idle. 413 (payload too large —
+# Anthropic's `request_too_large`) refuses the same bytes every time.
+_PERMANENT_STATUSES: frozenset[int] = frozenset({400, 401, 402, 403, 404, 413, 422})
 
 # 4xx that are genuinely retryable (429 rate limit, 408 request timeout, 409
 # conflict, 425 too-early). 5xx is caught by the `>= 500` range, not this set.
@@ -48,6 +49,9 @@ _TRANSIENT_STATUSES: frozenset[int] = frozenset({408, 409, 425, 429})
 _TRANSIENT_OPENAI_STREAM_TYPES = frozenset({"service_unavailable_error", "server_error"})
 
 _CONTEXT_OVERFLOW_STATUS = 400
+# HTTP 413 says the request itself is larger than the provider accepts, whatever the body's
+# wording: like an overflow 400, only a smaller context (a compaction) gets past it.
+_REQUEST_TOO_LARGE_STATUS = 413
 # Provider wording for "the request exceeds the model's context window". Each
 # entry is matched case-folded against the error body's `type` / `code` /
 # `message` fields. Sources: anthropic-protocol endpoints (DeepSeek included —
@@ -153,21 +157,28 @@ _BILLING_ERROR_VOCABULARY: frozenset[str] = frozenset(
     )
 )
 
-# The one message-only billing vocabulary — Google AI Studio prepaid credits.
-# google.genai reports the exhaustion as HTTP 429 with the gRPC status name
-# RESOURCE_EXHAUSTED and the reason ONLY in `message` (no `type`/`code` fields
-# to match): captured live when several gemini workers
-# crash-looped on `Your prepayment credits are depleted` with no billing alert
-# — the classifier saw no 402, no type, no code. Rate-limit 429s on the same
-# API share the status name, so the message phrase — gated on 429 in the
-# `billing` predicate — is the discriminator, never the status name alone.
+# The message-only billing vocabulary: vendors that say "out of credit" only in
+# `message`, under a generic status and a generic (or no) `type`/`code`. Each
+# phrase is paired with the one status its vendor sends it with, and counts only
+# under that status, so a rejection that merely quotes the words (a rate-limit
+# 429, a validation 400) cannot fire the first-occurrence pager.
+#   - Google AI Studio prepaid credits: google.genai reports the exhaustion as
+#     HTTP 429 with the gRPC status name RESOURCE_EXHAUSTED and the reason ONLY
+#     in `message`: captured live when several gemini workers crash-looped on
+#     `Your prepayment credits are depleted` with no billing alert. Rate-limit
+#     429s on the same API share the status name, so the phrase is the
+#     discriminator, never the status name alone.
+#   - Anthropic prepaid credits: HTTP 400 `invalid_request_error` with
+#     `Your credit balance is too low to access the Anthropic API` — the type is
+#     the generic one every schema 400 carries, so only the phrase tells it apart.
 # Unlike the exact-match code vocabulary above, message prose is matched as a
 # case-folded SUBSTRING. Official LangChain ModelError wrappers retain their
 # typed SDK error as a direct cause; only that contract supplies missing fields.
-_BILLING_MESSAGE_VOCABULARY: frozenset[str] = frozenset(
-    entry.lower()
-    for entry in (
-        "prepayment credits are depleted",  # Google — prepaid billing credits exhausted
+_BILLING_MESSAGE_VOCABULARY: frozenset[tuple[int, str]] = frozenset(
+    (status, phrase.lower())
+    for status, phrase in (
+        (429, "prepayment credits are depleted"),  # Google — prepaid billing credits exhausted
+        (400, "credit balance is too low"),  # Anthropic — prepaid credit balance exhausted
     )
 )
 
@@ -218,11 +229,12 @@ class ErrorClassification(NamedTuple):
         carries, so it cannot drift out of sync with them. The body `type` /
         `code` fields are matched — not `code` as a fallback for an absent
         `type`, which would never reach the vendor that needs it (see the
-        vocabulary comment) — and the one provider that says the reason only
-        in free-text prose (Google prepaid credits, a 429) is matched by
-        phrase against `error_message`, gated on the 429 status so a
-        rate-limit rejection quoting the same words cannot fire the
-        first-occurrence pager. Deliberately independent of `error_class` —
+        vocabulary comment) — and the providers that say the reason only in
+        free-text prose (Google prepaid credits, a 429; Anthropic credit
+        balance, a 400) are matched by phrase against `error_message`, each
+        gated on its own status so a rejection quoting the same words under
+        another status cannot fire the first-occurrence pager. Deliberately
+        independent of `error_class` —
         an out-of-credit key arrives as a PERMANENT 402 from one vendor and a
         TRANSIENT 429 from another, and the user has to top the key up
         either way.
@@ -234,10 +246,10 @@ class ErrorClassification(NamedTuple):
             for field in (self.error_type, self.error_code)
         ):
             return True
-        return (
-            self.status == 429
-            and self.error_message is not None
-            and any(v in self.error_message.lower() for v in _BILLING_MESSAGE_VOCABULARY)
+        message = (self.error_message or "").lower()
+        return any(
+            self.status == status and phrase in message
+            for status, phrase in _BILLING_MESSAGE_VOCABULARY
         )
 
     @property
@@ -265,7 +277,7 @@ class ErrorClassification(NamedTuple):
         agent into a compaction, which is harmless; a missed match just means
         the breaker opens with the generic `bad_request` reason and the
         heartbeat stops re-firing — never a wrong destructive action)."""
-        if self.model_context_overflow:
+        if self.model_context_overflow or self.status == _REQUEST_TOO_LARGE_STATUS:
             return True
         if self.status != _CONTEXT_OVERFLOW_STATUS and self.error_type != "context_length_exceeded":
             return False
