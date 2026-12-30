@@ -1,10 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import http.server
 import json
 import os
-import sys
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,17 +12,11 @@ import httpx
 import psutil
 import pytest
 
-from base.api_contracts.harness.arp.events import ToolResult, ToolUse
-from base.clock import Clock, ClockConfig
-from base.clock.tests.manual_timers import ManualTimers
-from base.lm.harness.antigravity.background import BackgroundState
-from base.lm.harness.antigravity.background.tracker import BackgroundTracker
-from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.rpc import (
     AntigravityServer,
     discover_antigravity_server,
-    read_descendant_snapshot,
     read_trajectory,
+    read_trajectory_summaries,
 )
 from base.lm.harness.antigravity.trajectory import AgyInterfaceError
 from base.lm.harness.antigravity.transcript.input_store import (
@@ -37,7 +29,6 @@ from base.lm.harness.antigravity.transcript.snapshot import (
     IncrementalTranscriptReader,
     TranscriptSnapshot,
 )
-from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 
 FAKE_CLI = Path(__file__).with_name("fake_agy.py")
 
@@ -103,7 +94,7 @@ def _write_transcript_rows(path: Path, count: int) -> None:
     _ = path.write_text("".join(lines), encoding="utf-8")
 
 
-async def test_read_trajectory_and_descendant_snapshot_decode_off_the_event_loop() -> None:
+async def test_trajectory_and_summary_decode_run_off_the_event_loop() -> None:
     # The invariant is where the decode runs, so the test observes the thread of every decode
     # call (a profile hook, not a stall timer): a lag bound on a shared CI runner measures the
     # runner, and the decode itself holds the GIL for tens of milliseconds even when offloaded.
@@ -149,7 +140,7 @@ async def test_read_trajectory_and_descendant_snapshot_decode_off_the_event_loop
     threading.setprofile_all_threads(record_decode_thread)
     try:
         traj = await read_trajectory(server, "parent-conv", timeout=10.0)
-        snap = await read_descendant_snapshot(server, "parent-conv", timeout=10.0)
+        summaries = await read_trajectory_summaries(server, timeout=10.0)
     finally:
         threading.setprofile_all_threads(None)
         httpd.shutdown()
@@ -157,8 +148,7 @@ async def test_read_trajectory_and_descendant_snapshot_decode_off_the_event_loop
 
     assert traj.num_steps == 200
     assert len(traj.steps) == 200
-    assert snap.active_descendants == {"child-conv": 1}
-    assert snap.active_direct == frozenset({"child-conv"})
+    assert "child-conv" in summaries
     assert len(decode_threads) == 2, "expected one decode per read; was the decoder renamed?"
     assert loop_thread not in decode_threads, "a read decoded its JSON on the event-loop thread"
 
@@ -241,137 +231,6 @@ def test_incremental_transcript_reader_handles_partial_line_and_truncation(tmp_p
     full_rewritten = TranscriptSnapshot.read(path)
     assert rewritten.rows == full_rewritten.rows
     assert rewritten.offsets == full_rewritten.offsets
-
-
-async def test_descendant_refresh_backs_off_when_unchanged_and_resets_on_activity() -> None:
-    timers = ManualTimers()
-    clock = Clock(ClockConfig("UTC", "UTC"), timers=timers, now=timers.now)
-    fetches: list[bool] = []
-    tasks: list[asyncio.Task[None]] = []
-
-    async def fake_fetch(force_fresh: bool) -> tuple[dict[str, int], frozenset[str]]:
-        fetches.append(force_fresh)
-        return {"child-a": 0}, frozenset({"child-a"})
-
-    tracker = BackgroundTracker(
-        BackgroundState.configured(subagent_silence_seconds=7200.0),
-        clock=clock,
-        child_label=lambda _cid: None,
-        spawn=lambda coro: (t := asyncio.create_task(coro), tasks.append(t), t)[2],
-        fetch_descendants=fake_fetch,
-        descendant_refresh_interval=5.0,
-    )
-
-    tracker.observe_tool(ToolUse("t1", "call-1", "invoke_subagent", {"Role": "Worker"}))
-    tracker.observe_tool(
-        ToolResult(
-            "t1",
-            "call-1",
-            is_error=False,
-            content='Created the following subagent: {"conversationId": "child-a", "role": "Worker"}',
-        )
-    )
-    _ = await asyncio.gather(*tasks)
-    tasks.clear()
-    assert len(fetches) == 1
-
-    for _ in range(180):
-        timers.advance(1.0)
-        _ = tracker.tick(foreground_active=False)
-        if tasks:
-            _ = await asyncio.gather(*tasks)
-            tasks.clear()
-
-    assert len(fetches) <= 9
-
-    tracker.observe_tool(
-        ToolUse("t2", "call-2", "send_message", {"Recipient": "child-a", "Message": "ping"})
-    )
-    tracker.observe_tool(
-        ToolResult("t2", "call-2", is_error=False, content='Message sent to "child-a".')
-    )
-    if tasks:
-        _ = await asyncio.gather(*tasks)
-        tasks.clear()
-    before = len(fetches)
-    timers.advance(5.0)
-    _ = tracker.tick(foreground_active=False)
-    if tasks:
-        _ = await asyncio.gather(*tasks)
-        tasks.clear()
-    assert len(fetches) == before + 1
-
-
-async def test_transport_descendant_snapshot_cancel_and_close_safety(tmp_path: Path) -> None:
-    first_entered = threading.Event()
-    release_first = threading.Event()
-    calls = 0
-    payload = _large_summaries_payload("conv-parent", "child-1", 2)
-
-    class Handler(http.server.BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            nonlocal calls
-            length = int(self.headers.get("Content-Length", "0"))
-            _ = self.rfile.read(length)
-            calls += 1
-            if calls == 1:
-                first_entered.set()
-                _ = release_first.wait(timeout=5.0)
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            _ = self.wfile.write(payload)
-
-        def log_message(self, format: str, *args: object) -> None:
-            del format, args
-
-    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    port = httpd.server_address[1]
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    token = f"tok-{port}"
-    server = AntigravityServer(address=f"127.0.0.1:{port}", csrf_token=token)
-
-    timers = ManualTimers()
-    transport = AgyTransport(
-        AntigravityConfig(
-            cwd=tmp_path,
-            executable=(sys.executable, str(FAKE_CLI)),
-            descendant_rpc_timeout_seconds=5.0,
-        ),
-        environ={"HOME": str(tmp_path)},
-        owner_uid=1000,
-        generation_id="gen-cancel-test",
-        clock=timers,
-    )
-    await transport.start()
-    transport._rpc_server = server
-    try:
-        caller_a = asyncio.create_task(
-            transport.descendant_snapshot(conversation_id="conv-parent", max_age=5.0)
-        )
-        assert await asyncio.to_thread(first_entered.wait, 5.0)
-        caller_b = asyncio.create_task(
-            transport.descendant_snapshot(conversation_id="conv-parent", max_age=5.0)
-        )
-        await asyncio.sleep(0)
-        _ = caller_a.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            _ = await caller_a
-        release_first.set()
-        snap = await caller_b
-        assert snap.active_descendants == {"child-1": 1}
-        assert calls == 2
-        await transport.close()
-        assert transport._rpc_client is None
-        with pytest.raises(TransportClosedError):
-            _ = transport._http_client()
-    finally:
-        release_first.set()
-        await transport.close()
-        httpd.shutdown()
-        httpd.server_close()
 
 
 def test_discover_antigravity_server_hub_json_ordering_and_validation(tmp_path: Path) -> None:

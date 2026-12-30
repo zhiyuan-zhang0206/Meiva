@@ -49,10 +49,9 @@ host relies on:
 ## What an interrupt stops
 
 `interrupt()` means "stop the current turn's work", as a Meiva Harness agent's cancel does: a command the turn
-started in the foreground does not keep running after it. Two things are not the turn's work and the
-interrupt leaves them alone, neither signalling nor waiting for them: the CLI's own helpers (MCP servers,
-the Codex code-mode host, however late the CLI starts them) and background work that is meant to outlive
-the turn ([background work](background-work.md)). `CancelReport.settled` says the same in all three
+started in the foreground does not keep running after it. The adapter leaves the CLI's helpers alone.
+Whether an interrupt affects [background work](background-work.md) depends on the provider.
+`CancelReport.settled` says the same in all three
 adapters: the foreground work is gone (`None` when the tree cannot be observed, `False` with the survivors
 in `remaining` when it is not).
 
@@ -70,7 +69,7 @@ command of an earlier turn is already in the baseline).
 |---|---|
 | Claude Code | the CLI ends it; the adapter waits for it to be gone. A background command (`run_in_background`) the CLI announced with `TaskStarted` is claimed when announced and left out |
 | Codex | the adapter ends it: SIGTERM, then SIGKILL after `cancel_settle_seconds`; `killed` names what needed SIGKILL. The protocol has no request for it: `command/exec/terminate` answers only for a `command/exec` the client started, and a `commandExecution` item's `processId` is the app-server's own id, not an OS pid (observed on 0.166). A command the turn started and yielded while the turn still ran cannot be told from a foreground one (the item stays `inProgress` either way), so an interrupt ends it; only a command left over from an earlier turn is background |
-| Antigravity | the CLI receives `session/cancel` and stays alive. The adapter reports whether observed foreground tools settle |
+| Antigravity | the CLI receives `session/cancel` and stays alive. Agy 1.6.5 can also cancel a detached command from an earlier turn. The adapter reports whether observed foreground tools settle |
 
 Adapters: [Claude harness adapter](../claude/docs/claude.md), [Codex app-server session bridge](../codex/docs/codex.md),
 [Antigravity (agy) session bridge](../antigravity/docs/antigravity.md). Contract, provider differences

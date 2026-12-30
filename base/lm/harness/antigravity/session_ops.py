@@ -4,16 +4,15 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from base.api_contracts.harness.arp.events import ArpEvent, ContextCompacted, ToolResult, ToolUse
+from base.api_contracts.harness.arp.events import ContextCompacted
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.antigravity.transcript import ParseState, parse_row
 from base.lm.harness.antigravity.transcript.snapshot import TranscriptSnapshot
 from base.lm.harness.antigravity.transport import AgyTransport, TransportClosedError
 from base.lm.harness.antigravity.turns.foreground import PromptTurn
 from base.lm.harness.antigravity.turns.session_events import SessionEvents
 from base.lm.harness.base_session import wait_compact_completion
-from base.lm.harness.session import SessionClosedError
+from base.lm.harness.session import BackgroundKind, SessionClosedError
 from base.lm.harness.session.failure import (
     CompactCompletion,
     CompactWhileRunningError,
@@ -85,19 +84,17 @@ class PendingCompact:
 class SessionOperations(SessionEvents):
     _compactions: CompactionWatcher
     _compact: PendingCompact | None
-    _await_background_reply: Callable[[], Awaitable[None]]
     _await_retirement: Callable[[], Awaitable[None]]
     _open_transport: Callable[[str | None], Awaitable[AgyTransport]]
-    _live_transport: Callable[[], AgyTransport | None]
 
-    def _require_compact_ready(self, *, check_pending: bool = True) -> None:
+    def _require_compact_ready(self) -> None:
         if self._closed:
             raise SessionClosedError("session is closed")
         if self._session_id is None:
             raise SessionClosedError("session is not started")
         if self._prompt_turn is not None or self._active is not None:
             raise CompactWhileRunningError("Antigravity cannot compact while a turn is running")
-        if check_pending and self._compact is not None:
+        if self._compact is not None:
             raise HarnessCompactError("Antigravity compaction is already in progress")
 
     async def compact(self) -> None:
@@ -107,8 +104,6 @@ class SessionOperations(SessionEvents):
         transport: AgyTransport | None = None
         try:
             try:
-                await self._await_background_reply()
-                self._require_compact_ready(check_pending=False)
                 transport = self._transport
                 if transport is None:
                     await self._await_retirement()
@@ -177,66 +172,20 @@ class SessionOperations(SessionEvents):
 
     def _replay_idle(self) -> None:
         if result := self._subagents.replay_idle(
-            self._idle_replies,
-            self._projection,
-            self._session_id,
-            on_transcript=self._observe_idle_activity,
+            self._idle_replies, self._projection, self._session_id
         ):
             projection, replies, needed = result
             for reply in replies:
                 self._finish_background_reply(reply)
-            self._projection = projection if needed or self._background.has_detached else None
-            self._background.signal()
-
-    def _observe_idle_activity(self, transcript: TranscriptSnapshot) -> None:
-        self._subagents.observe_idle(
-            self._idle_replies,
-            transcript,
-            self._session_id,
-            limit=self.config.max_buffered_events,
-            on_tool=self._background.observe_tool,
-            on_command=self._background.observe_launched_command,
-            on_command_done=self._background.observe_completed_command,
-            on_command_notice=self._background.observe_command_notice,
-            on_schedule=lambda task_id, args: self._background.observe_launched_schedule(
-                task_id, args, detached=True
-            ),
-            on_progress=self._background.note_reply_progress,
-        )
+            timer_armed = any(
+                item.kind is BackgroundKind.SCHEDULE for item in self.background_work().items
+            )
+            self._projection = (
+                projection if needed or timer_armed or self._schedule_is_open() else None
+            )
 
     def _observe_parent_activity(
         self, turn: PromptTurn, rows: list[dict[str, object]] | None
     ) -> None:
-        resolved = self._subagents.observe_parent(
-            turn,
-            rows,
-            self._session_id,
-            self._emit_parent_tool,
-            limit=self.config.max_buffered_events,
-            on_command=self._background.observe_launched_command,
-            on_command_done=self._background.observe_completed_command,
-            on_schedule=self._background.observe_launched_schedule,
-        )
-        for row_index, notice in resolved:
-            self._background.on_wakeup(turn.ticket.turn_id)
-            self._background.observe_notice(notice.sender, notice.prompt, row_index=row_index)
-
-    def _emit_parent_tool(self, event: ArpEvent) -> None:
-        self._emit(event)
-        if isinstance(event, ToolUse | ToolResult):
-            self._background.observe_tool(event, include_schedules=False)
-
-
-async def fetch_descendants(
-    live_transport: Callable[[], AgyTransport | None],
-    *,
-    max_age: float,
-    force_fresh: bool,
-) -> DescendantSnapshot | None:
-    transport = live_transport()
-    if transport is None:
-        return None
-    snap = await transport.descendant_snapshot(max_age=0.0 if force_fresh else max_age)
-    if live_transport() is not transport:
-        return None
-    return snap
+        if rows is not None:
+            self._subagents.emit_parent_spawns(turn, rows, self._emit)

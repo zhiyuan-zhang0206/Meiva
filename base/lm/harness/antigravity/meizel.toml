@@ -1,20 +1,23 @@
-exports = ["config.py", "mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "subagents.py", "tests", "trajectory.py", "transcript", "transport.py"]
+exports = ["config.py", "mapping.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "subagents.py", "task_snapshot.py", "tests", "trajectory.py", "transcript", "transport.py"]
 
 [uses]
 "__init__.py" = ["background", "config.py", "rpc.py", "session.py", "transport.py"]
-"background" = ["subagents.py", "trajectory.py", "wire"]
-"config.py" = ["background"]
+"background" = ["wire"]
 "mapping.py" = ["subagents.py", "transcript", "wire"]
 "reconciliation" = ["transcript", "transport.py"]
-"rpc.py" = ["subagents.py", "trajectory.py", "wire"]
+"rpc.py" = ["subagents.py", "trajectory.py", "trajectory_fields.py", "wire"]
 "session.py" = ["background", "config.py", "mapping.py", "reconciliation", "session_ops.py", "trajectory.py", "transcript", "transport.py", "turns"]
-"session_ops.py" = ["trajectory.py", "transcript", "transport.py", "turns"]
-"tests" = ["background", "config.py", "mapping.py", "rpc.py", "session.py", "subagents.py", "trajectory.py", "transcript", "transport.py", "turns", "wire"]
+"session_ops.py" = ["transcript", "transport.py", "turns"]
+"tests" = ["config.py", "mapping.py", "rpc.py", "session.py", "subagents.py", "trajectory.py", "trajectory_fields.py", "transcript", "transport.py", "turns", "wire"]
 "transcript" = ["wire"]
-"transport.py" = ["config.py", "mcp_mounts.py", "rpc.py", "trajectory.py", "wire"]
+"task_snapshot.py" = ["rpc.py", "trajectory.py", "trajectory_fields.py"]
+"trajectory.py" = ["trajectory_fields.py", "wire"]
+"trajectory_fields.py" = ["wire"]
+"transport.py" = ["config.py", "mcp_mounts.py", "rpc.py", "task_snapshot.py", "trajectory.py", "wire"]
 "turns" = ["background", "config.py", "mapping.py", "subagents.py", "transcript", "transport.py", "wire"]
 
 [purity]
 "config.py" = "strict"
 "subagents.py" = "strict"
 "trajectory.py" = "strict"
+"trajectory_fields.py" = "strict"

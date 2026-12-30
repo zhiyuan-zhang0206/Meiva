@@ -2,21 +2,16 @@
 
 import json
 import logging
-import math
-from collections import defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from os import stat_result
 from pathlib import Path
 
-from base.api_contracts.harness.arp.events import HarnessCause, ToolUse
-from base.api_contracts.harness.arp.events import ToolResult as ArpToolResult
+from base.api_contracts.harness.arp.events import HarnessCause
 from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.host.transport.external_bridge import (
-    MAX_BRIDGE_BACKGROUND_ITEMS,
-    BridgeBackgroundItem,
     BridgeItemRef,
     BridgePayload,
     BridgeProjection,
@@ -24,22 +19,12 @@ from base.api_contracts.host.transport.external_bridge import (
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.api_contracts.runtime.events import ImageDimensions
 from base.host.boundary.json_values import is_object_dict, is_object_list
-from base.lm.harness.antigravity import BackgroundState
 from base.lm.harness.antigravity.config import split_antigravity_model_effort
-from base.lm.harness.antigravity.mapping import BackgroundNotice
-from base.lm.harness.antigravity.rpc import AgySubagentInfo
-from base.lm.harness.antigravity.trajectory import DescendantSnapshot
 from base.lm.harness.antigravity.transcript.window import EntryParser
-from base.lm.harness.session import BackgroundItem, describe
 from base.lm.harness.session.transcript import stamp_of
 from base.lm.harness.session.transcript.drafts import DraftKind, TimelineDraft
 from base.lm.harness.session.transcript.entries import (
-    AnyEntry,
-    ToolCall,
     ToolStatus,
-)
-from base.lm.harness.session.transcript.entries import (
-    ToolResult as EntryToolResult,
 )
 from base.lm.harness.session.transcript.projection import COMPACTION_MARKER, Projector
 from base.lm.harness.session.transcript.record_file import (
@@ -48,7 +33,6 @@ from base.lm.harness.session.transcript.record_file import (
     Block,
     FileRow,
     RecordFile,
-    RecordReadBudgetError,
     UnreadRows,
 )
 
@@ -67,41 +51,6 @@ _MAX_PAYLOAD_BYTES = 128 * 1024
 _FLAGGED = ("status:", "error:")
 _BACKGROUND_LABEL_LIMIT = 120
 _FAILED_TOOL_STATUSES = frozenset({ToolStatus.ERROR, ToolStatus.DENIED, ToolStatus.ABORTED})
-
-
-def _new_background_state() -> BackgroundState:
-    return BackgroundState.configured(daemon_ttl_seconds=math.inf)
-
-
-def _row_epoch(value: object, fallback: float) -> float:
-    parsed = stamp_of(value)
-    return parsed.timestamp() if parsed is not None else fallback
-
-
-def _finite_epoch(value: float | None) -> float | None:
-    return value if value is not None and math.isfinite(value) else None
-
-
-def _bridge_item(item: BackgroundItem, *, started_at: float | None = None) -> BridgeBackgroundItem:
-    return BridgeBackgroundItem(
-        kind=item.kind.value,
-        description=describe(item.description, limit=_BACKGROUND_LABEL_LIMIT),
-        until=_finite_epoch(item.until),
-        item_id=item.item_id,
-        parent_id=item.parent_id,
-        started_at=started_at if started_at is not None else _finite_epoch(item.started_at),
-        scheduled_at=_finite_epoch(item.scheduled_at),
-        working=item.working,
-    )
-
-
-def _subagent_label(sub: AgySubagentInfo, transcript_state: BackgroundState) -> str:
-    if sub.label:
-        return describe(sub.label, limit=_BACKGROUND_LABEL_LIMIT)
-    for entry in transcript_state.subagents.entries:
-        if entry.conversation_id == sub.external_id:
-            return describe(entry.label, limit=_BACKGROUND_LABEL_LIMIT)
-    return "sub-agent"
 
 
 def _anchor(path: Path, offset: int) -> str:
@@ -344,262 +293,12 @@ def _changed(before: stat_result, after: stat_result) -> bool:
     )
 
 
-def _tool_event(entry: AnyEntry) -> ToolUse | ArpToolResult | None:
-    if isinstance(entry, ToolCall):
-        return ToolUse(
-            turn_id=entry.turn or "",
-            tool_use_id=entry.call_id,
-            name=entry.name,
-            tool_input=dict(entry.tool_input),
-        )
-    if isinstance(entry, EntryToolResult):
-        return ArpToolResult(
-            turn_id=entry.turn or "",
-            tool_use_id=entry.call_id,
-            is_error=entry.status in _FAILED_TOOL_STATUSES,
-            content=entry.content,
-        )
-    return None
-
-
-def _step_background_row(
-    background: BackgroundState,
-    row: FileRow,
-    row_entries: Sequence[AnyEntry],
-    *,
-    ts: float,
-    on_background: Callable[[BackgroundState, float], None] | None,
-) -> BackgroundState:
-    row_type, row_status = row.row.get("type"), row.row.get("status")
-    if row_type == "USER_INPUT" and row_status == "DONE":
-        background = background.with_schedules(
-            background.schedules.on_input(
-                "", monotonic_now=ts, prior_timers=background.schedules.timer_ids
-            )
-        )
-    for entry in row_entries:
-        event = _tool_event(entry)
-        if event is None:
-            continue
-        background, _, _ = background.observe_tool(event, now=ts, mono=ts)
-        if on_background is not None:
-            on_background(background, ts)
-    if (
-        row_type == "PLANNER_RESPONSE"
-        and row_status == "DONE"
-        and row.row.get("tool_calls", []) == []
-    ):
-        background = background.with_schedules(
-            background.schedules.finish_turn("", now=ts, monotonic_now=ts, cancelled=False)
-        )
-    if row_type == "SYSTEM_MESSAGE" and row_status == "DONE":
-        notice = BackgroundNotice.from_record(dict(row.row), row.offset)
-        if notice is not None:
-            background = background.with_schedules(
-                background.schedules.on_wakeup("", monotonic_now=ts)
-            )
-            background, _, _ = background.observe_notice(
-                notice.sender,
-                notice.prompt,
-                now=ts,
-                row_index=row.offset,
-                timer_prompt=notice.prompt,
-            )
-            if on_background is not None:
-                on_background(background, ts)
-    return background
-
-
-def _advance_background_rows(
-    background: BackgroundState,
-    rows: Sequence[FileRow],
-    entries: Sequence[AnyEntry],
-    *,
-    fallback_ts: float,
-    on_background: Callable[[BackgroundState, float], None] | None = None,
-) -> tuple[BackgroundState, float]:
-    by_row: dict[int, list[AnyEntry]] = defaultdict(list)
-    for entry in entries:
-        by_row[entry.order.seq].append(entry)
-    last_ts = fallback_ts
-    for row in rows:
-        ts = _row_epoch(row.row.get("created_at"), fallback_ts)
-        last_ts = max(last_ts, ts)
-        background = _step_background_row(
-            background, row, by_row.get(row.offset, ()), ts=ts, on_background=on_background
-        )
-    return background, last_ts
-
-
 def _before_newer_input(block: Block, through: int) -> tuple[Block, bool]:
     """Cut the block before the first input row that ends past `through`."""
     for index, row in enumerate(block.rows):
         if row.end > through and row.row.get("type") == "USER_INPUT":
             return replace(block, rows=block.rows[:index], end=row.offset), True
     return block, False
-
-
-@dataclass(frozen=True, slots=True)
-class _SettledDescendant:
-    """Minimal fingerprint kept after a descendant transcript has no live work."""
-
-    file_id: str
-    size: int
-    mtime_ns: int
-
-
-@dataclass(slots=True)
-class _DescendantTranscriptState:
-    file_id: str
-    size: int
-    mtime_ns: int
-    offset: int
-    parser: EntryParser
-    background: BackgroundState
-    last_row_ts: float
-
-
-type _DescendantCacheEntry = _SettledDescendant | _DescendantTranscriptState
-
-
-@dataclass(slots=True)
-class DescendantTranscriptTracker:
-    """Incrementally track schedules and detached commands in descendant transcripts.
-
-    Settled entries (no pending schedule or background command) drop their parser and
-    background state, keeping only the file fingerprint until the file changes.
-    """
-
-    _entries: dict[str, _DescendantCacheEntry] = field(default_factory=dict, init=False)
-
-    def clear(self) -> None:
-        self._entries.clear()
-
-    def prune(self, keep_ids: Collection[str]) -> None:
-        keep = set(keep_ids)
-        if not keep:
-            self._entries.clear()
-            return
-        stale = [cid for cid in self._entries if cid not in keep]
-        for cid in stale:
-            del self._entries[cid]
-
-    def probe(
-        self, cascade_id: str, path: Path, *, now: float | None = None
-    ) -> tuple[bool, bool, tuple[BackgroundItem, ...]]:
-        """Whether it waits on a schedule or a command, and what it itself started."""
-        try:
-            info = path.stat()
-        except OSError:
-            _ = self._entries.pop(cascade_id, None)
-            return False, False, ()
-        file_id = _file_id(info)
-        cached = self._entries.get(cascade_id)
-        if (
-            cached is not None
-            and cached.file_id == file_id
-            and cached.size == info.st_size
-            and cached.mtime_ns == info.st_mtime_ns
-        ):
-            if isinstance(cached, _SettledDescendant):
-                return False, False, ()
-            return self._store_state(cascade_id, cached, now=now)
-        state = self._sync(cascade_id, path, info, file_id, cached, now=now)
-        if state is None:
-            if cached is None or isinstance(cached, _SettledDescendant):
-                return False, False, ()
-            return self._probed(cascade_id, cached, now=now)
-        return self._store_state(cascade_id, state, now=now)
-
-    def _store_state(
-        self, cascade_id: str, state: _DescendantTranscriptState, *, now: float | None
-    ) -> tuple[bool, bool, tuple[BackgroundItem, ...]]:
-        result = self._probed(cascade_id, state, now=now)
-        if not result[0] and not result[1]:
-            self._entries[cascade_id] = _SettledDescendant(
-                file_id=state.file_id,
-                size=state.size,
-                mtime_ns=state.mtime_ns,
-            )
-        else:
-            self._entries[cascade_id] = state
-        return result
-
-    def _sync(
-        self,
-        cascade_id: str,
-        path: Path,
-        info: stat_result,
-        file_id: str,
-        cached: _DescendantCacheEntry | None,
-        *,
-        now: float | None,
-    ) -> _DescendantTranscriptState | None:
-        if (
-            isinstance(cached, _DescendantTranscriptState)
-            and cached.file_id == file_id
-            and info.st_size > cached.size
-            and info.st_size >= cached.offset
-        ):
-            offset = cached.offset
-            parser = cached.parser
-            background = cached.background
-            last_row_ts = cached.last_row_ts
-        else:
-            offset = 0
-            parser = EntryParser(UnreadRows())
-            background = _new_background_state()
-            last_row_ts = 0.0
-        fallback = now if now is not None else last_row_ts
-        block_fallback = fallback if last_row_ts == 0.0 else last_row_ts
-
-        def on_row(row: FileRow) -> None:
-            nonlocal background, last_row_ts
-            entries = parser.entries((row,))
-            ts = _row_epoch(row.row.get("created_at"), block_fallback)
-            last_row_ts = max(last_row_ts, ts)
-            background = _step_background_row(background, row, entries, ts=ts, on_background=None)
-
-        try:
-            result = RecordFile(path).stream_rows_after(
-                offset,
-                on_row=on_row,
-                end_limit=info.st_size,
-                max_row_bytes=MAX_BLOCK_BYTES,
-            )
-            offset = result.end
-        except (OSError, RecordReadBudgetError, ValueError) as error:
-            _log.debug(
-                "Descendant transcript scan failed for %s (%s)", cascade_id, type(error).__name__
-            )
-            return None
-        return _DescendantTranscriptState(
-            file_id=file_id,
-            size=info.st_size,
-            mtime_ns=info.st_mtime_ns,
-            offset=offset,
-            parser=parser,
-            background=background,
-            last_row_ts=last_row_ts,
-        )
-
-    @staticmethod
-    def _probed(
-        cascade_id: str, state: _DescendantTranscriptState, *, now: float | None
-    ) -> tuple[bool, bool, tuple[BackgroundItem, ...]]:
-        eval_now = now if now is not None else state.last_row_ts
-        schedules = state.background.schedules
-        has_schedule = bool(schedules.pending_at(eval_now)) or any(
-            timer.armed and timer.due_monotonic + schedules.reply_wait_seconds > eval_now
-            for timer in schedules.timers
-        )
-        commands = state.background.commands.pending_at(eval_now)
-        # Ids are only unique within one transcript.
-        items = tuple(
-            replace(item, parent_id=cascade_id, item_id=f"{cascade_id}:{item.item_id}")
-            for item in (*schedules.pending_at(eval_now), *commands)
-        )
-        return has_schedule, bool(commands), items
 
 
 @dataclass(frozen=True, slots=True)
@@ -618,7 +317,6 @@ class AntigravityRecord:
     path: Path
     session_id: str
     media_root: Path | None = None
-    clock: Callable[[], float] | None = None
     offset: int = field(default=0, init=False)
     # The last read reached the end of the complete rows that the file then held.
     at_end: bool = field(default=False, init=False)
@@ -626,9 +324,6 @@ class AntigravityRecord:
     _anchor: str = field(default="", init=False)
     parser: EntryParser = field(default_factory=lambda: EntryParser(UnreadRows()), init=False)
     projector: Projector = field(default_factory=Projector, init=False)
-    background: BackgroundState = field(default_factory=_new_background_state, init=False)
-    _command_starts: dict[str, float] = field(default_factory=dict, init=False)
-    _last_row_ts: float = field(default=0.0, init=False)
     _order: ContextOrder = field(default_factory=ContextOrder, init=False)
     last_model: str | None = field(default=None, init=False)
     last_effort: str | None = field(default=None, init=False)
@@ -656,9 +351,6 @@ class AntigravityRecord:
         self._anchor = ""
         self.parser = EntryParser(UnreadRows())
         self.projector = Projector()
-        self.background = _new_background_state()
-        self._command_starts.clear()
-        self._last_row_ts = 0.0
         self._order = ContextOrder()
         self.last_model = None
         self.last_effort = None
@@ -681,53 +373,6 @@ class AntigravityRecord:
                 self.last_model, self.last_effort = split_antigravity_model_effort(
                     raw_model.strip()
                 )
-
-    def _record_command_starts(self, background: BackgroundState, ts: float) -> None:
-        for cmd in background.commands.commands:
-            _ = self._command_starts.setdefault(cmd.task_id, ts)
-
-    def _observe_background(self, rows: Sequence[FileRow], entries: Sequence[AnyEntry]) -> None:
-        fallback = self.clock() if self.clock is not None else self._last_row_ts
-        self.background, self._last_row_ts = _advance_background_rows(
-            self.background,
-            rows,
-            entries,
-            fallback_ts=fallback,
-            on_background=self._record_command_starts,
-        )
-        active_ids = {cmd.task_id for cmd in self.background.commands.commands}
-        if len(self._command_starts) != len(active_ids):
-            self._command_starts = {
-                tid: start for tid, start in self._command_starts.items() if tid in active_ids
-            }
-
-    def background_items(
-        self,
-        *,
-        now: float,
-        active_subagents: Sequence[AgySubagentInfo] = (),
-    ) -> tuple[BridgeBackgroundItem, ...]:
-        items = [_bridge_item(item) for item in self.background.schedules.pending_at(now)]
-        for sub in active_subagents:
-            started = stamp_of(sub.started_at) if sub.started_at else None
-            items.append(
-                BridgeBackgroundItem(
-                    kind="agent",
-                    description=_subagent_label(sub, self.background),
-                    item_id=sub.external_id,
-                    parent_id=sub.parent_id,
-                    started_at=started.timestamp() if started is not None else None,
-                    working=sub.working,
-                )
-            )
-            items.extend(_bridge_item(item) for item in sub.work)
-            if not (sub.working or sub.work) and (sub.has_live_schedule or sub.has_live_background):
-                items.append(_bridge_item(DescendantSnapshot.waiting_item(sub.external_id)))
-        items.extend(
-            _bridge_item(cmd, started_at=self._command_starts.get(cmd.item_id or ""))
-            for cmd in self.background.commands.pending_at(now)
-        )
-        return tuple(items[:MAX_BRIDGE_BACKGROUND_ITEMS])
 
     def _replaced(self, stat: stat_result) -> bool:
         return bool(self._file_id) and (
@@ -779,7 +424,6 @@ class AntigravityRecord:
             return []
         self.at_end = deferred or block.end in (self.offset, bound)
         entries = self.parser.entries(block.rows)
-        self._observe_background(block.rows, entries)
         self._observe_model(block.rows)
         projection = self.projector.feed(entries, release_held=block.end == bound)
         ready = self._held_inputs.consume_block(block, projection, inputs.ids)

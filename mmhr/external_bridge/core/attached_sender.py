@@ -12,6 +12,7 @@ import httpx
 
 from base.api_contracts.harness.values import AttachedRunStatus
 from base.api_contracts.host.transport.external_bridge import (
+    MAX_BRIDGE_BACKGROUND_ITEMS,
     AdmissionReceipt,
     BridgeBackgroundItem,
     BridgeInboxItem,
@@ -19,7 +20,8 @@ from base.api_contracts.host.transport.external_bridge import (
     BridgeProjection,
     BridgeStatus,
 )
-from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityMedia
+from base.lm.harness.antigravity.rpc import AntigravityMedia
+from base.native_process.background_work import BackgroundItem
 
 from .antigravity_record import AntigravityRecord, KnownInputs
 from .bridge_attachments import combine_prompt_and_notice, stage_bridge_attachments
@@ -43,9 +45,8 @@ class AttachedSender:
     record: AntigravityRecord
     send: Callable[[str, str], Awaitable[None]]
     observe: Callable[[], Awaitable[tuple[AttachedRunStatus, Mapping[int, str] | None]]]
-    active_subagents: Callable[[], tuple[AgySubagentInfo, ...]] | None = None
+    background_work: Callable[[], tuple[BackgroundItem, ...]] | None = None
     live_planner_step: Callable[[], int | None] | None = None
-    clock: Callable[[], float] | None = None
     send_media: Callable[[str, str, Sequence[AntigravityMedia]], Awaitable[None]] | None = None
     # Messages this process sent, and those of them that the app accepted.
     _sent: set[str] = field(default_factory=set, init=False)
@@ -154,14 +155,19 @@ class AttachedSender:
                 return
 
     def _append_status_if_changed(self, status: AttachedRunStatus) -> None:
-        subagents = self.active_subagents() if self.active_subagents is not None else ()
-        items = (
-            ()
-            if status == "unavailable"
-            else self.record.background_items(
-                now=self.clock() if self.clock is not None else 0.0,
-                active_subagents=subagents,
+        work = self.background_work() if self.background_work and status != "unavailable" else ()
+        items = tuple(
+            BridgeBackgroundItem(
+                kind=item.kind.value,
+                description=item.description,
+                until=item.until,
+                item_id=item.item_id,
+                parent_id=item.parent_id,
+                started_at=item.started_at,
+                scheduled_at=item.scheduled_at,
+                working=item.working,
             )
+            for item in work[:MAX_BRIDGE_BACKGROUND_ITEMS]
         )
         model_pair = (self.record.last_model, self.record.last_effort)
         model_changed = model_pair not in (self._last_model, (None, None))

@@ -106,7 +106,7 @@ async def test_load_discards_replay_and_sets_model_and_effort_before_prompt(tmp_
 async def test_subagent_completion_overlaps_a_prompt_without_using_its_usage(
     tmp_path: Path, command: str, usage: Usage
 ) -> None:
-    harness = await start(tmp_path, extra_args=("--test-native-child",), reply_seconds=1)
+    harness = await start(tmp_path, extra_args=("--test-native-child",))
     try:
         await harness.session.deliver([HarnessInput.of("seed", "child-seed")])
         seed = await harness.wait_for_type(TurnCompleted)
@@ -152,7 +152,7 @@ async def test_resumed_textless_turn_completes_despite_late_replay(
     tmp_path: Path, command: str
 ) -> None:
     seed_replay_history(tmp_path)
-    harness = await start(tmp_path, resume="conv-acp", reply_seconds=1)
+    harness = await start(tmp_path, resume="conv-acp")
     try:
         await harness.session.deliver([HarnessInput.of("textless", command)])
         done = await harness.wait_for_type(TurnCompleted)
@@ -217,7 +217,7 @@ async def test_resumed_multi_step_command_completion(
     native_timing: str,
 ) -> None:
     seed_replay_history(tmp_path)
-    harness = await start(tmp_path, resume="conv-acp", reply_seconds=0.2)
+    harness = await start(tmp_path, resume="conv-acp")
     try:
         await harness.session.deliver([HarnessInput.of("first", command)])
         done = await harness.wait_for(
@@ -239,6 +239,7 @@ async def test_resumed_multi_step_command_completion(
 async def _release_native_before_followup(harness: Harness, native_timing: str) -> None:
     if native_timing.startswith("before-marker"):
         if native_timing.endswith("-with-tool"):
+            _ = await harness.wait_for_work(lambda items: not items)
             harness.release("include-native-tool")
             harness.release("delay-native-frame")
         harness.release("release-native")
@@ -309,11 +310,12 @@ async def test_undrained_native_echo_preserves_followup(
     harness = await start(
         tmp_path,
         resume="conv-acp",
-        reply_seconds=1,
         clock=clock_over(timers),
         extra_args=(f"--test-native-same-{case}", "--test-late-load-replay"),
     )
     try:
+        # Echo retirement requires a successful idle observation.
+        _ = await harness.wait_for_work(lambda items: not items)
         await harness.session.deliver([HarnessInput.of("first", "unresolved-attribution")])
         await harness.wait_for_marker("unresolved-stop-read")
         timers.advance(2)
@@ -368,10 +370,10 @@ async def test_fenced_reload_projects_first_prompt(
     tmp_path: Path, command: str, text: str, usage: Usage
 ) -> None:
     seed_replay_history(tmp_path)
-    harness = await start(
-        tmp_path, resume="conv-acp", reply_seconds=0.2, extra_args=("--test-late-load-replay",)
-    )
+    harness = await start(tmp_path, resume="conv-acp", extra_args=("--test-late-load-replay",))
     try:
+        # Echo retirement requires a successful idle observation.
+        _ = await harness.wait_for_work(lambda items: not items)
         await harness.session.deliver([HarnessInput.of("first", "unresolved-attribution")])
         await harness.wait_for_type(TurnCompleted)
         harness.release("delay-native-frame")
@@ -391,6 +393,8 @@ async def test_fenced_reload_projects_first_prompt(
 async def test_early_native_output_survives_idle_snapshot(tmp_path: Path, case: str) -> None:
     harness = await start(tmp_path)
     try:
+        # Echo retirement requires a successful idle observation.
+        _ = await harness.wait_for_work(lambda items: not items)
         await harness.session.deliver([HarnessInput.of("first", f"prepare-idle-{case}")])
         first = await harness.wait_for_type(TurnCompleted)
         pid = harness.session.cli_pid
@@ -447,8 +451,10 @@ async def _native_completion(harness: Harness, text: str) -> TurnCompleted:
 
 
 async def test_unmatched_idle_echo_cannot_discharge_a_later_native_reply(tmp_path: Path) -> None:
-    harness = await start(tmp_path, reply_seconds=0.2)
+    harness = await start(tmp_path)
     try:
+        # Echo retirement requires a successful idle observation.
+        _ = await harness.wait_for_work(lambda items: not items)
         first = await _send_input(harness, "first", "prepare-idle-stale")
         assert first.text == "READY"
         pid = harness.session.cli_pid
@@ -469,7 +475,7 @@ async def test_unmatched_idle_echo_cannot_discharge_a_later_native_reply(tmp_pat
 async def test_other_completed_work_does_not_delete_unknown_child_notice(
     tmp_path: Path, interruption: str
 ) -> None:
-    harness = await start(tmp_path, reply_seconds=0.2)
+    harness = await start(tmp_path)
     try:
         first = await _send_input(harness, "first", f"prepare-idle-{interruption}")
         harness.release("send-early-idle")
@@ -499,8 +505,10 @@ async def test_other_completed_work_does_not_delete_unknown_child_notice(
 
 
 async def test_pending_completed_child_survives_generation_fence(tmp_path: Path) -> None:
-    harness = await start(tmp_path, reply_seconds=0.2)
+    harness = await start(tmp_path)
     try:
+        # Echo retirement requires a successful idle observation.
+        _ = await harness.wait_for_work(lambda items: not items)
         first = await _send_input(harness, "first", "prepare-idle-fence")
         pid = harness.session.cli_pid
         harness.release("send-early-idle")

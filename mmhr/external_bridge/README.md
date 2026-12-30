@@ -78,9 +78,10 @@ history.
 The Bridge discovers the running app that owns the Cascade and waits for it to
 open. It reads the Cascade's full record under `~/.gemini/antigravity/brain`
 (desktop app) or `~/.gemini/antigravity-cli/brain` (CLI). For liveness it
-observes multi-depth descendants (covering live steps plus descendant schedules
-and background commands) and distinguishes foreground `working` from transitive
-`active`, `idle`, and `unavailable`; see
+uses Connect summary metadata and native steps for commands, timers and
+descendants, using the same observation as the ACP adapter. An unreadable
+task list can leave the work unverified. Foreground `working`, transitive
+`active`, `idle`, and `unavailable` follow the
 [canonical liveness vocabulary](../../docs/conventions/architecture/vocabulary.md#agent-liveness-and-descendant-vocabulary).
 
 The record names no sender of an input. The message id comes from the app's

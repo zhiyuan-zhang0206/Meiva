@@ -10,3 +10,5 @@ and use the transcript to attribute any overlapping output. Only a due or
 returned timer has a reply to wait for. Expiry stays with the transcript
 watcher because it checks for newly recorded progress before retiring a
 silent peer.
+
+The subsequent [Connect task activity decision](antigravity-connect-task-activity.md) removes the due-timer wait and silence retirement after the agy 1.6.5 probes.

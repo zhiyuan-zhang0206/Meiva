@@ -2,7 +2,6 @@ exports = ["bridge_attachments.py", "claude", "codex_driver.py", "codex_projecti
 
 [uses]
 "antigravity_record.py" = ["antigravity_input_hold.py", "context_order.py", "inline_media.py"]
-"antigravity_session.py" = ["antigravity_record.py"]
 "attached_sender.py" = ["antigravity_record.py", "bridge_attachments.py", "bridge_client.py"]
 "bridge_attachments.py" = ["bridge_client.py"]
 "claude" = ["bridge_attachments.py", "bridge_client.py", "context_order.py", "inline_media.py"]

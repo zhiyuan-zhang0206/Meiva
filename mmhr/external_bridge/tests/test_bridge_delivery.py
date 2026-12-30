@@ -27,7 +27,8 @@ from base.api_contracts.host.transport.external_bridge import (
     BridgePull,
     BridgeStatus,
 )
-from base.lm.harness.antigravity.rpc import AgySubagentInfo, AntigravityServer
+from base.lm.harness.antigravity.rpc import AntigravityServer
+from base.native_process.background_work import BackgroundItem, BackgroundKind
 from mmhr.external_bridge.core.antigravity_record import AntigravityRecord
 from mmhr.external_bridge.core.antigravity_session import AntigravitySession
 from mmhr.external_bridge.core.attached_sender import AttachedSender
@@ -681,39 +682,6 @@ def _background_record_rows() -> list[dict[str, object]]:
     ]
 
 
-def test_antigravity_record_recovers_background_items_during_warmup_and_live(
-    tmp_path: Path,
-) -> None:
-    from datetime import UTC, datetime
-
-    record = tmp_path / "record.jsonl"
-    _ = record.write_text("\n".join(json.dumps(r) for r in _background_record_rows()) + "\n")
-    now = datetime(2026, 12, 21, 9, 0, tzinfo=UTC).timestamp()
-
-    active_sub = AgySubagentInfo(
-        external_id="sub-1",
-        running=True,
-        label="Worker",
-        started_at="2026-12-21T08:55:00Z",
-        parent_id="sub-0",
-    )
-
-    restarted = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    _ = read_record(restarted)
-    items = restarted.background_items(now=now, active_subagents=(active_sub,))
-    assert [(item.kind, item.item_id, item.parent_id) for item in items] == [
-        ("schedule", "cascade-example/task-10", None),
-        ("agent", "sub-1", "sub-0"),
-        ("command", "cascade-example/task-2", None),
-    ]
-    # Live daemon keeps until=None even after >24h; started_at matches its launch row.
-    assert items[2].until is None
-    assert items[2].started_at == datetime(2026, 12, 19, 0, 0, 1, tzinfo=UTC).timestamp()
-    assert items[1].description == "Worker"
-    assert items[1].started_at == datetime(2026, 12, 21, 8, 55, tzinfo=UTC).timestamp()
-    assert items[2].description.startswith("[daemon] Live daemon:")
-
-
 async def test_session_observe_extracts_subagents_even_when_main_running() -> None:
     server = AntigravityServer("127.0.0.1:4105", "fixture-csrf")
     calls: list[str] = []
@@ -757,10 +725,9 @@ async def test_session_observe_extracts_subagents_even_when_main_running() -> No
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
         session = AntigravitySession("cascade-example", http, connect, server=server)
         assert await session.observe() == ("running", {})
-        assert [(s.external_id, s.label, s.running) for s in session.last_subagents] == [
-            ("child-live", "Active Worker", True)
-        ]
-        # Unavailable clears last_subagents cleanly.
+        assert [
+            (item.item_id, item.description, item.working) for item in session.background_items
+        ] == [("child-live", "Active Worker", True)]
         main_status = "CASCADE_RUN_STATUS_UNKNOWN_BROKEN"
         with pytest.raises(RuntimeError):
             _ = await session.observe()
@@ -771,18 +738,17 @@ async def test_attached_sender_publishes_background_deltas_and_clears_on_unavail
     tmp_path: Path,
 ) -> None:
     host = _Host()
-    subs: tuple[AgySubagentInfo, ...] = (
-        AgySubagentInfo(external_id="sub-1", running=True, label="Researcher"),
+    subs: tuple[BackgroundItem, ...] = (
+        BackgroundItem(BackgroundKind.AGENT, "Researcher", item_id="sub-1", working=True),
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(host.handle)) as http:
         with _sender(tmp_path, http) as sender:
-            sender.active_subagents = lambda: subs
-            sender.clock = lambda: 1_797_843_600.0
+            sender.background_work = lambda: subs
             await sender.publish_projection("running")
             await sender.publish_projection("running")
             subs = ()
             await sender.publish_projection("running")
-            subs = (AgySubagentInfo(external_id="sub-2", running=True, label="Builder"),)
+            subs = (BackgroundItem(BackgroundKind.AGENT, "Builder", item_id="sub-2", working=True),)
             await sender.publish_projection("running")
             await sender.publish_projection("unavailable")
 
@@ -797,73 +763,6 @@ async def test_attached_sender_publishes_background_deltas_and_clears_on_unavail
         ("running", True, []),
         ("running", True, ["sub-2"]),
         ("unavailable", None, []),
-    ]
-
-
-def test_antigravity_record_projects_authoritative_work_item_timing(tmp_path: Path) -> None:
-    record = tmp_path / "transcript_full.jsonl"
-    rows: list[dict[str, object]] = [
-        input_row(0, "Check timing", created_at="2026-12-21T18:00:05Z"),
-        {
-            "type": "PLANNER_RESPONSE",
-            "status": "DONE",
-            "step_index": 1,
-            "created_at": "2026-12-21T18:00:06Z",
-            "thinking": "Analyzing logs",
-            "thinkingDuration": "4.5s",
-            "tool_calls": [
-                {"name": "run_command", "args": {"CommandLine": "echo hi"}},
-                {"name": "read_file", "args": {"Path": "fixture-a"}},
-                {"name": "bad_clock", "args": {"Path": "fixture-b"}},
-            ],
-        },
-        {
-            "type": "GENERIC",
-            "status": "DONE",
-            "step_index": 2,
-            "created_at": "2026-12-21T18:00:25Z",
-            "content": "Created At: 2026-12-22T02:00:25+08:00\nCompleted At: 2026-12-22T02:00:35+08:00\nhi",
-        },
-        {
-            "type": "GENERIC",
-            "status": "RUNNING",
-            "step_index": 3,
-            "created_at": "2026-12-21T18:00:36Z",
-            "content": "Running in background",
-        },
-        {
-            "type": "GENERIC",
-            "status": "DONE",
-            "step_index": 4,
-            "created_at": "2026-12-21T18:00:40Z",
-            "content": "Created At: 2026-12-22T02:00:40+08:00\nCompleted At: 2026-12-22T02:00:30+08:00\nskewed",
-        },
-        {
-            "type": "PLANNER_RESPONSE",
-            "status": "DONE",
-            "step_index": 5,
-            "created_at": "2026-12-21T18:00:50Z",
-            "thinking": "No duration field",
-            "content": "All done.",
-            "tool_calls": [],
-        },
-    ]
-    _ = record.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    reader = AntigravityRecord(record, session_id=_BINDING.native_session_id)
-    payloads = read_record(reader)
-    items = [p.item for p in payloads if isinstance(p, BridgeProjection)]
-    summary = [(item.kind, item.started_at, item.ended_at) for item in items]
-    assert summary == [
-        ("user_message", None, None),
-        ("reasoning", "2026-12-21T18:00:06+00:00", "2026-12-21T18:00:10.500000+00:00"),
-        ("tool_call", "2026-12-21T18:00:06+00:00", None),
-        ("tool_call", "2026-12-21T18:00:06+00:00", None),
-        ("tool_call", "2026-12-21T18:00:06+00:00", None),
-        ("tool_call_output", "2026-12-21T18:00:25+00:00", "2026-12-21T18:00:35+00:00"),
-        ("tool_call_output", "2026-12-21T18:00:36+00:00", None),
-        ("tool_call_output", "2026-12-21T18:00:40+00:00", None),
-        ("reasoning", "2026-12-21T18:00:50+00:00", None),
-        ("assistant_message", None, None),
     ]
 
 

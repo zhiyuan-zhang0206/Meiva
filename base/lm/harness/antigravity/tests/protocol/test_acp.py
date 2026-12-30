@@ -103,7 +103,6 @@ async def test_cancel_keeps_process_and_next_turn_works(
             TurnCompleted, lambda event: event.turn_id == tool.turn_id
         )
         assert cancelled.interrupted
-        assert harness.session.background_work().items
         timer = await release_timer(harness)
         assert timer.turn_id == timer_turn.turn_id and not timer.is_error
         harness.release()
@@ -133,29 +132,16 @@ async def test_background_completion_and_answer_arrive_while_idle(tmp_path: Path
         await harness.session.deliver([HarnessInput.of("timer", "background")])
         done = await harness.wait_for_type(TurnCompleted)
         assert done.text == "TIMER_SET"
-        assert harness.session.background_work().items
         harness.release("release-tool")
         _ = await harness.wait_for_type(ToolResult, lambda e: e.tool_use_id == "timer")
-        assert harness.session.background_work().items
-        joined = asyncio.Event()
-
-        async def send() -> None:
-            joined.set()
-            await harness.session.deliver([HarnessInput.of("next", "next")])
-
-        async with asyncio.TaskGroup() as tasks:
-            delivery = tasks.create_task(send())
-            await joined.wait()
-            assert not delivery.done()
-            assert len(harness.prompts()) == 1
-            harness.release()
+        harness.release()
         background = await harness.wait_for_type(TurnCompleted, _is_background)
+        await harness.session.deliver([HarnessInput.of("next", "next")])
         new = await harness.wait_for_type(
             TurnCompleted, lambda e: e.text == "OK" and e.turn_id != done.turn_id
         )
         assert background.text == "BACKGROUND"
         assert new.text == "OK" and new.usage == Usage(40, 3, 0, 30)
-        assert not harness.session.background_work().items
         assert len(harness.prompts()) == 2
     finally:
         await harness.stop()
@@ -217,7 +203,6 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Pa
         _ = await harness.wait_for_type(InputInContext, lambda e: e.key == "first")
         assistant = await harness.wait_for_type(AssistantText, lambda e: e.text == "FOREGROUND")
         assert assistant.turn_id == foreground_turn_id
-        assert harness.session.background_work().items
         harness.release()
         harness.release("release-front-result")
         done = await harness.wait_for_type(TurnCompleted, lambda e: e.turn_id == foreground_turn_id)
@@ -225,7 +210,6 @@ async def test_foreground_tool_and_usage_precede_the_detached_reply(tmp_path: Pa
         _assert_tool_result(harness.events, done.turn_id, "tool-1", "WORK_DONE")
         background = await harness.wait_for_type(TurnCompleted, _is_background)
         assert background.text == "BACKGROUND"
-        assert not harness.session.background_work().items
     finally:
         await harness.stop()
 

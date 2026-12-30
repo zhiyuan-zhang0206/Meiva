@@ -40,7 +40,6 @@ from mmhr.agent_host.invocation.provider.records.record_reading import (
 from mmhr.domain.timeline.v4_store import TimelineStoreV4
 from mmhr.external_bridge.core.antigravity_record import (
     AntigravityRecord,
-    DescendantTranscriptTracker,
     KnownInputs,
 )
 from mmhr.external_bridge.core.claude.record import ClaudeRecord
@@ -54,7 +53,6 @@ from scripts.harness_lab.stress.scorecard import (
     format_markdown,
 )
 from scripts.harness_lab.stress.stream_io import (
-    BASE_TIME,
     append_codex_turn,
     catch_up_subagents,
     copy_subagents,
@@ -189,8 +187,6 @@ def _run_antigravity_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
         _ = agy_record.read(inputs=known)
     inc_reader = IncrementalTranscriptReader()
     snapshot = inc_reader.read(copy_path)
-    tracker = DescendantTranscriptTracker()
-    _ = tracker.probe(session_id, copy_path, now=BASE_TIME.timestamp())
     stream = stream_into_agent_db(
         copy_path, work_dir / "agent.db", harness=Harness.ANTIGRAVITY, parser_factory=AgyEntryParser
     )
@@ -205,7 +201,6 @@ def _run_antigravity_case(case: TranscriptCase, work_dir: Path) -> CaseScore:
     new_bound = copy_path.stat().st_size
     inc_payloads = agy_record.read(inputs=KnownInputs(through=new_bound))
     snapshot_after = inc_reader.read(copy_path)
-    _ = tracker.probe(session_id, copy_path, now=BASE_TIME.timestamp())
     inc_duration = time.perf_counter() - inc_t0
     inc_rows = len(snapshot_after.rows) - len(snapshot.rows) or len(inc_payloads)
     idem_payloads = agy_record.read(inputs=KnownInputs(through=new_bound))

@@ -10,7 +10,6 @@ from base.api_contracts.host.transport.external_bridge import BridgePayload, Bri
 from base.lm.harness.antigravity.rpc import AntigravityServer
 from mmhr.external_bridge.core.antigravity_record import (
     AntigravityRecord,
-    DescendantTranscriptTracker,
     KnownInputs,
 )
 from mmhr.external_bridge.core.antigravity_session import AntigravitySession
@@ -209,7 +208,7 @@ def test_read_media_file_streams_without_16mib_buffer_and_enforces_limit(tmp_pat
     assert read_media_file(empty, media_root=tmp_path) is None
 
 
-def test_antigravity_record_and_descendant_tracker_stream_giant_line_bounded(
+def test_antigravity_record_streams_giant_line_bounded(
     tmp_path: Path,
 ) -> None:
     record_path = tmp_path / "transcript_full.jsonl"
@@ -245,12 +244,3 @@ def test_antigravity_record_and_descendant_tracker_stream_giant_line_bounded(
     assert seen_payloads == 2503
     assert rec_cur < 2 * 1024 * 1024
     assert rec_peak < 24 * 1024 * 1024
-
-    tracemalloc.start()
-    tracker = DescendantTranscriptTracker()
-    assert tracker.probe("child-giant", record_path, now=1.0) == (False, False, ())
-    tr_cur, tr_peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-
-    assert tr_cur < 512 * 1024
-    assert tr_peak < 24 * 1024 * 1024

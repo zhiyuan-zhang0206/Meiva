@@ -11,8 +11,8 @@ closed the CLI is a Meiva bug
 The CLI process is the owner of the work. Close it and the work goes: Claude's `CronCreate`
 and `ScheduleWakeup` timers live in the process (they do not survive a resume), Codex's
 `unified_exec` commands die with the app-server, and Antigravity timers live in the ACP process. An interrupt
-of a turn does not touch background work, but it does end the foreground commands the turn started
-([what an interrupt stops](harness.md#what-an-interrupt-stops)).
+ends the foreground commands the turn started. In agy 1.6.5 it can also end
+an older detached command ([what an interrupt stops](harness.md#what-an-interrupt-stops)).
 
 ## When a CLI process is closed
 
@@ -20,7 +20,7 @@ MMHR keeps one resident session per active agent. An idle session that holds wor
 `background_work()` remains eligible to receive autonomous turns. Idle eviction, configuration
 changes, freeze, an unresponsive interrupt, a [CLI update that breaks the
 session](cli-convergence.md#updates-under-a-running-session) and host shutdown use the session's
-close path to reap the owned processes. An in-band interrupt leaves unrelated background work running.
+close path to reap the owned processes. The provider owns in-band cancellation.
 
 MMHR keeps consuming the session event stream between inputs. Autonomous turns are projected
 through the same record path as input-origin turns. Their visible replies occupy the same stored
@@ -32,7 +32,7 @@ publication sequence as other Chat replies.
 |---|---|---|
 | Claude | sub-agents at every depth from their meta files; background commands (a `Monitor` is one: `task_type=local_bash`) and sub-agents (`TaskStarted` / `TaskUpdated` / `TaskNotification`); `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` calls and results; a turn the CLI began itself and is still running | no event or echo says a timer fired: one-shot timers end by clock (a cron's due time comes from the result, else from its own expression, read in the zone the CLI process runs in (its `TZ`, else the host's local zone, handed to the session as `cron_timezone`); an expression that cannot be read keeps the 30-day bound), or earlier when a turn begins with no echo and no task notification after they came due (that turn is classified `SCHEDULED_WAKE`); a recurring cron ends at `CronDelete` or the CLI's 30-day expiry |
 | Codex | `commandExecution` items (`agent`, `unifiedExecStartup`) started and not completed, only while the app-server has a descendant it did not start with; a child thread (`subAgentActivity` or `spawnAgent`) that is working, for at most `CHILD_SILENCE_SECONDS` (two hours) after its last frame ([Codex bridge](../codex/docs/codex.md#sub-agent-threads)); nothing once the app-server is gone; a turn the server began itself | the process-tree check guards against an item whose `item/completed` never arrives (the app-server does send it when a background command ends); no cron-like tool exists |
-| Antigravity | successful cron-like `schedule` calls, held for one day, and detached timed `schedule` calls (including `agy` 1.6.4 timers that hold `session/prompt` open while `GetCascadeTrajectory` reports `CASCADE_RUN_STATUS_IDLE`, released cleanly into `BackgroundKind.SCHEDULE` once verified without sending `session/cancel`) through their follow-up answer or the bounded reply deadline; active `invoke_subagent` descendants (with multi-depth rollup via `GetAllCascadeTrajectories` metadata) and background `run_command` tasks | a cron-like job's firing and cancellation are not visible; the timed reply boundary follows ACP tool, text and usage updates; `agy` 1.6.4 keeps `session/prompt` open across follow-up turns until the timer fires, is killed via `manage_task`, or is superseded by another `session/prompt` |
+| Antigravity | Timers, background commands and active descendants from the [Connect task snapshot](../antigravity/docs/antigravity.md#task-activity-and-write-admission) | Missing or incomplete observations keep activity unverified until Connect can resolve it |
 
 ## Working vs. active and observability boundaries
 
@@ -65,7 +65,7 @@ lists (`get_status` and the lost-work notice) hold only what the session started
 | Harness / Runtime | Descendant depth and coverage | Not seen |
 |---|---|---|
 | Meiva harness | Every depth, with each Agent's own shells and schedules | None for hosted Meiva agents |
-| Antigravity | Every depth from the trajectory metadata (`GetAllCascadeTrajectories`), each with its parent, its commands and its schedules | A cron-like job's firing and cancellation |
+| Antigravity | Every depth from Connect summary parent metadata, with commands and schedules from native steps | Task details omitted by the provider |
 | Claude Code (Bridge) | Sub-agents at every depth, started in the foreground or the background, from their meta files and their own records; each one's background commands, monitors and timers | See below |
 | Codex | Child threads at every depth; over a Bridge also the background commands of a child thread | A child's timers (Codex has none). A child that sends no frame for `CHILD_SILENCE_SECONDS` is taken as finished. A Host-run Codex session lists child threads but not their commands |
 

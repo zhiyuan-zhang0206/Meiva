@@ -38,6 +38,7 @@ from base.lm.harness.antigravity.transcript.input_store import LEDGER_NAME, load
 from base.lm.harness.delivery import HarnessInput
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
+from mmhr.agent_host.invocation.external.resident_policy import ResidentPolicy
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.startup import (
@@ -218,7 +219,11 @@ async def test_a_failed_turn_shows_its_reason_and_does_not_run_again(tmp_path: P
 
 
 @asynccontextmanager
-async def _running(root: Path) -> AsyncGenerator[HostLocalWrites]:
+async def _running(
+    root: Path,
+    *,
+    policy: ResidentPolicy | None = None,
+) -> AsyncGenerator[tuple[HostLocalWrites, DeliveryService]]:
     wake = asyncio.Event()
     writes = delivery_writes(root, wake)
     executable = root / "agy"
@@ -245,11 +250,12 @@ async def _running(root: Path) -> AsyncGenerator[HostLocalWrites]:
         external_driver(writes, clock, adapter, config)[0],
         mint_selection=lambda: UUID(int=123).hex,
         sender_lookup=lambda _agent: lambda _uuid: (None, None),
+        policy=policy or ResidentPolicy(),
     )
     stop = asyncio.Event()
     worker = asyncio.create_task(delivery.run_inbox(AGENT, wake, stop))
     try:
-        yield writes
+        yield writes, delivery
     finally:
         stop.set()
         wake.set()
@@ -269,13 +275,33 @@ def _notes(writes: HostLocalWrites) -> list[tuple[str | None, object]]:
         ]
 
 
+async def test_unverified_agy_work_holds_resident_without_a_lost_task_notice(
+    tmp_path: Path,
+) -> None:
+    # The fixture has no Connect task inventory. A zero idle TTL exercises
+    # the real reap check without waiting for a timer.
+    async with _running(tmp_path, policy=ResidentPolicy(idle_ttl_seconds=0)) as (writes, delivery):
+        result = await wait_turn(writes, accept(writes, "hello", InboxDelivery.QUEUE))
+        assert result.status is ProjectedTurnStatus.COMPLETED
+        state = delivery._agents[AGENT]
+        await wait_for(lambda: not state.busy, "the delivery lane stayed busy")
+        resident = state.session
+        assert resident is not None
+        assert resident.background_work().unverified
+        await delivery._retire_expired_session(AGENT, state)
+        assert state.session is resident
+        await delivery.quiesce(AGENT)
+        assert state.session is None
+    assert _notes(writes) == []
+
+
 @pytest.mark.parametrize("earlier_reply", [False, True])
 async def test_an_error_outside_the_record_fails_only_its_own_turn(
     tmp_path: Path, earlier_reply: bool
 ) -> None:
     root = tmp_path.resolve()
     error = root / "provider-error"
-    async with _running(root) as writes:
+    async with _running(root) as (writes, _):
         if earlier_reply:
             _ = await wait_turn(writes, accept(writes, "warm up", InboxDelivery.QUEUE))
         _ = error.write_text(_ERROR, encoding="utf-8")

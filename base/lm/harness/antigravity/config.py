@@ -6,13 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from base.host.boundary.json_values import is_object_dict
-from base.lm.harness.antigravity.background import (
-    BACKGROUND_COMMAND_TTL_SECONDS,
-    BACKGROUND_REPLY_SECONDS,
-    DAEMON_COMMAND_TTL_SECONDS,
-    SUBAGENT_SILENCE_SECONDS,
-    UNBOUNDED_SCHEDULE_SECONDS,
-)
 
 # meiva:note
 # Use the full model id from `agy models` for ACP session configuration.
@@ -136,16 +129,9 @@ class AntigravityConfig:
     # grace a confirmed compaction without a new checkpoint fails with `HarnessCompactError`.
     # meiva:link base/lm/harness/antigravity/docs/antigravity.md
     compact_boundary_seconds: float = 5.0
-    background_reply_seconds: float = BACKGROUND_REPLY_SECONDS
     max_buffered_events: int = 256
-    descendant_rpc_timeout_seconds: float = 1.5
-    # meiva:note
-    # Bound the due time tracked for an explicit `schedule(DurationSeconds=...)` call.
-    max_schedule_timer_seconds: float = UNBOUNDED_SCHEDULE_SECONDS
-    subagent_silence_seconds: float = SUBAGENT_SILENCE_SECONDS
-    subagent_descendant_refresh_seconds: float = 5.0
-    background_command_ttl_seconds: float = BACKGROUND_COMMAND_TTL_SECONDS
-    daemon_command_ttl_seconds: float = DAEMON_COMMAND_TTL_SECONDS
+    background_rpc_timeout_seconds: float = 1.5
+    background_rpc_refresh_seconds: float = 5.0
     oom_score_adj: int | None = None
 
     def __post_init__(self) -> None:
@@ -156,13 +142,9 @@ class AntigravityConfig:
                 f"oom_score_adj must be an integer between 0 and 1000, got {self.oom_score_adj!r}"
             )
         for name, seconds in (
-            ("descendant_rpc_timeout_seconds", self.descendant_rpc_timeout_seconds),
-            ("max_schedule_timer_seconds", self.max_schedule_timer_seconds),
+            ("background_rpc_timeout_seconds", self.background_rpc_timeout_seconds),
+            ("background_rpc_refresh_seconds", self.background_rpc_refresh_seconds),
             ("compact_boundary_seconds", self.compact_boundary_seconds),
-            ("subagent_silence_seconds", self.subagent_silence_seconds),
-            ("subagent_descendant_refresh_seconds", self.subagent_descendant_refresh_seconds),
-            ("background_command_ttl_seconds", self.background_command_ttl_seconds),
-            ("daemon_command_ttl_seconds", self.daemon_command_ttl_seconds),
         ):
             if isinstance(seconds, bool) or not math.isfinite(seconds) or seconds <= 0:
                 raise ValueError(f"{name} must be a finite positive number, got {seconds!r}")

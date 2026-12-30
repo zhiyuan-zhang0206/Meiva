@@ -6,6 +6,8 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
+import httpx
+
 from base.api_contracts.harness.arp.commands import SteerCommand
 from base.api_contracts.harness.arp.events import (
     AckSignal,
@@ -18,10 +20,8 @@ from base.api_contracts.harness.arp.events import (
 )
 from base.lm.harness.antigravity.background import (
     SCHEDULE_TOOL,
-    BackgroundState,
     parent_schedule_tasks,
 )
-from base.lm.harness.antigravity.background.tracker import BackgroundTracker
 from base.lm.harness.antigravity.config import AntigravityConfig
 from base.lm.harness.antigravity.mapping import (
     OutputProjection,
@@ -34,9 +34,13 @@ from base.lm.harness.antigravity.reconciliation.opening import (
 from base.lm.harness.antigravity.session_ops import (
     CompactionWatcher,
     SessionOperations,
-    fetch_descendants,
 )
-from base.lm.harness.antigravity.trajectory import RunStatus, Trajectory, live_step_status
+from base.lm.harness.antigravity.trajectory import (
+    RunStatus,
+    Trajectory,
+    TrajectoryStep,
+    live_step_status,
+)
 from base.lm.harness.antigravity.transcript.input_store import (
     drop_input,
     log_prompt,
@@ -79,11 +83,20 @@ from base.log import logger
 TRANSCRIPT_POLL_SECONDS = 0.5
 
 
+def _detachable_timer(step: TrajectoryStep, legacy_timer_steps: frozenset[int]) -> bool:
+    return step.armed_timer or (
+        step.task is None
+        and step.schedule is None
+        and step.kind == "CORTEX_STEP_TYPE_GENERIC"
+        and step.index in legacy_timer_steps
+    )
+
+
 def _trajectory_allows_schedule_detach(
     trajectory: Trajectory,
     *,
     expected_last_step: int,
-    schedule_steps: frozenset[int],
+    legacy_timer_steps: frozenset[int],
 ) -> bool:
     if trajectory.status is not RunStatus.IDLE:
         return False
@@ -93,9 +106,7 @@ def _trajectory_allows_schedule_detach(
     live = [step for step in steps if live_step_status(step.status)]
     if not live:
         return False
-    if any(
-        step.kind != "CORTEX_STEP_TYPE_GENERIC" or step.index not in schedule_steps for step in live
-    ):
+    if not all(_detachable_timer(step, legacy_timer_steps) for step in live):
         return False
     last = steps[-1]
     return (
@@ -131,7 +142,7 @@ class AgySession(SessionOperations):
         self._opening = AgyOpening(transport_factory, self._home, count_prefix)
         self._closing = SessionCleanup()
         self._transport: AgyTransport | None = None
-        self._transport_failed = self._recycle_when_idle = self._resume_projection = False
+        self._transport_failed = self._resume_projection = False
         self._ended = False
         self._retirement: asyncio.Task[None] | None = None
         self._detach_task: asyncio.Task[None] | None = None
@@ -143,33 +154,15 @@ class AgySession(SessionOperations):
         self._tools = ToolUpdates()
         self._idle_replies = IdleReplies(0, config.max_buffered_events)
         self._subagents = SubagentReader(self._home, watch_record=config.require_output_attribution)
-        self._background = BackgroundTracker(
-            BackgroundState.configured(
-                max_timer_seconds=config.max_schedule_timer_seconds,
-                reply_wait_seconds=config.background_reply_seconds,
-                subagent_silence_seconds=config.subagent_silence_seconds,
-                command_ttl_seconds=config.background_command_ttl_seconds,
-                daemon_ttl_seconds=config.daemon_command_ttl_seconds,
-            ),
-            clock=clock,
-            child_label=lambda cid: self._subagents.child_label(self._session_id, cid),
-            spawn=self._spawn,
-            fetch_descendants=lambda fresh: fetch_descendants(
-                self._live_transport,
-                max_age=config.subagent_descendant_refresh_seconds,
-                force_fresh=fresh,
-            ),
-            descendant_refresh_interval=config.subagent_descendant_refresh_seconds,
-            can_refresh=lambda: self._live_transport() is not None,
-        )
+        self._work_snapshot = BackgroundWork(unverified=True)
+        self._work_task: asyncio.Task[None] | None = None
+        self._next_work_check = 0.0
         self._compactions = CompactionWatcher()
         self._compact = None
 
     def _emit(self, event: ArpEvent) -> None:
         if isinstance(event, AssistantText):
             event = replace(event, generation=self.generation)
-            if self._prompt_turn is not None and event.turn_id == self._prompt_turn.ticket.turn_id:
-                self._background.on_assistant_text(event.turn_id)
         super()._emit(event)
         drop_input(self._home, self._session_id, event)
 
@@ -231,6 +224,7 @@ class AgySession(SessionOperations):
         for frame in transport.acp.buffered_events():
             self._handle(transport, frame)
         self._reader = self._spawn(self._read_loop(transport, generation))
+        self._maybe_refresh_work(transport)
         _ = self._spawn(self._attend(transport, self._watch(transport, generation)))
 
     async def close(self, *, reason: str = "closed") -> None:
@@ -238,7 +232,7 @@ class AgySession(SessionOperations):
         await self._closing.run(partial(self._close, reason))
 
     async def _close(self, reason: str) -> None:
-        self._background.cancel_refresh()
+        self._invalidate_work()
         self._subagents.reset_transcript()
         if self._prompt_turn is not None:
             self._prompt_turn.finished.set()
@@ -246,7 +240,6 @@ class AgySession(SessionOperations):
             if ticket.started_at is None:
                 self._apply(self._ledger.rejected(ticket.input_key, reason))
             ticket.interrupt_ready.set()
-        self._background.signal()
         self._fail_compact("Antigravity session closed during compaction")
         transport = self._transport
         self._active = self._prompt_turn = self._transport = None
@@ -332,7 +325,8 @@ class AgySession(SessionOperations):
     async def _dispatch(
         self, entry: HarnessInput, prepare: InputPreparation | None
     ) -> AgyTransport | None:
-        await self._await_background_reply()
+        if self._closed:
+            raise SessionClosedError("session is closed")
         ticket = self._active
         if ticket is None:
             ticket = self._start_input_turn(entry, prepare=prepare)
@@ -352,19 +346,6 @@ class AgySession(SessionOperations):
             self._retire_transport(transport, exc)
         return transport
 
-    async def _await_background_reply(self) -> None:
-        while not self._closed and self._prompt_turn is None:
-            self._background.clear_wait()
-            if self._transport is not None:
-                self._replay_idle()
-            if self._background.reply_deadline() is None:
-                break
-            await self._background.wait()
-            if self._transport_failed:
-                raise SessionClosedError("agy ACP session failed during timer wait")
-        if self._closed:
-            raise SessionClosedError("session is closed")
-
     async def _flush_prompt(self, transport: AgyTransport) -> None:
         if self._transport is not transport or self._closed:
             return
@@ -382,7 +363,6 @@ class AgySession(SessionOperations):
             pid = transport.pid
             self._baseline = self._probe.tool_processes(pid) if pid is not None else {}
             transcript = await asyncio.to_thread(self.transcript)
-            self._observe_idle_activity(transcript)
             # An input the CLI cannot take fails here, before the turn holds anything of it.
             entry = ticket.prepare_input()
             blocks = transport.prompt_input(entry)
@@ -413,12 +393,14 @@ class AgySession(SessionOperations):
             ticket.interrupt_ready.set()
 
     async def _prepare_prompt_transport(self) -> AgyTransport:
-        await self._await_background_reply()
+        if self._transport is not None:
+            self._replay_idle()
         if (
             self._transport is not None
             and self._projection is not None
             and self._projection.has_undrained_native
-            and not self._background.has_pending_schedules()
+            and not self._work_snapshot
+            and not self._schedule_is_open()
         ):
             self._retire_transport(self._transport)
         if self._transport is not None:
@@ -436,7 +418,6 @@ class AgySession(SessionOperations):
         starts_turn: bool = False,
     ) -> None:
         request = transport.acp.next_request_id()
-        turn.prior_timers[entry.key] = self._background.timer_ids
         turn.register_request(
             request, entry.key, accepted_input_watermark=entry.accepted_input_watermark
         )
@@ -465,6 +446,7 @@ class AgySession(SessionOperations):
         spawned = spawned_since(observed, self._baseline)
         started = self._monotonic()
         try:
+            self._invalidate_work()
             transport.cancel()
             async with asyncio.timeout(self.config.cancel_settle_seconds):
                 _ = await turn.finished.wait()
@@ -481,6 +463,8 @@ class AgySession(SessionOperations):
                 cli_alive=transport.alive,
                 interrupt_ms=interrupt_ms,
             )
+        if self._transport is transport:
+            self._maybe_refresh_work(transport)
         return await transport.report_cancel(
             self._probe,
             observed,
@@ -510,9 +494,9 @@ class AgySession(SessionOperations):
             f"agy ACP transport exited during compaction: {failure or 'stream ended'}"
         )
         self._transport = None
-        self._transport_failed, self._recycle_when_idle = error is not None, False
+        self._transport_failed = error is not None
         self.on_change()
-        self._background.retire()
+        self._invalidate_work()
         self._tools.clear()
         self._subagents.defer_replies(self._projection if error is None else None, self._session_id)
         self._projection = None
@@ -554,18 +538,9 @@ class AgySession(SessionOperations):
                 if self._transport is not transport or not self._ledger.accepts(generation):
                     return
                 self._observe_compaction(latest_transcript)
-            if self._prompt_turn is None:
-                self._observe_idle_transcript(latest_transcript)
+            self._maybe_refresh_work(transport)
             self._watch_output()
             self._watch_parent_tick(transport, latest_transcript)
-
-    def _observe_idle_transcript(self, latest_transcript: TranscriptSnapshot | None) -> None:
-        if latest_transcript is not None and not (
-            self._idle_replies.activity_offset is not None
-            and latest_transcript.file_id == self._idle_replies._activity_file_id
-            and len(latest_transcript.rows) < self._idle_replies.activity_offset
-        ):
-            self._observe_idle_activity(latest_transcript)
 
     def _watch_parent_tick(
         self, transport: AgyTransport, latest_transcript: TranscriptSnapshot | None
@@ -577,7 +552,7 @@ class AgySession(SessionOperations):
         changed = self._subagents.changed_parent(
             self._session_id,
             turn,
-            retry=unacked or self._background.has_unbound_timer,
+            retry=unacked,
         )
         if changed is not None:
             self._release_record(turn, changed)
@@ -599,21 +574,7 @@ class AgySession(SessionOperations):
             and bool(turn.requests)
             and bool(turn.keys)
             and not self._closed
-            and not self._background.has_unbound_timer
         )
-
-    def _only_bound_schedule_tools_open(self) -> frozenset[str] | None:
-        timer_tool_ids = self._background.open_timer_tool_ids
-        timer_task_ids = self._background.open_timer_task_ids
-        open_calls = self._tools.calls
-        if not timer_tool_ids or not timer_task_ids or not open_calls:
-            return None
-        if any(
-            call.use.name != SCHEDULE_TOOL or tool_id not in timer_tool_ids
-            for tool_id, call in open_calls.items()
-        ):
-            return None
-        return timer_task_ids
 
     @staticmethod
     def _transcript_ends_answered(turn: PromptTurn, transcript: TranscriptSnapshot) -> bool:
@@ -635,19 +596,22 @@ class AgySession(SessionOperations):
     ) -> tuple[int, frozenset[int]] | None:
         if not self._turn_ready_to_detach(turn):
             return None
-        timer_task_ids = self._only_bound_schedule_tools_open()
-        if timer_task_ids is None or not self._transcript_ends_answered(turn, transcript):
+        if not self._transcript_ends_answered(turn, transcript):
+            return None
+        calls = self._tools.calls.values()
+        if any(call.use.name != SCHEDULE_TOOL for call in calls):
             return None
         rows = transcript.rows
         last_step = rows[-1].get("step_index")
         if type(last_step) is not int:
             return None
-        schedule_steps = frozenset(
+        legacy_timer_steps = frozenset(
             step_index
-            for task_id, step_index, _, _ in parent_schedule_tasks(rows)
-            if task_id in timer_task_ids
+            for task_id, step_index, args, _ in parent_schedule_tasks(rows)
+            if task_id == f"{self._session_id}/task-{step_index}"
+            and any(key.lower() == "durationseconds" for key in args)
         )
-        return (last_step, schedule_steps) if schedule_steps else None
+        return (last_step, legacy_timer_steps) if calls or legacy_timer_steps else None
 
     def _maybe_detach_schedule_turn(
         self,
@@ -657,20 +621,17 @@ class AgySession(SessionOperations):
     ) -> None:
         if (
             (self._detach_task is not None and not self._detach_task.done())
-            or not self._background.has_open_timer
-            or self._background.has_unbound_timer
             or not self._turn_ready_to_detach(turn)
-            or self._only_bound_schedule_tools_open() is None
             or transcript is None
         ):
             return
         candidate = self._schedule_detach_candidate(turn, transcript)
         if candidate is None:
             return
-        expected_last_step, schedule_steps = candidate
+        expected_last_step, legacy_timer_steps = candidate
         request = turn.latest
         check = self._check_schedule_detach(
-            transport, turn, request, expected_last_step, schedule_steps
+            transport, turn, request, expected_last_step, legacy_timer_steps
         )
         self._detach_task = self._spawn(self._attend(transport, check))
 
@@ -680,7 +641,7 @@ class AgySession(SessionOperations):
         turn: PromptTurn,
         request: int,
         expected_last_step: int,
-        schedule_steps: frozenset[int],
+        legacy_timer_steps: frozenset[int],
     ) -> None:
         try:
             trajectory = await transport.trajectory()
@@ -692,7 +653,7 @@ class AgySession(SessionOperations):
                 )
             return
         if not _trajectory_allows_schedule_detach(
-            trajectory, expected_last_step=expected_last_step, schedule_steps=schedule_steps
+            trajectory, expected_last_step=expected_last_step, legacy_timer_steps=legacy_timer_steps
         ):
             return
         transcript = await asyncio.to_thread(self.transcript)
@@ -704,7 +665,7 @@ class AgySession(SessionOperations):
             return
         if self._schedule_detach_candidate(turn, transcript) != (
             expected_last_step,
-            schedule_steps,
+            legacy_timer_steps,
         ):
             return
         self._release_record(turn, transcript)
@@ -719,25 +680,48 @@ class AgySession(SessionOperations):
 
     def _watch_output(self) -> None:
         projection, turn = self._projection, self._prompt_turn
-        now = self._clock.now().timestamp()
-        deadline = self._background.reply_deadline()
         if turn is None:
             self._replay_idle()
-        elif projection is not None and (
-            projection.pending or turn.stop_reason or (deadline is not None and deadline <= now)
-        ):
+        elif projection is not None and (projection.pending or turn.stop_reason):
             self._replay(turn, projection, self.transcript(), allow_unbound=True)
-            turn = self._prompt_turn
-        if self._background.tick(foreground_active=turn is not None):
-            self._recycle_when_idle = True
-            self._recycle_idle_peer()
+
+    def _invalidate_work(self) -> None:
+        if self._work_task is not None:
+            _ = self._work_task.cancel()
+        self._work_snapshot = BackgroundWork(unverified=True)
+        self._work_task = None
+        self._next_work_check = 0.0
+
+    def _maybe_refresh_work(self, transport: AgyTransport) -> None:
+        if self._work_task is not None and not self._work_task.done():
+            return
+        now = self._monotonic()
+        if now < self._next_work_check:
+            return
+        self._next_work_check = now + self.config.background_rpc_refresh_seconds
+        self._work_task = self._spawn(self._refresh_work(transport))
+
+    async def _refresh_work(self, transport: AgyTransport) -> None:
+        try:
+            snapshot = await transport.background_work()
+        except (OSError, RuntimeError, ValueError, httpx.HTTPError):
+            snapshot = BackgroundWork(unverified=True)
+        if self._transport is transport and snapshot != self._work_snapshot:
+            self._work_snapshot = snapshot
+            self.on_change()
 
     def background_work(self) -> BackgroundWork:
-        return BackgroundWork() if self._closed else BackgroundWork(self._background.pending())
+        if self._closed or self._transport is None:
+            return BackgroundWork()
+        return self._work_snapshot
 
     def _live_transport(self) -> AgyTransport | None:
-        t = self._transport
-        return t if t is not None and t.alive and self._session_id and not self._closed else None
+        transport = self._transport
+        return (
+            transport
+            if transport is not None and transport.alive and self._session_id and not self._closed
+            else None
+        )
 
 
 __all__ = ["EVENT_STREAM_END", "ActiveTurn", "AgySession", "CancelReport", "SessionClosedError"]

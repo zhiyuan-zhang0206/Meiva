@@ -176,7 +176,7 @@ register a caller input; it waits for both the ACP result and a completed `CHECK
 an ACP error, failed result, missing checkpoint or transport exit. The ACP result and the
 transcript checkpoint are independent channels: either can arrive first, and after a
 successful ACP result the checkpoint has `compact_boundary_seconds` to appear before the
-compaction fails. Failures while waiting for background work, reopening or retiring the
+compaction fails. Failures while reopening or retiring the
 ACP transport, or flushing the request are reported as `HarnessCompactError` (a session
 already closed or not started raises `SessionClosedError`). Checkpoint rows already
 present when a conversation is first loaded are treated as history and are not replayed
@@ -224,10 +224,9 @@ native output and matches them during idle replay. Echo matching in idle
 ignores whitespace differences and consumes identical native text in transcript
 order. A partial native echo can survive a fully attributed foreground
 settlement. Before writing the next prompt, the adapter retires a peer with
-an undrained native echo when it has no pending schedules. A pending schedule
-keeps its owning peer alive. The next prompt uses the existing projection to
-attribute output against the transcript and keep late echoes on their native
-turn. Every resumed generation projects the first prompt
+an undrained native echo only if the latest Connect observation has no
+background work and no timer tool is open. The existing projection attributes
+late echoes against their transcript rows while the peer holds work. Every resumed generation projects the first prompt
 against its own transcript markers and planner steps. agy can emit history
 after the setup responses, even after the first prompt is written.
 Idle replay keeps each completed native span while its child descriptor is
@@ -265,16 +264,9 @@ The matcher first consumes contiguous text and then joins compatible fragments
 across remaining interleaved frames. Identical text for a single owner consumes
 that owner's earliest unused row. After terminal ACP and a verified planner
 span, the adapter can recover missing foreground text from that span. Foreground
-completion is independent of unmatched timer chunks. Outside a prompt (`self._prompt_turn is None`), unkeyed text only signals that the adapter should
-inspect the transcript, and `IdleReplies` keeps an incremental cursor over the parent transcript
-after the foreground/startup fence (`activity_offset`, plus only in-flight `RUNNING` rows) so
-tools launched inside background wakeup turns (`schedule` timed and cron launches, background
-`run_command` launches and in-place synchronous completions, `manage_task` `kill`/`status`/`list`,
-`invoke_subagent`, `send_message`, `manage_subagents`, and task progress/completion notices) keep
-`background_work()` accurate without emitting fake tool events without a turn ID or rescanning
-history. Timed `schedule` rows launched while idle register directly in `Schedules.background_timers`
-with their real task ID and `scheduled_at`/`until` bounds; killed or completed schedule task IDs are
-remembered in a bounded `closed_task_ids` list so stale `RUNNING` rows cannot resurrect them.
+completion is independent of unmatched timer chunks. When idle, ACP frames
+signal the transcript reader to look for the matching record. The watcher also
+reads new transcript rows during ACP silence.
 Within an open CLI-origin background turn (`agy-background:<offset>`), subsequent `SYSTEM_MESSAGE`
 notices attach to the opening notice (`extra_notices`) and blank intermediate `PLANNER_RESPONSE`
 rows without `tool_calls` do not close the CLI turn prematurely, keeping live `record_start`
@@ -291,102 +283,47 @@ native notice and reply offsets and planner usage when available. Both buffered
 and live starts point the graph to the exact reply row, even when the timeline
 reader has already passed it. The graph presents the transcript and applies the
 normal reply visibility policy.
-A future timer still allows foreground input. Empirically on `agy` 1.6.4, an armed
-`schedule(DurationSeconds=...)` call emits `tool_call` with `status: "in_progress"` (no
-`tool_call_update` while armed), writes a `GENERIC` `RUNNING` row carrying the task ID
-(`<sessionId>/task-<step_index>`), and keeps `session/prompt` open even after the final
-`PLANNER_RESPONSE` (`DONE`) and `GetCascadeTrajectory` reporting `CASCADE_RUN_STATUS_IDLE`
-until the timer fires (or a newer prompt supersedes the request). The adapter binds the task ID
-from that `GENERIC` `RUNNING` row and, once the transcript ends with a terminal
-`PLANNER_RESPONSE` (`DONE`) for the latest input, every open tool call is a bound timed
-`schedule`, no unbound timer remains, and `GetCascadeTrajectory` confirms
-`CASCADE_RUN_STATUS_IDLE` with `numTotalSteps == len(steps)`, matching final `step_index`
-(real long transcripts can omit internal steps, so row count can trail `numTotalSteps`),
-and live steps restricted solely to those bound `GENERIC` `schedule` steps, releases the foreground turn into
-`BackgroundKind.SCHEDULE` without sending `session/cancel` (which kills the timer on `agy`
-1.6.4). A subsequent `session/prompt` sent while the timer is armed immediately causes `agy`
-1.6.4 to return `end_turn` for the superseded request while keeping the timer alive; the
-adapter ignores that late result, keeps tracking the armed timer across turns, and projects the
-timer's eventual `SYSTEM_MESSAGE` wakeup and `PLANNER_RESPONSE` (including whitespace-trimmed
-leading `\n\n` echo matching) through `IdleReplies`. Note that `agy` 1.6.4 was also observed not
-to cancel `TimerCondition: "any"` early on a subsequent user `session/prompt`, so early
-cancellation is never assumed without a tool result or notice. A due or triggered timer keeps
-the process alive and can hold the start of a new prompt until its reply
-silence deadline. While idle, inbound ACP output frames (`agent_message_chunk`,
-`agent_thought_chunk`, `tool_call`, `tool_call_update`, `usage_update`) and
-newly appended or updated parent transcript rows (`SYSTEM_MESSAGE`,
-`PLANNER_RESPONSE`, `GENERIC`, including in-place `GENERATING`/`RUNNING`
-transitions) refresh each due or returned detached timer's deadline to
-`now + background_reply_seconds`, so multi-step background wakeup turns keep
-running without expiring mid-turn. Future timers (`due > now`) are unaffected.
-Steering an active prompt continues during that wait. Unanswered
-timer notices stay provisional across steer markers so planner rows on
-either side can be assigned by the whole-span receipt check and transcript
-evidence. A successful
-schedule tool result can also represent an early provider cancellation. When
-a silence deadline passes without further progress or a verified reply, the transcript
-watcher removes expired timers from keepalive and wakes any waiting input even
-when the peer has sent no ACP frames. The adapter logs `agy_acp_timer_reply_expired` and lets the
-active prompt and its steers settle. Once idle, it detaches and closes the
-old ACP process without emitting a session failure or delivering a wake.
-Any other pending work on that process is recorded as lost through the
-existing background-work path. A waiting or later prompt waits for the
-process close, then loads the same conversation on a new ACP generation.
-The new stream starts with a pre-load transcript fence and an empty tool and
-timer state.
+### Task activity and write admission
 
-While the old process is still handling the active prompt, a verified timer
-reply first matches by task ID. A prompt can release one eligible unidentified
-timer when the identity is distinct from expired candidates. A verified late
-reply consumes an expired identity when it is distinguishable from live
-timers. Cron-like calls retain the existing one-day bound.
+The Connect summary identifies which Cascades need task details. On agy 1.6.5
+it supplies `backgroundTaskCount`, `hasRunningSubagents`, `notFullyIdle` and
+parent metadata. Both Connect step methods expose `taskDetails.id`, title,
+description and background start time, plus `metadata.toolCall`. A timer's
+Schedule payload exposes its `mode` and `fireTime` while armed and `outcome`
+after firing. Commands expose the running `generic.args.CommandLine` and
+terminal `runCommand.commandLine` / `exitCode`. Subagent invocation results
+give child conversation IDs. Structured agent messages carry the sender and
+source metadata.
 
-In addition to schedules, `AgySession.background_work()` collects two other
-process-owned background classes so idle eviction does not kill live work. At the harness
-boundary, Antigravity's raw `invoke_subagent` / `manage_subagents` concept maps into
-Meiva's **`descendant`** concept; held schedules, background commands, and active
-descendants make the agent **`active`** (never foreground **`working`**). See
-[canonical liveness vocabulary](../../../../../docs/conventions/architecture/vocabulary.md#agent-liveness-and-descendant-vocabulary)
-and [observability boundaries](../../docs/background-work.md#observability-boundaries).
+The ACP adapter and attached Bridge use this observation for timers, commands
+and the descendant tree. Omitted zero-valued summary fields are accepted.
+A missing snapshot or unresolved activity keeps an ACP peer resident until a
+later observation. The work list and lost-work notices contain confirmed items.
+Older providers can omit task detail; known descendant activity can be shown
+under its owner without a specific task name. A timer's
+fire time describes when it is due, and provider step status determines
+whether it remains active. Transcript rows still provide durable output and
+work history.
 
-- **Descendants (provider `invoke_subagent`, `BackgroundKind.AGENT`)**: tracked from `invoke_subagent`
-  results (pairing `conversationId` with `Role` / `TypeName` or the parent's
-  child descriptor) and reactivated by `send_message` calls to a direct descendant.
-  Reconciled authoritatively by `manage_subagents(Action="list")` (`running`
-  and `waiting_for_dependents` remain active; `idle` and `errored` clear active
-  status while keeping the label; absent IDs are dropped), cleared by
-  `manage_subagents(Action="kill" | "kill_all")` and by parent callbacks
-  (`BackgroundNotice` from that child, unless the direct descendant still holds
-  active non-killed descendants), and bounded by
-  `subagent_silence_seconds` (two hours without observed activity, matching
-  Codex's `CHILD_SILENCE_SECONDS`). Both ACP and Bridge observe multi-depth
-  descendants (covering live steps plus descendant schedules and background commands).
-  While tracked direct descendants are active (or
-  immediately after a tracked direct descendant sends a callback), a single-flight
-  throttled `GetAllCascadeTrajectories` metadata refresh (at most once per
-  `subagent_descendant_refresh_seconds`, reusing summaries from earlier
-  refreshes) lists each active non-killed descendant below as its own background
-  item with its `parent_id`, without opening child transcripts.
-- **Background commands (`BackgroundKind.COMMAND`)**: tracked only when a
-  `run_command` tool result starts (after optional `Created At:`/`Completed At:`
-  headers) with `Tool is running as a background task with task id: …` (never
-  matching quoted text inside synchronous command stdout) or via paired parent
-  transcript `GENERIC` `RUNNING` launch rows, marking `IsDaemon=true` commands
-  with a `[daemon]` prefix and `item_id=task_id`. If a provisionally announced
-  `RUNNING` transcript row transitions to a non-`RUNNING` synchronous completion
-  without the launch banner, its tracking entry is cleared immediately.
-  Reconciled by `manage_task(Action="list")` (filtering to `toolName ==
-  "run_command"` and dropping vanished tasks) and `manage_task(Action="status")`
-  (`RUNNING` refreshes the bound; non-`RUNNING` clears), cleared by
-  `manage_task(Action="kill")` and `Task id "…" finished` notices, refreshed by
-  `Background command is still running after …` progress notices, and bounded
-  by `background_command_ttl_seconds` (two hours for normal commands) or
-  `daemon_command_ttl_seconds` (one day for daemons).
+Agy 1.6.x can hold `session/prompt` open after its terminal planner reply while
+a timer remains armed. The adapter releases the local foreground after the
+latest input has a completed planner and a complete, matching IDLE trajectory
+contains only armed timer steps as live work. On older Connect responses, a
+live generic step can be matched by index to its recorded timed schedule
+launch. Detach sends no cancel.
 
-A foreground turn interrupt (`session/cancel`) cancels in-flight foreground
-tools without clearing already-backgrounded commands or sub-agents. Process
-retirement or restart clears all three collectors. See
-[background work](../../docs/background-work.md).
+Agy 1.6.5 accepted same-peer prompts during a due timer wake or a child
+callback. The superseded ACP request returned `end_turn` in about 8–12 ms in
+the isolated probes. Agy can finish a tool before processing the new input,
+then merge or omit the background text. Deliver and compact write without
+waiting for timers or background replies. Timer silence leaves the peer in
+place.
+
+`session/cancel` can stop a previously detached command and the current
+foreground command together. The Connect run can briefly be `CANCELING`.
+Afterward, the old command can be `CANCELED` with `exitCode: -1` while its
+transcript launch still says `GENERIC/RUNNING`. The live list follows the
+Connect step, so the launch row alone cannot keep the peer resident.
 
 After draining frames queued before stdout EOF, a naturally observed exit code
 of zero is reported as a clean EOF and other exits as a process error. Once the CLI is gone,
@@ -400,15 +337,9 @@ envelope and an unknown method retain the existing compatibility behavior.
 
 The parent transcript provides the parent's `invoke_subagent` call and result
 and the actual notices delivered to the parent. The adapter uses the parent's
-child descriptors to attribute deferred replies. Trusted notices in the parent
-record advance the tracked timer state. During a prompt, the watcher retains
-unattributed notices by parent row up to `max_buffered_events`. A matching
-parent spawn result or child descriptor resolves each retained notice once.
-The watcher considers spawn results from
-earlier turns for attribution and emits tool events only for the current turn.
-It revisits running notice rows on transcript changes so an in-place completion
-can wake the parent. Descriptor checks continue while a notice is pending, even
-when the parent transcript is unchanged. The parent session and timeline never
+child descriptors to attribute deferred replies and emits spawn tool events
+for the current turn. Descriptor checks continue while a notice is pending,
+even when the parent transcript is unchanged. The parent session and timeline never
 open child transcripts. See [sub-agent activity](../../docs/subagent-text.md).
 
 Orchestrator can hand a single prompt from planner to executor and back.
@@ -469,15 +400,11 @@ A server that hangs in its handshake still runs, so it is not reported.
 | `startup_request_seconds` | 30 s | Bounds each initialization, session setup and model selection request, which otherwise could leave the host waiting on a dead stdio peer. |
 | `prompt_write_seconds` | 5 s | Bounds stdout-independent stdin backpressure for prompt delivery. |
 | `compact_boundary_seconds` | 5 s | Grace after the ACP compact result confirms the request for the new `CHECKPOINT` row to appear in the transcript; after it a confirmed compaction without a new checkpoint raises `HarnessCompactError`. |
-| `background_reply_seconds` | 30 s | Silence window for a due or returned detached timer; refreshed on idle ACP output frames and transcript progress, and expires when silent without a verified reply so a hung peer is still recycled. |
 | `cancel_settle_seconds` | 5 s | Bounds the wait for a cancel confirmation and the following wait for tracked tools, and bounds each close escalation interval. |
 | `max_buffered_events` | 256 | Allows dropping deltas when readers lag while retaining control events. |
-| `descendant_rpc_timeout_seconds` | 1.5 s | Bounds the `GetAllCascadeTrajectories` metadata snapshot used to roll up active sub-agent descendants. |
-| `max_schedule_timer_seconds` | 86400 s | Caps the tracked due time of an individual schedule. |
-| `subagent_silence_seconds` | 7200 s | Caps how long an active Antigravity sub-agent holds the session without a spawn, wake, `manage_subagents(Action="list")` confirmation, or parent callback (mirrors Codex's `CHILD_SILENCE_SECONDS`), preventing orphaned sub-agents from pinning a runtime forever. |
-| `subagent_descendant_refresh_seconds` | 5 s | Base interval for single-flight `GetAllCascadeTrajectories` metadata refreshes while direct sub-agents are active. Consecutive unchanged refreshes back off exponentially up to `6x` (30 s, max shift 3: 5 s → 10 s → 20 s → 30 s) so steady-state sub-agents do not trigger polling storms over large historical conversation stores; any sub-agent tool event, callback verification, or state transition immediately resets the interval to `1x`. |
-| `background_command_ttl_seconds` | 7200 s | Caps how long a non-daemon background `run_command` task holds the session without a completion notice, still-running progress wakeup, or `manage_task` status/list confirmation. |
-| `daemon_command_ttl_seconds` | 86400 s | Caps how long an `IsDaemon=true` background `run_command` task holds the session without confirmation (matches the one-day bound for cron-like schedules so a crashed daemon whose exit notice was missed cannot pin a runtime indefinitely). |
+| `background_rpc_timeout_seconds` | 1.5 s | Bounds the summary and needed step reads per ACP background observation. |
+| `background_rpc_refresh_seconds` | 5 s | Spreads out the single-flight background observations so large trajectories leave the ACP reader and writer independent. |
+| `TASK_SNAPSHOT_MAX_BYTES` | 32 MiB | Bounds each background step read. A live task can predate the record tail, so the reader requests all steps when a summary reports pending tasks. |
 | `MAX_FRAME_BYTES` | 256 MiB | Allows multi-megabyte tool results and caps memory for an unterminated frame. |
 | `MAX_ACP_MEDIA_BYTES` | 20 MiB | Matches `agy` 1.6.4's per-item decoded payload limit (JSON-RPC `-32602` above 20 MiB) for inline images, inline audio, and embedded resources. |
 

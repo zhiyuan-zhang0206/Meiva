@@ -22,15 +22,15 @@ from base.host.boundary.untyped import object_of
 from base.lm.harness.antigravity.subagents import parse_child
 from base.lm.harness.antigravity.trajectory import (
     AgyInterfaceError,
-    DescendantSnapshot,
     RunStatus,
     Trajectory,
     TrajectoryStep,
-    direct_child_descendants,
+    descendant_liveness,
     parse_trajectory,
     parse_trajectory_steps,
     trajectory_summaries,
 )
+from base.lm.harness.antigravity.trajectory_fields import cascade_parent
 from base.lm.harness.antigravity.wire.app_state import (
     AgySubagentInfo,
     AntigravityMedia,
@@ -415,10 +415,6 @@ def _parse_summaries_bytes(content: bytes) -> dict[str, object]:
     return trajectory_summaries(_rpc_object("GetAllCascadeTrajectories", content))
 
 
-def _parse_descendant_snapshot_bytes(content: bytes, parent: str) -> DescendantSnapshot:
-    return direct_child_descendants(_parse_summaries_bytes(content), parent)
-
-
 async def read_trajectory(
     server: AntigravityServer,
     conversation_id: str,
@@ -474,19 +470,6 @@ async def read_trajectory_summaries(
         max_bytes=max_bytes,
     )
     return await asyncio.to_thread(_parse_summaries_bytes, raw)
-
-
-async def read_descendant_snapshot(
-    server: AntigravityServer,
-    parent: str,
-    *,
-    timeout: float = LIVE_SUBMIT_TIMEOUT_SECONDS,
-    client: httpx.AsyncClient | None = None,
-) -> DescendantSnapshot:
-    raw = await _post_rpc_bytes(
-        "GetAllCascadeTrajectories", {}, server=server, timeout=timeout, client=client
-    )
-    return await asyncio.to_thread(_parse_descendant_snapshot_bytes, raw, parent)
 
 
 _log = logging.getLogger(__name__)
@@ -555,7 +538,7 @@ def extract_subagents_from_summaries(
     extra_schedules: Collection[str] = (),
     extra_backgrounds: Collection[str] = (),
 ) -> tuple[AgySubagentInfo, ...]:
-    derived = DescendantSnapshot.liveness_graph(
+    derived = descendant_liveness(
         summaries,
         session_id,
         extra_working=extra_working,
@@ -568,7 +551,7 @@ def extract_subagents_from_summaries(
             continue
         raw_summary = summaries.get(child_id)
         summary_map = raw_summary if is_object_dict(raw_summary) else {}
-        owner = DescendantSnapshot.parent_of(raw_summary)
+        owner = cascade_parent(raw_summary)
         results.append(
             AgySubagentInfo(
                 external_id=child_id,
