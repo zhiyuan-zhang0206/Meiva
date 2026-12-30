@@ -188,6 +188,55 @@ describe("useLiveConversation v4 single-track flow", () => {
     await waitFor(() => expect(screen.getByText("Reloaded snapshot")).toBeTruthy());
   });
 
+  it("replaces stale rows and their paging cursor when the host cannot replay a reorder", async () => {
+    const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
+    const pending = v4Item({
+      item_id: "inbox:1", seq: "328", rev: "328", kind: "user_message", status: "pending",
+      source: "user", inbox_id: 1, payload: "First question",
+    });
+    // The provider recorded the earlier input late. Its status changed and its row moved
+    // outside the tail page, while enough other rows moved to exceed the replay limit.
+    const settled = { ...pending, seq: "50", rev: "600", status: "completed" } as const;
+    const recorded = v4Item({
+      item_id: "pub:1", seq: "51", rev: "601", kind: "assistant_message", payload: "First answer",
+    });
+    const later = v4Item({
+      item_id: "pub:2", seq: "327", rev: "327", kind: "assistant_message", payload: "Later answer",
+    });
+    const initial = v4Page([later, pending], { next_before_seq: "327" });
+    const resynced = v4Page([{ ...later, seq: "328", rev: "602" }], { next_before_seq: "328" });
+    let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
+    let tail = initial;
+    const client = createLiveChatClient(
+      () => scope,
+      (path) => {
+        if (path.includes("/questions")) return Promise.resolve({ open: [] });
+        if (path.includes("/steps")) return Promise.resolve({ goal: null, steps: [], updated_at: null, max_visible_items: 6 });
+        if (new URL(path, "http://host").searchParams.get("before_seq") === "328") {
+          return Promise.resolve(v4Page([settled, recorded], { head_seq: "328", head_rev: "602" }));
+        }
+        return Promise.resolve(tail);
+      },
+      (_path, signal, emit) => {
+        emitFrame = emit;
+        return new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+      },
+      noAgentList,
+    );
+
+    renderHarness(client);
+    await waitFor(() => expect(screen.getByText("First question")).toBeTruthy());
+    await waitFor(() => expect(emitFrame).toBeDefined());
+    tail = resynced;
+    act(() => emitFrame?.({ type: "resync", head_seq: "328", head_rev: "602", reason: "cursor_behind" }));
+    await waitFor(() => expect(screen.queryByText("First question")).toBeNull());
+    expect(screen.getByText("Later answer")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Older" }));
+    await waitFor(() => expect(screen.getByText("First answer")).toBeTruthy());
+    const inOrder = screen.getByText("First question").compareDocumentPosition(screen.getByText("Later answer"));
+    expect(inOrder & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("reads the questions and the steps again when the stream names others than it holds", async () => {
     const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     const question = (id: number): PendingQuestion => ({

@@ -40,7 +40,7 @@ function page(items: readonly TimelineItemV4[], overrides: Partial<TimelinePageV
 function cached(items: readonly TimelineItemV4[], nextBeforeSeq: string | null = null): CachedTimeline {
   return {
     itemsById: createTimelineState(items),
-    nextBeforeSeq,
+    historyCursor: nextBeforeSeq === null ? null : { beforeSeq: nextBeforeSeq },
     headRev: items.at(-1)?.rev ?? "0",
     run: { activeTurnId: null, status: "idle" },
     serverClockOffsetMs: 0,
@@ -54,7 +54,7 @@ describe("reconcileTail", () => {
     const held = cached([item(3), item(4), item(5)], "3");
     const next = reconcileTail(held, held, page([item(5), item(6)], { next_before_seq: "5" }), 0);
     expect(ids(next)).toEqual(["i3", "i4", "i5", "i6"]);
-    expect(next.nextBeforeSeq).toBe("3");
+    expect(next.historyCursor?.beforeSeq).toBe("3");
     expect(next.headRev).toBe("6");
   });
 
@@ -62,7 +62,7 @@ describe("reconcileTail", () => {
     const held = cached([item(3), item(4)], "3");
     const next = reconcileTail(held, held, page([item(200), item(201)], { next_before_seq: "200" }), 0);
     expect(ids(next)).toEqual(["i200", "i201"]);
-    expect(next.nextBeforeSeq).toBe("200");
+    expect(next.historyCursor?.beforeSeq).toBe("200");
   });
 
   it("judges the gap by the rows held at the request, not by rows streamed since", () => {
@@ -110,9 +110,13 @@ describe("the run state", () => {
 });
 
 describe("prependOlder", () => {
-  it("ignores a page whose cursor no longer adjoins the rows", () => {
-    const replaced = cached([item(200)], "200");
-    expect(prependOlder(replaced, "3", page([item(1), item(2)]))).toBe(replaced);
+  it("ignores an older page from before a replacement that reused the same sequence", () => {
+    const original = cached([item(3)], "3");
+    const replaced = cached([item(3, { item_id: "new" })], "3");
+    const cursor = original.historyCursor!;
+    const earlier = page([item(1), item(2)]);
+    expect(prependOlder(replaced, cursor, earlier)).toBe(replaced);
+    expect(ids(prependOlder(original, cursor, earlier))).toEqual(["i1", "i2", "i3"]);
   });
 });
 

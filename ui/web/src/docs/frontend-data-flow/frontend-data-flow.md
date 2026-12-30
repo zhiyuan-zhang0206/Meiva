@@ -51,7 +51,8 @@ validator:
   (`app/live-conversation/questions-steps.ts`).
 - `file_changed` names one of the files the stream was asked to watch, by its place in the request,
   without content; the page reads that file again.
-- `resync` ends the stream. The page reads the tail again and reconnects.
+- `resync` ends the stream. The next tail snapshot replaces the retained pages
+  and their paging cursor, then the page reconnects from its revision.
 
 The files on show are named on the stream (`?watch=<JSON>`, at most two: a file target
 `{path, source_item_id, via}` or `{"document":"to-user"}`; `lib/context/watched-files.ts`). The
@@ -85,8 +86,11 @@ The loaded timeline of each conversation is one TanStack Query entry
 revision of the last tail read, and the run state. Stream frames and older pages
 write into that entry. Switching back to a retained conversation renders it in
 the first frame, resumes the stream from its revision and reads the tail again.
-The new page merges into the retained rows. It replaces them when more than a
-page arrived in between, or when the host's revision went back.
+An ordinary tail read merges into the retained rows. A resync replaces the
+cache even if the pages overlap, because the missing revisions may have moved
+rows beyond the new tail. The retained rows stay visible until the read succeeds.
+A tail read also replaces retained rows when more than a page arrived in
+between or when the host's revision went back.
 
 The newest 24 visited conversations are retained for
 `CONVERSATION_RETENTION_MS` after they leave the screen. A session end clears the

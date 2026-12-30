@@ -29,6 +29,7 @@ import {
   retainTimeline,
   timelineQueryKey,
   type CachedTimeline,
+  type HistoryCursor,
 } from "./timeline/timeline-cache";
 import {
   hasWaitingInput,
@@ -73,7 +74,7 @@ export function useLiveConversation(
   const wallNow = useWallNow();
   const { page } = usePage();
   const queryClient = useQueryClient();
-  const [olderRequest, setOlderRequest] = useState<{ scope: string; cursor: string; reader: boolean }>();
+  const [olderRequest, setOlderRequest] = useState<{ scope: string; cursor: HistoryCursor; reader: boolean }>();
   const [inFlightQuestions, setInFlightQuestions] = useState<ReadonlyMap<string, readonly number[]>>(() => new Map());
   const [questionFeedbacks, setQuestionFeedbacks] = useState<ReadonlyMap<string, QuestionSubmitFeedback>>(() => new Map());
 
@@ -121,11 +122,11 @@ export function useLiveConversation(
     () => (loadFailed && cached === undefined ? { retry: () => { void refetchTimeline(); } } : undefined),
     [cached, loadFailed, refetchTimeline],
   );
-  const nextBeforeSeq = cached?.nextBeforeSeq ?? null;
+  const historyCursor = cached?.resyncRequired ? null : cached?.historyCursor ?? null;
   const activeTurnId = cached?.run.activeTurnId ?? null;
   const working = cached?.run.status === "running";
   // Derived from the cursor, so the older rows and the end of the read land in the same render.
-  const loadingOlder = olderRequest !== undefined && olderRequest.scope === scope && olderRequest.cursor === nextBeforeSeq;
+  const loadingOlder = olderRequest !== undefined && olderRequest.scope === scope && olderRequest.cursor === historyCursor;
 
   useEffect(() => {
     if (scope !== undefined) retainTimeline(queryClient, scope);
@@ -135,9 +136,12 @@ export function useLiveConversation(
     void queryClient.refetchQueries({ queryKey: timelineKey, exact: true });
   }, [queryClient, timelineKey]);
 
-  // A stream resumed from a retained revision can be told to resync, on every reconnect, while the
-  // tail is already being read. Joining that read lets it finish.
+  // The host cannot replay the changes to retained rows. The next tail read replaces
+  // them, including when the read began before the stream reported the gap.
   const resyncSnapshot = useCallback(() => {
+    queryClient.setQueryData<CachedTimeline>(timelineKey, (current) =>
+      current && !current.resyncRequired ? { ...current, resyncRequired: true } : current,
+    );
     void queryClient.refetchQueries({ queryKey: timelineKey, exact: true }, { cancelRefetch: false });
   }, [queryClient, timelineKey]);
 
@@ -409,10 +413,10 @@ export function useLiveConversation(
   }
 
   const loadOlder = useCallback((reader: boolean) => {
-    if (!row || !scope || !nextBeforeSeq || loadingOlder) return;
-    const request = { scope, cursor: nextBeforeSeq, reader };
+    if (!row || !scope || !historyCursor || loadingOlder) return;
+    const request = { scope, cursor: historyCursor, reader };
     setOlderRequest(request);
-    void client.timeline(row, { beforeSeq: request.cursor, limit: PAGE_LIMIT }, new AbortController().signal).then(
+    void client.timeline(row, { beforeSeq: request.cursor.beforeSeq, limit: PAGE_LIMIT }, new AbortController().signal).then(
       (page) => {
         queryClient.setQueryData<CachedTimeline>(timelineKey, (current) => current && prependOlder(current, request.cursor, page));
       },
@@ -420,7 +424,7 @@ export function useLiveConversation(
         setOlderRequest((current) => (current === request ? undefined : current));
       },
     );
-  }, [client, loadingOlder, nextBeforeSeq, queryClient, row, scope, timelineKey]);
+  }, [client, loadingOlder, historyCursor, queryClient, row, scope, timelineKey]);
 
   return {
     run: cached?.run,
@@ -440,7 +444,7 @@ export function useLiveConversation(
     loadFailure,
     // Retained rows are on screen while the tail is read again.
     revalidating: cached !== undefined && timeline.isFetching,
-    hasMoreOlder: nextBeforeSeq !== null,
+    hasMoreOlder: historyCursor !== null,
     loadingOlder,
     readerLoadingOlder: loadingOlder && olderRequest.reader,
     loadOlder,
