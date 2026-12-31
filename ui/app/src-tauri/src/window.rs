@@ -46,7 +46,7 @@ pub fn open_saved_entry(app: &AppHandle, reuse_session: bool) {
     };
     let window = match app.get_webview_window(MAIN_WINDOW) {
         Some(window) => {
-            navigate_to_page(&window, screen);
+            navigate_to_page(&window, screen, &[]);
             window
         }
         None => match build(app, WebviewUrl::App(screen.into())) {
@@ -105,7 +105,7 @@ fn connect_entry(
         let Route { entry, login } = match available {
             Ok(route) => route,
             Err(page) => {
-                navigate_to_page(&window, &page);
+                navigate_to_page(&window, &page, &[]);
                 return;
             }
         };
@@ -123,7 +123,11 @@ fn connect_entry(
         grant_remote_ipc(&app, &entry.entry);
         if let Err(err) = window.navigate(entry.entry) {
             log::error!("could not open the console: {err}");
-            navigate_to_page(&window, &FailurePage::Unreachable.url(EntryFailure::Http));
+            navigate_to_page(
+                &window,
+                &FailurePage::Unreachable.url(EntryFailure::Http),
+                &[],
+            );
         }
     });
 }
@@ -365,12 +369,16 @@ fn capability_identifier(origin: &str) -> String {
 }
 
 /// Navigate the existing window to the app-owned settings page.
-pub fn open_settings(app: &AppHandle) {
+pub fn open_settings(app: &AppHandle, unavailable_hosts: &[String]) {
     match app.get_webview_window(MAIN_WINDOW) {
         Some(window) => {
             // A connection still in flight must not pull the user off this screen.
             app.state::<AppState>().begin_attempt();
-            navigate_to_page(&window, SETUP_PAGE);
+            let query: Vec<_> = unavailable_hosts
+                .iter()
+                .map(|host| ("unavailable-host", host.as_str()))
+                .collect();
+            navigate_to_page(&window, SETUP_PAGE, &query);
         }
         None => open_entry(app),
     }
@@ -480,9 +488,9 @@ impl FailurePage {
 }
 
 /// Load one of the bundled screens as a new document.
-fn navigate_to_page(window: &WebviewWindow, page: &str) {
+fn navigate_to_page(window: &WebviewWindow, page: &str, query: &[(&str, &str)]) {
     static LOADS: AtomicU64 = AtomicU64::new(0);
-    match screen_url(page, LOADS.fetch_add(1, Ordering::Relaxed)) {
+    match screen_url(page, LOADS.fetch_add(1, Ordering::Relaxed), query) {
         Ok(url) => {
             if let Err(err) = window.navigate(url) {
                 log::error!("could not open {page}: {err}");
@@ -495,14 +503,20 @@ fn navigate_to_page(window: &WebviewWindow, page: &str) {
 /// The address of a bundled screen, whose origin differs per platform. `load` goes into the query:
 /// a webview treats an address that differs only in its fragment as the same document, and the
 /// screen would keep the settings and controls it was left with.
-fn screen_url(page: &str, load: u64) -> Result<Url, <Url as std::str::FromStr>::Err> {
+fn screen_url(
+    page: &str,
+    load: u64,
+    query: &[(&str, &str)],
+) -> Result<Url, <Url as std::str::FromStr>::Err> {
     let base = if cfg!(target_os = "android") {
         "http://tauri.localhost/"
     } else {
         "tauri://localhost/"
     };
     let mut url = Url::parse(&format!("{base}{page}"))?;
-    url.query_pairs_mut().append_pair("load", &load.to_string());
+    url.query_pairs_mut()
+        .append_pair("load", &load.to_string())
+        .extend_pairs(query.iter().copied());
     Ok(url)
 }
 
@@ -664,7 +678,7 @@ mod route_tests {
     #[test]
     fn each_bundled_screen_loads_as_a_new_document() {
         let document = |page: &str, load| {
-            let mut url = screen_url(page, load).expect("screen URL");
+            let mut url = screen_url(page, load, &[]).expect("screen URL");
             url.set_fragment(None);
             url
         };
@@ -672,11 +686,33 @@ mod route_tests {
             document("index.html#connecting", 0),
             document("index.html#setup", 1)
         );
-        let failed = screen_url("index.html?reason=http#unreachable", 2).expect("screen URL");
+        let failed = screen_url("index.html?reason=http#unreachable", 2, &[]).expect("screen URL");
         assert_eq!(failed.fragment(), Some("unreachable"));
         assert!(failed
             .query_pairs()
             .any(|(key, value)| key == "reason" && value == "http"));
+    }
+
+    #[test]
+    fn settings_url_preserves_each_host_name() {
+        let url = screen_url(
+            super::SETUP_PAGE,
+            1,
+            &[
+                ("unavailable-host", "macbook-air"),
+                ("unavailable-host", "office&lab"),
+            ],
+        )
+        .expect("settings URL");
+        assert_eq!(url.fragment(), Some("setup"));
+        assert_eq!(
+            url.query_pairs().into_owned().collect::<Vec<_>>(),
+            [
+                ("load".into(), "1".into()),
+                ("unavailable-host".into(), "macbook-air".into()),
+                ("unavailable-host".into(), "office&lab".into()),
+            ],
+        );
     }
 
     #[test]

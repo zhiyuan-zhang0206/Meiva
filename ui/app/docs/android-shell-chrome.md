@@ -29,8 +29,9 @@ through the typed host shell bridge (`window.__MEIVA_APP__`, read by
 
 - The sidebar footer Settings button and `Cmd/Ctrl + ,` (`AppSettingsShortcut`)
   appear only when `readAppBridge()` resolves a host bridge
-  (`window.__MEIVA_APP__.invoke`) and call `app_open_settings` directly,
-  which the console origin is granted at runtime.
+  (`window.__MEIVA_APP__.invoke`) and call `app_open_settings`, which the
+  console origin is granted at runtime. The bundled settings page shows the
+  unavailable Host names from the roster for the duration of that visit.
 - `update-check.js` publishes available update state onto
   `window.__MEIVA_APP__.update` and dispatches `meiva-app-update` without
   mutating the DOM; `AppUpdateBanner` (`ui/web/src/components/app/app-settings.tsx`)

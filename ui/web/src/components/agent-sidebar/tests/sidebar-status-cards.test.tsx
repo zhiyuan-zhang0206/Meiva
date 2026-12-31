@@ -70,7 +70,7 @@ describe("current Host Usage popover", () => {
     const now = new Date(SCENARIO_NOW);
     const stamp = (offset: number) => new Date(now.getTime() + offset * 60_000).toISOString();
     const balances = vi.fn<() => Promise<LiveSubscriptionBalances>>().mockResolvedValue({
-      observed_at: now.toISOString(), unavailable_hosts: ["office-air"],
+      observed_at: now.toISOString(), unavailable_hosts: ["macbook-air"],
       entries: [
         { node: "mini", account: "managed", provider: "codex", observed_at: stamp(-5),
           expires_at: stamp(25), windows: [
@@ -86,7 +86,7 @@ describe("current Host Usage popover", () => {
     });
     const usage = vi.fn<(hours: LiveHostUsage["window_hours"]) => Promise<LiveHostUsage>>()
       .mockImplementation((hours) => Promise.resolve({
-        scope: "live_host_usage", unavailable_hosts: [], node: "mini", window_hours: hours, as_of: stamp(0),
+        scope: "live_host_usage", unavailable_hosts: ["macbook-air"], node: "mini", window_hours: hours, as_of: stamp(0),
         recording_since: stamp(-120), activity: null, running: 0,
         tokens: null, cost_usd: null, subscription_cost_usd: null,
       }));
@@ -98,6 +98,7 @@ describe("current Host Usage popover", () => {
       </ApiProvider>,
     );
     expect(balances).not.toHaveBeenCalled();
+    expect(screen.getByTestId("sidebar-footer").textContent).not.toMatch(/unavailable hosts|macbook-air/i);
     openStatus();
     const panel = await screen.findByRole("region", { name: "Balances" });
     expect(await screen.findByText(/0% remaining/)).toBeTruthy();
@@ -109,7 +110,7 @@ describe("current Host Usage popover", () => {
     expect(screen.getAllByText("No reading available")).toHaveLength(2);
     expect(within(panel).queryByText(/(?:^|· )(?:mini|air)(?: ·|$)/)).toBeNull();
     expect(screen.getByText(/Reset time unavailable/)).toBeTruthy();
-    expect(screen.getByText("Unavailable hosts: office-air")).toBeTruthy();
+    expect(screen.queryByText(/unavailable hosts|macbook-air/i)).toBeNull();
     const select = screen.getByLabelText<HTMLSelectElement>("Status time window");
     fireEvent.change(select, { target: { value: "6" } });
     await waitFor(() => expect(usage).toHaveBeenCalledWith(6, expect.any(AbortSignal)));
@@ -321,11 +322,16 @@ describe("sidebar footer settings button", () => {
     const invoke = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("boom"));
     (window as unknown as { __MEIVA_APP__?: HostShellPayload }).__MEIVA_APP__ = { invoke };
     useStore.setState({ mobileSidebarOpen: true });
-    wrap(<AgentSidebar {...handlers} />);
+    wrap(
+      <LiveChatViewProvider value={{ agents: [], loading: false, unavailableHosts: ["macbook-air"] }}>
+        <AgentSidebar {...handlers} />
+      </LiveChatViewProvider>,
+    );
     const settingsButton = screen.getByTestId("sidebar-settings");
+    expect(screen.queryByText(/unavailable hosts|macbook-air/i)).toBeNull();
     fireEvent.click(settingsButton);
     expect(useStore.getState().mobileSidebarOpen).toBe(false);
-    expect(invoke).toHaveBeenCalledWith("app_open_settings");
+    expect(invoke).toHaveBeenCalledWith("app_open_settings", { unavailableHosts: ["macbook-air"] });
 
     fireEvent.click(settingsButton);
     await waitFor(() => expect(useStore.getState().toast).toBe(OPEN_APP_SETTINGS_FAILED));

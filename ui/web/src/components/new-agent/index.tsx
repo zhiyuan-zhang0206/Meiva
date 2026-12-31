@@ -219,11 +219,12 @@ export function NewAgentView({
                           title={disabled ? (row.error ?? "Unavailable") : undefined}
                           className={cn(
                             PILL_BASE_CLASS,
-                            disabled ? PILL_DISABLED_CLASS : active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS,
+                            disabled ? "cursor-not-allowed border-border/60 text-neutral-600 dark:text-neutral-400"
+                              : active ? PILL_ACTIVE_CLASS : PILL_INACTIVE_CLASS,
                           )}
                           onClick={() => { changeDraft({ machine: row.node }); }}
                         >
-                          {row.node}
+                          {disabled ? `${row.node} (unavailable)` : row.node}
                         </button>
                       );
                     })}

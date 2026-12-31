@@ -66,3 +66,21 @@ describe("app-ui + autofill", () => {
     await w.happyDOM.close();
   });
 });
+
+describe("app Settings host status", () => {
+  it.each([
+    ["?load=1&unavailable-host=macbook-air&unavailable-host=office-mini#setup", "Unavailable hosts: macbook-air, office-mini"],
+    ["?load=2#setup", ""],
+  ])("only shows names from this navigation (%s)", async (url, expected) => {
+    const w = loadPage(undefined, fixture.setup_config, url);
+    try {
+      await w.happyDOM.waitUntilComplete();
+      expect(w.document.getElementById("setup")?.hasAttribute("hidden")).toBe(false);
+      const notice = w.document.getElementById("unavailable-hosts");
+      expect(notice?.hasAttribute("hidden")).toBe(expected === "");
+      expect(notice?.textContent).toBe(expected);
+    } finally {
+      await w.happyDOM.close();
+    }
+  });
+});

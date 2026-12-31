@@ -391,7 +391,6 @@ function HomeContent({
     };
   }, [browser]);
 
-  const unavailableHosts = liveRoster?.unavailableHosts ?? [];
   const notice = liveRoster?.failure ? (
     <InlineError onRetry={liveRoster.failure.retry} retryDisabled={liveRoster.failure.retrying} retryLabel={RETRY}>
       {"Could not load live conversations."}
@@ -400,8 +399,6 @@ function HomeContent({
     <InlineError onRetry={resumed.loadFailure.retry} retryLabel={RETRY}>
       {"Could not load this conversation."}
     </InlineError>
-  ) : unavailableHosts.length > 0 ? (
-    <p role="status" className="text-sm text-muted-foreground">{`Unavailable hosts: ${unavailableHosts.join(", ")}`}</p>
   ) : selectedAddress !== null && !liveRoster?.loading && !resumed ? (
     <p role="status" className="text-sm text-muted-foreground">{"This conversation is unavailable."}</p>
   ) : null;

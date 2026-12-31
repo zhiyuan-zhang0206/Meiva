@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useStore } from "@/lib/state/store";
+import { LiveChatViewProvider } from "@/lib/transport/transport-context";
 
 import {
   AppSettingsShortcut,
@@ -42,9 +43,13 @@ describe("AppSettingsShortcut", () => {
     (window as unknown as HostWindow).__MEIVA_APP__ = { invoke };
     useStore.setState({ mobileSidebarOpen: true });
 
-    render(<AppSettingsShortcut />);
+    render(
+      <LiveChatViewProvider value={{ agents: [], loading: false, unavailableHosts: ["macbook-air"] }}>
+        <AppSettingsShortcut />
+      </LiveChatViewProvider>,
+    );
     fireEvent.keyDown(window, { key: ",", metaKey: true });
-    expect(invoke).toHaveBeenCalledWith("app_open_settings");
+    expect(invoke).toHaveBeenCalledWith("app_open_settings", { unavailableHosts: ["macbook-air"] });
     expect(useStore.getState().mobileSidebarOpen).toBe(false);
 
     fireEvent.keyDown(window, { key: ",", ctrlKey: true });

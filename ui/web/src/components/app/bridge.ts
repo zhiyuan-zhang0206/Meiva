@@ -28,7 +28,7 @@ export interface HostShellPayload {
 }
 
 export interface AppBridge {
-  readonly openSettings: () => Promise<unknown>;
+  readonly openSettings: (unavailableHosts?: readonly string[]) => Promise<unknown>;
   readonly update: AppUpdatePrompt | null;
 }
 
@@ -51,7 +51,7 @@ export function readAppBridge(): AppBridge | null {
     lastInvoke = invoke;
     lastUpdate = update;
     lastBridge = {
-      openSettings: () => invoke("app_open_settings"),
+      openSettings: (unavailableHosts) => invoke("app_open_settings", { unavailableHosts }),
       update,
     };
   }

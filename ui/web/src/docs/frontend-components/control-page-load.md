@@ -1,5 +1,9 @@
 # App settings entry
 
-The web UI has no Settings modal or `/control` page. Inside a native app shell (`useAppBridge()` is non-null on `macos` or `android`), the sidebar footer Settings icon and `Cmd/Ctrl + ,` (`AppSettingsShortcut`, mounted inside `AuthGuard`) close the mobile sidebar if open and invoke `bridge.openSettings()` directly. Failures surface via `ToastHost` (`showToast`).
+In the native app shell, the sidebar footer Settings icon and `Cmd/Ctrl + ,`
+close the mobile drawer and open the bundled settings page. They pass the most
+recent unavailable Host names from the active roster, when present. The
+bundled page shows those names for that visit only. Opening failures surface
+as a toast.
 
 In a plain web browser, the Settings icon is hidden and `Cmd/Ctrl + ,` is left unbound.

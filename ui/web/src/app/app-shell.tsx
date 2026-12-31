@@ -45,6 +45,7 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
   }, state));
   useEffect(() => watchNextAssetFailures(state.failedAsset), [state]);
   useLeaveWarning();
+  const content = <>{children}<AppSettingsShortcut /></>;
   return (
     <DeployStateContext.Provider value={state}>
       <Providers nonce={nonce} theme={SYSTEM_THEME} navigation={navigation} client={nodeApi}
@@ -53,9 +54,8 @@ function SelectedShell({ children, nonce, release }: AppShellProps) {
         <NativeNotifications readSnapshot={nodeApi.notificationSnapshot} followList={nodeApi.liveChat.followList} />
         <AuthGuard>
           {navigation.pathname() === "/" ? (
-            <LiveChat client={nodeApi.liveChat} attachmentDigest={attachmentDigest}>{children}</LiveChat>
-          ) : children}
-          <AppSettingsShortcut />
+            <LiveChat client={nodeApi.liveChat} attachmentDigest={attachmentDigest}>{content}</LiveChat>
+          ) : content}
         </AuthGuard>
       </Providers>
     </DeployStateContext.Provider>
