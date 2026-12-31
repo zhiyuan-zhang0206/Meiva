@@ -91,9 +91,12 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe.each<ViewAnchor>([TAIL, { kind: "bounded-tail", row: { itemId: "20", rank: 0 } }])(
-  "closing the Android keyboard while holding $kind",
-  (anchor) => {
+describe.each(["tail", "bounded-tail"] as const)(
+  "closing the Android keyboard while holding %s",
+  (kind) => {
+    const anchor: ViewAnchor = kind === "tail"
+      ? TAIL
+      : { kind, row: { itemId: "20", rank: 0 } };
     it.each(["scroll", "resize"])("keeps the last row clear of the dock when %s arrives first", (firstEvent) => {
       const dockOverlap = 43;
       const onReaderInRunway = vi.fn();

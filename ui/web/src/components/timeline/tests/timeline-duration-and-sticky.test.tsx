@@ -257,9 +257,8 @@ describe("detail-block duration display", () => {
   });
 
   const runToggle = () => screen.getByTestId("turn-toggle");
-  it.each([
-    ["empty reasoning start", { partial: true, started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null }],
-  ])("shows a %s as an inline status until there are steps to expand", (_label, placeholder) => {
+  const placeholder = { partial: true, started_at: new Date(Date.now() - 2_000).toISOString(), ended_at: null };
+  it("shows an empty reasoning start as an inline status until there are steps to expand", () => {
     render(
       <TimelineView
         turnActive

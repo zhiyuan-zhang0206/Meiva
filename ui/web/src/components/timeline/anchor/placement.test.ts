@@ -252,10 +252,10 @@ describe("unread boundary", () => {
     expect(fx.place).toHaveBeenCalledWith({ kind: "bounded-tail", row: { itemId: "1.0", rank: 0 } });
   });
 
-  it.each([
-    row("3.0"),
-    row("3.0", { kind: "system_note", source: "lifecycle_restart" }),
-  ])("keeps the reply as the boundary after a prior chat or wake (%o)", (boundary) => {
+  it.each(["chat", "wake"])("keeps the reply as the boundary after a prior %s", (kind) => {
+    const boundary = kind === "chat"
+      ? row("3.0")
+      : row("3.0", { kind: "system_note", source: "lifecycle_restart" });
     const machine = machineFor(null);
     const fx = effects();
     machine.step(inputs({ items: [human, work, boundary, reply], reveal: showReply }), fx);

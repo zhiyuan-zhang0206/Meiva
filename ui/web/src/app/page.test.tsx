@@ -543,33 +543,35 @@ describe("Sidebar activity icons", () => {
     return browser;
   }
 
-  describe.each([
-    ["shells", "1 running shell", "pnpm dev"],
-    ["descendants", "1 active descendant", "Helper worker"],
-    ["schedules", "1 active schedule", "Heartbeat check"],
-  ])("%s", (section, name, content) => {
-    function openFromSidebar() {
-      fireEvent.click(screen.getByRole("button", { name }));
-      expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("open");
-      expect(screen.getByTestId(`dock-tab-${section}`).getAttribute("aria-selected")).toBe("true");
-      expect(within(screen.getByTestId(`dock-panel-${section}`)).getByText(content)).toBeTruthy();
-    }
+  function testDockSection(section: string, name: string, content: string) {
+    describe(section, () => {
+      function openFromSidebar() {
+        fireEvent.click(screen.getByRole("button", { name }));
+        expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("open");
+        expect(screen.getByTestId(`dock-tab-${section}`).getAttribute("aria-selected")).toBe("true");
+        expect(within(screen.getByTestId(`dock-panel-${section}`)).getByText(content)).toBeTruthy();
+      }
 
-    it("selects another agent and opens the matching panel", () => {
-      const browser = renderAgent(101);
-      expect(screen.queryByTestId("composer-dock")).toBeNull();
-      openFromSidebar();
-      expect(useStore.getState().activeId).toBe(202);
-      expect(new URL(browser.href()).search).toBe("?agent_id=202");
-    });
+      it("selects another agent and opens the matching panel", () => {
+        const browser = renderAgent(101);
+        expect(screen.queryByTestId("composer-dock")).toBeNull();
+        openFromSidebar();
+        expect(useStore.getState().activeId).toBe(202);
+        expect(new URL(browser.href()).search).toBe("?agent_id=202");
+      });
 
-    it("opens the selected agent's collapsed dock, including after manual collapse", () => {
-      renderAgent(202);
-      expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
-      openFromSidebar();
-      fireEvent.click(screen.getByTestId("composer-dock-toggle"));
-      expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
-      openFromSidebar();
+      it("opens the selected agent's collapsed dock, including after manual collapse", () => {
+        renderAgent(202);
+        expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
+        openFromSidebar();
+        fireEvent.click(screen.getByTestId("composer-dock-toggle"));
+        expect(screen.getByTestId("composer-dock").getAttribute("data-composer-dock")).toBe("closed");
+        openFromSidebar();
+      });
     });
-  });
+  }
+
+  testDockSection("shells", "1 running shell", "pnpm dev");
+  testDockSection("descendants", "1 active descendant", "Helper worker");
+  testDockSection("schedules", "1 active schedule", "Heartbeat check");
 });

@@ -892,10 +892,7 @@ describe("cross-reload reading position restore", () => {
     expect(shownTops()).toEqual([360]);
   });
 
-  it.each([
-    { way: "sends a message", leave: (send: () => void) => send() },
-    { way: "clicks the down arrow", leave: () => fireEvent.click(screen.getByTestId("scroll-to-bottom")) },
-  ])("opens the latest rows for a reader who $way while older pages are searched", ({ way, leave }) => {
+  it.each(["sends a message", "clicks the down arrow"])("opens the latest rows for a reader who %s while older pages are searched", (way) => {
     const browser = fakeBrowser({ session: {} });
     const allItems: BackendTimelineItem[] = Array.from({ length: 16 }, (_, idx) => ({
       item_id: `${idx + 1}.0`, kind: "assistant_message", payload: `History row ${idx + 1}`,
@@ -913,7 +910,8 @@ describe("cross-reload reading position restore", () => {
     };
     const view = renderWithBrowser(slice(12, 0), { browser });
     expect(rowsShown()).toBe(false);
-    leave(() => view.rerender(slice(12, 1)));
+    if (way === "sends a message") view.rerender(slice(12, 1));
+    else fireEvent.click(screen.getByTestId("scroll-to-bottom"));
     expect(rowsShown()).toBe(true);
     expect(viewport().scrollTop).toBe(height - viewport().clientHeight);
     act(() => view.rerender(slice(0, 1)));

@@ -52,50 +52,38 @@ describe("remarkCjkLinkBoundary", () => {
     ]);
   });
 
-  it.each<{
-    name: string;
-    markdown: string;
-    expected: ExpectedChild[];
-  }>([
-    {
-      name: "splits at a fullwidth colon",
-      markdown: "https://ip.sb\uff1a\u663e\u793a",
-      expected: [link("https://ip.sb"), text("\uff1a\u663e\u793a")],
-    },
-    {
-      name: "splits at Han text without intervening punctuation",
-      markdown: "https://ip.sb\u4e2d\u6587",
-      expected: [link("https://ip.sb"), text("\u4e2d\u6587")],
-    },
-    {
-      name: "maps a www boundary past the inferred scheme",
-      markdown: "www.ip.sb\uff1a\u663e\u793a",
-      expected: [link("http://www.ip.sb", "www.ip.sb"), text("\uff1a\u663e\u793a")],
-    },
-    {
-      name: "keeps an ASCII comma inside a path",
-      markdown: "https://ip.sb/a,b",
-      expected: [link("https://ip.sb/a,b")],
-    },
-    {
-      name: "leaves an explicit link unchanged",
-      markdown: "[\u70b9\u51fb](https://ip.sb\uff1a\u663e\u793a)",
-      expected: [link("https://ip.sb\uff1a\u663e\u793a", "\u70b9\u51fb")],
-    },
-    {
-      name: "continues walking after splitting an earlier link",
-      markdown: "\u770b https://a.com\u3002 \u548c https://b.com",
-      expected: [
-        text("\u770b "),
-        link("https://a.com"),
-        text("\u3002 \u548c "),
-        link("https://b.com"),
-      ],
-    },
-  ])("$name", ({ markdown, expected }) => {
+  function expectChildren(markdown: string, expected: ExpectedChild[]) {
     const children = paragraphChildren(markdown);
-
     expect(children).toHaveLength(expected.length);
     expect(children).toMatchObject(expected);
+  }
+
+  it("splits at a fullwidth colon", () => {
+    expectChildren("https://ip.sb\uff1a\u663e\u793a", [link("https://ip.sb"), text("\uff1a\u663e\u793a")]);
+  });
+
+  it("splits at Han text without intervening punctuation", () => {
+    expectChildren("https://ip.sb\u4e2d\u6587", [link("https://ip.sb"), text("\u4e2d\u6587")]);
+  });
+
+  it("maps a www boundary past the inferred scheme", () => {
+    expectChildren("www.ip.sb\uff1a\u663e\u793a", [link("http://www.ip.sb", "www.ip.sb"), text("\uff1a\u663e\u793a")]);
+  });
+
+  it("keeps an ASCII comma inside a path", () => {
+    expectChildren("https://ip.sb/a,b", [link("https://ip.sb/a,b")]);
+  });
+
+  it("leaves an explicit link unchanged", () => {
+    expectChildren("[\u70b9\u51fb](https://ip.sb\uff1a\u663e\u793a)", [link("https://ip.sb\uff1a\u663e\u793a", "\u70b9\u51fb")]);
+  });
+
+  it("continues walking after splitting an earlier link", () => {
+    expectChildren("\u770b https://a.com\u3002 \u548c https://b.com", [
+      text("\u770b "),
+      link("https://a.com"),
+      text("\u3002 \u548c "),
+      link("https://b.com"),
+    ]);
   });
 });

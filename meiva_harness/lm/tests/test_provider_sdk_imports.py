@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 import sys
 from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 
 from base.host.proc import run_bounded
@@ -16,13 +17,6 @@ from base.host.proc import run_bounded
 _CHILD = Path(__file__).with_name("_provider_sdk_child.py")
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _OWNERS = Path(__file__).resolve().parents[1] / "compat" / "provider_sdks"
-
-# meiva:note
-# The directories whose runtime modules reach a provider: the chat providers' package and the
-# decision providers'. A site outside them is caught by nothing here, so its directory joins this list when provider code
-# moves. Tests are out of scope: they run in one process that has already imported what it asserts
-# on, and the child above is the one that exercises a cold process.
-_SCANNED = ("meiva_harness/lm", "base/lm")
 
 # meiva:note
 # The packages whose submodule a race can hand to a thread half-built. A root import of the same
@@ -57,12 +51,20 @@ def _submodule_import(node: ast.AST) -> tuple[str, int] | None:
     return None
 
 
+# meiva:note
+# The directories whose runtime modules reach a provider: the chat providers' package and the
+# decision providers'. A site outside them is caught by nothing here, so its directory joins this list when provider code
+# moves. Tests are out of scope: they run in one process that has already imported what it asserts
+# on, and the child above is the one that exercises a cold process.
 def _scanned_files() -> Iterator[Path]:
-    for directory in _SCANNED:
-        for path in sorted((_REPO_ROOT / directory).rglob("*.py")):
-            if _OWNERS in path.parents or "tests" in path.parts or "__pycache__" in path.parts:
-                continue
-            yield path
+    sources = chain(
+        sorted((_REPO_ROOT / "meiva_harness/lm").rglob("*.py")),
+        sorted((_REPO_ROOT / "base/lm").rglob("*.py")),
+    )
+    for path in sources:
+        if _OWNERS in path.parents or "tests" in path.parts or "__pycache__" in path.parts:
+            continue
+        yield path
 
 
 def _offending_imports() -> list[str]:

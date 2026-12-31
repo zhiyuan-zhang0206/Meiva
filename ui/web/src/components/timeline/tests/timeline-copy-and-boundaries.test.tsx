@@ -1,5 +1,4 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { afterEach, describe, expect, it } from "vitest";
 import { cleanupTimelineTest, makeItem, renderTimeline as render, revealCollapsedCards } from "../view/timeline-test-mock";
 import { TimelineView } from "..";
@@ -16,47 +15,39 @@ afterEach(cleanupTimelineTest);
 // instead of inheriting a button.
 // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
 describe("Copy is scoped to message text (per-kind whitelist)", () => {
-  const cases: {
-    label: string;
-    item: BackendTimelineItem;
-    copy: boolean;
-  }[] = [
-    {
-      label: "human inbound_chat (human text)",
-      item: makeItem({ kind: "user_message", source: "user", payload: "hi" }),
-      copy: true,
-    },
-    {
-      label: "agent_chat (agent text)",
-      item: makeItem({ kind: "assistant_message", payload: "done" }),
-      copy: true,
-    },
-    {
-      label: "inbound_chat from a peer agent (agent text)",
-      item: makeItem({ kind: "system_note", note_type: "peer_message", source: "agent:42", payload: "peer says hi" }),
-      copy: true,
-    },
-    {
-      label: "inbound_chat from the system (no author to quote)",
-      item: makeItem({ kind: "system_note", note_type: "platform_notice", source: "scheduler", payload: "wake-up" }),
-      copy: false,
-    },
-    {
-      label: "agent_code (tool call)",
-      item: makeItem({ kind: "tool_call", payload: "print(1)" }),
-      copy: false,
-    },
-  ];
-
-  for (const { label, item, copy } of cases) {
-    it(`${label}: ${copy ? "offers" : "offers no"} copy control`, () => {
-      render(<TimelineView items={[item]} />);
-      revealCollapsedCards();
-      const copies = screen.queryAllByRole("button", { name: /copy/i });
-      expect(copies).toHaveLength(copy ? 1 : 0);
-      if (copy) expect(screen.getByLabelText("Copy message")).toBeTruthy();
-    });
-  }
+  it.each([
+    [
+      "human inbound_chat (human text): offers copy control",
+      { kind: "user_message", source: "user", payload: "hi" },
+      true,
+    ],
+    [
+      "agent_chat (agent text): offers copy control",
+      { kind: "assistant_message", payload: "done" },
+      true,
+    ],
+    [
+      "inbound_chat from a peer agent (agent text): offers copy control",
+      { kind: "system_note", note_type: "peer_message", source: "agent:42", payload: "peer says hi" },
+      true,
+    ],
+    [
+      "inbound_chat from the system (no author to quote): offers no copy control",
+      { kind: "system_note", note_type: "platform_notice", source: "scheduler", payload: "wake-up" },
+      false,
+    ],
+    [
+      "agent_code (tool call): offers no copy control",
+      { kind: "tool_call", payload: "print(1)" },
+      false,
+    ],
+  ] as const)("%s", (_name, fields, copy) => {
+    render(<TimelineView items={[makeItem(fields)]} />);
+    revealCollapsedCards();
+    const copies = screen.queryAllByRole("button", { name: /copy/i });
+    expect(copies).toHaveLength(copy ? 1 : 0);
+    if (copy) expect(screen.getByLabelText("Copy message")).toBeTruthy();
+  });
 });
 
 // meiva:note
@@ -85,14 +76,19 @@ describe("block-level copy actions (hover band)", () => {
 });
 
 describe("splitEnvelope boundary", () => {
-  it.each([
-    "First paragraph", "x".repeat(200), "[ordinary bracketed paragraph]",
-    "[2026-11-14 Sat 16:05:51]", "User:",
-  ])("preserves raw first paragraph in DOM and Copy: %s", async (first) => {
+  async function expectRawFirstParagraph(first: string) {
     const payload = `${first}\n\nSecond paragraph`;
     const { browser } = render(<TimelineView items={[makeItem({ kind: "user_message", source: "user", payload })]} />);
     expect(screen.getByTestId("user-message-bubble").textContent).toBe(payload);
     fireEvent.click(screen.getByLabelText("Copy message"));
     await waitFor(() => expect(browser.actions.copied).toEqual([payload]));
-  });
+  }
+
+  it.each([
+    "First paragraph", "[ordinary bracketed paragraph]",
+    "[2026-11-14 Sat 16:05:51]", "User:",
+  ])("preserves raw first paragraph in DOM and Copy: %s", expectRawFirstParagraph);
+
+  it("preserves a 200-character first paragraph in DOM and Copy", () =>
+    expectRawFirstParagraph("x".repeat(200)));
 });

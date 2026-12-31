@@ -13,18 +13,19 @@ from base.host.boundary.json_values import is_object_dict, is_object_list
 from base.host.boundary.untyped import object_of
 
 _WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
+_RELEASE_CLIENT = (_WORKFLOWS / "release-client.yml").resolve()
+_RELEASE_APP = (_WORKFLOWS / "release-app.yml").resolve()
+_RELEASE_ANDROID = (_WORKFLOWS / "release-android.yml").resolve()
 _YAML_DOC = TypeAdapter(dict[object, object])
 _STEPS = TypeAdapter(list[dict[str, object]])
 
 
-def _load_yaml(name: str) -> dict[object, object]:
-    return _YAML_DOC.validate_python(
-        object_of(yaml.safe_load, (_WORKFLOWS / name).read_text(encoding="utf-8"))
-    )
+def _load_yaml(path: Path) -> dict[object, object]:
+    return _YAML_DOC.validate_python(object_of(yaml.safe_load, path.read_text(encoding="utf-8")))
 
 
-def _jobs(name: str) -> dict[str, dict[str, object]]:
-    document = _load_yaml(name)
+def _jobs(path: Path) -> dict[str, dict[str, object]]:
+    document = _load_yaml(path)
     raw_jobs = document["jobs"]
     assert is_object_dict(raw_jobs)
     result: dict[str, dict[str, object]] = {}
@@ -57,15 +58,15 @@ def _step_run(step: dict[str, object]) -> str:
 
 
 def test_a_release_is_started_by_a_person_and_only_from_main() -> None:
-    document = _load_yaml("release-client.yml")
+    document = _load_yaml(_RELEASE_CLIENT)
     triggers = document[True]
     assert is_object_dict(triggers)
     assert set(triggers) == {"workflow_dispatch"}
-    assert _jobs("release-client.yml")["plan"]["if"] == "github.ref == 'refs/heads/main'"
+    assert _jobs(_RELEASE_CLIENT)["plan"]["if"] == "github.ref == 'refs/heads/main'"
 
 
 def test_each_app_is_packaged_only_when_the_plan_asks_for_it() -> None:
-    jobs = _jobs("release-client.yml")
+    jobs = _jobs(_RELEASE_CLIENT)
     for job_name, output, workflow in (
         ("release-app", "package_app", "release-app.yml"),
         ("release-android", "package_android", "release-android.yml"),
@@ -79,7 +80,7 @@ def test_each_app_is_packaged_only_when_the_plan_asks_for_it() -> None:
 
 
 def test_unified_release_waits_for_successful_client_builds() -> None:
-    job = _jobs("release-client.yml")["publish-client-release"]
+    job = _jobs(_RELEASE_CLIENT)["publish-client-release"]
     job_needs = job["needs"]
     assert is_object_list(job_needs)
     assert set(job_needs) == {"release-app", "release-android"}
@@ -93,7 +94,7 @@ def test_unified_release_waits_for_successful_client_builds() -> None:
 
 
 def test_unified_release_checks_latest_and_creates_an_immutable_release() -> None:
-    steps = _steps(_jobs("release-client.yml")["publish-client-release"])
+    steps = _steps(_jobs(_RELEASE_CLIENT)["publish-client-release"])
     stage = _step(steps, "Stage the complete client release")
     tag = _step(steps, "Ensure the client tag identifies the released commit")
     publish = _step(steps, "Publish the client Latest release")
@@ -117,7 +118,7 @@ def test_unified_release_checks_latest_and_creates_an_immutable_release() -> Non
 def test_the_client_tag_names_the_released_commit_or_the_run_stops(
     tmp_path: Path, existing: str, create_status: int, expected: int, said: str
 ) -> None:
-    steps = _steps(_jobs("release-client.yml")["publish-client-release"])
+    steps = _steps(_jobs(_RELEASE_CLIENT)["publish-client-release"])
     script = _step_run(_step(steps, "Ensure the client tag identifies the released commit"))
     gh = tmp_path / "gh"
     gh.write_text(
@@ -151,17 +152,17 @@ def _uses_download_artifact(step: dict[str, object]) -> bool:
 
 
 def test_client_artifact_download_is_scoped_and_tag_namespaces_are_disjoint() -> None:
-    for name, tags, expected in (
-        ("release-app.yml", "app-v[0-9]+.[0-9]+.[0-9]+", {"pattern": "app-*"}),
-        ("release-android.yml", "android-v[0-9]+.[0-9]+.[0-9]+", {"name": "android-app"}),
+    for workflow, tags, expected in (
+        (_RELEASE_APP, "app-v[0-9]+.[0-9]+.[0-9]+", {"pattern": "app-*"}),
+        (_RELEASE_ANDROID, "android-v[0-9]+.[0-9]+.[0-9]+", {"name": "android-app"}),
     ):
-        document = _load_yaml(name)
+        document = _load_yaml(workflow)
         triggers = document[True]
         assert is_object_dict(triggers)
         push = triggers["push"]
         assert is_object_dict(push)
         assert push["tags"] == [tags]
-        publish_steps = _steps(_jobs(name)["publish-tag"])
+        publish_steps = _steps(_jobs(workflow)["publish-tag"])
         downloads = [
             step_with
             for step in publish_steps
@@ -172,7 +173,7 @@ def test_client_artifact_download_is_scoped_and_tag_namespaces_are_disjoint() ->
             key: downloads[0][key] for key in ("pattern", "name") if key in downloads[0]
         } == expected
 
-    steps = _steps(_jobs("release-client.yml")["publish-client-release"])
+    steps = _steps(_jobs(_RELEASE_CLIENT)["publish-client-release"])
     downloads = [step for step in steps if _uses_download_artifact(step)]
     assert [(step["if"], step["with"]) for step in downloads] == [
         (

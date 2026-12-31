@@ -79,31 +79,33 @@ function phone(platform: Platform, options: { count: number; older: boolean; fir
 const arrow = () => screen.queryByTestId("scroll-to-bottom");
 
 describe.each<Platform>(["Android", "iOS"])("the %s keyboard over the timeline", (platform) => {
-  describe.each<{ name: string; count: number; older: boolean }>([
-    { name: "a long conversation with older history above", count: 30, older: true },
-    { name: "a long conversation from its first message", count: 30, older: false },
-    { name: "a short conversation with older history above", count: 3, older: true },
-    { name: "a short conversation from its first message", count: 5, older: false },
-  ])("$name", ({ count, older }) => {
-    it.each<FirstEvent>(["resize", "scroll"])("stays on the tail when the %s event comes first", (first) => {
-      const view = phone(platform, { count, older, first });
-      const resting = view.clearance();
-      expect(resting).toBeGreaterThanOrEqual(0);
-      expect(view.top()).toBe(view.naturalEnd());
+  function testConversation(name: string, count: number, older: boolean) {
+    describe(name, () => {
+      it.each<FirstEvent>(["resize", "scroll"])("stays on the tail when the %s event comes first", (first) => {
+        const view = phone(platform, { count, older, first });
+        const resting = view.clearance();
+        expect(resting).toBeGreaterThanOrEqual(0);
+        expect(view.top()).toBe(view.naturalEnd());
 
-      for (let round = 0; round < 2; round += 1) {
-        view.openKeyboard();
-        expect(view.top()).toBe(view.naturalEnd());
-        expect(view.clearance()).toBeGreaterThanOrEqual(0);
-        expect(arrow()).toBeNull();
-        view.closeKeyboard();
-        expect(view.top()).toBe(view.naturalEnd());
-        expect(view.clearance()).toBe(resting);
-        expect(arrow()).toBeNull();
-      }
-      expect(view.readerLoads).not.toHaveBeenCalled();
+        for (let round = 0; round < 2; round += 1) {
+          view.openKeyboard();
+          expect(view.top()).toBe(view.naturalEnd());
+          expect(view.clearance()).toBeGreaterThanOrEqual(0);
+          expect(arrow()).toBeNull();
+          view.closeKeyboard();
+          expect(view.top()).toBe(view.naturalEnd());
+          expect(view.clearance()).toBe(resting);
+          expect(arrow()).toBeNull();
+        }
+        expect(view.readerLoads).not.toHaveBeenCalled();
+      });
     });
-  });
+  }
+
+  testConversation("a long conversation with older history above", 30, true);
+  testConversation("a long conversation from its first message", 30, false);
+  testConversation("a short conversation with older history above", 3, true);
+  testConversation("a short conversation from its first message", 5, false);
 
   it.each([true, false])("keeps a reader in history on their row (older history above: %s)", (older) => {
     const view = phone(platform, { count: 30, older });

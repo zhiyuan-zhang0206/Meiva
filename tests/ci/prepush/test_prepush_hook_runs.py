@@ -63,9 +63,10 @@ def _branch_check_probe(tmp_path: Path) -> tuple[Path, list[dict[str, object]], 
         is_object_list(stages := hook.get("stages", [])) and "manual" in stages for hook in checks
     )
     assert all(hook.get("always_run") is True for hook in checks)
-    base_script = "scripts/hooks/prepush-base.sh"
+    source = (ROOT / "scripts/hooks/prepush-base.sh").resolve()
+    base_script = source.relative_to(ROOT)
     (repo / base_script).parent.mkdir(parents=True)
-    shutil.copy(ROOT / base_script, repo / base_script)
+    _ = shutil.copy(source, repo / base_script)
     seen = tmp_path / "seen"
     (repo / "probe.sh").write_text(
         f'base=$(bash {base_script}) || exit\nprintf "%s %s %s\\n" "$1" "$base" "$PRE_COMMIT_TO_REF" >> "{seen}"\n'

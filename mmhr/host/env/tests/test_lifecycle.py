@@ -374,18 +374,20 @@ def test_signal_target_refuses_an_unknown_target() -> None:
 
 
 def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
+    root = Path(__file__).resolve().parents[4]
     scope = (
-        "mmhr/domain/birth/harness_cli_login.py",
-        "mmhr/domain/birth/harness_model_probe.py",
-        "mmhr/operations/toolchain/git/memory_repo.py",
-        "mmhr/agent_host/invocation/host_runtime/host_db/subscription_balances.py",
-        "mmhr/host_deploy/fs_ops.py",
-        "mmhr/deploy_tools/cli.py",
+        (root / "mmhr/domain/birth/harness_cli_login.py").resolve(),
+        (root / "mmhr/domain/birth/harness_model_probe.py").resolve(),
+        (root / "mmhr/operations/toolchain/git/memory_repo.py").resolve(),
+        (
+            root / "mmhr/agent_host/invocation/host_runtime/host_db/subscription_balances.py"
+        ).resolve(),
+        (root / "mmhr/host_deploy/fs_ops.py").resolve(),
+        (root / "mmhr/deploy_tools/cli.py").resolve(),
     )
     raw_launch = {"run", "Popen", "check_call", "check_output"}
-    root = Path(__file__).resolve().parents[4]
-    for name in scope:
-        nodes = ast.walk(ast.parse((root / name).read_text()))
+    for path in scope:
+        nodes = ast.walk(ast.parse(path.read_text()))
         direct_calls = [
             node.lineno
             for node in nodes
@@ -395,7 +397,7 @@ def test_host_one_shot_launchers_use_the_lifecycle_owner() -> None:
             and node.func.value.id == "subprocess"
             and node.func.attr in raw_launch
         ]
-        assert direct_calls == [], (name, direct_calls)
+        assert direct_calls == [], (path.relative_to(root), direct_calls)
 
 
 def test_run_bounded_lowers_workload_priority_and_preserves_parent() -> None:

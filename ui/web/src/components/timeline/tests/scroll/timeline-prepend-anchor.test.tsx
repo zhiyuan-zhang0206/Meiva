@@ -327,14 +327,16 @@ describe("load-older prepend keeps the reader's row", () => {
   // heads, so a page landing at the top keeps the row being read in place.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/history-paging.md
   it.each([
-    ["the system prompt", [prompt]],
+    ["the system prompt", []],
     ["standing head notes", [
-      prompt,
-      makeItem({ item_id: "1.0", kind: "system_note", source: "exec_timeout", payload: "t" }),
-      makeItem({ item_id: "2.0", kind: "system_note", source: "memory", payload: "m" }),
+      { item_id: "1.0", kind: "system_note", source: "exec_timeout", payload: "t" },
+      { item_id: "2.0", kind: "system_note", source: "memory", payload: "m" },
     ]],
-    ["a re-attached compact summary", [prompt, makeItem({ item_id: "s1.boundary.0.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "sum" })]],
-  ])("keeps the first real row in place when an older page lands under %s", (_label, head) => {
+    ["a re-attached compact summary", [
+      { item_id: "s1.boundary.0.0", kind: "system_note", note_type: "compact_summary", note_harness: "meiva", payload: "sum" },
+    ]],
+  ] as const)("keeps the first real row in place when an older page lands under %s", (_label, notes) => {
+    const head = [prompt, ...notes.map((note) => makeItem(note))];
     const layout = timelineLayout({ rowHeight: 300 });
     const items = [...head, chat("10.0", "ten"), chat("11.0", "eleven")];
     const history = scrolledToTop(items, layout);

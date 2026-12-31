@@ -119,41 +119,31 @@ describe("remarkAutolinkDelimiter", () => {
     ] satisfies ExpectedChild[]);
   });
 
-  it.each<{
-    name: string;
-    markdown: string;
-    expected: ExpectedChild[];
-  }>([
-    {
-      name: "restores strong around a literal URL before a CJK period",
-      markdown: "**http://127.0.0.1:18025**\u3002",
-      expected: [
-        wrappedLink("strong", "http://127.0.0.1:18025"),
-        text("\u3002"),
-      ],
-    },
-    {
-      name: "maps a www literal past its inferred scheme",
-      markdown: "**www.example.com**x",
-      expected: [
-        wrappedLink("strong", "http://www.example.com", "www.example.com"),
-        text("x"),
-      ],
-    },
-    {
-      name: "leaves a bare URL containing delimiters unchanged",
-      markdown: "http://example.com/a**b",
-      expected: [link("http://example.com/a**b")],
-    },
-    {
-      name: "leaves an explicit link unchanged",
-      markdown: "[x](https://a.com)",
-      expected: [link("https://a.com", "x")],
-    },
-  ])("$name", ({ markdown, expected }) => {
+  function expectChildren(markdown: string, expected: ExpectedChild[]) {
     const children = paragraphChildren(markdown);
-
     expect(children).toHaveLength(expected.length);
     expect(children).toMatchObject(expected);
+  }
+
+  it("restores strong around a literal URL before a CJK period", () => {
+    expectChildren("**http://127.0.0.1:18025**\u3002", [
+      wrappedLink("strong", "http://127.0.0.1:18025"),
+      text("\u3002"),
+    ]);
+  });
+
+  it("maps a www literal past its inferred scheme", () => {
+    expectChildren("**www.example.com**x", [
+      wrappedLink("strong", "http://www.example.com", "www.example.com"),
+      text("x"),
+    ]);
+  });
+
+  it("leaves a bare URL containing delimiters unchanged", () => {
+    expectChildren("http://example.com/a**b", [link("http://example.com/a**b")]);
+  });
+
+  it("leaves an explicit link unchanged", () => {
+    expectChildren("[x](https://a.com)", [link("https://a.com", "x")]);
   });
 });
