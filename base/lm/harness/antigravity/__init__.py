@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from base.lm.harness.antigravity.background import sealed_command_completions
+from base.lm.harness.antigravity.background import background_command_evidence
 from base.lm.harness.antigravity.config import (
     ANTIGRAVITY_EFFORT_ORDER,
     ANTIGRAVITY_UNCONDITIONAL_EFFORT_LEVELS,
@@ -34,8 +34,8 @@ __all__ = [
     "TransportClosedError",
     "antigravity_rpc",
     "antigravity_usage_command",
+    "background_command_evidence",
     "discover_antigravity_server",
     "resolve_antigravity_cli_model",
-    "sealed_command_completions",
     "split_antigravity_model_effort",
 ]

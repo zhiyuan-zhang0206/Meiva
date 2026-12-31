@@ -10,7 +10,7 @@ from typing import Literal
 
 from base.api_contracts.harness.values import TimelineItem
 from base.lm.harness import TurnOrigin
-from base.lm.harness.antigravity import sealed_command_completions
+from base.lm.harness.antigravity import background_command_evidence
 from base.lm.harness.antigravity.transcript import AGY_FAILED_STATUSES, AgyLedgerTurn, agy_ledger
 from base.lm.harness.antigravity.transcript.input_store import (
     ROW_KEY,
@@ -103,31 +103,29 @@ def agy_row_role(row: RecordRow) -> tuple[object, object, object]:
 def _sealed_work_rows(
     rows: Sequence[RecordRow], attributed: frozenset[int], session_id: str
 ) -> tuple[RecordRow, ...]:
-    outcomes = sealed_command_completions(
+    background = background_command_evidence(
         [row.fields for row in rows],
         {index for index, row in enumerate(rows) if row.offset in attributed},
         session_id,
     )
-    terminal_steps, notice_status = _sealed_result_status(rows, outcomes)
+    terminal_steps, notice_status = _sealed_result_status(rows, background)
     selected: list[RecordRow] = []
     planner_attributed = False
     for index, row in enumerate(rows[1:], start=1):
-        role, source, status = agy_row_role(row)
+        role, source, _ = agy_row_role(row)
         if role == "PLANNER_RESPONSE":
             planner_attributed = row.offset in attributed
             if planner_attributed:
                 selected.append(row)
         elif role == "GENERIC" and planner_attributed and source == "MODEL":
-            result = _sealed_tool_result(
-                row, status, outcomes.get(index), terminal_steps, notice_status
-            )
+            result = _sealed_tool_result(row, index, background, terminal_steps, notice_status)
             if result is not None:
                 selected.append(result)
     return tuple(selected)
 
 
 def _sealed_result_status(
-    rows: Sequence[RecordRow], outcomes: Mapping[int, tuple[bool, str]]
+    rows: Sequence[RecordRow], background: Mapping[int, tuple[bool, str] | None]
 ) -> tuple[Counter[int], dict[int, str]]:
     terminal_steps = Counter(
         step
@@ -137,30 +135,36 @@ def _sealed_result_status(
         and type(step := row.fields.get("step_index")) is int
     )
     notice_status = {
-        step: "DONE" if succeeded else "ERROR"
-        for index, (succeeded, _) in outcomes.items()
-        if type(step := rows[index].fields.get("step_index")) is int
+        step: "DONE" if completion[0] else "ERROR"
+        for index, completion in background.items()
+        if completion is not None and type(step := rows[index].fields.get("step_index")) is int
     }
     return terminal_steps, notice_status
 
 
 def _sealed_tool_result(
     row: RecordRow,
-    status: object,
-    outcome: tuple[bool, str] | None,
+    index: int,
+    background: Mapping[int, tuple[bool, str] | None],
     terminal_steps: Counter[int],
     notice_status: Mapping[int, str],
 ) -> RecordRow | None:
     step = row.fields.get("step_index")
     if type(step) is not int:
         return None
-    if outcome is not None and terminal_steps[step] == 0:
-        succeeded, result = outcome
+    if index in background and terminal_steps[step] == 0:
+        completion = background[index]
+        if completion is None:
+            # The tool has already returned a task ID even if the command outlives this turn.
+            return row
+        succeeded, result = completion
         return replace(
             row,
             fields={**row.fields, "status": "DONE" if succeeded else "ERROR", "content": result},
         )
-    return row if _terminal_work_row(status, step, terminal_steps, notice_status) else None
+    if _terminal_work_row(row.fields.get("status"), step, terminal_steps, notice_status):
+        return row
+    return None
 
 
 def _terminal_work_row(

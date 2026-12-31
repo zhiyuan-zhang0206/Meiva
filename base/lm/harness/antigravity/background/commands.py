@@ -39,9 +39,10 @@ def _native_command_completion(content: str) -> tuple[str, bool | None, str] | N
     return notice.sender, succeeded, result.strip()
 
 
-def sealed_command_completions(
+def background_command_evidence(
     rows: Sequence[Mapping[str, object]], attributed_planners: Collection[int], session_id: str
-) -> dict[int, tuple[bool, str]]:
+) -> dict[int, tuple[bool, str] | None]:
+    """Index attributable background launches, with an exit result when this span proves one."""
     launched: dict[str, list[tuple[int, int, bool]]] = {}
     notices: dict[str, list[tuple[int, bool | None, str]]] = {}
     planner: Mapping[str, object] | None = None
@@ -61,7 +62,7 @@ def sealed_command_completions(
             if isinstance(content, str) and (notice := _native_command_completion(content)):
                 task, succeeded, result = notice
                 notices.setdefault(task, []).append((index, succeeded, result))
-    return _unique_sealed_completions(launched, notices, _unique_command_slots(rows))
+    return _unique_command_evidence(launched, notices, _unique_command_slots(rows))
 
 
 def _unique_command_slots(rows: Sequence[Mapping[str, object]]) -> set[int]:
@@ -75,20 +76,24 @@ def _unique_command_slots(rows: Sequence[Mapping[str, object]]) -> set[int]:
     return {step for step, count in planned.items() if count == 1}
 
 
-def _unique_sealed_completions(
+def _unique_command_evidence(
     launched: Mapping[str, list[tuple[int, int, bool]]],
     notices: Mapping[str, list[tuple[int, bool | None, str]]],
     unique_slots: set[int],
-) -> dict[int, tuple[bool, str]]:
-    settled: dict[int, tuple[bool, str]] = {}
+) -> dict[int, tuple[bool, str] | None]:
+    evidence: dict[int, tuple[bool, str] | None] = {}
     for task, matches in launched.items():
-        match matches, notices.get(task):
-            case ([(start, step, True)], [(end, bool() as succeeded, result)]):
-                if end > start and step in unique_slots:
-                    settled[start] = succeeded, result
+        if len(matches) != 1:
+            continue
+        start, step, attributed = matches[0]
+        if not attributed or step not in unique_slots:
+            continue
+        match notices.get(task):
+            case [(end, bool() as succeeded, result)] if end > start:
+                evidence[start] = succeeded, result
             case _:
-                continue
-    return settled
+                evidence[start] = None
+    return evidence
 
 
 def _background_launch(
