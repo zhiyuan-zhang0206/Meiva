@@ -403,6 +403,27 @@ async def test_state_update_unknown_key_raises(tmp_path: Path):
         )
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("plugin__counter", "'7'"), ("cwd", "7")],
+)
+async def test_state_update_rejects_wrong_field_types(tmp_path: Path, key: str, value: str) -> None:
+    class _State(BaseAgentState):
+        plugin__counter: int = 0
+
+    code = f"import meiva\nmeiva.state_update[{key!r}] = {value}"
+    state = _State(messages=[ai_message_with_code(code)], halted=False)
+    runtime, config = make_runtime_and_config(AsyncMock())
+
+    with pytest.raises(TypeError, match=rf"meiva[.]state_update.*{key}"):
+        _ = await exec_node_impl(
+            state,
+            runtime,
+            config,
+            process=SubprocessExecProcess(live_parent_facts(tmp_path), rng=_rng()),
+        )
+
+
 async def test_state_update_non_dict_raises_type_error(tmp_path: Path):
     """plugin inside the exec child sets meiva.state_update to None / list /
     str → TypeError, not silent (`or {}` fallback against AGENTS.md fail-fast)."""

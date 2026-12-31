@@ -112,7 +112,11 @@ class FleetAliasSync:
             await asyncio.to_thread(self.store.record, reply.settled)
         settled, reserved = await asyncio.to_thread(self.store.snapshot)
         for reply in replies:
-            settled |= reply.settled
+            for owner, alias in reply.settled.items():
+                if settled.get(owner) != alias:
+                    raise FleetAliasError(
+                        f"{reply.node} reports conflicting settled alias {alias} for Agent {owner}"
+                    )
             reserved |= reply.reserved
         if agent in settled:
             await self._spread({agent: settled[agent]})

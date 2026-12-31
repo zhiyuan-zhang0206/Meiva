@@ -128,7 +128,7 @@ gets the stored receipt from the target, so it is applied once.
 | Schedule create | At-most-once | Creation allocates an ID. The current create bindings are Host-local. |
 | Schedule start and run now | At-most-once | Starting recomputes the next due time. Running now can create an execution. |
 | Schedule stop and delete | Idempotent for final state | Stop disables the existing schedule. Delete removes it. Repeating a delete can report absence. |
-| Learn a remote numeric alias | Idempotent | The same verified UUID and alias pair converges. Conflicting pairs fail. |
+| Copy settled fleet aliases | Idempotent | A settled UUID and alias pair converges. A copy keeps the local settled pair on conflict and a new claim refuses the conflicting peer table. |
 
 Timeline, activity, commands, workspace file reads, steps, open questions, status,
 roster, balances, notifications and schedule list/item/runs/logs are reads.

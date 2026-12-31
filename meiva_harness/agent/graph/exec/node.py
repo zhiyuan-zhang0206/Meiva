@@ -78,7 +78,7 @@ from meiva_harness.agent.graph.node_log import node_lifecycle
 from meiva_harness.agent.graph.tool_calls import code_from_args, normalize_tool_calls
 from meiva_harness.agent.messages import exec_output_message
 from meiva_harness.agent.nodes import CLAIM, EXEC, INIT_CONTEXT
-from meiva_harness.agent.state import AttachState, validate_plugin_state_keys
+from meiva_harness.agent.state import AttachState, validate_plugin_state_update
 from meiva_harness.context.turn.run import HarnessContext
 from meiva_harness.lm.catalog import require_model_catalog
 from meiva_harness.messages.kwargs import ExecStatus, read_meiva_kwargs
@@ -300,8 +300,10 @@ async def run_agent_code(
         # non-dict) — raise the TypeError the child would have raised.
         raise TypeError(payload.state_update_error)
     delta = payload.state_update if payload is not None else None
-    plugin_state_update = validate_plugin_state_keys(dict(delta), state.__class__) if delta else {}
-    _refuse_unusable_turn_end(plugin_state_update, agent_id=agent_id)
+    plugin_state_update = dict(delta) if delta else {}
+    if plugin_state_update:
+        _refuse_unusable_turn_end(plugin_state_update, agent_id=agent_id)
+        validate_plugin_state_update(plugin_state_update, type(state))
     attachments = plugin_state_update.pop("attach", None)
     sdk_calls = payload.sdk_calls if payload is not None else None
     return result, plugin_state_update, exec_ms, attachments, sdk_calls

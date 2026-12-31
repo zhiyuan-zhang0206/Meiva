@@ -6,7 +6,7 @@ from typing import Annotated, TypeGuard
 from langchain_core.messages import AnyMessage
 from langgraph.channels.delta import DeltaChannel
 from langgraph.graph.message import add_messages
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
 
 from base.host.boundary.json_values import is_object_list
@@ -89,14 +89,9 @@ _FEATURE_WRITABLE_BASE_FIELDS: frozenset[str] = FEATURE_WRITABLE_BASE_FIELDS
 _BASE_STATE_FIELDS: frozenset[str] = _BASE_FIELDS
 
 
-# meiva:note
-# Fails fast when a plugin writes undeclared base fields or unregistered keys to
-# `meiva.state_update`. `state_cls` is typed as `type[Any]` because dynamically built
-# `AgentState` subclasses are passed alongside `BaseModel` types.
 # meiva:link meiva_harness/agent/docs/state.md
-def validate_plugin_state_keys[V](update: dict[str, V], state_cls: type[BaseModel]) -> dict[str, V]:
-    if not update:
-        return update
+def validate_plugin_state_update(update: dict[str, object], state_cls: type[BaseModel]) -> None:
+    """Validate the exec delta before any entry reaches a LangGraph reducer."""
     base_clash = set(update) & _BASE_STATE_FIELDS
     base_declared: frozenset[str] = getattr(state_cls, "__plugin_base_declared__", frozenset())
     illegal_base = base_clash - base_declared - SDK_WRITTEN_BASE_FIELDS
@@ -117,7 +112,15 @@ def validate_plugin_state_keys[V](update: dict[str, V], state_cls: type[BaseMode
             f"LangGraph reducer in Command(update=). Known plugin fields: "
             f"{sorted(known) or '<empty>'}"
         )
-    return update
+    for key, value in update.items():
+        # These channels have their own delta formats and validation in the exec graph.
+        if key in {"attach", "messages"}:
+            continue
+        annotation = object_of(state_cls.model_fields[key].rebuild_annotation)
+        try:
+            _ = TypeAdapter[object](annotation).validate_python(value, strict=True)
+        except ValidationError as error:
+            raise TypeError(f"meiva.state_update has an invalid value for {key!r}") from error
 
 
 _MESSAGES_REDUCER = object()
@@ -295,5 +298,5 @@ __all__ = [
     "messages_annotation_key",
     "plugin_state_schema",
     "resolve_reducer",
-    "validate_plugin_state_keys",
+    "validate_plugin_state_update",
 ]

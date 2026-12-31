@@ -102,9 +102,9 @@ model in the user role.
 
 A new provider session receives standing context with its first input. A resume
 of the same Claude session, Codex thread, or Antigravity conversation continues
-with its existing context. If a resume reports a different identity before
-input submission, the Host opens a fresh session and includes standing context
-with its first input.
+with its existing context. A resume that reports a different session identity
+fails before the Host hands over the input. This keeps queued input tied to
+the intended conversation.
 
 A compaction makes the standing context due again; [when each harness gets
 it](recall.md#after-a-compaction) differs. Before the next input, the Host compares the latest compaction with the latest
@@ -124,6 +124,22 @@ with `-c features.memories=false`, `-c memories.generate_memories=false`, and
 `-c memories.use_memories=false`. These launch settings apply to MMHR processes.
 Standalone use keeps its own settings. All MMHR agents use
 `meiva.memory.SHARED_PATH` and `meiva.memory.PERSONAL_PATH`.
+
+## Managed sessions and their records
+
+The [provider session contract](../../../../base/lm/harness/docs/harness.md)
+gives the Host one delivery and event interface across all four harnesses.
+The Host uses native input receipts and turn events for live delivery. It
+isolates the previous writer before recovering its session, so only one
+process can extend a provider record.
+
+The [Host turn projection](../../../agent_host/invocation/docs/projected-turns.md)
+uses provider records and sealed native checkpoints to settle inputs and
+publish the durable timeline. A live preview can change or disappear before
+that record arrives, so draft text and tool activity stay in memory. For
+Antigravity, [Connect supplies live background work](../../../../base/lm/harness/antigravity/docs/antigravity.md#background-updates-and-record-reads)
+and ACP receipts establish provider acceptance. Transcript evidence determines
+what belongs in the recorded conversation.
 
 ## No launcher, no birth
 
@@ -165,7 +181,8 @@ born and again whenever the host provisions it.
 `HarnessRestartCatalogue.check_model` decides whether a machine can run a harness, model and
 effort. The New Agent form, `meiva.agents.spawn`, `meiva agents configure` and `self.restart` all
 call it before anything is written, also while the Agent is in a turn. It reads the harness's own model list on the machine the Agent
-runs on and keeps the reading for a minute. A list that cannot be read refuses, with the reason.
+runs on and [caches the result for 15 minutes](../../../agent_host/invocation/host_runtime/provider_settings.py).
+A list that cannot be read refuses with the reason, and the next request tries again.
 A refusal names the models or efforts available, and another harness on that machine when it
 offers the model. A missing effort means the model's own default.
 

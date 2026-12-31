@@ -13,7 +13,7 @@ Meiva agent's LangGraph state management system. Base `BaseAgentState` carries c
   - Field names disjoint → automatically prefixed with `<feature>__<field>`, becoming feature-private channels
   - Two features declare fields with same name and type → fail-fast error, force rename
 - **Dynamic class construction**: `build_agent_state(extensions)` creates `AgentState` (subclass of BaseAgentState + all feature fields) at graph build time; the class carries its own schema (`__plugin_namespace_fields__`, `__plugin_base_declared__`, `__plugin_state_classes__`), so two registries give two independent classes
-- **Type safety**: `PluginStateHandle` validates fully; it has a pure host side (`view` / `delta`, for graph hooks) and an exec side (`read` / `update`, for SDK functions in the exec child) — [Feature State Handle and the Exec Slot](plugin-state-handle.md)
+- **State access**: `PluginStateHandle` has a pure host side (`view` / `delta`, for graph hooks) and an exec side (`read` / `update`, for SDK functions in the exec child) — [Feature State Handle and the Exec Slot](plugin-state-handle.md)
 
 ## Key Dependencies
 
