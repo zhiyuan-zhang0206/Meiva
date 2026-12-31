@@ -337,17 +337,20 @@ describe("WorkspaceFileView", () => {
     );
     const frame = await screen.findByTestId<HTMLIFrameElement>("workspace-html");
     expect(frame.src).toMatch(/#part$/);
-    const post = (source: Window | null, path: string) => {
+    // Happy DOM disables iframe page loading. Supply the frame's message source locally.
+    const frameWindow = { postMessage: vi.fn() } as unknown as Window;
+    Object.defineProperty(frame, "contentWindow", { value: frameWindow, configurable: true });
+    const post = (source: Window, path: string) => {
       window.dispatchEvent(new MessageEvent("message", {
         source, data: { type: "meiva:html-navigate", path, anchor: "first section" },
       }));
     };
     post(window, "outside.html");
     for (const bad of ["", "../private", "a/../../private", "/etc/file", "~/secret", "a\\b", "a\n"]) {
-      post(frame.contentWindow, bad);
+      post(frameWindow, bad);
     }
     expect(choose).not.toHaveBeenCalled();
-    post(frame.contentWindow, "reports/a #%.md");
+    post(frameWindow, "reports/a #%.md");
     expect(choose).toHaveBeenCalledWith(
       `${basePath ? basePath + "/" : ""}reports/a%20%23%25.md#first%20section`, undefined, "reply",
     );
