@@ -37,8 +37,9 @@ The browser authenticates before opening the
 [Agent list stream](../frontend-data-flow/frontend-data-flow.md#the-held-agent-list).
 The page shows what the Hosts say now and keeps no rows for a Host that is silent:
 
-- A Host that stops answering is named in `unavailable_hosts`: its rows go, and the
-  line above the conversation names it. Attachments staged for its Agents stay.
+- A Host that stops answering is named in `unavailable_hosts`. Its rows go and
+  attachments staged for its Agents stay. The roster supplies those names to
+  native Settings when opened. New Agent shows availability in its machine picker.
 - A conversation already open on such an Agent stays on the row last seen: what was
   read remains on screen, nothing more is asked, its run state is unknown, and a send
   fails as not reaching the machine. The row is let go once its Host answers without it.

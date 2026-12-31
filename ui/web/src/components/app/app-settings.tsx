@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 
 import { AppNotice } from "@/components/ui/app-notice";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/format/utils";
 import { FLEX } from "@/lib/layout/layout";
 import { useStore } from "@/lib/state/store";
+import { useLiveChatView } from "@/lib/transport/transport-context";
 
 import {
   type AppBridge,
@@ -19,20 +20,23 @@ export { type AppBridge, type AppUpdatePrompt, readAppBridge, useAppBridge };
 
 export const OPEN_APP_SETTINGS_FAILED = "The app did not open its settings page.";
 
-export function openNativeAppSettings(
-  bridge: AppBridge,
-  onFailure: (message: string) => void,
-): void {
-  void bridge.openSettings().catch(() => onFailure(OPEN_APP_SETTINGS_FAILED));
+export function useOpenAppSettings() {
+  const appBridge = useAppBridge();
+  const unavailableHosts = useLiveChatView()?.unavailableHosts;
+  const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
+  const showToast = useStore((s) => s.showToast);
+  const openSettings = useCallback(() => {
+    if (!appBridge) return;
+    setMobileSidebarOpen(false);
+    void appBridge.openSettings(unavailableHosts).catch(() => showToast(OPEN_APP_SETTINGS_FAILED));
+  }, [appBridge, setMobileSidebarOpen, showToast, unavailableHosts]);
+  return appBridge ? openSettings : null;
 }
 
 export function AppSettingsShortcut() {
-  const appBridge = useAppBridge();
-  const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
-  const showToast = useStore((s) => s.showToast);
-
+  const openSettings = useOpenAppSettings();
   useEffect(() => {
-    if (!appBridge) return;
+    if (!openSettings) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (
         !event.defaultPrevented &&
@@ -42,13 +46,12 @@ export function AppSettingsShortcut() {
         event.key === ","
       ) {
         event.preventDefault();
-        setMobileSidebarOpen(false);
-        openNativeAppSettings(appBridge, showToast);
+        openSettings();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [appBridge, setMobileSidebarOpen, showToast]);
+  }, [openSettings]);
 
   return null;
 }

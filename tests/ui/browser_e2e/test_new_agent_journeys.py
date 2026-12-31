@@ -56,7 +56,7 @@ def test_a_refused_agent_keeps_the_form_and_is_created_on_the_next_try(journey: 
     journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
     _start(journey)
     _expect_chosen(journey, machine=NODE_ID, harness="Codex", model="GPT 5.4", effort="High")
-    expect(_choice(journey, "Machine", OFFLINE_NODE)).to_be_disabled()
+    expect(_choice(journey, "Machine", f"{OFFLINE_NODE} (unavailable)")).to_be_disabled()
     expect(_choice(journey, "Harness", "Antigravity")).to_be_disabled()
 
     # The effort stays as long as the model has it; otherwise the model's default applies.

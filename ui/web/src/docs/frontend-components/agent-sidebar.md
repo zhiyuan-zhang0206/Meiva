@@ -16,8 +16,8 @@ opens the minimalist `New Agent` creation view in the center pane
 (`ui/web/src/components/new-agent/`) with direct 1-click inline selectors for
 `Machine`, `Harness`, `Model`, and `Effort`, an optional single-line `Label`
 input, and a primary `Create` button backed by `GET /api/agents/create-options`
-and `POST /api/agents`. On success, the new agent opens
-directly in its conversation view.
+and `POST /api/agents`. The Machine picker labels unavailable choices and
+disables them. On success, the new agent opens directly in its conversation view.
 
 ## Footer icon row
 
@@ -29,8 +29,9 @@ height ([Bottom rules](home-shell-chrome/bottom-rules.md)).
 Below the list, one row of shortcuts: the Status chart on the left, and the
 Settings trigger on the right only inside a native app shell (`macos` or
 `android`). In a plain web browser the footer shows Status alone. Clicking
-Settings closes the mobile drawer if open and calls the app bridge's
-`openSettings()` directly; failures surface as a toast.
+Settings closes the mobile drawer if open and opens the
+[bundled settings page](control-page-load.md), where the current unavailable
+Hosts are listed. Failures surface as a toast.
 
 ## Status popover
 
@@ -89,8 +90,7 @@ than the clock. The tick is derived only from the window's exact duration and
 its next reset, and is left out when either is missing or the reset has passed
 or lies more than one window away; it is never estimated. The reset countdown
 sits under the meter. The card marks the last measured percentage stale at its
-freshness or reset deadline and shows missing readings as unavailable. The Usage
-and Attention sections show the unavailable Hosts for partial reads. Changing
+freshness or reset deadline and shows missing readings as unavailable. Changing
 the Usage window leaves the subscription quotas intact; while the new window
 loads, every Usage and attention value cell shows the spinner and the `Status`
 heading shows none, so one load never spins twice. A load moves nothing: the

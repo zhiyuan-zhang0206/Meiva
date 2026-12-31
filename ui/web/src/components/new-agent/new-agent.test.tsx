@@ -15,7 +15,7 @@ beforeEach(() => {
 });
 
 const OPTIONS: CreateAgentOptionsSnapshot = {
-  unavailable_hosts: ["offline-box"],
+  unavailable_hosts: ["macbook-air"],
   machines: [
     {
       node: "office-mini",
@@ -57,7 +57,7 @@ const OPTIONS: CreateAgentOptionsSnapshot = {
       ],
     },
     {
-      node: "offline-box",
+      node: "macbook-air",
       local: false,
       state: "unavailable",
       harnesses: [],
@@ -96,7 +96,7 @@ describe("NewAgentView", () => {
 
     const machines = await screen.findByRole("group", { name: "Machine" });
     expect(within(machines).getByRole("button", { name: "office-mini" }).getAttribute("aria-pressed")).toBe("true");
-    expect(within(machines).getByRole("button", { name: "offline-box" })).toHaveProperty("disabled", true);
+    expect(within(machines).getByRole("button", { name: "macbook-air (unavailable)" })).toHaveProperty("disabled", true);
 
     const harnesses = screen.getByRole("group", { name: "Harness" });
     expect(within(harnesses).getByRole("button", { name: "Meiva" })).toHaveProperty("disabled", true);

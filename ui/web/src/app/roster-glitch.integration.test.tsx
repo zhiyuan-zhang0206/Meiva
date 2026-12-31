@@ -22,7 +22,7 @@ import { cleanupHomePageTest, wrap } from "./page-test-mock";
 // open conversation and its in-flight upload standing; a Host that stops answering leaves the list
 // with its conversations, and they come back with what was staged for them.
 const REMOTE: LiveChatAgent = {
-  agent: "0190a000-0000-7000-8000-000000009104", alias: "9104", node: "office-mini",
+  agent: "0190a000-0000-7000-8000-000000009104", alias: "9104", node: "macbook-air",
   harness: "claude_code", capabilities: { stop: true, attachments: true },
 };
 const LOCAL: LiveChatAgent = {
@@ -36,7 +36,7 @@ type Roster = "healthy" | "failing" | "unanswered" | "removed" | "refused";
 const SNAPSHOTS = {
   healthy: { agents: [REMOTE, LOCAL] },
   unanswered: { agents: [LOCAL], unavailable_hosts: [REMOTE.node] },
-  removed: { agents: [LOCAL], releases: { [REMOTE.node]: "same" } },
+  removed: { agents: [LOCAL], releases: { [REMOTE.node]: "same" }, unavailable_hosts: ["office-mini"] },
 };
 
 /** The page's Host: what it says about the list can change while the page is open. */
@@ -57,7 +57,7 @@ function listHost() {
   };
 }
 
-async function openRemoteConversation() {
+async function openConversation(selected = REMOTE) {
   const host = listHost();
   const secondChunk = deferred<undefined>();
   const parts: { offset: number; signal: AbortSignal | null | undefined }[] = [];
@@ -94,7 +94,7 @@ async function openRemoteConversation() {
   };
   const api = createHostApi({ fetch: nodeSessionFetch(fetch) }, vi.fn(), nodeBrowserOrigin);
   await api.login("fixture");
-  useStore.getState().setActiveId(REMOTE.agent);
+  useStore.getState().setActiveId(selected.agent);
   const view = wrap(
     <ApiProvider api={api}>
       <LiveChat client={api.liveChat} attachmentDigest={crypto.subtle}>
@@ -144,7 +144,7 @@ afterEach(() => {
 });
 
 it("keeps the sidebar, the conversation and the in-flight upload while the list stream is down", async () => {
-  const { host, parts, secondChunk } = await openRemoteConversation();
+  const { host, parts, secondChunk } = await openConversation();
   await startUpload(parts);
   const input = composerInput();
   const reply = screen.getByText("Earlier reply");
@@ -170,15 +170,16 @@ it("keeps the sidebar, the conversation and the in-flight upload while the list 
 });
 
 it("removes an unreachable Host's rows and keeps what was staged for its Agents", async () => {
-  const { host, parts, secondChunk } = await openRemoteConversation();
+  const { host, parts, secondChunk } = await openConversation();
   await startUpload(parts);
   await act(async () => { secondChunk.resolve(undefined); await secondChunk.promise; });
   await waitFor(() => expect(card()?.dataset.status).toBe("ready"));
 
   host.roster = "unanswered";
   await poll();
-  expect(screen.getByText("Unavailable hosts: office-mini")).toBeTruthy();
   expect(sidebarAliases()).toEqual(["305"]);
+  expect(screen.getByText("Earlier reply")).toBeTruthy();
+  expect(screen.queryByTestId("timeline-notice")).toBeNull();
 
   host.roster = "healthy";
   await poll();
@@ -186,13 +187,26 @@ it("removes an unreachable Host's rows and keeps what was staged for its Agents"
   await waitFor(() => expect(card()?.dataset.status).toBe("ready"));
 });
 
+it("keeps a live conversation clear of notices about another Host", async () => {
+  const { host } = await openConversation(LOCAL);
+  const reply = screen.getByText("Earlier reply");
+  expect(composerInput().disabled).toBe(false);
+
+  host.roster = "unanswered";
+  await poll();
+  expect(sidebarAliases()).toEqual(["305"]);
+  expect(screen.getByText("Earlier reply")).toBe(reply);
+  expect(composerInput().disabled).toBe(false);
+  expect(screen.queryByTestId("timeline-notice")).toBeNull();
+});
+
 it("fails closed when the Agent's own Host answers without it", async () => {
-  const { host, parts } = await openRemoteConversation();
+  const { host, parts } = await openConversation();
   await startUpload(parts);
 
   host.roster = "removed";
   await poll();
-  expect(screen.getByText("This conversation is unavailable.")).toBeTruthy();
+  expect(await screen.findByText("This conversation is unavailable.")).toBeTruthy();
   expect(sidebarAliases()).toEqual(["305"]);
   expect(screen.queryByText("Earlier reply")).toBeNull();
   expect(composerInput().disabled).toBe(true);
@@ -202,7 +216,7 @@ it("fails closed when the Agent's own Host answers without it", async () => {
 });
 
 it("fails closed when the Agent list is refused", async () => {
-  const { host, parts } = await openRemoteConversation();
+  const { host, parts } = await openConversation();
   await startUpload(parts);
 
   host.roster = "refused";
@@ -216,7 +230,7 @@ it("fails closed when the Agent list is refused", async () => {
 });
 
 it("keeps each conversation's attachments across switching between them", async () => {
-  const { parts, secondChunk } = await openRemoteConversation();
+  const { parts, secondChunk } = await openConversation();
   await startUpload(parts, "button");
 
   act(() => useStore.getState().setActiveId(LOCAL.agent));

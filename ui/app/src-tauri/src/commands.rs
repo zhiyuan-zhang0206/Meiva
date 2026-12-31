@@ -168,8 +168,8 @@ pub fn app_retry_entry(app: AppHandle) {
 /// page but cannot persist settings themselves; only the bundled origin has
 /// `app_save_settings` permission.
 #[tauri::command]
-pub fn app_open_settings(app: AppHandle) {
-    window::open_settings(&app);
+pub fn app_open_settings(app: AppHandle, unavailable_hosts: Option<Vec<String>>) {
+    window::open_settings(&app, unavailable_hosts.as_deref().unwrap_or_default());
 }
 
 /// Log the console in again after its session ended. `true` means a new session cookie is in place

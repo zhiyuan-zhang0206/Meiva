@@ -10,7 +10,7 @@ import {
 import * as Popover from "@radix-ui/react-popover";
 import { useRef, useState } from "react";
 
-import { openNativeAppSettings, useAppBridge } from "@/components/app/app-settings";
+import { useOpenAppSettings } from "@/components/app/app-settings";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/ui/spinner";
 import { WindowSelect } from "@/components/agents/window-select";
@@ -33,7 +33,6 @@ import {
 import { cn } from "@/lib/format/utils";
 
 import { useNow } from "@/lib/format/now/use-now";
-import { useStore } from "@/lib/state/store";
 import { useWallNow } from "@/lib/transport/transport-context";
 
 import { SidebarIconButton } from "./icon-button";
@@ -253,11 +252,6 @@ export function StatusCards({
             {usageNotice}
           </div>
         )}
-        {liveUsage && liveUsage.unavailable_hosts.length > 0 && (
-          <p role="status" className="px-3 pb-1.5 text-[11px] text-muted-foreground">
-            {`Partial usage and attention. Unavailable hosts: ${liveUsage.unavailable_hosts.join(", ")}`}
-          </p>
-        )}
         <div className="grid grid-cols-2 gap-1 px-3 pb-2">
           {coreCards.map(renderUsageCard)}
           {providerCards.map(renderUsageCard)}
@@ -286,9 +280,7 @@ export function StatusCards({
 // trigger on the right when running inside a native app shell.
 // meiva:link ui/web/src/docs/frontend-components/agent-sidebar.md
 export function SidebarFooter() {
-  const appBridge = useAppBridge();
-  const setMobileSidebarOpen = useStore((s) => s.setMobileSidebarOpen);
-  const showToast = useStore((s) => s.showToast);
+  const openSettings = useOpenAppSettings();
   const { windowHours, setWindowHours } = useStatsWindow();
   const [statusOpen, setStatusOpen] = useState(false);
   // meiva:note
@@ -348,14 +340,11 @@ export function SidebarFooter() {
           </Popover.Portal>
         </Popover.Root>
 
-        {appBridge && (
+        {openSettings && (
           <div className={cn("items-center gap-0.5", FLEX)}>
             <SidebarIconButton
               label={SETTINGS_TITLE}
-              onClick={() => {
-                setMobileSidebarOpen(false);
-                openNativeAppSettings(appBridge, showToast);
-              }}
+              onClick={openSettings}
               testid="sidebar-settings"
             >
               <Settings className={ICON_SIZE_CLASS} />

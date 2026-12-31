@@ -101,6 +101,11 @@
       .error { color: var(--danger); font-size: 0.85rem; min-height: 1.2em; margin: 14px 0 0; }
       .addresses { margin: 0 0 20px; color: var(--muted); padding: 0; list-style: none; overflow-wrap: anywhere; }
       .hint { font-size: 0.8rem; color: var(--muted); margin: 6px 0 0; }
+      #unavailable-hosts {
+        font-size: 0.85rem;
+        color: light-dark(#525252, #bfbfbf);
+        overflow-wrap: anywhere;
+      }
       .optional { color: var(--muted); font-weight: 400; }
       details { margin-top: 18px; border-top: 1px solid var(--line); }
       summary { padding-top: 14px; cursor: pointer; color: var(--muted); }
@@ -132,6 +137,7 @@
       <section id="setup" hidden>
         <h1>Connect to Meiva</h1>
         <p id="setup-intro">Enter the address of the computer that runs Meiva</p>
+        <p id="unavailable-hosts" hidden></p>
         <form id="setup-form">
           <label for="server"><span>Server address</span></label>
           <input
@@ -280,6 +286,12 @@
         document.getElementById("secret-field").hidden = desktop;
         document.getElementById("setup-cancel").hidden = !target || localHostDown;
         document.getElementById("setup-retry").hidden = !localHostDown;
+        const unavailableHosts = new URLSearchParams(window.location.search).getAll("unavailable-host");
+        if (unavailableHosts.length > 0) {
+          const notice = document.getElementById("unavailable-hosts");
+          notice.textContent = `Unavailable hosts: ${unavailableHosts.join(", ")}`;
+          notice.hidden = false;
+        }
         renderAbout(config);
 
         const screen = screenFromHash();

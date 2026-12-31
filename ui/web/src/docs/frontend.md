@@ -22,7 +22,8 @@ Meiva's web user interface — Next.js 16 (App Router) + React 19 + Tailwind CSS
 /login                        Login page
 ```
 
-The web UI has no Settings modal. Inside a native app shell (`macos` or `android`), the sidebar footer Settings icon and `Cmd/Ctrl + ,` (`AppSettingsShortcut`) call the app bridge's `openSettings()` directly.
+The native app shell provides a [bundled settings page](frontend-components/control-page-load.md)
+via the sidebar footer Settings icon and `Cmd/Ctrl + ,`.
 
 The web UI has one transport: the host's same-origin Chat API
 (`lib/transport/host/`), reached through the `MEIVA_NODE_GATEWAY_URL`

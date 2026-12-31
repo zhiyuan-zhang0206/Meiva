@@ -47,8 +47,8 @@ describe("host shell bridge contract", () => {
     (window as unknown as HostWindow).__MEIVA_APP__ = { invoke, update };
     const bridge = readAppBridge();
     expect(bridge?.update).toBe(update);
-    await bridge?.openSettings();
-    expect(invoke).toHaveBeenCalledWith("app_open_settings");
+    await bridge?.openSettings([]);
+    expect(invoke).toHaveBeenCalledWith("app_open_settings", { unavailableHosts: [] });
     bridge?.update?.install();
     expect(install).toHaveBeenCalledTimes(1);
   });
