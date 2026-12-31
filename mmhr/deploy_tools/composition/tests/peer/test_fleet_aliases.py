@@ -86,6 +86,23 @@ async def test_a_claim_reaches_every_host(tmp_path: Path) -> None:
     assert fleet.tables() == [({_agent(1): 1, _agent(2): 2}, {})] * 3
 
 
+async def test_a_claim_refuses_a_peer_alias_that_conflicts_with_the_local_table(
+    tmp_path: Path,
+) -> None:
+    fleet = _Fleet(tmp_path, "air", "mini")
+    air, mini = fleet.hosts["air"], fleet.hosts["mini"]
+    held, waiting = _agent(1), _agent(2)
+    air.store.record({held: 1})
+    mini.store.record({waiting: 1})
+
+    with pytest.raises(FleetAliasError, match=r"mini.*conflicting.*alias"):
+        _ = await air.claim_alias(waiting)
+
+    assert air.store.agent(1) == held
+    assert air.store.alias(waiting) is None
+    assert mini.store.agent(1) == waiting
+
+
 async def test_a_host_that_does_not_answer_fails_the_claim_and_nothing_is_held(
     tmp_path: Path,
 ) -> None:

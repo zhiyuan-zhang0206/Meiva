@@ -87,7 +87,7 @@ from meiva_harness.context.external_attachment.state_schema import (
     messages_annotation_key,
     plugin_state_schema,
     resolve_reducer,
-    validate_plugin_state_keys,
+    validate_plugin_state_update,
 )
 
 AttachEntry = _AttachEntry
@@ -286,5 +286,5 @@ __all__ = [
     "messages_annotation_key",
     "plugin_state_schema",
     "resolve_reducer",
-    "validate_plugin_state_keys",
+    "validate_plugin_state_update",
 ]

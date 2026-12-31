@@ -40,8 +40,8 @@ class HostQuiesceReply(_Wire):
 
 
 # How long to wait for a peer that checks a model against its harness catalogue before it answers.
-# It reads the catalogue at most once a minute. The first read took up to 5.2 s on an idle machine
-# (Antigravity), and the slowest login probe gives up after 18 s.
+# A cache miss can run the Antigravity probe, which gives up after 18 s.
+# Keep time for the peer to send back its result.
 CATALOGUE_CHECK_TIMEOUT_S = 22.0
 
 
