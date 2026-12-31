@@ -73,12 +73,16 @@ it("does not count from the first loaded step while the message above it is not 
   expect(label()).toBe("Working for 10m");
 });
 
-const failure = makeItem({ item_id: "n1", kind: "system_note", source: "status:failed", payload: "The turn failed" });
 it.each([
   ["an empty timeline", []],
-  ["a user_message", [makeItem({ item_id: "u1", kind: "user_message", source: "user", payload: "Hello", created_at: "2026-12-21T07:59:56Z" })]],
-  ["a failure note", [failure]],
-])("shows one Working row below %s while the agent runs", (_label, items) => {
+  ["a user_message", [
+    { item_id: "u1", kind: "user_message", source: "user", payload: "Hello", created_at: "2026-12-21T07:59:56Z" },
+  ]],
+  ["a failure note", [
+    { item_id: "n1", kind: "system_note", source: "status:failed", payload: "The turn failed" },
+  ]],
+] as const)("shows one Working row below %s while the agent runs", (_label, fields) => {
+  const items = fields.map((item) => makeItem(item));
   setWallTime("2026-12-21T08:00:00Z");
   const { container } = render(<TimelineView items={items} turnActive activeTurnStartedAt="2026-12-21T07:59:56Z" />);
   expect(container.querySelectorAll("[data-live-activity-window]")).toHaveLength(1);

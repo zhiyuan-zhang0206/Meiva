@@ -7,16 +7,16 @@ import pytest
 
 _REPO = Path(__file__).resolve().parents[2]
 _SITES = (
-    ("mmhr/desktop/browser/daemon.py", "spawn_logged", "env"),
-    ("mmhr/desktop/browser/mcp_companion.py", "spawn", "env"),
-    ("mmhr/desktop/browser/mcp_upstream.py", "StdioServerParameters", "env"),
-    ("mmhr/entrypoints/mcp_server.py", "StdioServerParameters", "env"),
+    ((_REPO / "mmhr/desktop/browser/daemon.py").resolve(), "spawn_logged", "env"),
+    ((_REPO / "mmhr/desktop/browser/mcp_companion.py").resolve(), "spawn", "env"),
+    ((_REPO / "mmhr/desktop/browser/mcp_upstream.py").resolve(), "StdioServerParameters", "env"),
+    ((_REPO / "mmhr/entrypoints/mcp_server.py").resolve(), "StdioServerParameters", "env"),
     (
-        "mmhr/agent_host/invocation/provider/desktop_mcps.py",
+        (_REPO / "mmhr/agent_host/invocation/provider/desktop_mcps.py").resolve(),
         "StdioMcpServer",
         "env",
     ),
-    ("mmhr/host_deploy/plist.py", "UnitLaunch", "environment"),
+    ((_REPO / "mmhr/host_deploy/plist.py").resolve(), "UnitLaunch", "environment"),
 )
 
 
@@ -28,9 +28,20 @@ def _call_name(call: ast.Call) -> str | None:
     return None
 
 
-@pytest.mark.parametrize(("path", "launcher", "keyword"), _SITES)
-def test_launchers_declare_an_explicit_environment(path: str, launcher: str, keyword: str) -> None:
-    tree = ast.parse((_REPO / path).read_text(encoding="utf-8"))
+@pytest.mark.parametrize(
+    ("source", "launcher", "keyword"),
+    [
+        pytest.param(
+            source, launcher, keyword, id=f"{source.relative_to(_REPO)}-{launcher}-{keyword}"
+        )
+        for source, launcher, keyword in _SITES
+    ],
+)
+def test_launchers_declare_an_explicit_environment(
+    source: Path, launcher: str, keyword: str
+) -> None:
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    path = source.relative_to(_REPO)
     calls = [
         node
         for node in ast.walk(tree)

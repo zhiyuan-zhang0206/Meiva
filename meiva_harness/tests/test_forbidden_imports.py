@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+_REPO = Path(__file__).resolve().parents[2]
+
 _FORBIDDEN = (
     "mmhr.domain.inbox",
     "mmhr.domain.incarnation.prior_messages",
@@ -35,26 +37,24 @@ def _imports(path: Path) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    ("package_name", "forbidden_package"),
+    ("package", "forbidden_package"),
     [
-        ("meiva_harness", "mmhr"),
-        ("mmhr", "meiva_harness"),
+        pytest.param((_REPO / "meiva_harness").resolve(), "mmhr", id="meiva_harness-mmhr"),
+        pytest.param((_REPO / "mmhr").resolve(), "meiva_harness", id="mmhr-meiva_harness"),
     ],
 )
-def test_application_import_boundary(package_name: str, forbidden_package: str) -> None:
-    repo = Path(__file__).resolve().parents[2]
-    package = repo / package_name
+def test_application_import_boundary(package: Path, forbidden_package: str) -> None:
     violations: list[str] = []
     files = sorted(package.rglob("*.py"))
     assert files
-    forbidden_stores = _FORBIDDEN if package_name == "meiva_harness" else ()
+    forbidden_stores = _FORBIDDEN if package.name == "meiva_harness" else ()
     for path in files:
         for module in sorted(_imports(path)):
             if module.partition(".")[0] == forbidden_package or any(
                 module == forbidden or module.startswith(f"{forbidden}.")
                 for forbidden in forbidden_stores
             ):
-                violations.append(f"{path.relative_to(repo)}: {module}")
+                violations.append(f"{path.relative_to(_REPO)}: {module}")
     assert violations == []
 
 

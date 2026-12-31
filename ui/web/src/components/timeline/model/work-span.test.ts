@@ -44,8 +44,9 @@ describe("the span of a work block", () => {
     expect(spans([message(0, { ended_at: iso(5 * MIN) }), message(30, { ended_at: iso(5 * MIN) }), step(5 * MIN, 6 * MIN), reply(7 * MIN, 8 * MIN)])).toEqual([[0, 7 * MIN]]);
   });
 
-  it.each([["message", message], ["message from another Agent", wake]])(
-    "does not begin with a message that was read, and left without an answer, before the next %s", (_label, later) => {
+  it.each(["message", "message from another Agent"])(
+    "does not begin with a message that was read, and left without an answer, before the next %s", (kind) => {
+      const later = kind === "message" ? message : wake;
       expect(spans([message(0), later(10 * MIN, { ended_at: iso(10 * MIN + 1) }), step(11 * MIN, 12 * MIN), reply(13 * MIN, 14 * MIN)]))
         .toEqual([[10 * MIN, 13 * MIN]]);
     });
@@ -60,11 +61,9 @@ describe("the span of a work block", () => {
       .toEqual([[0, 12], [20, 33], [40, 52]]);
   });
 
-  it.each([
-    ["the user's", message(22)],
-    ["another Agent's", wake(22)],
-  ])("begins with a message that arrived during the turn: %s", (_whose, later) => {
-    expect(spans([message(0), step(5, 10), reply(12, 20), later, step(26, 30), reply(33, 40)])).toEqual([[0, 12], [22, 33]]);
+  const arrivals = { "the user's": message(22), "another Agent's": wake(22) };
+  it.each(["the user's", "another Agent's"] as const)("begins with a message that arrived during the turn: %s", (whose) => {
+    expect(spans([message(0), step(5, 10), reply(12, 20), arrivals[whose], step(26, 30), reply(33, 40)])).toEqual([[0, 12], [22, 33]]);
   });
 
   it("does not go on from the reply of an earlier turn", () => {

@@ -616,8 +616,12 @@ def _string_tuple(raw: object) -> tuple[str, ...]:
 def test_antigravity_fault_matrix_in_real_agent_db(
     tmp_path: Path, scenario: str, failure_substring: str | None
 ) -> None:
-    fixture_dir = _FIXTURE_ROOT / "antigravity" / scenario
-    meta = object_of(json.loads, (fixture_dir / "source.json").read_text(encoding="utf-8"))
+    sources = {
+        path.parent.name: path for path in (_FIXTURE_ROOT / "antigravity").glob("*/source.json")
+    }
+    source = sources[scenario]
+    fixture_dir = source.parent
+    meta = object_of(json.loads, source.read_text(encoding="utf-8"))
     assert is_object_dict(meta)
     raw_prompts = list(_string_tuple(meta["prompts"]))
     rows = [
@@ -686,10 +690,13 @@ def test_antigravity_fault_matrix_in_real_agent_db(
 
 
 def test_fault_matrix_covers_at_least_20_scenarios_and_stays_under_size_budget() -> None:
-    providers = ("claude", "codex", "antigravity")
+    providers = (
+        (_FIXTURE_ROOT / "claude").resolve(),
+        (_FIXTURE_ROOT / "codex").resolve(),
+        (_FIXTURE_ROOT / "antigravity").resolve(),
+    )
     counts = {
-        provider: sum(1 for p in (_FIXTURE_ROOT / provider).iterdir() if p.is_dir())
-        for provider in providers
+        provider.name: sum(1 for p in provider.iterdir() if p.is_dir()) for provider in providers
     }
     assert sum(counts.values()) >= 20, counts
     total_bytes = sum(p.stat().st_size for p in _FIXTURE_ROOT.rglob("*") if p.is_file())
