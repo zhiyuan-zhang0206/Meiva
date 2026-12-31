@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { render } from "@/lib/transport/tests/wall-clock-render";
 
 import { TurnBlock } from "../run-block";
 import { ServerClockOffset } from "../model/reasoning-clock";
 import type { TurnSummary } from "../model/runs";
+import { TimelineView } from "..";
+import { cleanupTimelineTest, makeItem, renderTimeline } from "../view/timeline-test-mock";
 
 afterEach(() => {
   cleanup();
@@ -14,15 +16,7 @@ afterEach(() => {
 const START_MS = Date.parse("2026-12-04T05:00:00.000Z");
 
 const baseSummary: TurnSummary = {
-  thinking: 120,
-  code: 0,
-  output: 0,
-  turns: 120,
-  systemPrompts: 0,
-  compactSummaries: 0,
-  memories: 0,
-  agentMessages: 0,
-  systemNotes: 0,
+  hasWork: true,
   sdkCalls: [],
 };
 
@@ -139,5 +133,27 @@ describe("TurnBlock duration", () => {
     );
     expect(screen.getByTestId("turn-toggle").textContent).toBe(`Worked for ${label}`);
     expect(screen.queryByRole("img")).toBeNull();
+  });
+});
+
+describe("TurnBlock context", () => {
+  afterEach(cleanupTimelineTest);
+
+  it("shows a hidden assistant reply under the Context title alone", () => {
+    renderTimeline(
+      <TimelineView items={[makeItem({
+        kind: "assistant_message",
+        reply_mode: "bridge",
+        payload: "MEIVA_HIDE_FROM_USER\nBackground verification finished.",
+      })]} />,
+    );
+
+    const toggle = screen.getByRole("button", { name: "Context" });
+    expect(screen.queryByText("Background verification finished.")).toBeNull();
+    fireEvent.click(toggle);
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.closest("[data-turn-header]")?.textContent).toBe("Context");
+    expect(screen.getByText("Background verification finished.")).toBeTruthy();
   });
 });

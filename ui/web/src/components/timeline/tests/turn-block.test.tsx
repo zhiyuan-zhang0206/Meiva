@@ -8,20 +8,17 @@ import { summarizeTurn, type TurnSummary } from "../model/runs";
 import { workSpan } from "../model/work-span";
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 
+import { TimelineView } from "..";
+import {
+  cleanupTimelineTest, makeItem, renderTimeline, revealCollapsedCards,
+} from "../view/timeline-test-mock";
+
 afterEach(cleanup);
 
 const SAMPLE_START = 1_700_000_000_000;
 
 const sampleSummary: TurnSummary = {
-  thinking: 1,
-  code: 1,
-  output: 1,
-  turns: 1,
-  systemPrompts: 0,
-  compactSummaries: 0,
-  memories: 0,
-  agentMessages: 0,
-  systemNotes: 0,
+  hasWork: true,
   sdkCalls: [{ method: "files.read", count: 2 }],
 };
 
@@ -134,7 +131,7 @@ describe("TurnBlock component", () => {
     }
   });
 
-  it("scopes clicks to the narrow title button rather than the full sticky header bar, summary, or SDK chips", () => {
+  it("scopes clicks to the narrow title button rather than the full sticky header bar or SDK chips", () => {
     const onToggle = vi.fn();
     render(
       <TurnBlock id="turn-8" memberIds={["8.0"]} summary={sampleSummary} expanded={true} onToggle={onToggle} />,
@@ -142,7 +139,6 @@ describe("TurnBlock component", () => {
     const button = screen.getByTestId("turn-toggle");
     const header = button.closest<HTMLElement>("[data-turn-header]")!;
     fireEvent.click(header);
-    fireEvent.click(screen.getByText(/1 turn/));
     fireEvent.click(screen.getByText("files.read"));
     expect(onToggle).not.toHaveBeenCalled();
 
@@ -311,5 +307,48 @@ describe("Work block definition-A duration semantics (spec section 6)", () => {
       />,
     );
     expect(screen.getByText("Worked for 9s")).toBeTruthy();
+  });
+});
+
+describe("TurnBlock worked details", () => {
+  afterEach(cleanupTimelineTest);
+
+  it("shows the duration and SDK chips above the expanded work", () => {
+    renderTimeline(<TimelineView items={[
+      makeItem({
+        item_id: "1.0",
+        kind: "reasoning",
+        payload: "I will check the project notes.",
+        started_at: "2026-12-04T05:00:00Z",
+        ended_at: "2026-12-04T05:00:02Z",
+      }),
+      makeItem({
+        item_id: "2.0",
+        kind: "tool_call",
+        payload: "meiva.files.read('notes.md')",
+        sdk_calls: [{ method: "files.read", count: 2 }],
+        started_at: "2026-12-04T05:00:02Z",
+        ended_at: "2026-12-04T05:00:09Z",
+      }),
+      makeItem({
+        item_id: "3.0",
+        kind: "tool_call_output",
+        payload: "Notes loaded.",
+        started_at: "2026-12-04T05:00:09Z",
+        ended_at: "2026-12-04T05:00:12Z",
+      }),
+    ]} />);
+
+    const toggle = screen.getByRole("button", { name: "Worked for 12s" });
+    expect(toggle.closest("[data-turn-header]")?.textContent).toBe("Worked for 12s");
+    revealCollapsedCards();
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const header = toggle.closest("[data-turn-header]");
+    const rows = Array.from(header?.children ?? [], (row) => row.textContent);
+    expect(rows).toEqual(["Worked for 12s", "files.read × 2"]);
+    expect(screen.getByText("I will check the project notes.")).toBeTruthy();
+    expect(screen.getByTestId("python-code").textContent).toBe("meiva.files.read('notes.md')");
+    expect(screen.getByText("Notes loaded.")).toBeTruthy();
   });
 });

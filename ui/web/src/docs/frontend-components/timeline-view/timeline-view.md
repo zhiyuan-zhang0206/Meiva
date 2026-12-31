@@ -52,7 +52,10 @@ Long histories mount only the viewport plus one viewport of buffer on each side:
 
 ## Deep collapse & Unified TurnBlock
 
-Secondary items group into unboxed inline `TurnBlock`s whose classifier, expansion defaults, turn timer, and natural-height body live in [Timeline deep collapse](deep-collapse.md).
+Secondary items group into unboxed inline `TurnBlock`s. The expanded header
+shows the same status title as the collapsed block, with SDK-call chips beneath
+it when recorded calls are available. Item details remain in the body. See
+[Timeline deep collapse](deep-collapse.md) for grouping and expansion behavior.
 
 ## Column geometry
 

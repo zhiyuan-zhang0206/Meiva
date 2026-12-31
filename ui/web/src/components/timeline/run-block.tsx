@@ -32,7 +32,7 @@ import { WorkingRing } from "@/components/ui/working-ring";
 
 import { CallBadge, DisclosureChevron, DISCLOSURE_TITLE_CLS } from "./card-summary/card-summary";
 import { useNow } from "./model/reasoning-clock";
-import { formatTurnSummary, turnSummaryEqual, type TurnSummary } from "./model/runs";
+import { turnSummaryEqual, type TurnSummary } from "./model/runs";
 
 interface TurnBlockProps {
   id: string;
@@ -115,7 +115,7 @@ export const TurnBlock = memo(function TurnBlock({
     setCounted(turnActive ? { key: elapsedKey, seconds } : null);
   }
 
-  const hasWork = summary.thinking > 0 || summary.code > 0 || summary.output > 0;
+  const { hasWork, sdkCalls } = summary;
   const settledDuration = hasWork && startedAtMs !== null && endedAtMs !== null
     ? formatWholeSecondsDuration(Math.round((endedAtMs - startedAtMs) / 1000) * 1000)
     : null;
@@ -129,9 +129,7 @@ export const TurnBlock = memo(function TurnBlock({
         : "Worked"
       : "Context";
 
-  const actionSummary = expanded ? formatTurnSummary(summary) : "";
-
-  const hasSdkCalls = summary.sdkCalls.length > 0;
+  const hasSdkCalls = sdkCalls.length > 0;
 
   // meiva:note
   // Keep collapsed turn strips single-line by rendering aggregated SDK call chips
@@ -139,7 +137,7 @@ export const TurnBlock = memo(function TurnBlock({
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
   const sdkChips = expanded && hasSdkCalls ? (
     <span className={cn("flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-5 text-[11px] font-mono opacity-75", FLEX)}>
-      {summary.sdkCalls.map((c, i) => (
+      {sdkCalls.map((c, i) => (
         <TurnCallChip key={c.method} call={c} showDot={i > 0} />
       ))}
     </span>
@@ -167,7 +165,7 @@ export const TurnBlock = memo(function TurnBlock({
     });
     observer.observe(header);
     return () => observer.disconnect();
-  }, [expanded, workedLabel, actionSummary, hasSdkCalls]);
+  }, [expanded, workedLabel, hasSdkCalls]);
 
 
   const titleContent = (
@@ -228,9 +226,6 @@ export const TurnBlock = memo(function TurnBlock({
           <span className={cn("w-fit max-w-full items-center gap-1.5 text-[13px] leading-snug", FLEX, MIN_W_0)}>
             {titleContent}
           </span>
-        )}
-        {actionSummary && (
-          <span className="pl-5 text-xs leading-snug">{actionSummary}</span>
         )}
         {sdkChips}
       </div>
