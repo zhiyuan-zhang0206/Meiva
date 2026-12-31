@@ -555,6 +555,92 @@ def _notice_row(
     }
 
 
+def _agy_command_rows(key: str, completion: str) -> list[dict[str, object]]:
+    task = f"{AGY_SESSION}/task-2"
+    launch = "other-session/task-2" if completion == "foreign-launch" else task
+    notice = _notice_row(
+        3 if completion == "same-turn" else 4,
+        task,
+        f'Task id "{task}" finished with result:\n'
+        "Duration: 8s\nCommand exited with code 7.\n\nCommand output:\nfailed\n"
+        "Log: file:///tmp/task-2.log",
+        "2026-12-12T12:00:03Z",
+    )
+    rows: list[dict[str, object]] = [
+        agy_input_row(key, "start a command"),
+        {
+            **agy_planner_row(
+                "", tool_calls=[{"name": "run_command", "args": {"CommandLine": "echo hello"}}]
+            ),
+            "thinking": "Start the command",
+        },
+        {
+            "step_index": 2,
+            "type": "GENERIC",
+            "source": "MODEL",
+            "status": "RUNNING",
+            "created_at": "2026-12-12T12:00:02Z",
+            "content": (
+                "Created At: 2026-12-12T12:00:02Z\n"
+                f"Tool is running as a background task with task id: {launch}"
+            ),
+        },
+    ]
+    if completion == "same-turn":
+        rows.append(notice)
+    rows.append(agy_planner_row("MEIVA_DISPLAY_TO_USER\nCommand started", step=len(rows)))
+    if completion == "next-turn":
+        rows.extend((notice, agy_planner_row("MEIVA_HIDE_FROM_USER\nCommand finished", step=5)))
+    return rows
+
+
+@pytest.mark.parametrize(
+    ("completion", "output_text", "is_error"),
+    [
+        ("absent", f"background task with task id: {AGY_SESSION}/task-2", None),
+        ("next-turn", f"background task with task id: {AGY_SESSION}/task-2", None),
+        ("same-turn", "Command exited with code 7.", True),
+        ("foreign-launch", None, None),
+    ],
+)
+def test_agy_publishes_background_command_launch_in_its_own_turn(
+    tmp_path: Path, completion: str, output_text: str | None, is_error: bool | None
+) -> None:
+    home, _, path, conn = _agy_env(tmp_path)
+    _, key = fact(conn, "agy-async-command", "start a command")
+    rows = _agy_command_rows(key, completion)
+    offsets = write_agy(path, rows)
+    bind_agy(path, [(rows[0], offsets[0], key)])
+    analysis, scan = scan_agy_record(home, AGY_SESSION, (key,), now=NOW, writer_alive=False)
+    assert analysis is not None and not scan.gaps
+    foreground = read_agy_turn_reply_with_work(
+        analysis, f"agy:{offsets[0]}", key, project_reply="\n".join
+    )
+    assert foreground is not None and foreground[0] == "MEIVA_DISPLAY_TO_USER\nCommand started"
+    steps = [item for item in foreground[1] if item.kind != "assistant_message"]
+    if output_text is None:
+        assert [item.kind for item in steps] == ["reasoning"]
+    else:
+        assert [item.kind for item in steps] == ["reasoning", "tool_call", "tool_call_output"]
+        call, output = steps[1:]
+        assert (call.source, call.payload, call.started_at) == (
+            "run_command",
+            "echo hello",
+            "2026-12-12T12:00:02+00:00",
+        )
+        assert output_text in output.payload
+        assert output.tool_is_error is is_error
+    if completion == "next-turn":
+        background = read_agy_turn_reply_with_work(
+            analysis,
+            f"agy-background:{offsets[4]}",
+            None,
+            project_reply="\n".join,
+        )
+        assert background is not None and background[0] == "MEIVA_HIDE_FROM_USER\nCommand finished"
+        assert [item.kind for item in background[1]] == ["assistant_message"]
+
+
 def test_agy_background_failure_then_new_notice_starts_at_new_notice(
     tmp_path: Path,
 ) -> None:
