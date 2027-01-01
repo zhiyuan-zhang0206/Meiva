@@ -166,6 +166,22 @@ def test_a_released_handoff_keeps_its_wake_policy(tmp_path: Path, wake: bool) ->
     assert lane.waking() == ((handoff,) if wake else (message,))
 
 
+def test_a_handoff_awaiting_record_evidence_is_held_until_it_is_decided(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    handoff_id = record_handoff(writes, _request("system", InboxKind.HARNESS_HANDOFF))
+    with writes.read_agent(AGENT) as conn:
+        (handoff,) = read_inbound_facts(conn, AGENT, after_id=0, limit=1)
+    lane = AgentLane()
+    lane.stage(handoff, (handoff_id, True))
+
+    lane.undecided.add(handoff_id)
+    assert lane.pending_handoff() is None and lane.waking() == ()
+
+    lane.drop_settled(frozenset((handoff_id,)))
+    assert not lane.undecided
+    assert lane.pending_handoff() is None and lane.waking() == ()
+
+
 def test_only_a_committed_input_wakes(tmp_path: Path) -> None:
     writes, wakes = _woken(tmp_path)
     with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
