@@ -550,7 +550,14 @@ class LocalRoutes(UserRouteActions):
             started = self._turn_starts.start(
                 agent, running=status == "running", recorded=started, now=self._now_iso
             )
-        return RunStateFrame(active_turn_id=turn_id, run_status=status, turn_started_at=started)
+        return RunStateFrame(
+            active_turn_id=turn_id,
+            run_status=status,
+            turn_started_at=started,
+            active_turn_inbox_ids=None
+            if turn is None or turn_id is None
+            else turn.inbox_ids or None,
+        )
 
     def _now_iso(self) -> str:
         return self.projection_reader.now().astimezone(UTC).isoformat()

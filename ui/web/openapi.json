@@ -3779,7 +3779,7 @@
       },
       "RunStateFrame": {
         "additionalProperties": false,
-        "description": "Whether the Agent runs, in which turn, and since when. Sent first on every stream, then on\neach change.\n\nAn attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.\n`turn_started_at` tells a reader whether a queued message was sent before or after the turn\nin progress began; it is absent while the start is not known.",
+        "description": "Whether the Agent runs, in which turn, and since when. Sent first on every stream, then on\neach change.\n\nAn attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.\n`turn_started_at` tells a reader whether a queued message was sent before or after the turn\nin progress began; it is absent while the start is not known. `active_turn_inbox_ids`\nnames inputs attributed to the live managed turn before its record settles them.",
         "properties": {
           "type": {
             "const": "run_state",
@@ -3820,6 +3820,22 @@
               }
             ],
             "title": "Turn Started At"
+          },
+          "active_turn_inbox_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Turn Inbox Ids"
           }
         },
         "required": [
@@ -4879,6 +4895,22 @@
               }
             ],
             "title": "Turn Started At"
+          },
+          "active_turn_inbox_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Turn Inbox Ids"
           },
           "server_now": {
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|\\+00:00)$",

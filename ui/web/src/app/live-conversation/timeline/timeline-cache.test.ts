@@ -100,8 +100,11 @@ describe("the run state", () => {
 
   it("comes from a page read unless a frame arrived while the page was being read", () => {
     const atRequest = cached([item(1)]);
-    const runningPage = page([item(1)], { active_turn_id: "turn-1", run_status: "running" });
-    expect(reconcileTail(atRequest, atRequest, runningPage, 0).run.status).toBe("running");
+    const runningPage = page([item(1)], { active_turn_id: "turn-1", run_status: "running", active_turn_inbox_ids: [1] });
+    const fromPage = reconcileTail(atRequest, atRequest, runningPage, 0);
+    expect(fromPage.run).toMatchObject({ status: "running", activeTurnInboxIds: [1] });
+    const pickup = applyLiveFrame(atRequest, { ...running, active_turn_inbox_ids: [1, 2] });
+    expect(reconcileTail(pickup, atRequest, runningPage, 0).run.activeTurnInboxIds).toEqual([1, 2]);
     const ended = applyLiveFrame(atRequest, idle);
     expect(reconcileTail(ended, atRequest, runningPage, 0).run.status).toBe("idle");
     const started = applyLiveFrame(atRequest, running);

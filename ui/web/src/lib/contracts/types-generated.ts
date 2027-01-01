@@ -526,6 +526,7 @@ export interface components {
             active_turn_id?: string | null;
             run_status: "running" | "idle" | "unavailable";
             turn_started_at?: string | null;
+            active_turn_inbox_ids?: number[] | null;
         };
         ScheduleDeleteReply: {
             status: "deleted";
@@ -655,6 +656,7 @@ export interface components {
             active_turn_id?: string | null;
             run_status: "running" | "idle" | "unavailable";
             turn_started_at?: string | null;
+            active_turn_inbox_ids?: number[] | null;
             server_now: string;
         };
         TimelineStreamFrame: components["schemas"]["ItemUpsertFrame"] | components["schemas"]["ItemDeltaFrame"] | components["schemas"]["ResyncFrame"] | components["schemas"]["RunStateFrame"] | components["schemas"]["QuestionsStepsFrame"] | components["schemas"]["FileChangedFrame"];

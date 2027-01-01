@@ -19,12 +19,15 @@ from base.api_contracts.conversation.timeline.timeline_v4 import (
     FileChangedFrame,
     ItemUpsertFrame,
     RunStateFrame,
+    TimelineItemStatus,
     TimelineStreamFrame,
 )
 from base.api_contracts.harness.arp.events import SessionFailed, TurnCompleted, TurnFaulted
+from base.api_contracts.host.capabilities.host_capability_wire.agents.self import ReadSelfTimeline
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness import Usage
+from mmhr.agent_host.invocation.external.host_projection_reads import ProjectionReader
 from mmhr.agent_host.invocation.host_local import HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.file_routes import (
     LocalFileWatch,
@@ -38,12 +41,14 @@ from mmhr.agent_host.invocation.host_runtime.user_views.live_chat import (
     ConversationStreams,
 )
 from mmhr.agent_host.invocation.hosted.rows import Runner
+from mmhr.agent_host.invocation.settlement.delivery_store import read_delivery_batches
 from mmhr.agent_host.invocation.tests.delivery_fixture import (
     GapSession,
     OrderDriver,
     accept,
     delivery_writes,
     wait_for,
+    wait_found,
 )
 from mmhr.domain.inbox.host_write import OriginPrincipal
 from mmhr.domain.peer_contract.tests.ids import AGENT
@@ -75,8 +80,12 @@ class _Host:
             publish_delta=self.streams.publish_delta,
             timeline_changed=self.streams.changed,
         )
-        routes = LocalRoutes(
-            writes, self.delivery, {AGENT: harness}, OriginPrincipal("user:fixture")
+        self.routes = LocalRoutes(
+            writes,
+            self.delivery,
+            {AGENT: harness},
+            OriginPrincipal("user:fixture"),
+            projection=ProjectionReader(writes),
         )
 
         async def resolve(alias: int) -> UUID | None:
@@ -84,7 +93,7 @@ class _Host:
             return AGENT
 
         self.conversation = LocalConversation(
-            writes, self.streams, resolve, routes.read_run, LocalFileWatch({}).follow
+            writes, self.streams, resolve, self.routes.read_run, LocalFileWatch({}).follow
         )
 
     @asynccontextmanager
@@ -130,8 +139,8 @@ class _Host:
             return TimelineStoreV4().head_cursor(conn)[1]
 
 
-def _running(turn: str) -> RunStateFrame:
-    return RunStateFrame(run_status="running", active_turn_id=turn)
+def _running(turn: str, *inputs: int) -> RunStateFrame:
+    return RunStateFrame(run_status="running", active_turn_id=turn, active_turn_inbox_ids=inputs)
 
 
 async def _until(frames: AsyncIterator[bytes], *runs: RunStateFrame) -> int:
@@ -165,13 +174,13 @@ async def test_a_page_is_told_when_a_turn_starts_and_however_it_ends(
     host = _Host(delivery_writes(tmp_path.resolve(), wake), wake, harness)
     async with host.serve(), host.conversation.open_local(AGENT, after_rev=0) as frames:
         _ = await _until(frames, _IDLE)
-        _ = accept(host.writes, "go", InboxDelivery.STEER)
-        seen = await _until(frames, _running(_FIRST))
+        first = accept(host.writes, "go", InboxDelivery.STEER)
+        seen = await _until(frames, _running(_FIRST, first))
         await host.session.confirm_in_context(_TURN, host.session.delivered_keys)
         await host.end_turn(ending)
         if ending == "exited":
             # The Host resumes the work at once, so the page may see only the turn that does.
-            _ = await _until(frames, _IDLE, _running(_SECOND))
+            _ = await _until(frames, _IDLE, _running(_SECOND, first))
             return
         rev = max(seen, await _until(frames, _IDLE))
         # State frames can change without writing any timeline row.
@@ -188,12 +197,52 @@ async def test_a_page_that_reconnects_after_the_host_was_killed_learns_the_turn_
     async with killed.serve():
         async with killed.conversation.open_local(AGENT, after_rev=0) as frames:
             _ = await _until(frames, _IDLE)
-            _ = accept(writes, "go", InboxDelivery.STEER)
-            seen = await _until(frames, _running(_FIRST))
+            first = accept(writes, "go", InboxDelivery.STEER)
+            seen = await _until(frames, _running(_FIRST, first))
         # The database as the kill leaves it: the turn is still open in it.
         again = _Host(writes, asyncio.Event(), harness)
         async with again.conversation.open_local(AGENT, after_rev=seen) as frames:
             _ = await _until(frames, _IDLE)
+
+
+async def test_a_page_sees_steer_pickup_before_the_turn_is_projected(tmp_path: Path) -> None:
+    wake = asyncio.Event()
+    host = _Host(delivery_writes(tmp_path.resolve(), wake), wake, Harness.ANTIGRAVITY)
+    async with host.serve(), host.conversation.open_local(AGENT, after_rev=0) as frames:
+        _ = await _until(frames, _IDLE)
+        first = accept(host.writes, "go", InboxDelivery.STEER)
+        _ = await _until(frames, _running(_FIRST, first))
+        queued = accept(host.writes, "wait", InboxDelivery.QUEUE)
+        steered = accept(host.writes, "follow up", InboxDelivery.STEER)
+
+        def offered() -> str | None:
+            with host.writes.local_turn_transaction(AGENT, write=False) as (conn, _):
+                return next(
+                    (
+                        key
+                        for key, ids in read_delivery_batches(conn).items()
+                        if ids == (queued, steered)
+                    ),
+                    None,
+                )
+
+        key = await wait_found(offered, "The steer did not take the queued input")
+        waiting = accept(host.writes, "next turn", InboxDelivery.QUEUE)
+        before = await host.routes.read_self_timeline(AGENT, ReadSelfTimeline())
+        assert before.active_turn_inbox_ids == (first,)
+
+        await host.session.confirm_in_context(_TURN, (key,))
+        _ = await _until(frames, _running(_FIRST, first, queued, steered))
+        after = await host.routes.read_self_timeline(AGENT, ReadSelfTimeline())
+        assert after.active_turn_inbox_ids == (first, queued, steered)
+        assert {
+            item.inbox_id for item in after.items if item.status is TimelineItemStatus.PENDING
+        } == {
+            first,
+            queued,
+            steered,
+            waiting,
+        }
 
 
 async def _heard(frames: AsyncIterator[bytes], *expected: int) -> None:

@@ -76,9 +76,14 @@ function supersedes(page: TimelinePageV4, cached: CachedTimeline, atRequest: Cac
 }
 
 function runStateOf(
-  wire: Pick<TimelinePageV4, "active_turn_id" | "run_status" | "turn_started_at">,
+  wire: Pick<TimelinePageV4, "active_turn_id" | "run_status" | "turn_started_at" | "active_turn_inbox_ids">,
 ): AgentRunState {
-  return { activeTurnId: wire.active_turn_id ?? null, status: wire.run_status, turnStartedAt: wire.turn_started_at ?? null };
+  return {
+    activeTurnId: wire.active_turn_id ?? null,
+    status: wire.run_status,
+    turnStartedAt: wire.turn_started_at ?? null,
+    activeTurnInboxIds: wire.active_turn_inbox_ids ?? undefined,
+  };
 }
 
 export function reconcileTail(

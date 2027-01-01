@@ -162,6 +162,8 @@ class SessionEvents:
             state.attribute(event.key, active)
         if isinstance(event, _PROGRESS):
             await self._records.open_turn(agent, self._open_turn(state, session, active))
+        if isinstance(event, InputInContext):
+            self.notify_timeline(agent)
         return active
 
     async def _observe_turn_end(

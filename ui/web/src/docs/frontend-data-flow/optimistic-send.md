@@ -11,7 +11,8 @@ second list.
 2. **Held by the host, unread.** The row arrives on the stream or a tail read, with status
    `pending` and the same `browser_send_id`. It takes the local message's place. The row may arrive
    before the `POST` answers.
-3. **Read by a turn.** The same row turns `completed`.
+3. **Read by a turn.** While it runs, the Host includes the inbox ID in the run state.
+   When the record is projected, the same row turns `completed`.
 
 The timeline keys a user message by its `browser_send_id`, so it is one element through all three
 stages: it does not move, flicker or appear twice.
@@ -21,8 +22,8 @@ stages: it does not move, flicker or appear twice.
 `app/live-conversation/timeline/message-placement.ts` (`placeMessages`) decides, with one rule for
 stages 1 and 2, so a refreshed page and another device show the same:
 
-- A turn that began before the message was sent and is still running: it waits, in the dock's
-  Pending panel.
+- A turn that began before the message was sent and is still running: it waits in the dock's
+  Pending panel until the run state includes the message's inbox ID.
 - Otherwise (the agent is idle, or the running turn started after the send): it is in the message
   list and looks like a read message. It stands after the work of turns that began before it was
   sent and ahead of what began later.

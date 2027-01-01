@@ -256,6 +256,7 @@ class TimelinePageV4(_Wire):
     active_turn_id: TurnIdText | None = None
     run_status: AttachedRunStatus
     turn_started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
+    active_turn_inbox_ids: tuple[InboxId, ...] | None = Field(default=None, exclude_if=_omitted)
     server_now: UtcInstant
 
     @model_validator(mode="after")
@@ -316,12 +317,14 @@ class RunStateFrame(_Wire):
 
     An attached Agent's turn belongs to its own client, so it runs without an `active_turn_id`.
     `turn_started_at` tells a reader whether a queued message was sent before or after the turn
-    in progress began; it is absent while the start is not known."""
+    in progress began; it is absent while the start is not known. `active_turn_inbox_ids`
+    names inputs attributed to the live managed turn before its record settles them."""
 
     type: Literal["run_state"] = "run_state"
     active_turn_id: TurnIdText | None = None
     run_status: AttachedRunStatus
     turn_started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
+    active_turn_inbox_ids: tuple[InboxId, ...] | None = Field(default=None, exclude_if=_omitted)
 
     @model_validator(mode="after")
     def _validate_turn(self) -> Self:
@@ -329,6 +332,8 @@ class RunStateFrame(_Wire):
             raise ValueError("active_turn_id requires run_status=running")
         if self.turn_started_at is not None and self.run_status != "running":
             raise ValueError("turn_started_at requires run_status=running")
+        if self.active_turn_inbox_ids is not None and self.active_turn_id is None:
+            raise ValueError("active_turn_inbox_ids requires active_turn_id")
         return self
 
 
