@@ -18,6 +18,7 @@ from meiva_harness.lm.providers.alibaba import provider as alibaba
 from meiva_harness.lm.providers.anthropic import provider as anthropic
 from meiva_harness.lm.providers.deepseek import provider as deepseek
 from meiva_harness.lm.providers.google import provider as google
+from meiva_harness.lm.providers.grok import provider as grok
 from meiva_harness.lm.providers.moonshot import provider as moonshot
 from meiva_harness.lm.providers.openai import provider as openai
 from meiva_harness.lm.providers.xiaomi import provider as xiaomi
@@ -35,6 +36,7 @@ def build_model_catalog(*, home: Path) -> ModelCatalog:
         ("anthropic", anthropic.PROVIDERS),
         ("deepseek", deepseek.PROVIDERS),
         ("google", google.PROVIDERS),
+        ("grok", grok.PROVIDERS),
         ("moonshot", moonshot.PROVIDERS),
         ("openai", openai.PROVIDERS),
         ("xiaomi", xiaomi.PROVIDERS),

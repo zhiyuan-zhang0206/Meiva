@@ -21,7 +21,8 @@ catalog construction imports every built-in provider; keep it inside the functio
   model id must begin with its binding prefix. Every model must have a price in
   `base/lm/pricing/pricing_catalog_archive.json`.
 - `ModelSpec` entries collect in the builder and receive the same facts/price/effort
-  validation; `build()` freezes them into an immutable `ModelCatalog` whose derived
+  validation. Record a knowledge cutoff when the provider publishes it. The prompt
+  omits the cutoff when it is unknown. `build()` freezes them into an immutable `ModelCatalog` whose derived
   views (`supported_models`, `context_windows`, `knowledge_cutoffs`, `identities`) are
   computed from it. Independently constructed catalogs do not change each other.
   `concurrency`'s known-key set is derived from the supplied catalog's bindings.
@@ -58,8 +59,8 @@ The existing model API and picker derive both IDs and their prices from the
 catalog; effort remains a separate setting.
 
 - `build(ctx)` is a pure function of `BuildContext` (model, spec, thinking,
-  resolved_effort, thinking_budget_tokens, disable_streaming, timeout, provider_model_ids): no caller, agent, error
-  history, or routing is exposed. The builder validates `resolved_effort` with
+  resolved_effort, thinking_budget_tokens, disable_streaming, timeout, provider_model_ids,
+  prompt_cache_key): no caller, agent, error history, or model routing is exposed. The builder validates `resolved_effort` with
   `validate_effort`; `ctx.keys.require(key_env)` fails at build time if the
   process's `ProviderKeys` lacks the key.
 - A process holds its keys as one frozen `ProviderKeys` value

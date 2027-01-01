@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from uuid import uuid5
+
 from langchain_core.language_models import BaseChatModel
 
 from base.api_contracts.harness.launch import HarnessLaunchSpec
@@ -52,6 +54,7 @@ def bind_harness_model(
             spec.model,
             overrides=slices.overrides,
             cache_ttl=slices.llm_policy.claude_cache_ttl,
+            prompt_cache_key=str(uuid5(spec.agent, f"prompt-cache:{spec.thread_id}")),
             meter=False,
             catalog=catalog,
             keys=keys,

@@ -68,7 +68,6 @@ def test_every_spawnable_model_has_core_facts(*, model_catalog: ModelCatalog) ->
             assert spec.provider == provider
             assert spec.spawnable
             assert spec.context_window is not None
-            assert spec.knowledge_cutoff is not None
             assert spec.effort_levels is not None
             assert rates_at(model, input_tokens=0, prices=model_catalog.prices) is not None
 

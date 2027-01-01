@@ -165,6 +165,7 @@ def test_meiva_harness_environment_is_closed_and_carries_proxy_and_homes(
         "HTTPS_PROXY": "https://proxy.example:8443",
         "BRAVE_API_KEY": "brave-fixture",
         "ANTHROPIC_API_KEY": "ambient-model-key",
+        "XAI_API_KEY": "ambient-grok-key",
         "MEIVA_CLUSTER_SECRET": "retired-secret",
     }
     env = process_environment(

@@ -39,7 +39,7 @@ class Answer(Protocol):
 
 
 _CHAT = ("kimi-k3", "qwen3.8-max", "mimo-v2.6-pro", "glm-5.3")
-_RESPONSES = ("gpt-6.1-sol",)
+_RESPONSES = ("gpt-6.1-sol", "grok-4.7")
 _ANTHROPIC = ("claude-opus-5-6", "deepseek-flash")
 
 
@@ -298,6 +298,16 @@ _READABLE: list[tuple[str, Answer, Usage, UsageReading]] = [
             "output_tokens_details": {"reasoning_tokens": 4},
         },
         UsageReading(100, 10, 4, cache_read=20, cache_write=70),
+    ),
+    (
+        "grok-4.7",
+        _responses,
+        {
+            **_READ,
+            "input_tokens_details": {"cached_tokens": 20},
+            "output_tokens_details": {"reasoning_tokens": 4},
+        },
+        UsageReading(100, 10, 4, cache_read=20),
     ),
     *((model, _anthropic, _READ, UsageReading(100, 10)) for model in _ANTHROPIC),
     (

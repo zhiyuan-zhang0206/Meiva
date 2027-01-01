@@ -106,6 +106,7 @@ _TEST_PROVIDER_KEY_ENVS = (
     "MIMO_API_KEY",
     "DASHSCOPE_API_KEY",
     "LIQUID_API_KEY",
+    "XAI_API_KEY",
 )
 for _provider_key_env in _TEST_PROVIDER_KEY_ENVS:
     os.environ[_provider_key_env] = "sk-test"

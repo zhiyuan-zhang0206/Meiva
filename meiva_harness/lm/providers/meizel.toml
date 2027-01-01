@@ -2,7 +2,7 @@ exports = ["google", "registry.py"]
 
 
 [uses]
-"registry.py" = ["alibaba", "anthropic", "deepseek", "google", "moonshot", "openai", "xiaomi", "zhipu"]
+"registry.py" = ["alibaba", "anthropic", "deepseek", "google", "grok", "moonshot", "openai", "xiaomi", "zhipu"]
 "tests" = ["registry.py"]
 
 [purity]
