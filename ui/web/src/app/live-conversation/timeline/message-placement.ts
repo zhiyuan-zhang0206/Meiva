@@ -84,13 +84,22 @@ export function placeMessages(
 ): PlacedMessages {
   const list: BackendTimelineItem[] = [];
   const unread: BackendTimelineItem[] = [];
+  const waitingNotes: BackendTimelineItem[] = [];
   const known = new Set<string>();
   const pickedUpIds = new Set(activeTurnInboxIds);
   for (const row of rows) {
     if (row.browser_send_id) known.add(row.browser_send_id);
-    if (row.kind === "user_message" && row.status === "pending") {
-      if (row.inbound_id != null && pickedUpIds.has(row.inbound_id)) list.push(asSent(row));
-      else unread.push(row);
+    if (row.status !== "pending") {
+      list.push(row);
+      continue;
+    }
+    const midturn = turnStartedAt !== null && turnStartedAt < sentAtMs(row);
+    if (row.inbound_id != null && !midturn && pickedUpIds.has(row.inbound_id)) {
+      list.push(asSent(row));
+    } else if (row.kind === "user_message") {
+      unread.push(row);
+    } else if (row.inbound_id != null && midturn) {
+      waitingNotes.push({ ...row, waiting_input: true });
     } else {
       list.push(row);
     }
@@ -121,5 +130,5 @@ export function placeMessages(
     }
     list.splice(at, 0, asSent(message));
   }
-  return { items: list, waiting, unread: unread.some((message) => !held.has(message)) };
+  return { items: [...list, ...waitingNotes], waiting, unread: unread.some((message) => !held.has(message)) };
 }

@@ -18,9 +18,11 @@ from mmhr.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
 from mmhr.agent_host.invocation.tests.record_projection import (
+    show_external_turn,
     store_scan,
     stored_gap_refs,
 )
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
 
 from .projection_fixture import (
     CLAUDE_SESSION,
@@ -29,6 +31,7 @@ from .projection_fixture import (
     CODEX_TURN_B,
     NOW,
     claude_record,
+    claude_row,
     claude_text_row,
     claude_turn,
     codex_event,
@@ -204,6 +207,69 @@ def test_claude_cli_origin_turn_that_absorbs_an_input_is_projected_with_cli_iden
     assert stored.result.provider_turn_id == cli_turn_id(CLAUDE_SESSION, "own-prompt")
 
 
+def test_claude_keeps_a_queued_input_between_work_and_reply(tmp_path: Path) -> None:
+    home, workspace = tmp_path / ".claude", tmp_path / "work"
+    home.mkdir()
+    workspace.mkdir()
+    conn = database()
+    first, first_key = fact(conn, "claude-first")
+    steer, steer_key = fact(conn, "claude-steer")
+    first_uuid = key_uuid(first_key)
+    rows: list[dict[str, object]] = [
+        claude_text_row("user", first_uuid, None, "start"),
+        claude_row(
+            "assistant",
+            "call",
+            first_uuid,
+            [{"type": "tool_use", "id": "call-id", "name": "Read", "input": {}}],
+            message_id="model-before",
+            stop_reason="tool_use",
+        ),
+        {
+            "type": "attachment",
+            "uuid": "queued",
+            "parentUuid": "call",
+            "sessionId": CLAUDE_SESSION,
+            "isSidechain": False,
+            "timestamp": "2026-12-17T00:00:01Z",
+            "attachment": {
+                "type": "queued_command",
+                "prompt": "steered",
+                "source_uuid": key_uuid(steer_key),
+                "commandMode": "prompt",
+            },
+        },
+        claude_row(
+            "user",
+            "result",
+            "queued",
+            [{"type": "tool_result", "tool_use_id": "call-id", "content": "read"}],
+            message_id="result",
+        ),
+        claude_text_row(
+            "assistant",
+            "close",
+            "result",
+            "MEIVA_DISPLAY_TO_USER\nDone",
+            message_id="model-after",
+            stop_reason="end_turn",
+        ),
+    ]
+    _ = claude_record(home, workspace, rows)
+    source = ExternalRecordSource("claude_code", home, workspace)
+    scan = scan_external_record(source, CLAUDE_SESSION, (first_key, steer_key), now=NOW)
+    (observation,) = scan.turns
+    assert observation.input_keys == (first_key, steer_key) and not scan.gaps
+    _ = show_external_turn(conn, source, observation, now=NOW)
+    assert [(row.kind.value, row.inbox_id) for row in TimelineStoreV4().read_page(conn).items] == [
+        ("user_message", first),
+        ("tool_call", None),
+        ("tool_call_output", None),
+        ("user_message", steer),
+        ("assistant_message", None),
+    ]
+
+
 def _codex_turn_rows(
     session: str, turn: str, keys: list[str], *, stop: bool = True, duplicate_stop: bool = False
 ) -> list[dict[str, object]]:
@@ -304,6 +370,67 @@ def test_codex_multi_turn_steered_inputs_and_idempotent_follow(tmp_path: Path) -
         for key in (follow.written[0], follow.written[1], follow.written[1])
     ]
     assert store_scan(conn, source, CODEX_SESSION, now=NOW).written == ()
+
+
+def test_codex_record_keeps_a_steer_after_model_work(tmp_path: Path) -> None:
+    home, workspace = tmp_path / ".codex", tmp_path / "work"
+    home.mkdir()
+    workspace.mkdir()
+    path = home / "sessions" / "2026" / "12" / "12" / f"rollout-local-{CODEX_SESSION}.jsonl"
+    conn = database()
+    first, first_key = fact(conn, "codex-first")
+    steer, steer_key = fact(conn, "codex-steer")
+    rows = _codex_turn_rows(CODEX_SESSION, CODEX_TURN_A, [first_key, steer_key])
+    rows[-2] = codex_event(
+        "item_completed",
+        started_at_ms=4,
+        completed_at_ms=5,
+        turn_id=CODEX_TURN_A,
+        thread_id=CODEX_SESSION,
+        item={
+            "type": "AgentMessage",
+            "id": "final",
+            "phase": "final_answer",
+            "content": [
+                {
+                    "type": "Text",
+                    "text": f"MEIVA_DISPLAY_TO_USER\nanswer {CODEX_TURN_A}",
+                }
+            ],
+        },
+    )
+    rows.insert(
+        3,
+        codex_event(
+            "item_completed",
+            started_at_ms=2,
+            completed_at_ms=3,
+            turn_id=CODEX_TURN_A,
+            thread_id=CODEX_SESSION,
+            item={
+                "type": "AgentMessage",
+                "id": "first-step",
+                "phase": "commentary",
+                "content": [{"type": "Text", "text": "MEIVA_HIDE_FROM_USER\nWorking"}],
+            },
+        ),
+    )
+    write_codex(path, rows)
+    source = ExternalRecordSource("codex", home, workspace)
+    scan = scan_external_record(source, CODEX_SESSION, (first_key, steer_key), now=NOW)
+    (observation,) = scan.turns
+    assert observation.input_keys == (first_key, steer_key) and not scan.gaps
+    _ = show_external_turn(conn, source, observation, now=NOW)
+
+    items = TimelineStoreV4().read_page(conn).items
+    assert [(row.kind.value, row.inbox_id) for row in items] == [
+        ("user_message", first),
+        ("assistant_message", None),
+        ("user_message", steer),
+        ("assistant_message", None),
+    ]
+    _ = show_external_turn(conn, source, observation, now=NOW)
+    assert TimelineStoreV4().read_page(conn).items == items
 
 
 def test_codex_open_turn_and_duplicate_stop_gap(tmp_path: Path) -> None:

@@ -51,7 +51,11 @@ _DEFAULT_FLUSH_SECONDS = 0.05
 
 
 def _encode_upsert(frame: ItemUpsertFrame) -> bytes:
-    cursor = "" if frame.item.item_id.startswith(PREVIEW_ITEM_PREFIX) else f"id: {frame.rev}\n"
+    cursor = (
+        ""
+        if frame.replay or frame.item.item_id.startswith(PREVIEW_ITEM_PREFIX)
+        else f"id: {frame.rev}\n"
+    )
     return f"{cursor}event: item_upsert\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
@@ -64,7 +68,12 @@ def _encode_resync(frame: ResyncFrame) -> bytes:
 
 
 def _encode_state(frame: StateFrame | FileChangedFrame) -> bytes:
-    return f"event: {frame.type}\ndata: {frame.model_dump_json()}\n\n".encode()
+    cursor = (
+        f"id: {frame.replay_head_rev}\n"
+        if isinstance(frame, RunStateFrame) and frame.replay_head_rev is not None
+        else ""
+    )
+    return f"{cursor}event: {frame.type}\ndata: {frame.model_dump_json()}\n\n".encode()
 
 
 def _split_utf8_chunks(text: str, max_bytes: int) -> list[str]:
@@ -374,12 +383,14 @@ class ConversationStreams:
             if following is not None:
                 await following
 
-    def _replay_upsert_frame(self, agent: UUID, item: TimelineItemV4) -> bytes:
+    def _replay_upsert_frame(self, agent: UUID, item: TimelineItemV4, *, replay: bool) -> bytes:
         buf = self._buffers.get(agent, {}).get(item.item_id)
         if buf is not None and buf.base_rev == item.rev:
-            return _encode_upsert(buf.snapshot_frame())
-        delta_seq = 0 if item.status is TimelineItemStatus.STREAMING else None
-        return _encode_upsert(ItemUpsertFrame(rev=item.rev, item=item, delta_seq=delta_seq))
+            frame = buf.snapshot_frame()
+        else:
+            delta_seq = 0 if item.status is TimelineItemStatus.STREAMING else None
+            frame = ItemUpsertFrame(rev=item.rev, item=item, delta_seq=delta_seq)
+        return _encode_upsert(frame.model_copy(update={"replay": True}) if replay else frame)
 
     async def _catch_up(
         self,
@@ -391,6 +402,7 @@ class ConversationStreams:
         """The frames that bring `subscriber` up to date."""
         subscriber.behind = False
         cursor = subscriber.cursor
+        preview_turns = self._preview_turns(agent)
         replay = await read_replay(0 if cursor is None else cursor)
         changes = replay.changes
         self._update_head(agent, str(changes.head_seq), str(changes.head_rev))
@@ -403,18 +415,68 @@ class ConversationStreams:
             )
             subscriber.closed = True
             return [_encode_resync(resync)]
-        items = () if cursor is None else changes.items
+        return self._replay_frames(agent, subscriber, replay, buffers, preview_turns)
+
+    def _preview_turns(self, agent: UUID) -> tuple[str, ...]:
+        # A preview retired before the read has its replacement in this snapshot. A preview
+        # retired while it was read belongs to the next batch, which its retirement wakes.
+        return tuple(
+            sorted(
+                {
+                    buf.item.turn_id
+                    for buf in self._buffers.get(agent, {}).values()
+                    if buf.item.item_id.startswith(PREVIEW_ITEM_PREFIX)
+                    and buf.item.turn_id is not None
+                }
+            )
+        )
+
+    @staticmethod
+    def _replay_state(
+        replay: ConversationReplay, preview_turns: tuple[str, ...]
+    ) -> tuple[StateFrame, ...]:
+        return tuple(
+            it.model_copy(
+                update={
+                    "replay_head_rev": str(replay.changes.head_rev),
+                    "preview_turn_ids": preview_turns,
+                }
+            )
+            if isinstance(it, RunStateFrame)
+            else it
+            for it in replay.state
+        )
+
+    def _replay_frames(
+        self,
+        agent: UUID,
+        subscriber: _Subscriber,
+        replay: ConversationReplay,
+        buffers: Sequence[ItemUpsertFrame],
+        preview_turns: tuple[str, ...],
+    ) -> list[bytes]:
+        items = () if subscriber.cursor is None else replay.changes.items
+        state = self._replay_state(replay, preview_turns)
+        batched = any(isinstance(it, RunStateFrame) for it in state)
         frames = [
-            self._replay_upsert_frame(agent, item)
+            self._replay_upsert_frame(agent, item, replay=batched)
             for item in items
             if int(item.rev) not in subscriber.sent
         ]
-        subscriber.cursor = changes.head_rev
+        subscriber.cursor = replay.changes.head_rev
         subscriber.sent.clear()
-        frames.extend(_encode_state(it) for it in replay.state if it not in subscriber.state)
-        subscriber.state = replay.state
         replayed = {item.item_id for item in items}
-        frames.extend(_encode_upsert(buf) for buf in buffers if buf.item.item_id not in replayed)
+        frames.extend(
+            _encode_upsert(buf.model_copy(update={"replay": True}) if batched else buf)
+            for buf in buffers
+            if buf.item.item_id not in replayed
+        )
+        frames.extend(
+            _encode_state(it)
+            for it in state
+            if it not in subscriber.state or (bool(frames) and isinstance(it, RunStateFrame))
+        )
+        subscriber.state = state
         return frames
 
     def _dirty_frames(self, agent: UUID, subscriber: _Subscriber) -> list[bytes]:

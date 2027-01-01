@@ -25,9 +25,11 @@ from mmhr.agent_host.invocation.settlement.projection_store import (
 )
 from mmhr.agent_host.invocation.settlement.turn_rows import write_status_row
 from mmhr.agent_host.invocation.tests.record_projection import (
+    show_external_turn,
     store_scan,
     stored_gap_refs,
 )
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
 
 from .projection_fixture import (
     AGY_SESSION,
@@ -96,28 +98,37 @@ def test_agy_steered_inputs_open_turn_and_non_background_message(tmp_path: Path)
     path = transcript_paths(AGY_SESSION, home=home)[0]
     path.parent.mkdir(parents=True)
     conn = database()
-    first, first_key = fact(conn, "agy-steer-first")
-    second, second_key = fact(conn, "agy-steer-second")
-    rows = [
+    first, first_key = fact(conn, "agy-steer-first", "first")
+    second, second_key = fact(conn, "agy-steer-second", "second")
+    rows: list[dict[str, object]] = [
         agy_input_row(first_key, "first", step=0),
-        agy_input_row(second_key, "second", step=1),
-        agy_planner_row("MEIVA_DISPLAY_TO_USER\nsteered reply", step=2),
+        agy_planner_row("", step=1, tool_calls=[{"name": "run_command", "args": {"cmd": "ok"}}]),
+        {"step_index": 2, "type": "GENERIC", "source": "MODEL", "status": "DONE", "content": "ok"},
+        agy_input_row(second_key, "second", step=3),
+        agy_planner_row("MEIVA_DISPLAY_TO_USER\nsteered reply", step=4),
     ]
     offsets = write_agy(path, rows)
     bind_agy(
         path,
         [
             (rows[0], offsets[0], first_key),
-            (rows[1], offsets[1], second_key),
+            (rows[3], offsets[3], second_key),
         ],
     )
     source = ExternalRecordSource("antigravity", home, workspace)
     scan = scan_external_record(source, AGY_SESSION, (first_key, second_key), now=NOW)
     assert len(scan.turns) == 1 and not scan.gaps
     assert scan.turns[0].input_keys == (first_key, second_key)
-    follow = store_scan(conn, source, AGY_SESSION, now=NOW)
-    assert len(follow.written) == 1
+    _ = show_external_turn(conn, source, scan.turns[0], now=NOW)
     assert read_projected_turn_for_inbox(conn, first) == read_projected_turn_for_inbox(conn, second)
+    rows_in_order = TimelineStoreV4().read_page(conn).items
+    assert [(row.kind.value, row.inbox_id) for row in rows_in_order] == [
+        ("user_message", first),
+        ("tool_call", None),
+        ("tool_call_output", None),
+        ("user_message", second),
+        ("assistant_message", None),
+    ]
 
     _ = path.write_text(
         "".join(

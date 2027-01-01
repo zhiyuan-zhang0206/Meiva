@@ -86,13 +86,12 @@ export function useLiveStream(
             if (file) callbacks.current.onFileChanged(file);
             return;
           }
-          if (frame.type === "item_upsert" && !isTimelinePreview(frame.item)) {
-            const current = lastRevRef.current;
-            if (current === undefined || BigInt(frame.item.rev) > BigInt(current)) {
-              lastRevRef.current = frame.item.rev;
-            }
-          }
+          const rev = frame.type === "run_state" ? frame.replay_head_rev :
+            frame.type === "item_upsert" && !frame.replay && !isTimelinePreview(frame.item) ? frame.rev : undefined;
           callbacks.current.onFrame(frame);
+          if (rev != null && (lastRevRef.current === undefined || BigInt(rev) > BigInt(lastRevRef.current))) {
+            lastRevRef.current = rev;
+          }
         },
         () => {
           attempt = 0;

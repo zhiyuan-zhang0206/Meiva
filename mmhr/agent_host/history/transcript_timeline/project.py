@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -47,6 +47,7 @@ class ProjectedItem:
 class Projected:
     items: tuple[ProjectedItem, ...]
     input_turns: tuple[tuple[str, str], ...] = ()
+    input_offsets: tuple[tuple[int, str], ...] = ()
 
 
 class RecordProjector:
@@ -79,7 +80,7 @@ class RecordProjector:
             )
         )
 
-    def feed(self, entries: Iterable[AnyEntry]) -> Projected:
+    def feed(self, entries: Sequence[AnyEntry]) -> Projected:
         projection = self._projector.feed(entries, release_held=True)
         for observed in projection.turns_observed:
             if observed.origin.value == "input":
@@ -96,6 +97,7 @@ class RecordProjector:
             index = counts.get(draft.order.seq, 0)
             counts[draft.order.seq] = index + 1
             made.append(self._project(draft, index))
+        offsets = {entry.key: entry.order.seq for entry in entries}
         return Projected(
             items=tuple(made),
             input_turns=tuple(
@@ -104,6 +106,11 @@ class RecordProjector:
                 if item.turn is not None
                 and not item.joined_running_turn
                 and item.basis == "wire_id"
+            ),
+            input_offsets=tuple(
+                (offsets[item.entry_key], item.input_key)
+                for item in projection.deliveries
+                if item.basis == "wire_id"
             ),
         )
 

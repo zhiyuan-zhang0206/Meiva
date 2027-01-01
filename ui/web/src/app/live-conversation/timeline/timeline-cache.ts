@@ -6,7 +6,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import type { LiveChatFrame } from "@/lib/transport/host/live";
-import type { AgentRunState } from "@/lib/contracts/types";
+import type { AgentRunState, ItemUpsertFrameWire } from "@/lib/contracts/types";
 import type { TimelinePageV4 } from "@/lib/transport/host/live-wire";
 
 import {
@@ -24,6 +24,8 @@ export interface HistoryCursor {
 
 export interface CachedTimeline {
   readonly itemsById: TimelineStateMap;
+  readonly replayItems?: ReadonlyMap<string, ItemUpsertFrameWire>;
+  readonly settledPreviewTurns?: ReadonlySet<string>;
   readonly historyCursor: HistoryCursor | null;
   // Retained rows stay readable until a tail page replaces them after a stream gap.
   readonly resyncRequired?: true;
@@ -102,10 +104,8 @@ export function reconcileTail(
   }
   return {
     ...tail,
-    itemsById: withoutPreviews(
-      mergeTimelinePage(cached.itemsById, page),
-      (item) => item.turn_id !== tail.run.activeTurnId,
-    ),
+    ...settlePreviews(mergeTimelinePage(cached.itemsById, page), cached.settledPreviewTurns),
+    replayItems: cached.replayItems,
     // Older pages already read stay loaded, so their cursor stands.
     historyCursor: page.next_before_seq == null ? null : cached.historyCursor,
   };
@@ -136,19 +136,49 @@ export function applyLiveFrame(
   }
   if (frame.type === "run_state") {
     const run = runStateOf(frame);
+    let items = cached.itemsById;
+    for (const upsert of cached.replayItems?.values() ?? []) items = applyItemUpsert(items, upsert);
     return {
       ...cached,
       run,
-      itemsById: withoutPreviews(cached.itemsById, (item) => item.turn_id !== run.activeTurnId),
+      replayItems: undefined,
+      ...settlePreviews(items, cached.settledPreviewTurns, frame.preview_turn_ids ?? undefined),
     };
   }
-  if (isTimelinePreview(frame.item) && frame.item.body_state === "unavailable") {
-    return {
-      ...cached,
-      itemsById: withoutPreviews(cached.itemsById, (item) => item.turn_id === frame.item.turn_id),
-    };
+  if (isTimelinePreview(frame.item) && (
+    frame.item.body_state === "unavailable" ||
+    (frame.item.turn_id != null && cached.settledPreviewTurns?.has(frame.item.turn_id))
+  )) {
+    // The replay retires the preview together with the committed rows. An adapter can still
+    // report a preview step after its record closed, until the lane sees the terminal event.
+    return cached;
+  }
+  if (frame.replay) {
+    const replayItems = new Map(cached.replayItems);
+    const previous = replayItems.get(frame.item.item_id);
+    if (!previous || BigInt(previous.rev) <= BigInt(frame.rev)) replayItems.set(frame.item.item_id, frame);
+    return { ...cached, replayItems };
   }
   return { ...cached, itemsById: applyItemUpsert(cached.itemsById, frame) };
+}
+
+function settlePreviews(
+  items: TimelineStateMap,
+  alreadySettled?: ReadonlySet<string>,
+  liveTurns?: readonly string[],
+): Pick<CachedTimeline, "itemsById" | "settledPreviewTurns"> {
+  const retained = liveTurns === undefined ? undefined : new Set(liveTurns);
+  const settled = new Set(alreadySettled);
+  for (const { item } of items.values()) {
+    if (!isTimelinePreview(item) || item.inbox_id == null || item.turn_id == null) continue;
+    const input = items.get(`inbox:${item.inbox_id}`)?.item;
+    if (input?.turn_id != null && input.status !== "pending") settled.add(item.turn_id);
+  }
+  return {
+    itemsById: withoutPreviews(items, (item) => item.turn_id == null ||
+      settled.has(item.turn_id) || (retained !== undefined && !retained.has(item.turn_id))),
+    settledPreviewTurns: retained === undefined ? settled : new Set([...settled].filter((turn) => retained.has(turn))),
+  };
 }
 
 function withoutPreviews(

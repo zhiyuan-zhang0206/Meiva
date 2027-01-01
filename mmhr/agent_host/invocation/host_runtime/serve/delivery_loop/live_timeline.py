@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import takewhile
 from uuid import UUID
@@ -137,6 +137,17 @@ class LiveTimeline:
                 reply_proven=view.drafts.proves_reply(event),
             )
 
+    def place_inputs(self, agent: UUID, view: TurnView, inbox_ids: Collection[int]) -> None:
+        """Reserve live positions for the inbox rows entering this turn."""
+        with _only_shown(agent):
+            for inbox_id in inbox_ids:
+                item_id = f"inbox:{inbox_id}"
+                if item_id not in view.previews:
+                    reference = TimelineItem(
+                        item_id=item_id, kind="user_message", payload="", inbound_id=inbox_id
+                    )
+                    self._publish(agent, self._preview(view, reference))
+
     async def finish(self, agent: UUID, view: TurnView) -> None:
         """Discard the turn's overlay before its record is shown."""
         if view.finished:
@@ -210,6 +221,8 @@ class LiveTimeline:
             session_id=view.provider_turn.session_id,
             provider_turn_id=view.provider_turn.provider_turn_id,
         )
+        if item.inbound_id is not None:
+            write = replace(write, inbox_id=item.inbound_id)
         view.revision += 1
         # Preview sequence orders the overlay after history. Neither it nor the block-local
         # revision is a timeline cursor.

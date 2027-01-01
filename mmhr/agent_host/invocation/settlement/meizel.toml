@@ -8,7 +8,7 @@ exports = ["delivery_projection.py", "delivery_store.py", "model_calls.py", "ope
 "settled_input.py" = ["timeline_display.py"]
 "stop_note.py" = ["open_turn.py", "projection_store.py", "settled_input.py", "timeline_display.py"]
 "timeline_display.py" = ["projection_store.py"]
-"turn_rows.py" = ["projection_store.py", "timeline_display.py"]
+"turn_rows.py" = ["delivery_store.py", "projection_store.py", "timeline_display.py"]
 
 [purity]
 "__init__.py" = "strict"

@@ -15,14 +15,22 @@ import pytest
 from pydantic import TypeAdapter
 
 from base.api_contracts.conversation.inbox.inbox_delivery import InboxDelivery
+from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline.timeline_v4 import (
     FileChangedFrame,
     ItemUpsertFrame,
     RunStateFrame,
     TimelineItemStatus,
+    TimelineItemV4,
     TimelineStreamFrame,
 )
-from base.api_contracts.harness.arp.events import SessionFailed, TurnCompleted, TurnFaulted
+from base.api_contracts.harness.arp.events import (
+    SessionFailed,
+    TimelineItemAdded,
+    TurnCompleted,
+    TurnFaulted,
+)
+from base.api_contracts.harness.values import TimelineItem
 from base.api_contracts.host.capabilities.host_capability_wire.agents.self import ReadSelfTimeline
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
@@ -50,8 +58,8 @@ from mmhr.agent_host.invocation.tests.delivery_fixture import (
     wait_for,
     wait_found,
 )
-from mmhr.domain.inbox.host_write import OriginPrincipal
-from mmhr.domain.peer_contract.tests.ids import AGENT
+from mmhr.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from mmhr.domain.peer_contract.tests.ids import AGENT, OTHER_AGENT
 from mmhr.domain.timeline.v4_store import TimelineStoreV4
 from mmhr.domain.to_user.file_watch import WatchedDocument, WatchTarget
 from mmhr.domain.to_user.host_workspace import HostFileTarget
@@ -154,7 +162,15 @@ async def _until(frames: AsyncIterator[bytes], *runs: RunStateFrame) -> int:
             if isinstance(frame, ItemUpsertFrame) and raw.startswith(b"id: "):
                 rev = max(rev, int(frame.rev))
             if isinstance(frame, RunStateFrame):
-                run = frame.model_copy(update={"turn_started_at": None})
+                assert frame.replay_head_rev is not None
+                rev = max(rev, int(frame.replay_head_rev))
+                run = frame.model_copy(
+                    update={
+                        "turn_started_at": None,
+                        "replay_head_rev": None,
+                        "preview_turn_ids": None,
+                    }
+                )
                 # A turn's start follows once its record is written.
                 if run.run_status == "running" and (
                     frame.turn_started_at is None or run not in runs
@@ -205,14 +221,27 @@ async def test_a_page_that_reconnects_after_the_host_was_killed_learns_the_turn_
             _ = await _until(frames, _IDLE)
 
 
-async def test_a_page_sees_steer_pickup_before_the_turn_is_projected(tmp_path: Path) -> None:
+@pytest.mark.parametrize("harness", list(Harness))
+async def test_a_page_sees_steer_pickup_before_the_turn_is_projected(
+    tmp_path: Path, harness: Harness
+) -> None:
     wake = asyncio.Event()
-    host = _Host(delivery_writes(tmp_path.resolve(), wake), wake, Harness.ANTIGRAVITY)
+    host = _Host(delivery_writes(tmp_path.resolve(), wake), wake, harness)
     async with host.serve(), host.conversation.open_local(AGENT, after_rev=0) as frames:
         _ = await _until(frames, _IDLE)
         first = accept(host.writes, "go", InboxDelivery.STEER)
         _ = await _until(frames, _running(_FIRST, first))
-        queued = accept(host.writes, "wait", InboxDelivery.QUEUE)
+        await _work(host, "before")
+        queued = host.writes.accept(
+            InboundRequest(
+                AGENT,
+                OriginPrincipal(f"agent:{OTHER_AGENT}"),
+                OperationKey("queued-peer"),
+                InboxKind.PEER,
+                "Wait for context",
+                delivery=InboxDelivery.QUEUE,
+            )
+        ).receipt.inbox_id
         steered = accept(host.writes, "follow up", InboxDelivery.STEER)
 
         def offered() -> str | None:
@@ -243,6 +272,35 @@ async def test_a_page_sees_steer_pickup_before_the_turn_is_projected(tmp_path: P
             steered,
             waiting,
         }
+
+        await _work(host, "after")
+        _ = await _preview_rows(frames, "after")
+        async with host.conversation.open_local(AGENT, after_rev=host.head_rev()) as reconnected:
+            previews = await _preview_rows(reconnected, "after")
+        assert [
+            (item.payload, item.inbox_id)
+            for item in sorted(previews, key=lambda item: int(item.seq))
+        ] == [("", first), ("before", None), ("", queued), ("", steered), ("after", None)]
+
+
+async def _work(host: _Host, name: str) -> None:
+    await host.session._events.put(
+        TimelineItemAdded(_TURN, TimelineItem(item_id=name, kind="reasoning", payload=name))
+    )
+
+
+async def _preview_rows(frames: AsyncIterator[bytes], through: str) -> list[TimelineItemV4]:
+    rows: list[TimelineItemV4] = []
+    async with asyncio.timeout(5):
+        async for raw in frames:
+            if raw.startswith(b":"):
+                continue
+            frame = _FRAME.validate_json(raw.split(b"data: ", 1)[1])
+            if isinstance(frame, ItemUpsertFrame) and frame.item.item_id.startswith("preview:"):
+                rows.append(frame.item)
+                if frame.item.payload == through:
+                    break
+    return rows
 
 
 async def _heard(frames: AsyncIterator[bytes], *expected: int) -> None:

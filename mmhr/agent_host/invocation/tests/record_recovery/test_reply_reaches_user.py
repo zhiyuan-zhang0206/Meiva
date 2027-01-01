@@ -40,6 +40,7 @@ from mmhr.agent_host.invocation.projected_turn import observe_meiva_turn
 from mmhr.agent_host.invocation.settlement.delivery_projection import (
     RecordProfile,
     meiva_evidence,
+    write_projection,
 )
 from mmhr.agent_host.invocation.settlement.delivery_store import (
     combined_input_key,
@@ -49,6 +50,7 @@ from mmhr.agent_host.invocation.settlement.projection_store import (
     read_projected_turn_for_inbox,
 )
 from mmhr.domain.inbox.host_write import InboundRequest, OperationKey, OriginPrincipal
+from mmhr.domain.timeline.v4_store import TimelineStoreV4
 
 from .claude_record_fixture import (
     AGENT,
@@ -448,3 +450,57 @@ async def test_the_meiva_harness_is_asked_by_the_same_rule(
             record_time(),
         )
     assert _requests(writes) == asked
+
+
+async def test_checkpoint_places_peer_and_user_inputs_between_work(tmp_path: Path) -> None:
+    writes = record_host(tmp_path.resolve(), QueuedLane())
+    receipts = tuple(
+        writes.accept(request).receipt
+        for request in (from_user("Start"), from_peer("Peer note"), from_user("Steer"))
+    )
+    first, peer, user = (receipt.inbox_id for receipt in receipts)
+    turn = CommittedTurn(
+        ref=TurnRef(session_id=str(AGENT), turn_id="2", checkpoint_id="checkpoint"),
+        status="completed",
+        started_at=record_time(),
+        ended_at=record_time(),
+        inputs=tuple(
+            CommittedInput(
+                input_key=receipt.inbox_operation_id,
+                input_uuid=UUID(input_uuid(receipt.inbox_operation_id)),
+                inbox_id=receipt.inbox_id,
+            )
+            for receipt in receipts
+        ),
+        reply="Done",
+        items=(
+            TimelineItem(item_id="first", kind="user_message", inbound_id=first, payload="Start"),
+            TimelineItem(item_id="a", kind="reasoning", payload="First step"),
+            TimelineItem(item_id="peer", kind="user_message", inbound_id=peer, payload="Peer note"),
+            TimelineItem(item_id="b", kind="reasoning", payload="Second step"),
+            TimelineItem(item_id="user", kind="user_message", inbound_id=user, payload="Steer"),
+            TimelineItem(item_id="reply", kind="assistant_message", payload="Done"),
+        ),
+        context=None,
+    )
+    with writes.local_turn_transaction(AGENT, write=True) as (conn, _):
+        store = TimelineStoreV4()
+        _, before = store.head_cursor(conn)
+        _ = write_projection(
+            conn, observe_meiva_turn(turn), meiva_evidence(turn), now=record_time()
+        )
+        settled = store.read_page(conn).items
+        assert [(row.kind.value, row.inbox_id) for row in settled] == [
+            ("user_message", first),
+            ("reasoning", None),
+            ("system_note", peer),
+            ("reasoning", None),
+            ("user_message", user),
+            ("assistant_message", None),
+        ]
+        assert store.read_page(conn, before_seq=int(settled[3].seq)).items == settled[:3]
+        assert store.read_page(conn, after_seq=int(settled[2].seq)).items == settled[3:]
+        revisions = store.read_changes_since(conn, before).items
+        assert {row.item_id: row.seq for row in revisions} == {
+            row.item_id: row.seq for row in settled
+        }

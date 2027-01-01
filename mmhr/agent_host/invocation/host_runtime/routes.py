@@ -521,7 +521,12 @@ class LocalRoutes(UserRouteActions):
         result, item, label_prompt = await asyncio.to_thread(commit)
         if result.inserted:
             if self.watch is not None and item is not None:
-                self.watch.publish_upsert(agent, item)
+                if item.turn_id is None:
+                    self.watch.publish_upsert(agent, item)
+                else:
+                    # A fast turn may have settled before the send read its row. Publish that
+                    # row with the rest of the record instead of overtaking its replay.
+                    self.watch.changed(agent)
             if self.on_user_send is not None:
                 await asyncio.to_thread(self.on_user_send, agent)
             if self.auto_label is not None and label_prompt is not None:

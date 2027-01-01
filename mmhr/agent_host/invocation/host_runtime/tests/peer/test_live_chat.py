@@ -145,7 +145,8 @@ async def test_reconnect_replay_and_resync() -> None:
 
     async with streams.subscribe(_AGENT, authorize, after_rev=4, read_replay=replay_ok) as frames:
         raw = await asyncio.wait_for(anext(frames), 1)
-        assert b"id: 5\nevent: item_upsert\n" in raw
+        assert raw.startswith(b"event: item_upsert\n") and b'"replay":true' in raw
+        assert (await asyncio.wait_for(anext(frames), 1)).startswith(b"id: 5\nevent: run_state")
 
     async def replay_behind(_after_rev: int) -> ConversationReplay:
         return ConversationReplay(TimelineChangesResult(300, 500, (), "cursor_behind"), (_IDLE,))
@@ -217,10 +218,11 @@ async def test_every_stream_starts_with_the_run_state_and_follows_its_changes() 
         database.run = _RUNNING
         streams.changed(_AGENT)
         assert await _next(frames) == ("running", "turn-1")
-        # A change that leaves the run state as it was does not repeat it.
+        # A replay closes its batch even when the running turn has not changed.
         _ = database.write("step")
         streams.changed(_AGENT)
         assert await _next(frames) == ("row", "step")
+        assert await _next(frames) == ("running", "turn-1")
         database.run = _IDLE
         streams.changed(_AGENT)
         assert await _next(frames) == ("idle", "None")
@@ -302,10 +304,12 @@ async def test_preview_reconnect_recovers_activity_without_advancing_the_record_
     streams.publish_delta(_AGENT, reply.item_id, reply.rev, "typing")
     streams.publish_upsert(_AGENT, step)
     async with streams.subscribe(_AGENT, authorize, after_rev=0, read_replay=replay) as frames:
-        assert b"event: run_state" in await asyncio.wait_for(anext(frames), 1)
         for text in (b"typing", b"worked"):
             raw = await asyncio.wait_for(anext(frames), 1)
             assert raw.startswith(b"event: item_upsert\n") and text in raw
+            assert b'"replay":true' in raw
+        first = await asyncio.wait_for(anext(frames), 1)
+        assert b'"replay_head_rev":"0"' in first and b'"preview_turn_ids":["turn-1"]' in first
         streams.publish_upsert(
             _AGENT,
             reply.model_copy(
@@ -317,8 +321,11 @@ async def test_preview_reconnect_recovers_activity_without_advancing_the_record_
         )
         assert b'"body_state":"unavailable"' in await asyncio.wait_for(anext(frames), 1)
         streams.changed(_AGENT)
-        assert b"id: 1\nevent: item_upsert\n" in await asyncio.wait_for(anext(frames), 1)
-        assert b"event: run_state" in await asyncio.wait_for(anext(frames), 1)
+        committed = await asyncio.wait_for(anext(frames), 1)
+        assert committed.startswith(b"event: item_upsert\n") and b'"replay":true' in committed
+        final = await asyncio.wait_for(anext(frames), 1)
+        assert final.startswith(b"id: 1\nevent: run_state")
+        assert b'"replay_head_rev":"1"' in final and b'"preview_turn_ids":[]' in final
     assert read_cursors == [0, 0]
 
     async def idle(after_rev: int) -> ConversationReplay:

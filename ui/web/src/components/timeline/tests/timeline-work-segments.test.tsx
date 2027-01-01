@@ -38,6 +38,29 @@ it("keeps a running trailing work block live instead of rendering Worked followe
   expect(screen.queryByTestId("pending-live-activity-window")).toBeNull();
 });
 
+it("shows a waiting peer after work and keeps a consumed peer in the work block", () => {
+  const input = makeItem({ item_id: "inbox:1", kind: "user_message", source: "user", payload: "Start" });
+  const before = makeItem({ item_id: "before", kind: "reasoning", payload: "First step" });
+  const peer = makeItem({
+    item_id: "inbox:2", kind: "system_note", note_type: "peer_message", payload: "Peer note",
+    status: "pending", inbound_id: 2,
+  });
+  const after = makeItem({ item_id: "after", kind: "reasoning", payload: "Second step" });
+  const { container, rerender } = render(<TimelineView
+    items={[input, before, after, { ...peer, waiting_input: true }]} turnActive
+  />);
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+  expect(container.querySelector('[data-item-id="inbox:2"]')).toBeTruthy();
+  const work = screen.getByTestId("turn-toggle");
+  expect(work.compareDocumentPosition(container.querySelector('[data-item-id="inbox:2"]')!) &
+    Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  rerender(<TimelineView items={[input, before, { ...peer, status: "completed" }, after]} turnActive />);
+  expect(container.querySelector('[data-item-id="inbox:2"]')).toBeNull();
+  expect(screen.getAllByTestId("turn-toggle")).toHaveLength(1);
+});
+
+
 it("counts a trailing work block without a message or a timed step from the turn's start, and only once it is known", () => {
   const turnStart = "2026-12-21T07:59:30Z";
   const items = [

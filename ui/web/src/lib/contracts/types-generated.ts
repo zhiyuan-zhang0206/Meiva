@@ -322,6 +322,7 @@ export interface components {
             rev: string;
             item: components["schemas"]["TimelineItemV4"];
             delta_seq?: number | null;
+            replay?: true | null;
         };
         LabelResult: {
             agent: string;
@@ -527,6 +528,8 @@ export interface components {
             run_status: "running" | "idle" | "unavailable";
             turn_started_at?: string | null;
             active_turn_inbox_ids?: number[] | null;
+            replay_head_rev?: string | null;
+            preview_turn_ids?: string[] | null;
         };
         ScheduleDeleteReply: {
             status: "deleted";

@@ -112,7 +112,7 @@ class ReplyFault(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class TurnEvidencePlan:
-    work_steps: tuple[TimelineItem, ...]
+    items: tuple[TimelineItem, ...]
     has_reply: bool
     reply_mode: ReplyMode
     reply_text: str | None = None
@@ -122,8 +122,12 @@ class TurnEvidencePlan:
     # The record does not tell now what there is to show.
     missing: bool = False
 
+    @property
+    def work_steps(self) -> tuple[TimelineItem, ...]:
+        return tuple(item for item in self.items if item.kind != "user_message")
 
-NO_EVIDENCE = TurnEvidencePlan(work_steps=(), has_reply=False, reply_mode="prefix")
+
+NO_EVIDENCE = TurnEvidencePlan(items=(), has_reply=False, reply_mode="prefix")
 
 
 def external_evidence(
@@ -209,7 +213,7 @@ def meiva_evidence(committed: CommittedTurn | None) -> TurnEvidencePlan:
     marked = last is not None and last.kind == "assistant_message" and last.explicit_visibility
     closing = (last.payload,) if last is not None and marked else ()
     return TurnEvidencePlan(
-        work,
+        committed.items,
         committed.reply is not None,
         "naive",
         committed.reply,
@@ -433,7 +437,7 @@ def _write_rows(
         write_status_row(conn, turn, place)
         write_step_rows(conn, turn, steps, place)
         shown = write_reply(place) if publish else turn
-        order_projected_rows(conn, shown, evidence.work_steps, reply_step_id)
+        order_projected_rows(conn, shown, evidence.items, reply_step_id)
         return shown
 
     shown = around_open_rows(conn, write_all)

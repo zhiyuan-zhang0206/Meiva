@@ -437,7 +437,12 @@ def read_agy_turn_reply_with_work(
     bound = replace(relative[0], fields={**relative[0].fields, ROW_KEY: primary})
     selected = (bound, *_sealed_work_rows(relative, attributed, analysis.session_id))
     return project_reply(_planner_blocks(planners)), project_work_record(
-        "antigravity", primary, selected, offset=turn.start, settled_tools_only=True
+        "antigravity",
+        primary,
+        selected,
+        offset=turn.start,
+        settled_tools_only=True,
+        input_offsets=tuple(zip(turn.steered_offsets, turn.turn.inputs[1:], strict=True)),
     )
 
 

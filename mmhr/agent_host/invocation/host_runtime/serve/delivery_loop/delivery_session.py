@@ -47,6 +47,7 @@ class Terminal:
     cancelled: bool = False
     # When the Host saw the turn start.
     began: datetime | None = None
+    view: TurnView | None = None
 
 
 class SessionDriver(Protocol):
@@ -309,7 +310,9 @@ class AgentLane:
             keys = frozenset(
                 key for key in active.keys if not key.startswith(CONTEXT_WINDOW_KEY_PREFIX)
             )
-            terminal = Terminal(event, active.turn, keys, active.cancelled, active.started)
+            terminal = Terminal(
+                event, active.turn, keys, active.cancelled, active.started, active.view
+            )
         self.terminals.append(terminal)
 
     def pending_handoff(self) -> HostInboundFact | None:
