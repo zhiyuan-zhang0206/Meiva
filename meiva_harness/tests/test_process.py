@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
+from langchain_openai import ChatOpenAI
 
 from base.api_contracts.harness.arp.commands import HarnessInput
 from base.api_contracts.harness.arp.events import (
@@ -338,6 +339,27 @@ def test_the_turn_model_caches_for_the_agents_lifetime_setting(
     )
     assert isinstance(llm, ChatAnthropic)
     assert llm.model_kwargs["cache_control"] == {"type": "ephemeral", "ttl": ttl}
+
+
+def test_grok_cache_route_follows_the_hosted_conversation(tmp_path: Path) -> None:
+    spec = _spec_with_settings(
+        tmp_path / "grok",
+        credentials={"XAI_API_KEY": "fixture-grok-key"},
+        settings={"llm_model": "grok-4.7"},
+    ).model_copy(update={"model": "grok-4.7"})
+    catalog = build_model_catalog(home=spec.meiva_home)
+
+    def route(launch: HarnessLaunchSpec) -> str:
+        llm = bind_harness_model(launch, build_slices(launch.settings), catalog)
+        assert isinstance(llm, ChatOpenAI)
+        assert llm.reasoning == {"effort": "high", "summary": "auto"}
+        assert llm.default_headers is not None
+        return llm.default_headers["x-grok-conv-id"]
+
+    same = route(spec)
+    assert same == route(spec)
+    assert same != spec.thread_id
+    assert same != route(spec.model_copy(update={"thread_id": "next-thread"}))
 
 
 @pytest.mark.parametrize(

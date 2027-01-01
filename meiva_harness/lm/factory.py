@@ -13,6 +13,7 @@ Current provider matrix:
 | `deepseek-*` | DeepSeek  | `langchain-anthropic`      | `DEEPSEEK_API_KEY`  | `https://api.deepseek.com/anthropic` |
 | `gemini-*`   | Google    | `langchain-google-genai`   | `GEMINI_API_KEY`    | (default)                         |
 | `gpt-*`      | OpenAI    | `langchain-openai`         | `OPENAI_API_KEY`    | (default)                         |
+| `grok-*`     | Grok      | `langchain-openai`         | `XAI_API_KEY`       | `https://api.grok.com/v1`         |
 | `mimo-*`     | Xiaomi    | `ReasoningContentChatModel`| `MIMO_API_KEY`      | `https://api.xiaomimimo.com/v1`   |
 | `kimi-*`     | Moonshot  | `langchain-moonshot`        | `MOONSHOT_API_KEY`  | (default)                         |
 | `glm-*`      | Zhipu     | `ReasoningContentChatModel`| `GLM_API_KEY`       | `https://open.bigmodel.cn/api/paas/v4` |
@@ -327,6 +328,7 @@ def build_chat_model_bound(
     base_url: str | None = None,
     overrides: ModelOverrides,
     cache_ttl: PromptCacheTtl = "5m",
+    prompt_cache_key: str | None = None,
     meter: bool = True,
     catalog: ModelCatalog,
     keys: ProviderKeys,
@@ -336,6 +338,7 @@ def build_chat_model_bound(
 
     `cache_ttl` is the Anthropic prompt-cache lifetime. The turn model passes the agent's
     `claude_cache_ttl`; every other caller sends its prefix once and keeps the cheaper "5m".
+    `prompt_cache_key` is a conversation-scoped affinity key for providers that accept one.
     """
     # Process tests can inject a fake chat model via MEIVA_LLM_OVERRIDE;
     # if set, warn loudly — a dev accidentally leaving it in .env would route
@@ -401,6 +404,7 @@ def build_chat_model_bound(
                     base_url=base_url,
                     overrides=overrides,
                     cache_ttl=cache_ttl,
+                    prompt_cache_key=prompt_cache_key,
                     thinking_budget_tokens=resolve_setting(
                         "claude_thinking_budget_tokens",
                         model=model,

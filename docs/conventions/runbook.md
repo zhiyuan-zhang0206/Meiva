@@ -572,6 +572,7 @@ the sidecar too when it uses the rotated key:
 |---|---|
 | `ANTHROPIC_API_KEY` | console.anthropic.com -> API keys |
 | `OPENAI_API_KEY` | platform.openai.com -> API keys |
+| `XAI_API_KEY` | [Grok API Console](https://console.x.ai/) -> API keys |
 | `GEMINI_API_KEY` | aistudio.google.com -> API keys |
 | `DEEPSEEK_API_KEY` | platform.deepseek.com -> API keys |
 | `GLM_API_KEY` | open.bigmodel.cn -> API keys |

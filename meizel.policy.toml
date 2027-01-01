@@ -277,6 +277,7 @@ peer-request-owners = ["mmhr/fleet/ask.py", "mmhr/fleet/agents/agent_message_htt
 "meiva_harness/lm/providers/anthropic/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/deepseek/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/google/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
+"meiva_harness/lm/providers/grok/provider.py" = "LM provider registration surface: chat-model types are annotation-only on the exec-child boot path."
 "meiva_harness/lm/providers/moonshot/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/openai/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."
 "meiva_harness/lm/providers/xiaomi/provider.py" = "LM provider registration surface: the chat-model stack is a heavy import on the exec-child boot path, which never uses the type (annotation-only references)."

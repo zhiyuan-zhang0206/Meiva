@@ -58,6 +58,9 @@ def test_model_catalog_cli_does_not_import_the_sdk(tmp_path: Path) -> None:
 
     assert "deepseek-flash" in result.models
     assert result.credentials["deepseek-flash"] == "DEEPSEEK_API_KEY"
+    for model in ("grok-4.7", "grok-5-beta"):
+        assert model in result.models
+        assert result.credentials[model] == "XAI_API_KEY"
 
 
 def test_understand_cli_reaches_the_provider_without_importing_the_sdk(tmp_path: Path) -> None:

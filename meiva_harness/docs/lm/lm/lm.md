@@ -13,6 +13,7 @@
 | `deepseek-` | ChatAnthropic (Anthropic-compat endpoint) | DEEPSEEK_API_KEY |
 | `gemini-` | ChatGoogleGenerativeAI | GEMINI_API_KEY |
 | `gpt-` | ChatOpenAI (Responses API) | OPENAI_API_KEY |
+| `grok-` | ChatOpenAI (Responses API) | XAI_API_KEY |
 | `mimo-` | ReasoningContentChatModel (Xiaomi) | MIMO_API_KEY |
 | `kimi-` | ChatMoonshot (`langchain-moonshot`) | MOONSHOT_API_KEY |
 | `glm-` | ReasoningContentChatModel (Zhipu) | GLM_API_KEY |
@@ -32,7 +33,7 @@ LangChain types `AIMessage(Chunk).content` weakly as `str | list[str | dict[str,
 - `reasoning_tokens()` — the provider's count preferred, else char estimates.
 
 ### stop classification (`stop.py`)
-- `classify_stop(..., stops=catalog.stops)` → `StopCategory` (NORMAL/TRUNCATED/UNEXPECTED/CORRUPTED) by `model_provider`; provider bindings declare four client-class keys for eight providers (anthropic ← claude+deepseek, openai ← gpt+mimo+glm+qwen, google_genai, moonshot). TRUNCATED retries with raised max_tokens; an unregistered provider key fails.
+- `classify_stop(..., stops=catalog.stops)` → `StopCategory` (NORMAL/TRUNCATED/UNEXPECTED/CORRUPTED) by `model_provider`; provider bindings declare four client-class keys for nine providers (anthropic ← claude+deepseek, openai ← gpt+grok+mimo+glm+qwen, google_genai, moonshot). TRUNCATED retries with raised max_tokens; an unregistered provider key fails.
 
 ### billing (`usage.py` + `pricing/__init__.py` + `pricing_catalog_archive.json`) — [LLM Billing Catalog](../../../../base/lm/pricing/docs/pricing.md)
 - `usage/` prices each completed provider call and reports it to the Host's usage ledger and the process log. Core/provider manufacturer resolution and catalog pricing are centralized so call sites provide the response, usage kind and their explicit catalog.

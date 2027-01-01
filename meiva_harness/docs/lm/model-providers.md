@@ -61,6 +61,7 @@ The built-in set, all always installed:
 | `anthropic` | `claude-` | `HistorySafeChatAnthropic` | `anthropic` (`anthropic`) |
 | `deepseek` | `deepseek-` | `DeepSeekChatModel` | `anthropic` (`anthropic`); schema output uses `openai` (`openai`) |
 | `google` | `gemini-` | `GeminiChat` | `google` (`google_genai`) |
+| `grok` | `grok-` | `OpenAIChat` Responses API | `openai` (`openai`) |
 | `moonshot` | `kimi-` | `MoonshotChat` | `moonshot` (`moonshot`) |
 | `openai` | `gpt-` | `OpenAIChat` Responses API | `openai` (`openai`) |
 | `xiaomi` | `mimo-` | `ReasoningContentChatModel` | `openai` (`openai`) |
@@ -68,7 +69,8 @@ The built-in set, all always installed:
 
 Stop vocabulary is client-class scoped, not model-prefix scoped. The
 `model_provider` value emitted by `ChatAnthropic` is `anthropic`, so the
-Anthropic registration also classifies DeepSeek. `ReasoningContentChatModel`
+Anthropic registration also classifies DeepSeek. The OpenAI registration
+also classifies Grok, which uses `OpenAIChat`. `ReasoningContentChatModel`
 subclasses `ChatOpenAI`, so the OpenAI registration also classifies Alibaba,
 Xiaomi, and Zhipu. A binding that reuses one of those clients omits
 `stop_spec`; a client with a distinct emitted key owns one registration.
@@ -171,7 +173,7 @@ adding a provider.
   ships the contract and the all-installed set, not fallback providers.
 - **Tests:** `meiva_harness/lm/providers/tests` locks the exact prefix set; contract tests
   lock duplicate/nested-prefix rejection, immediate model visibility,
-  all 67 model/vendor mappings, stop-vocabulary
+  model/vendor mappings, stop-vocabulary
   ownership, and model views.
 
 ## Alternatives rejected

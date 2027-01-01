@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "catalog_version": "2026-12-22-gemini-helium",
+  "catalog_version": "2027-01-01-grok",
   "currency": "USD",
   "unit_tokens": 1000000,
   "models": {
@@ -2317,6 +2317,73 @@
                 "input": "0",
                 "cache_read": "0",
                 "output": "0"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "grok-4.7": {
+      "vendor": "grok",
+      "source_url": "https://docs.grok.com/developers/pricing",
+      "source_checked_at": "2027-01-01",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 199999,
+              "rates": {
+                "input": "2",
+                "cache_read": "0.50",
+                "output": "6"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 200000,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "4",
+                "cache_read": "1",
+                "output": "12"
+              },
+              "utc_daily_overrides": []
+            }
+          ]
+        }
+      ]
+    },
+    "grok-5-beta": {
+      "vendor": "grok",
+      "source_url": "https://docs.grok.com/developers/models/grok-5-beta",
+      "source_checked_at": "2027-01-01",
+      "effective_time_note": "The published beta rates are 50% off list price. The provider has not announced an end date for beta pricing.",
+      "periods": [
+        {
+          "effective_from": null,
+          "effective_until": null,
+          "tiers": [
+            {
+              "input_tokens_min": 0,
+              "input_tokens_max": 255999,
+              "rates": {
+                "input": "1",
+                "cache_read": "0.10",
+                "output": "3"
+              },
+              "utc_daily_overrides": []
+            },
+            {
+              "input_tokens_min": 256000,
+              "input_tokens_max": null,
+              "rates": {
+                "input": "2",
+                "cache_read": "0.20",
+                "output": "6"
               },
               "utc_daily_overrides": []
             }

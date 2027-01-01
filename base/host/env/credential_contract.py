@@ -38,6 +38,7 @@ CREDENTIAL_NAMES: Final[frozenset[str]] = frozenset(
         "NACE_API_KEY",
         "OPENAI_API_KEY",
         "TYPESAFE_API_KEY",
+        "XAI_API_KEY",
     }
 )
 

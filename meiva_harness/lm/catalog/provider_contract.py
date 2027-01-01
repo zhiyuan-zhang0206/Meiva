@@ -71,6 +71,8 @@ class BuildContext:
     overrides: ModelOverrides | None = None
     # A one-shot call never re-reads its prefix, so only a conversation asks for "1h".
     cache_ttl: PromptCacheTtl = "5m"
+    # An opaque cache-affinity key, scoped to a resident conversation.
+    prompt_cache_key: str | None = None
 
 
 def _empty_file_size_limits() -> dict[str, int]:

@@ -1,5 +1,5 @@
 # meiva:note
-# `ModelTuning` field names match the agent setting fields in `base/host/env/agent_slices.py` one-for-one except the three compaction thresholds, which only a model sets, with `DEFAULT_TUNING` fully populated as the shared floor and `None` serving as the topology-independent unset sentinel across `explain_setting` and `resolve_setting` (`shared-default < model-default < explicit`). `validate_models` and `validate_spec` require `attach_modalities` to be a subset of `media_types`, require `sdk_hidden_members` entries to be dotted paths under `meiva` and `sdk_doc_style` to be a plain identifier, require every spawnable model to declare `context_window`, `knowledge_cutoff`, `effort_levels`, a current price, a concrete `tuning.reasoning_effort` within `effort_levels`, and `max_output_tokens` on Anthropic-protocol bindings, and require acyclic `superseded_by` chains, valid `fast_of` standard targets, and non-spawnable `unavailable_fallback` sources pointing to spawnable replacements. `resolve_available_model` settles a withdrawn model to its declared fallback in one hop.
+# `ModelTuning` field names match the agent setting fields in `base/host/env/agent_slices.py` one-for-one except the three compaction thresholds, which only a model sets, with `DEFAULT_TUNING` fully populated as the shared floor and `None` serving as the topology-independent unset sentinel across `explain_setting` and `resolve_setting` (`shared-default < model-default < explicit`). `validate_models` and `validate_spec` require `attach_modalities` to be a subset of `media_types`, require `sdk_hidden_members` entries to be dotted paths under `meiva` and `sdk_doc_style` to be a plain identifier, require every spawnable model to declare `context_window`, `effort_levels`, a current price, a concrete `tuning.reasoning_effort` within `effort_levels`, and `max_output_tokens` on Anthropic-protocol bindings, and require acyclic `superseded_by` chains, valid `fast_of` standard targets, and non-spawnable `unavailable_fallback` sources pointing to spawnable replacements. `resolve_available_model` settles a withdrawn model to its declared fallback in one hop.
 # meiva:link meiva_harness/docs/lm/model-configuration.md
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ class ModelSpec:
     superseded_by: str | None = None
     context_window: int | None = None
     max_output_tokens: int | None = None
-    knowledge_cutoff: str | None = None
+    knowledge_cutoff: str | None = None  # Omitted when the vendor has not published it.
     model_identity: str | None = None
     effort_levels: tuple[str, ...] | None = None
     extended_thinking_only: bool = False
@@ -115,7 +115,6 @@ class ModelSpec:
             return
         facts = {
             "context_window": spec.context_window,
-            "knowledge_cutoff": spec.knowledge_cutoff,
             "effort_levels": spec.effort_levels,
         }
         missing = [fact for fact, value in facts.items() if value is None]
