@@ -9,7 +9,10 @@ Every visible delivery costs the human attention, including a queued message
 that creates an unread indicator. Apply the core user-attention test first;
 queue versus push and recipient routing come after that decision.
 
-The core prompt gives every agent the user interruption boundary. Use the
+The core prompt owns that test, under `When to surface to the user`: after a wake
+that was not the human's, a message is shown when it changes what the user expects
+or completes what they asked for. Progress they already expect waits in the steps
+and `to_user.md` until they look. Use the
 [Fleet peer reporting contract](../meiva-fleet/SKILL.md#peer-reporting-contract)
 for peer reporting and cadence.
 
@@ -22,11 +25,7 @@ and questions retain pending answers. Neither needs a separate notification call
 ## Delivery and aggregation
 
 Each publication appends history, and each Ask preserves its own answer. Preserve
-unread information and deliver each substantive user result once. Preserve direct
-human answers, usable requested results, important new facts, changed promises,
-adverse outcomes and corrections to conclusions the user relied on. Keep routine
-progress, such as waiting for CI when the recipient has no action to take, in the
-working record.
+unread information and deliver each substantive user result once.
 
 ## A direct reply is the user responding
 
@@ -52,6 +51,6 @@ A push is out-of-band delivery to wherever the human actually is; find the chann
 
 ## Checking instruction changes
 
-Check both routine-noise suppression and important result retention. Static
-prompt checks and manual scenario review establish instruction coverage, not
-model adherence or production behavior rates.
+Check that expected progress stays hidden and that a result which changes the
+user's expectation is shown. Static prompt checks and manual scenario review
+establish instruction coverage, not model adherence or production behavior rates.

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from base.agents.messages.reply_intent import DISPLAY_TO_USER, HIDE_FROM_USER
+from base.agents.to_user.models import DOCUMENT_FILENAME
 from base.api_contracts.runtime.agent.agent_contract import Harness
 from mmhr.agent_host.invocation.composer.guidelines import startup_guidelines
 from mmhr.agent_host.invocation.provider.tests.prompt_fixture import prompt_settings
@@ -37,12 +38,26 @@ def test_peer_reporting_in_the_startup_prompt_requires_a_reason_to_wake_the_reci
 
 
 @pytest.mark.parametrize("harness", list(Harness))
-def test_a_finished_result_is_not_held_back_for_the_others(harness: Harness) -> None:
+def test_a_message_after_another_wake_is_measured_against_what_the_user_expects(
+    harness: Harness,
+) -> None:
     text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
     rules = text.split("## When to surface to the user")[1].split("\n# ")[0]
-    assert "as soon as it stands on its own, also when a peer did the work" in rules
-    assert "Do not hold a finished result back" in rules
-    assert "when all of it is finished" not in rules
+    anchor = next(line for line in rules.splitlines() if "what the user expects now" in line)
+    assert all(part in anchor for part in ("request", "doubts", "last displayed message"))
+    whole, changed, urgent = (line for line in rules.splitlines() if line[:1].isdigit())
+    assert "finished as a whole" in whole
+    assert "believe or expect has changed" in changed
+    assert "only they can take" in urgent
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_expected_progress_goes_where_the_user_looks_for_it(harness: Harness) -> None:
+    text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
+    rules = text.split("## When to surface to the user")[1].split("\n# ")[0]
+    expected = next(line for line in rules.splitlines() if line.startswith("Progress they already"))
+    assert "`meiva.ui.set_steps`" in expected and f"`{DOCUMENT_FILENAME}`" in expected
+    assert "finished result back" not in rules
 
 
 def test_a_reply_is_kept_short_unless_the_agent_is_set_otherwise() -> None:

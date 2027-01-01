@@ -129,7 +129,8 @@ Capabilities rather than standing as its own section.
   report in the final answer.
 - **Core communication policy** — `mmhr/agent_host/invocation/composer/guidelines.py` writes the visibility
   syntax and the shared user-attention policy: what woke the Agent decides, and after any wake but a
-  human's only three kinds of message are shown. `fast_acknowledgement` (cluster default `False`,
+  human's only a finished request, a changed expectation or an urgent or user-only step is shown
+  ([why](../../../docs/decisions/engineering/notifications/2027-01-02-show-what-changes-the-users-expectation.md)). `fast_acknowledgement` (cluster default `False`,
   per-agent `config_overlay` override) adds a short confirmation. Load `reduce-context-switch-for-human` for detailed procedures.
 
 - **Memory behavior** — the `_MEMORY_DISCIPLINE` rule, on by default via `prompt_memory_behavior_enabled`:
@@ -317,11 +318,11 @@ be independently useful, without watching tools execute
 or reconstructing internal steps. State what changed, why it matters to the
 user and any needed action or unresolved limitation.
 
-The shared user-attention policy identifies the actual trigger, establishes user
-benefit, then selects recipient and visibility. Completion, errors, a standing role
-or no delegator do not independently require user delivery. Requested answers and
-usable results, material changes, user-action blockers and important corrections
-remain visible. Internally recovered failures with unchanged goals and promises
+The shared user-attention policy identifies the actual trigger. The human's own
+message gets an answer. After any other wake the Agent compares what it has with
+what the user expects now, and expected progress goes to the steps and `to_user.md`.
+Completion, errors, a standing role or no delegator do not independently require
+user delivery. Internally recovered failures with unchanged goals and promises
 stay in truthful records and owner reports. Deliver each substantive result once. Routine calls, retries, file
 reads, bookkeeping and unchanged status stay in tool feedback or working notes.
 There is no fixed cadence. Updates stand alone instead of introducing a tool
@@ -335,9 +336,7 @@ behavior, so the Multi-Harness Runtime owns them for every harness.
 
 Text alongside `execute_code` follows the configured delivery protocol. Required
 process narration can stay in Details under prefix delivery or unpublished under
-SDK delivery; naive ordinary text has no hidden-label mechanism. The common attention
-policy preserves changed commitments, adverse results, needed corrections,
-actionable blockers and user-only questions during the work. Nothing enables
+SDK delivery; naive ordinary text has no hidden-label mechanism. Nothing enables
 routine per-action narration, assumes the user watches in real time or
 disables the user's language preference.
 

@@ -80,6 +80,9 @@ Run these checks in every round.
   linkage and time-estimated linkage separately. Sample by harness and role,
   including unacted-on handoffs, silent tasks, and delayed production risks.
   With insufficient coverage, record the gap and defer a trend conclusion.
+- **User-visible messages.** Judge a shown or hidden message by the core
+  user-attention test, against what the user expected at that moment. A status
+  question alone is the user looking when they want to, not a missed report.
 
 ### 3. Improve (fix the system)
 
