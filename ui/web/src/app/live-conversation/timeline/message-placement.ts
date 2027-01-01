@@ -72,22 +72,28 @@ function waitingMessage(item: BackendTimelineItem, index: number): PendingChatMe
 
 // meiva:note
 // Where the user's unread messages stand. One rule for a message this page just sent and for one
-// the host holds: it waits while a turn that began before it is still running; otherwise no work
-// is ahead of it (the Agent is idle, or the running turn is its own) and it is in the list. In the
-// list it stands after the work of every turn that began before it and ahead of what began after,
-// which is where the host puts it when a turn reads it.
+// the host holds: it waits behind work already running until its input belongs to that turn.
+// The active turn's inputs join the list in inbox order before the record settles. An unread
+// message shown in the list stands between the turns that began before and after it was sent.
 // meiva:link ui/web/src/docs/frontend-data-flow/optimistic-send.md
 export function placeMessages(
   rows: readonly BackendTimelineItem[],
   sends: readonly LocalSend[],
   turnStartedAt: number | null,
+  activeTurnInboxIds: readonly number[] = [],
 ): PlacedMessages {
   const list: BackendTimelineItem[] = [];
   const unread: BackendTimelineItem[] = [];
   const known = new Set<string>();
+  const pickedUpIds = new Set(activeTurnInboxIds);
   for (const row of rows) {
     if (row.browser_send_id) known.add(row.browser_send_id);
-    (row.kind === "user_message" && row.status === "pending" ? unread : list).push(row);
+    if (row.kind === "user_message" && row.status === "pending") {
+      if (row.inbound_id != null && pickedUpIds.has(row.inbound_id)) list.push(asSent(row));
+      else unread.push(row);
+    } else {
+      list.push(row);
+    }
   }
   const held = new Set<BackendTimelineItem>();
   for (const send of sends) {

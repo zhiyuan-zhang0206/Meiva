@@ -74,6 +74,7 @@ class TimelinePageResult:
             active_turn_id=run.active_turn_id,
             run_status=run.run_status,
             turn_started_at=run.turn_started_at,
+            active_turn_inbox_ids=run.active_turn_inbox_ids,
             server_now=server_now,
         )
 

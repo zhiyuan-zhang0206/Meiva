@@ -464,7 +464,7 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect(pages).toBe(1);
   });
 
-  it("renders a pending user_message exclusively in the dock Pending tab until promoted to completed", async () => {
+  it("moves a picked-up message from the dock before the turn is projected", async () => {
     const scope = { roster: { agents: [row], unavailableHosts: [], pendingHosts: [], hosts: {}, carried: new Set<never>() } };
     let emitFrame: ((frame: LiveChatFrame) => void) | undefined;
     const pendingItem = v4Item({
@@ -510,6 +510,18 @@ describe("useLiveConversation v4 single-track flow", () => {
     expect([...container.querySelectorAll<HTMLElement>("[data-item-id]:not([data-turn-id])")].map((el) => el.dataset.itemId)).toEqual([
       "inbox:1",
     ]);
+
+    const pickup = {
+      type: "run_state",
+      run_status: "running",
+      active_turn_id: "turn-1",
+      turn_started_at: "2026-12-20T23:59:00Z",
+      active_turn_inbox_ids: [1, 55],
+    } as const satisfies LiveChatFrame;
+    act(() => emitFrame?.(pickup));
+    await waitFor(() => expect(screen.queryByTestId("dock-tab-pending")).toBeNull());
+    expect(screen.getByTestId("run-status").textContent).toBe("running");
+    expect(container.querySelectorAll('[data-item-id="inbox:55"]')).toHaveLength(1);
 
     act(() => {
       emitFrame?.({

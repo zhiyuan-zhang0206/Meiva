@@ -301,9 +301,10 @@ export function useLiveConversation(
   const sends = useLocalSends((s) => row ? s.byAgent[row.agent] : undefined);
   const settledSends = cached?.settledSends;
   const turnStartedAt = working ? parseServerTimestampMs(cached.run.turnStartedAt) : null;
+  const activeTurnInboxIds = cached?.run.activeTurnInboxIds;
   const { items, waiting: pendingMessages, unread } = useMemo(
-    () => placeMessages(rows, (sends ?? []).filter((sent) => !settledSends?.has(sent.id)), turnStartedAt),
-    [rows, sends, settledSends, turnStartedAt],
+    () => placeMessages(rows, (sends ?? []).filter((sent) => !settledSends?.has(sent.id)), turnStartedAt, activeTurnInboxIds),
+    [rows, sends, settledSends, turnStartedAt, activeTurnInboxIds],
   );
   // The page's copy of a message is done once its row is here.
   const agent = row?.agent;

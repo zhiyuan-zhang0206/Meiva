@@ -10,6 +10,7 @@ export interface AgentRunState {
   readonly status: components["schemas"]["RunStateFrame"]["run_status"];
   /** When the turn in progress began, on the host's clock; absent while that is not known. */
   readonly turnStartedAt?: string | null;
+  readonly activeTurnInboxIds?: readonly number[];
 }
 
 export function isAgentWorking(
