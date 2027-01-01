@@ -2,7 +2,7 @@
 
 import { useId, type KeyboardEvent } from "react";
 
-import { ChatMarkdown } from "@/components/content/markdown";
+import { ConversationMarkdown } from "@/components/content/markdown";
 import { Textarea } from "@/components/ui/textarea";
 import type { QuestionAnswer, QuestionSpec } from "@/lib/contracts/types";
 import type { QuestionDraft } from "@/lib/state/question-drafts-plan";
@@ -114,8 +114,8 @@ export function QuestionForm({
                 className="mt-0.5 size-3.5 shrink-0 accent-primary"
               />
               <span className={cn("break-words", MIN_W_0)}>
-                <span className={selected ? "font-medium" : undefined}><span className="text-muted-foreground">{index + 1}.</span> <ChatMarkdown content={option.label} inline /></span>
-                {option.description && <span className="mt-0.5 block text-xs leading-snug text-muted-foreground"><ChatMarkdown content={option.description} inline /></span>}
+                <span className={selected ? "font-medium" : undefined}><span className="text-muted-foreground">{index + 1}.</span> <ConversationMarkdown content={option.label} inline /></span>
+                {option.description && <span className="mt-0.5 block text-xs leading-snug text-muted-foreground"><ConversationMarkdown content={option.description} inline /></span>}
               </span>
             </label>
           );

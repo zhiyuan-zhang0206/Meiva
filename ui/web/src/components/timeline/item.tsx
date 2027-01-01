@@ -24,9 +24,8 @@ import { Fragment, memo, useEffect, useEffectEvent, useMemo, useRef, useState, t
 import { useBrowser } from "@/lib/browser/browser-provider";
 
 import { MessageAttachments, Thumbnail } from "@/components/content/attachments";
-import { ChatMarkdown } from "@/components/content/markdown";
+import { ChatMarkdown, ConversationMarkdown } from "@/components/content/markdown";
 import { PythonCode } from "@/components/content/python-code";
-import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useLiveChatView } from "@/lib/transport/transport-context";
 import type { BackendTimelineItem, TimelineUploadFile } from "@/lib/contracts/types";
 import type { ImageDimensions } from "@/lib/timeline/image-dimensions-cache";
@@ -241,12 +240,7 @@ export const ItemView = memo(function ItemView({
 }: {
   item: BackendTimelineItem;
 }) {
-  const liveChat = useLiveChatView();
-  const current = liveChat?.continuation;
-  const replySource = current && !item.partial && item.kind === "assistant_message"
-    ? item.item_id
-    : undefined;
-  const openReplyFile = replySource || item.partial ? current?.openWorkspaceFile : undefined;
+  const current = useLiveChatView()?.continuation;
   // Display what the reveal has uncovered, not what has arrived: the store keeps
   // every received byte, this hook paces what the reader sees (see
   // reveal/controller.ts) and throttles React commits to the markdown / Prism parse
@@ -291,19 +285,12 @@ export const ItemView = memo(function ItemView({
         <TimelineItemImageBatch>
           <MessageAttachments files={item.files} host={current} className={markdownPayload !== "" && "mb-2"} />
           <div ref={bodyRef} data-quote-body className={cn("text-[14px] leading-[1.65]", OVERFLOW_HIDDEN)}>
-            <ChatMarkdown
+            <ConversationMarkdown
               content={markdownPayload}
-              onOpenFile={openReplyFile ? (href, lineRange) => {
-                // A file named in the conversation is there to be read: it gets the panel's full width.
-                useWorkspaceFileStore.getState().setTreeOpen(false);
-                openReplyFile(href, lineRange, replySource);
-              } : undefined}
-              userImages={liveChat ? {
-                scope: `${current?.agent}:${current?.inspector?.node}`,
-                workspace: openReplyFile ? current?.workspace : undefined,
-                base: "", replyReference: true, sourceItemId: replySource,
-                markdownImageDimensions: item.markdown_image_dimensions ?? undefined,
-              } : undefined}
+              reply={{
+                sourceItemId: item.partial ? undefined : item.item_id,
+                imageDimensions: item.markdown_image_dimensions ?? undefined,
+              }}
             />
           </div>
         </TimelineItemImageBatch>
@@ -374,7 +361,7 @@ export const ItemView = memo(function ItemView({
       if (item.note_type === "question_answer" || item.note_type === "background_task") {
         return (
           <TimelineItemImageBatch>
-            <MarkerBody payload={item.payload} markdown />
+            <MarkerBody payload={item.payload} format={item.note_type === "question_answer" ? "conversation-markdown" : "markdown"} />
           </TimelineItemImageBatch>
         );
       }
@@ -383,7 +370,7 @@ export const ItemView = memo(function ItemView({
         return (
           <TimelineItemImageBatch>
             <div data-testid={`system-note-${visual.descriptor.note_type}`}>
-              <MarkerBody payload={item.payload} markdown />
+              <MarkerBody payload={item.payload} format="markdown" />
             </div>
           </TimelineItemImageBatch>
         );
@@ -412,7 +399,7 @@ export const ItemView = memo(function ItemView({
         <TimelineItemImageBatch>
           <MarkerBody
             payload={cls.kind === "harness_switch" ? harnessSwitchBody(item.payload) : item.payload}
-            markdown
+            format="markdown"
           />
         </TimelineItemImageBatch>
       );

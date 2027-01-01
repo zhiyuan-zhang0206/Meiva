@@ -6,22 +6,24 @@
 // meiva:link ui/web/src/docs/frontend-state/frontend-state.md
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { useCallback, useState, type ComponentProps } from "react";
-import { ApiProvider, useLiveChatView } from "@/lib/transport/transport-context";
+import { ApiProvider, LiveChatViewProvider, useLiveChatView, type LiveContinuationView } from "@/lib/transport/transport-context";
 import { createHostApi } from "@/lib/transport/host/api";
 import type { HttpTransport } from "@/lib/transport/transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FLEX, FLEX_1, FLEX_COL, MIN_H_0, MIN_W_0 } from "@/lib/layout/layout";
 import { AgentSidebar } from "@/components/agent-sidebar";
+import { preloadChatMarkdown } from "@/components/content/markdown";
 import type { NewAgentView } from "@/components/new-agent";
+import { ItemView } from "@/components/timeline/item";
 import { useConversationSelection } from "@/lib/agents/use-conversation-selection";
 import { BrowserProvider } from "@/lib/browser/browser-provider";
-import type { AgentUuid, LiveConversationLink } from "@/lib/contracts/types";
+import type { AgentUuid, BackendTimelineItem, LiveConversationLink } from "@/lib/contracts/types";
 import { BREAKPOINT_LG_PX, BREAKPOINT_MD_PX } from "@/lib/layout/breakpoint";
 import { fakeBrowser } from "@/test-support/browser";
 import { HeaderBar } from "@/components/shell/header-bar";
 import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { useStore } from "@/lib/state/store";
-import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, hooksState, HomePageView, makeContinuation, resetHomePageTestState, wrap } from "./page-test-mock";
+import { cleanupHomePageTest, HomePageBound as HomePage, homePageProps, hooksState, HomePageView, makeContinuation, makeItem, resetHomePageTestState, wrap } from "./page-test-mock";
 import { LiveChat } from "./live-conversation";
 import { asListStream, isListPath } from "@/lib/transport/host/tests/agent-list";
 
@@ -319,6 +321,88 @@ it("closes a phone's Workbench when the view beneath it changes, unless the new 
 
   view.rerender(<HomePage selectedAddress={101} continuation={{ ...first, workspaceFile: { path: "src/app.py" } }} />);
   expect(workbench()).toBeTruthy();
+});
+
+it("opens question Markdown links in the conversation's Workbench", async () => {
+  await preloadChatMarkdown();
+  const absolute = "/tmp/reports/absolute.md";
+  const relative = "./reports/relative.md";
+  const home = "~/reports/home.md";
+  const external = "https://example.com/report.md";
+  const modified_at = "2026-12-13T08:00:00Z";
+  const root = { kind: "workspace", path: "", agent_id: null } as const;
+  const content = vi.fn((path: string) => Promise.resolve({
+    path, root, name: path.split("/").at(-1) ?? path, extension: ".md",
+    size: 100, binary: false, content: `Preview of ${path}`, modified_at,
+  }));
+  const workspace = { content, list: vi.fn(), preview: vi.fn(), url: vi.fn() };
+  const receipt = makeItem({
+    item_id: "1.0", kind: "system_note", note_type: "question_answer",
+    payload: `Re: question #1 "Review [title file](${relative})"\n\nOptions:\n1. Review — [option file](${home})\n\nSelected: 1`,
+  });
+
+  function QuestionHistory({ items }: { items: readonly BackendTimelineItem[] }) {
+    return (
+      <section aria-label="Question history">
+        {items.map((item) => <ItemView key={item.item_id} item={item} />)}
+      </section>
+    );
+  }
+
+  function QuestionChat() {
+    const [workspaceFile, selectFile] = useState<LiveContinuationView["workspaceFile"]>();
+    const [open, setOpen] = useState(false);
+    const continuation = makeContinuation({
+      inspector: { node: "fixture-node", harness: "claude_code" },
+      workspace,
+      workspaceFile,
+      openWorkspaceFile: (path, lineRange, sourceItemId) => {
+        selectFile(path === undefined ? undefined : { path, lineRange, sourceItemId });
+      },
+      pendingQuestions: [{
+        id: 2, title: `Review [title file](${relative})`, created_at: modified_at,
+        content: `[Body file](${absolute}) and [Website](${external})`,
+        question: {
+          type: "single_select", allow_other: false,
+          options: [{ id: "review", label: "Review", description: `[Option file](${home})` }],
+        },
+      }],
+      answerQuestions: () => Promise.resolve({ kind: "settled" }),
+      refreshQuestions: () => Promise.resolve(),
+      items: [receipt],
+    });
+    return (
+      <LiveChatViewProvider value={{ agents: [], continuation, loading: false }}>
+        <HomePage selectedAddress={305} continuation={continuation} contextPanel={{ open, setOpen }}
+          TimelineView={QuestionHistory} />
+      </LiveChatViewProvider>
+    );
+  }
+
+  wrap(<QuestionChat />);
+  const question = screen.getByTestId("composer-dock");
+  const website = within(question).getByRole("link", { name: "Website" });
+  expect(website.getAttribute("href")).toBe(external);
+  expect(website.getAttribute("target")).toBe("_blank");
+  expect(fireEvent.click(website)).toBe(true);
+  expect(content).not.toHaveBeenCalled();
+
+  async function openFile(surface: HTMLElement, label: string, path: string) {
+    const link = within(surface).getByRole("link", { name: label });
+    expect(link.getAttribute("href")).toBe("#workspace-file-view");
+    fireEvent.click(link, { button: 0 });
+    const viewer = await screen.findByTestId("workspace-file-view");
+    expect(await within(viewer).findByText(`Preview of ${path}`)).toBeTruthy();
+    expect(content).toHaveBeenLastCalledWith(path, expect.any(AbortSignal), undefined, undefined);
+  }
+
+  await openFile(question, "Body file", absolute);
+  await openFile(question, "title file", relative);
+  await openFile(question, "Option file", home);
+
+  const history = screen.getByRole("region", { name: "Question history" });
+  await openFile(history, "title file", relative);
+  await openFile(history, "option file", home);
 });
 
 it.each([false, true])("counts only unshown active descendants in the sidebar and dock (unshown work: %s)", (unshownWork) => {

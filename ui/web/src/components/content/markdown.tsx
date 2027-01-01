@@ -18,8 +18,11 @@ import type { LazyChunk } from "@/components/content/lazy-chunk";
 import { defaultMarkdownChunk } from "./chat-markdown/markdown-source";
 import type { ChatMarkdownProps, ChatMarkdownRenderer } from "@/components/content/chat-markdown/markdown-renderer";
 import { TimelineImageScopeContext } from "@/components/content/zoomable-image";
+import { useWorkspaceFileStore } from "@/lib/context/workspace-file-store";
 import { cn } from "@/lib/format/utils";
 import { MIN_W_0 } from "@/lib/layout/layout";
+import type { ImageDimensions } from "@/lib/timeline/image-dimensions-cache";
+import { useLiveChatView } from "@/lib/transport/transport-context";
 
 type Renderer = typeof ChatMarkdownRenderer;
 
@@ -74,6 +77,42 @@ export const ChatMarkdown = memo(function ChatMarkdown(props: ChatMarkdownProps)
   if (Renderer === null) return <PlainChatMarkdown content={props.content} inline={props.inline} />;
   return <Renderer {...props} />;
 });
+
+export function ConversationMarkdown({ content, inline, reply }: Pick<ChatMarkdownProps, "content" | "inline"> & {
+  reply?: {
+    sourceItemId?: string;
+    imageDimensions?: Readonly<Record<string, ImageDimensions>>;
+  };
+}) {
+  const liveChat = useLiveChatView();
+  const current = liveChat?.continuation;
+  const openFile = current?.openWorkspaceFile;
+  const sourceItemId = reply?.sourceItemId;
+  const workspaceLinks = liveChat ? {
+    workspace: openFile ? current.workspace : undefined,
+    base: "",
+    replyReference: true,
+    sourceItemId,
+  } : undefined;
+
+  return (
+    <ChatMarkdown
+      content={content}
+      inline={inline}
+      workspaceLinks={workspaceLinks}
+      userImages={reply && workspaceLinks ? {
+        ...workspaceLinks,
+        scope: `${current?.agent}:${current?.inspector?.node}`,
+        markdownImageDimensions: reply.imageDimensions,
+      } : undefined}
+      onOpenFile={openFile ? (href, lineRange) => {
+        // Give the linked file the whole Workbench width, as when opening a file from a reply.
+        useWorkspaceFileStore.getState().setTreeOpen(false);
+        openFile(href, lineRange, sourceItemId);
+      } : undefined}
+    />
+  );
+}
 
 function PlainChatMarkdown({ content, inline }: { content: string; inline?: boolean }) {
   const scope = useContext(TimelineImageScopeContext);

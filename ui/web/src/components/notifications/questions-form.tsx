@@ -3,7 +3,7 @@
 import { ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ChatMarkdown } from "@/components/content/markdown";
+import { ConversationMarkdown } from "@/components/content/markdown";
 import { ItemTimestamp } from "@/components/timeline/timestamp";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -274,7 +274,7 @@ function QuestionRow({
     <article aria-label={question.title} className="space-y-3 px-4 pb-3 pt-4">
       <div className="space-y-1.5">
         <div className={cn("flex-wrap items-baseline justify-between gap-x-3", FLEX)}>
-          <h4 className={cn("text-[15px] font-medium leading-snug break-words", MIN_W_0)}><ChatMarkdown content={question.title} inline /></h4>
+          <h4 className={cn("text-[15px] font-medium leading-snug break-words", MIN_W_0)}><ConversationMarkdown content={question.title} inline /></h4>
           {showAskedAt && (
             <ItemTimestamp
               iso={question.created_at}
@@ -285,7 +285,7 @@ function QuestionRow({
         </div>
         {question.content && (
           <div className="text-[13px] break-words text-muted-foreground">
-            <ChatMarkdown content={question.content} />
+            <ConversationMarkdown content={question.content} />
           </div>
         )}
       </div>
