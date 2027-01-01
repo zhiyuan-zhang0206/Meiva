@@ -2233,6 +2233,18 @@
               }
             ],
             "title": "Delta Seq"
+          },
+          "replay": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay"
           }
         },
         "required": [
@@ -3836,6 +3848,34 @@
               }
             ],
             "title": "Active Turn Inbox Ids"
+          },
+          "replay_head_rev": {
+            "anyOf": [
+              {
+                "pattern": "^(0|[1-9][0-9]{0,18})$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replay Head Rev"
+          },
+          "preview_turn_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "maxLength": 256,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Turn Ids"
           }
         },
         "required": [

@@ -285,7 +285,7 @@ async def test_a_reply_keeps_its_record_time_after_a_preview(tmp_path: Path) -> 
         await wait_for(
             lambda: viewer.shown.get("assistant_message") == "final", "The reply did not open"
         )
-        [preview] = viewer.preview()
+        [preview] = [row for row in viewer.preview() if row.kind == "assistant_message"]
         assert preview.started_at is not None and preview.status is _STREAMING
         await viewer.send(
             TextDelta(_TURN, " reply", block="answer"),
@@ -514,7 +514,11 @@ async def test_every_message_stands_before_the_next_call_live_and_in_the_final_r
         )
         said = [_SHOWN, *_FOLDED.values()]
         assert viewer.preview_text(*kinds)[:-1] == said
-        shown = [evaluate_assistant_visibility(item).user_facing for item in viewer.preview()]
+        shown = [
+            evaluate_assistant_visibility(item).user_facing
+            for item in viewer.preview()
+            if item.kind == "assistant_message"
+        ]
         assert shown.count(True) == 1
         await viewer.send(*_message(harness, "answer", _ANSWER))
         await wait_for(

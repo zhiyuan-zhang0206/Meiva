@@ -24,14 +24,15 @@ describe("placeMessages", () => {
     expect(ids(placeMessages(rows, [], null).items)).toEqual(["work-1", "work-2", "message"]);
   });
 
-  it("lists picked-up messages in row order and leaves later unread messages in the dock", () => {
-    const first = { ...unread(2), item_id: "first", inbound_id: 1 };
-    const second = { ...unread(3), item_id: "second", inbound_id: 2 };
-    const next = { ...unread(4), item_id: "next", inbound_id: 3 };
+  it("keeps a waiting peer beyond the work and a waiting user in the dock", () => {
+    const first = { ...unread(0), item_id: "first", inbound_id: 1 };
+    const second = { ...unread(2), item_id: "second", inbound_id: 2 };
+    const peer = item("peer", 3, { kind: "system_note", note_type: "peer_message", inbound_id: 3, status: "pending" });
     const preview = item("preview:work", 1, { turn_id: "t1" });
-    const placed = placeMessages([first, second, next, preview], [], Date.parse(at(1)), [1, 2]);
-    expect(ids(placed.items)).toEqual(["first", "second", "preview:work"]);
-    expect(placed.waiting.map(({ id }) => id)).toEqual([3]);
+    const placed = placeMessages([first, second, peer, preview], [], Date.parse(at(1)), [1]);
+    expect(ids(placed.items)).toEqual(["first", "preview:work", "peer"]);
+    expect(placed.items.at(-1)?.waiting_input).toBe(true);
+    expect(placed.waiting.map(({ id }) => id)).toEqual([2]);
   });
 
   it("lists a message ahead of the turn it caused", () => {

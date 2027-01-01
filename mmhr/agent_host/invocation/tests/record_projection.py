@@ -11,8 +11,18 @@ from mmhr.agent_host.invocation.external.host_projection import (
     ExternalRecordSource,
     scan_external_record,
 )
-from mmhr.agent_host.invocation.projected_turn import ProjectedTurn, ProjectionGap
+from mmhr.agent_host.invocation.projected_turn import ProjectedTurn, ProjectionGap, TurnObservation
 from mmhr.agent_host.invocation.provider.records.agy_record import AgyTerminalReason
+from mmhr.agent_host.invocation.provider.records.record_analysis import (
+    RecordAnalysisBatch,
+    load_record_analysis,
+)
+from mmhr.agent_host.invocation.settlement.delivery_projection import (
+    RecordProfile,
+    external_evidence,
+    observed_turn,
+    write_projection,
+)
 from mmhr.agent_host.invocation.settlement.delivery_store import (
     expand_members,
     read_delivery_batches,
@@ -70,6 +80,25 @@ def store_scan(
     for gap in scan.gaps:
         record_projection_gap(conn, gap)
     return Stored(tuple(written), scan.gaps)
+
+
+def show_external_turn(
+    conn: Connection,
+    source: ExternalRecordSource,
+    observation: TurnObservation,
+    *,
+    now: datetime,
+) -> ProjectedTurn:
+    evidence = external_evidence(
+        RecordProfile(source.harness, source.provider_home, source.workspace),
+        observed_turn(observation),
+        observation.input_keys[0] if observation.input_keys else None,
+        analyses=RecordAnalysisBatch(load_record_analysis),
+        input_keys=lambda: record_input_keys(conn),
+    )
+    shown = write_projection(conn, observation, evidence, now=now)
+    assert isinstance(shown, ProjectedTurn)
+    return shown
 
 
 def stored_gap_refs(conn: Connection) -> list[str]:

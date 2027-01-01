@@ -67,6 +67,7 @@ export function groupTimelineSegments(
   }));
 
   const groups: RankedTimelineGroup[] = [];
+  const waiting: RankedTimelineGroup[] = [];
   let run: RankedTimelineItem[] = [];
   let runStartIndex = 0;
   let prompt: RankedTimelineItem | null = null;
@@ -103,6 +104,10 @@ export function groupTimelineSegments(
   for (const member of ranked) {
     const { item } = member;
     if (isSilentTimelineItem(item, isMetadataOnly)) continue;
+    if (item.waiting_input) {
+      waiting.push({ kind: "single", member });
+      continue;
+    }
     if (classifyItem(item) === "secondary") {
       if (run.length === 0) runStartIndex = groups.length;
       run.push(member);
@@ -123,5 +128,5 @@ export function groupTimelineSegments(
     workIndex = groups.length;
   }
   flush(undefined, working && reply === null);
-  return groups;
+  return groups.concat(waiting);
 }

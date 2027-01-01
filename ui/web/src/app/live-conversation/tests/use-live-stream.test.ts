@@ -32,7 +32,7 @@ function openStreams() {
   return { client, streams, open: () => streams.filter(({ signal }) => !signal.aborted) };
 }
 
-const upsert = (rev: string): LiveChatFrame => ({
+const upsert = (rev: string): Extract<LiveChatFrame, { type: "item_upsert" }> => ({
   type: "item_upsert",
   rev,
   item: {
@@ -60,6 +60,26 @@ it("closes the stream while the page is hidden and resumes from the last receive
   act(() => { streams[1].emit(upsert("9")); });
   expect(onFrame).toHaveBeenCalledTimes(2);
 });
+
+it("resumes a cut replay from the previous complete batch", () => {
+  const page = new FakePage();
+  const { client, streams } = openStreams();
+  renderHook(() => useLiveStream(row, client, page, "3", () => undefined, () => undefined));
+
+  act(() => streams[0].emit({ ...upsert("7"), replay: true }));
+  act(() => page.show(false));
+  act(() => page.show(true));
+  expect(streams[1].url).toContain("after_rev=3");
+
+  act(() => {
+    streams[1].emit({ ...upsert("7"), replay: true });
+    streams[1].emit({ type: "run_state", run_status: "idle", replay_head_rev: "7", preview_turn_ids: [] });
+  });
+  act(() => page.show(false));
+  act(() => page.show(true));
+  expect(streams[2].url).toContain("after_rev=7");
+});
+
 
 it("holds one stream at most while tabs are switched back and forth quickly", async () => {
   const page = new FakePage();
@@ -142,7 +162,6 @@ it("ignores a preview revision when reconnecting from an empty timeline", () => 
   const onFrame = vi.fn();
   renderHook(() => useLiveStream(row, client, page, "0", onFrame, () => undefined));
   const committed = upsert("9");
-  if (committed.type !== "item_upsert") throw new Error("Expected an upsert");
   const preview = { ...committed, item: { ...committed.item, item_id: "preview:turn-1:answer" } };
   act(() => streams[0].emit(preview));
   expect(onFrame).toHaveBeenCalledWith(preview);

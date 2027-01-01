@@ -33,6 +33,7 @@ import {
 } from "./timeline/timeline-cache";
 import {
   hasWaitingInput,
+  itemsInContextOrder,
   latestSuggestions,
   tailSeq,
   toBackendTimelineItem,
@@ -295,7 +296,7 @@ export function useLiveConversation(
   const itemsById = cached?.itemsById;
   const ordered = useMemo(() => (itemsById ? orderedTimelineItems(itemsById) : []), [itemsById]);
   const rows = useMemo(
-    () => (row ? ordered.map((local) => toBackendTimelineItem(local, row.agent)) : []),
+    () => (row ? itemsInContextOrder(ordered).map((local) => toBackendTimelineItem(local, row.agent)) : []),
     [ordered, row],
   );
   const sends = useLocalSends((s) => row ? s.byAgent[row.agent] : undefined);

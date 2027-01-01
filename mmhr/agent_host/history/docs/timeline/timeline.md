@@ -31,8 +31,10 @@ An interrupted preview disappears if the provider never recorded the text.
 The overlay shares Timeline v4 upsert and delta frames so clients can render both
 using their normal timeline renderer. A preview item has its own identity and
 orders after history while active. Its sequence and revision are local to the
-overlay. The browser excludes those values from read watermarks and reconnect
-cursors, and dismisses the overlay when the turn ends.
+overlay. A preview with an inbox ID places the matching durable input at this
+position. The browser excludes preview coordinates from read watermarks and
+reconnect cursors. It applies the durable replay and retires the matching overlay
+together at the replay's run-state frame.
 
 ## Tool calls and outputs: the order of the model's context
 

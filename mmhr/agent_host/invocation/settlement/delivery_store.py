@@ -100,6 +100,25 @@ def delivered_members(conn: Connection, observation: TurnObservation) -> tuple[i
     return expand_members(observation, batches, operations)
 
 
+def inbox_ids_by_input_key(conn: Connection, keys: Sequence[str]) -> dict[str, tuple[int, ...]]:
+    """Resolve the batch at each input's position, including singly delivered inbox rows."""
+    lookup = json.dumps(keys)
+    return _decode_batches(
+        object_sequence(
+            conn.execute(
+                """
+                SELECT inbox_operation_id, json_array(id) FROM host_inbox
+                WHERE inbox_operation_id IN (SELECT value FROM json_each(?))
+                UNION ALL
+                SELECT input_key, inbox_ids FROM host_delivery_batch
+                WHERE input_key IN (SELECT value FROM json_each(?))
+                """,
+                (lookup, lookup),
+            ).fetchall()
+        )
+    )
+
+
 def resolve_members(conn: Connection, observation: TurnObservation) -> tuple[int, ...]:
     """The inbox rows this turn closes.
 

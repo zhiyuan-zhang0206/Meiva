@@ -1,7 +1,8 @@
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
-from itertools import groupby
+from heapq import merge
+from itertools import dropwhile, groupby
 
 from base.api_contracts.harness.values import TimelineItem, work_item_id
 from base.host.boundary.json_values import is_object_dict, is_object_list
@@ -28,6 +29,7 @@ def project_work_record(
     offset: int = 0,
     settled_tools_only: bool = False,
     input_keys: Sequence[str] = (),
+    input_offsets: Sequence[tuple[int, str]] = (),
 ) -> tuple[TimelineItem, ...]:
     for row in rows:
         _ = scrub(row.fields)
@@ -45,7 +47,8 @@ def project_work_record(
     attributed = {turn for turn, key in projected.input_turns if key in keys}
     observed = tuple(row for row in projected.items if input_key is None or row.turn in attributed)
     launches = _agy_tool_launches(files) if harness == "antigravity" else {}
-    items = _work_items(observed, settled_tools_only=settled_tools_only, launches=launches)
+    inputs = sorted((*projected.input_offsets, *input_offsets), key=lambda entry: entry[0])
+    items = _work_items(observed, inputs, settled_tools_only=settled_tools_only, launches=launches)
     if harness == "codex":
         items = _as_they_ran(items)
     return in_context_order(items, _claude_messages(files) if harness == "claude_code" else {})
@@ -103,25 +106,51 @@ def _moment(item: TimelineItem, place: int) -> tuple[datetime, bool, int] | None
 
 
 def _work_items(
-    observed: Sequence[ProjectedItem], *, settled_tools_only: bool, launches: dict[int, datetime]
+    observed: Sequence[ProjectedItem],
+    input_offsets: Sequence[tuple[int, str]],
+    *,
+    settled_tools_only: bool,
+    launches: dict[int, datetime],
 ) -> tuple[TimelineItem, ...]:
-    calls = {row.call_id for row in observed if row.is_call}
-    if settled_tools_only:
-        results = Counter(row.call_id for row in observed if row.item.kind == "tool_call_output")
-        calls = {call for call in calls if results[call] == 1}
+    calls = _recorded_calls(observed, settled_tools_only=settled_tools_only)
     call_starts = _call_starts(observed, launches)
     times = tuple(_record_time(row.at) or _record_time(row.item.created_at) for row in observed)
-    items: dict[str, TimelineItem] = {}
+    work: dict[str, tuple[int, TimelineItem]] = {}
     for index, row in enumerate(observed):
         if not _is_work(row, calls):
             continue
         kind = row.item.kind
         item_id = work_item_id(kind, row.call_id or row.block or row.key)
         start, end = _work_span(row, call_starts, times, index)
-        items[item_id] = bounded_work_item(
+        item = bounded_work_item(
             row.item.model_copy(update={"item_id": item_id, "started_at": start, "ended_at": end})
         )
-    return tuple(items.values())
+        previous = work.get(item_id)
+        work[item_id] = (row.offset if previous is None else previous[0], item)
+    return _insert_inputs(work.values(), input_offsets)
+
+
+def _recorded_calls(
+    observed: Sequence[ProjectedItem], *, settled_tools_only: bool
+) -> set[str | None]:
+    calls = {row.call_id for row in observed if row.is_call}
+    if not settled_tools_only:
+        return calls
+    results = Counter(row.call_id for row in observed if row.item.kind == "tool_call_output")
+    return {call for call in calls if results[call] == 1}
+
+
+def _insert_inputs(
+    work: Iterable[tuple[int, TimelineItem]], inputs: Sequence[tuple[int, str]]
+) -> tuple[TimelineItem, ...]:
+    # The delivery key names a batch, whose durable inbox identities the Host expands on write.
+    entries = (
+        (offset, TimelineItem(item_id=key, kind="user_message", payload=""))
+        for offset, key in inputs
+    )
+    ordered = (item for _, item in merge(entries, work, key=lambda entry: entry[0]))
+    # Opening inputs already have their position before the work.
+    return tuple(dropwhile(lambda item: item.kind == "user_message", ordered))
 
 
 def _agy_tool_launches(files: Sequence[FileRow]) -> dict[int, datetime]:

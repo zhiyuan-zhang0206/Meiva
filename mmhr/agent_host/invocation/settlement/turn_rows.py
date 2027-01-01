@@ -7,7 +7,7 @@ again from the turn and its record, and writing them twice changes nothing.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from hashlib import sha256
@@ -31,6 +31,7 @@ from mmhr.agent_host.invocation.projected_turn import (
     ProviderTurn,
     normalize_projected_timestamp,
 )
+from mmhr.agent_host.invocation.settlement.delivery_store import inbox_ids_by_input_key
 from mmhr.agent_host.invocation.settlement.projection_store import (
     read_projected_turn,
 )
@@ -366,22 +367,39 @@ def write_step_rows(
 def order_projected_rows(
     conn: Connection, turn: ProjectedTurn, steps: Sequence[TimelineItem], reply_step_id: str | None
 ) -> None:
-    """Give the rows of a turn the order of its record.
-
-    A step that had no live row was just added at the end, behind steps that did have one."""
+    """Place the rows in record order, reusing the inbox rows the turn settled."""
+    keys = tuple(
+        step.item_id for step in steps if step.kind == "user_message" and step.inbound_id is None
+    )
+    batches = {} if not keys or turn.published else inbox_ids_by_input_key(conn, keys)
     successor: str | None = None
     for step in reversed(steps):
-        row_id = (
-            turn.reply_item_id
-            if step.item_id == reply_step_id
-            else _step_row_id(conn, turn, step.item_id, step.kind)
+        for row_id in reversed(_ordered_row_ids(conn, turn, step, reply_step_id, batches)):
+            row = _STORE.get_item(conn, row_id)
+            if row is None or row.turn_id != turn.turn_key:
+                continue
+            if successor is not None:
+                _STORE.move_before(conn, row_id, successor)
+            successor = row_id
+
+
+def _ordered_row_ids(
+    conn: Connection,
+    turn: ProjectedTurn,
+    item: TimelineItem,
+    reply_step_id: str | None,
+    batches: Mapping[str, tuple[int, ...]],
+) -> tuple[str, ...]:
+    if item.kind == "user_message":
+        if turn.published:
+            return ()
+        inbox_ids = (
+            (item.inbound_id,) if item.inbound_id is not None else batches.get(item.item_id, ())
         )
-        row = None if row_id is None else _STORE.get_item(conn, row_id)
-        if row_id is None or row is None or row.turn_id != turn.turn_key:
-            continue
-        if successor is not None:
-            _STORE.move_before(conn, row_id, successor)
-        successor = row_id
+        return tuple(f"inbox:{inbox_id}" for inbox_id in inbox_ids)
+    if item.item_id == reply_step_id:
+        return () if turn.reply_item_id is None else (turn.reply_item_id,)
+    return (_step_row_id(conn, turn, item.item_id, item.kind),)
 
 
 def attach_projected_reply_publication(

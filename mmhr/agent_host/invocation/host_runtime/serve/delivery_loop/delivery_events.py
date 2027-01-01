@@ -133,9 +133,10 @@ class SessionEvents:
             agent, event, active.selection, active.provider_turn, Harness(session.harness)
         )
         await self._records.open_turn(agent, self._open_turn(state, session, active))
+        self._timeline.place_inputs(agent, active.view, active.members)
         self.notify_timeline(agent)
 
-    async def _finished(self, agent: UUID, state: AgentLane) -> None:
+    async def _finished(self, agent: UUID, state: AgentLane, *, projecting: bool = False) -> None:
         active = state.active
         state.last_used = self._clock.monotonic()
         state.flush = False
@@ -143,6 +144,8 @@ class SessionEvents:
             active.finished.set()
             # Active until that is saved: if it fails, the close of the session ends the turn.
             await self._records.end_turn(agent, active.provider_turn)
+            if not projecting and active.view is not None:
+                await self._timeline.finish(agent, active.view)
             state.active = None
         if self._on_turn_finished is not None:
             self._on_turn_finished()
@@ -163,6 +166,8 @@ class SessionEvents:
         if isinstance(event, _PROGRESS):
             await self._records.open_turn(agent, self._open_turn(state, session, active))
         if isinstance(event, InputInContext):
+            if active.view is not None:
+                self._timeline.place_inputs(agent, active.view, active.members)
             self.notify_timeline(agent)
         return active
 
@@ -180,7 +185,7 @@ class SessionEvents:
             state.exited = state.opening is not None
         state.keep_terminal(event, active)
         if active is not None:
-            await self._finished(agent, state)
+            await self._finished(agent, state, projecting=True)
 
     async def _observe_boundary(
         self, agent: UUID, state: AgentLane, event: ArpEvent, active: LiveTurn | None
@@ -205,19 +210,9 @@ class SessionEvents:
             case _:
                 pass
 
-    async def _settle_ending_turn(self, agent: UUID, state: AgentLane, event: ArpEvent) -> None:
-        active = state.active
-        if active is None or active.view is None:
-            return
-        if isinstance(event, TurnStarted) or (
-            isinstance(event, (TurnCompleted, TurnFaulted)) and event.turn_id == active.turn.turn_id
-        ):
-            await self._timeline.finish(agent, active.view)
-
     async def _observe(
         self, agent: UUID, state: AgentLane, session: HarnessSession, event: ArpEvent
     ) -> None:
-        await self._settle_ending_turn(agent, state, event)
         active = await self._observe_identity(agent, state, session, event)
         if await self._driver.observe_event(agent, session, event):
             state.exited = True
@@ -252,13 +247,18 @@ class SessionEvents:
                 terminal = state.terminals.popleft() if state.terminals else None
                 state.tail_dirty = False
                 lost, state.lost = state.lost, set()
-                record = await self._driver.project(
-                    agent,
-                    session,
-                    writer_alive=True,
-                    terminal=terminal,
-                    submitted=tuple(state.offered.values()),
-                )
+                try:
+                    record = await self._driver.project(
+                        agent,
+                        session,
+                        writer_alive=True,
+                        terminal=terminal,
+                        submitted=tuple(state.offered.values()),
+                    )
+                finally:
+                    if terminal is not None and terminal.view is not None:
+                        await self._timeline.finish(agent, terminal.view)
+                        self.notify_timeline(agent)
                 state.drop_settled(record.consumed)
                 if terminal is not None:
                     await self.close_left_open(agent)

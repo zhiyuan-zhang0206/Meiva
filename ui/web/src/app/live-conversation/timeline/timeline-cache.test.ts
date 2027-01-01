@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { TimelineItemV4, TimelinePageV4 } from "@/lib/transport/host/live-wire";
 
 import { createTimelineState, orderedTimelineItems } from "./timeline";
-import { latestSuggestions, tailSeq, toBackendTimelineItem } from "./timeline-view-model";
+import { itemsInContextOrder, latestSuggestions, tailSeq, toBackendTimelineItem } from "./timeline-view-model";
 import {
   applyLiveFrame,
   CACHED_CONVERSATIONS_MAX,
@@ -145,23 +145,47 @@ describe("turn previews", () => {
   const running = { type: "run_state", active_turn_id: "turn-1", run_status: "running" } as const;
   const preview = item(60, { item_id: "preview:turn-1:reply", turn_id: "turn-1", status: "streaming" });
 
-  it("discards only that turn's preview when it closes, keeping committed history", () => {
-    const initial = applyLiveFrame(cached([item(1)]), running);
-    const drafting = applyLiveFrame(initial, { type: "item_upsert", rev: preview.rev, item: preview });
-    const working = item(61, { item_id: "preview:turn-1:reasoning", turn_id: "turn-1" });
-    const alongside = applyLiveFrame(drafting, { type: "item_upsert", rev: working.rev, item: working });
-    const stop = { ...preview, status: "interrupted", body_state: "unavailable", payload: "" } as const;
-    const closed = applyLiveFrame(alongside, { type: "item_upsert", rev: stop.rev, item: stop });
-    const recorded = item(2);
-    const finalized = applyLiveFrame(closed, { type: "item_upsert", rev: recorded.rev, item: recorded });
-    expect(ids(finalized)).toEqual(["i1", "i2"]);
+  it.each(["user_message", "system_note"] as const)("replaces interleaved %s and its work in one replay", (kind) => {
+    const opener = item(1);
+    const steer = item(2, { item_id: "inbox:2", inbox_id: 2, status: "pending", kind });
+    const before = item(60, { item_id: "preview:turn-1:before", turn_id: "turn-1", kind: "reasoning" });
+    const placement = item(61, { item_id: "preview:turn-1:inbox:2", inbox_id: 2, turn_id: "turn-1", kind: "user_message", payload: "" });
+    const after = item(62, { item_id: "preview:turn-1:after", turn_id: "turn-1", kind: "tool_call" });
+    const display = (state: CachedTimeline) => itemsInContextOrder(orderedTimelineItems(state.itemsById)).map(({ item: row }) => row.item_id);
+    const upsert = (state: CachedTimeline, row: TimelineItemV4, replay?: true) =>
+      applyLiveFrame(state, { type: "item_upsert", rev: row.rev, item: row, replay });
+
+    let state = applyLiveFrame(cached([opener, steer]), running);
+    for (const row of [before, placement, after]) state = upsert(state, row, true);
+    expect(display(state)).toEqual(["i1", "inbox:2"]);
+    state = applyLiveFrame(state, { ...running, replay_head_rev: "2", preview_turn_ids: ["turn-1"] });
+    const live = ["i1", before.item_id, "inbox:2", after.item_id];
+    expect(display(state)).toEqual(live);
+    expect(tailSeq(orderedTimelineItems(state.itemsById))).toBe("2");
+
+    state = upsert(state, { ...placement, body_state: "unavailable" });
+    const done = [
+      item(2, { item_id: "before", rev: "3", turn_id: "saved", kind: "reasoning" }),
+      { ...steer, seq: "3", rev: "4", turn_id: "saved", status: "completed" as const },
+      item(4, { item_id: "after", rev: "5", turn_id: "saved", kind: "tool_call" }),
+    ];
+    for (const row of done) {
+      state = upsert(state, row, true);
+      expect(display(state)).toEqual(live);
+    }
+    // A record may settle while the adapter still reports its turn as active.
+    state = applyLiveFrame(state, { ...running, replay_head_rev: "5", preview_turn_ids: ["turn-1"] });
+    expect(display(state)).toEqual(["i1", "before", "inbox:2", "after"]);
+    expect(upsert(state, item(63, {
+      item_id: "preview:turn-1:late", turn_id: "turn-1", kind: "reasoning",
+    }))).toBe(state);
+    state = applyLiveFrame(state, { type: "run_state", run_status: "idle", replay_head_rev: "5", preview_turn_ids: [] });
+    expect(display(reconcileTail(undefined, undefined, page([opener, ...done]), 0))).toEqual(display(state));
   });
 
   it("clears an ended preview if it lost its closing frame while disconnected", () => {
     const held = cached([item(1), preview]);
-    const resynced = reconcileTail(held, held, page([item(1), item(2)]), 0);
-    expect(ids(resynced)).toEqual(["i1", "i2"]);
-    const caughtUp = applyLiveFrame(held, { type: "run_state", active_turn_id: null, run_status: "idle" });
+    const caughtUp = applyLiveFrame(held, { type: "run_state", run_status: "idle", replay_head_rev: "1", preview_turn_ids: [] });
     expect(ids(caughtUp)).toEqual(["i1"]);
   });
 

@@ -273,6 +273,8 @@ class ItemUpsertFrame(_Wire):
     rev: ConfirmedSeq
     item: TimelineItemV4
     delta_seq: Annotated[int, Field(ge=0)] | None = None
+    # A replay sends multiple bounded frames. Apply them together at its run_state.
+    replay: Literal[True] | None = Field(default=None, exclude_if=_omitted)
 
     @model_validator(mode="after")
     def _validate_frame(self) -> Self:
@@ -325,6 +327,9 @@ class RunStateFrame(_Wire):
     run_status: AttachedRunStatus
     turn_started_at: UtcInstant | None = Field(default=None, exclude_if=_omitted)
     active_turn_inbox_ids: tuple[InboxId, ...] | None = Field(default=None, exclude_if=_omitted)
+
+    replay_head_rev: Seq | None = Field(default=None, exclude_if=_omitted)
+    preview_turn_ids: tuple[TurnIdText, ...] | None = Field(default=None, exclude_if=_omitted)
 
     @model_validator(mode="after")
     def _validate_turn(self) -> Self:

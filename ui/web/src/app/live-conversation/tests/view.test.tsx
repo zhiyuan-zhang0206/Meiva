@@ -518,7 +518,22 @@ describe("useLiveConversation v4 single-track flow", () => {
       turn_started_at: "2026-12-20T23:59:00Z",
       active_turn_inbox_ids: [1, 55],
     } as const satisfies LiveChatFrame;
-    act(() => emitFrame?.(pickup));
+    act(() => {
+      emitFrame?.(pickup);
+      emitFrame?.({
+        type: "item_upsert",
+        rev: "1",
+        item: v4Item({
+          item_id: "preview:turn-1:inbox:55",
+          seq: "9223372032559808511",
+          rev: "1",
+          kind: "user_message",
+          turn_id: "turn-1",
+          inbox_id: 55,
+          payload: "",
+        }),
+      });
+    });
     await waitFor(() => expect(screen.queryByTestId("dock-tab-pending")).toBeNull());
     expect(screen.getByTestId("run-status").textContent).toBe("running");
     expect(container.querySelectorAll('[data-item-id="inbox:55"]')).toHaveLength(1);

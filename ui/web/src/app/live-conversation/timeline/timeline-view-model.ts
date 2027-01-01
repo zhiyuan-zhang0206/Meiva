@@ -36,6 +36,38 @@ export function isTimelinePreview(item: Pick<TimelineItemV4Wire, "item_id">): bo
   return item.item_id.startsWith("preview:");
 }
 
+/** Give a durable input its preview position without changing its identity or cursor. */
+export function itemsInContextOrder(ordered: readonly LocalTimelineItem[]): LocalTimelineItem[] {
+  const placements = new Map<number, LocalTimelineItem>();
+  const inbox = new Map<number, LocalTimelineItem>();
+  for (const local of ordered) {
+    if (local.item.inbox_id == null) continue;
+    (isTimelinePreview(local.item) ? placements : inbox).set(local.item.inbox_id, local);
+  }
+  const history: LocalTimelineItem[] = [];
+  const turns = new Map<string | null | undefined, LocalTimelineItem[]>();
+  for (const local of ordered) {
+    if (!isTimelinePreview(local.item)) {
+      if (local.item.inbox_id == null || !placements.has(local.item.inbox_id)) history.push(local);
+      continue;
+    }
+    const turn = turns.get(local.item.turn_id) ?? [];
+    turns.set(local.item.turn_id, turn);
+    if (local.item.inbox_id == null) {
+      turn.push(local);
+      continue;
+    }
+    const input = inbox.get(local.item.inbox_id);
+    if (input && placements.get(local.item.inbox_id) === local) {
+      turn.push({
+        ...input,
+        item: { ...input.item, status: "completed", turn_id: local.item.turn_id },
+      });
+    }
+  }
+  return history.concat(...turns.values());
+}
+
 export function toBackendTimelineItem(
   local: LocalTimelineItem,
   agent: AgentUuid,

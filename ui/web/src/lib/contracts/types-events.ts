@@ -47,6 +47,7 @@ export interface BackendTimelineItem {
   readonly started_at?: string | null;
   readonly ended_at?: string | null;
   readonly inbound_id: number | null;
+  readonly waiting_input?: boolean;
   readonly reply_mode?: "naive" | "prefix" | "bridge" | null;
   readonly non_human_wake?: boolean | null;
   readonly explicit_visibility?: boolean | null;
