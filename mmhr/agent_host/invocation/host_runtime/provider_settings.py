@@ -78,6 +78,7 @@ def harness_config(
     meiva_home: Path,
     input_settings: InputSettings,
     balances: LocalSubscriptionBalances | None = None,
+    bridge_mcp_urls: tuple[str, ...] = (),
     prepare_home: Callable[[Harness, Path], None] | None = None,
 ) -> HostHarnessConfig:
     executable, provider_home = config.provider_for(entry, user_home=user_home)
@@ -101,6 +102,7 @@ def harness_config(
         meiva_home=meiva_home,
         settings=input_settings.for_agent(entry),
         label=entry.label,
+        bridge_mcp_urls=bridge_mcp_urls,
         display_to_user=entry.display_to_user,
         shared_browser=config.harness_skip_permissions and config.has_shared_browser,
         computer_service=config.harness_skip_permissions and config.has_computer_service,

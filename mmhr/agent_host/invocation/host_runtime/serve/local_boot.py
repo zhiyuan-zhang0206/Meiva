@@ -69,6 +69,7 @@ from mmhr.agent_host.invocation.provider.session_config import HostHarnessConfig
 from mmhr.agent_host.invocation.roster_changes import WatchedSet
 from mmhr.agent_host.lifecycle.instance import HeldInstanceLock
 from mmhr.browser_http.bridge.protocol import bridge_hint_key
+from mmhr.browser_http.contracts.routes import MCP, MCP_LOCAL
 from mmhr.browser_http.external_mcp import EventHub
 from mmhr.domain.inbox.host_write import OriginPrincipal
 from mmhr.host.host_bootstrap import local_mcp_token_file
@@ -247,6 +248,20 @@ async def prepare_host(
     )
 
 
+def _bridge_mcp_urls(process: HostProcess) -> tuple[str, ...]:
+    if (browser := process.browser) is None:
+        return ()
+    scheme = "https" if browser.tls_cert_file is not None else "http"
+    hostnames = dict.fromkeys(("localhost", "127.0.0.1", "::1", browser.host))
+    urls = tuple(
+        f"{scheme}://{hostname if ':' not in hostname else f'[{hostname}]'}:{browser.port}{route}"
+        for hostname in hostnames
+        for route in (MCP_LOCAL, MCP)
+    )
+    issuer = browser.external_mcp_issuer_url
+    return (*urls, issuer.rstrip("/") + MCP) if issuer else urls
+
+
 async def _provision_harnesses(
     process: HostProcess,
     writes: HostLocalWrites,
@@ -280,6 +295,7 @@ async def _provision_harnesses(
         user_home=process.user_home,
         meiva_home=meiva_home,
         balances=balances,
+        bridge_mcp_urls=_bridge_mcp_urls(process),
         prepare_home=skills.prepare,
         input_settings=InputSettings(
             None if config.credentials_file is None else home / config.credentials_file,

@@ -212,9 +212,11 @@ async def test_turn_passes_configured_proxy_and_no_ambient_credentials(
 async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
     config: HostHarnessConfig, approved: bool, sdk_access: bool
 ) -> None:
+    endpoint = "http://localhost:18280/mcp/local"
     ready = replace(
         config,
         harness_skip_permissions=approved,
+        bridge_mcp_urls=(endpoint,),
         tools=HostToolLaunch(
             config.provider_home / "fixture.sock",
             Path(sys.executable),
@@ -238,6 +240,12 @@ async def test_claude_cli_uses_the_host_permissions_on_start_and_resume(
             "mode": "bypassPermissions" if approved else "default",
             "allowed": sorted(allowed),
             "host_mcp": False,
+            "settings": {
+                "deniedMcpServers": [
+                    {"serverUrl": endpoint},
+                    {"serverUrl": endpoint + "/"},
+                ]
+            },
             "code_mode": True,
             "send_advertised": sdk_access,
             "workspace": str(config.workspace),

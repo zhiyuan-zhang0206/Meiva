@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from base.host.boundary.untyped import object_of
 from base.lm.harness.claude.config import BridgeConfig
 from base.lm.harness.claude.options import build_child_env, build_cli_args
 from base.lm.harness.session.mcp_server import StdioMcpServer
@@ -85,6 +86,34 @@ def test_build_cli_args_preserves_native_system_prompt_and_binds_ids(tmp_path: P
         "--input-format",
         "stream-json",
     )
+
+
+@pytest.mark.parametrize("resume", [None, "existing-session"])
+def test_denied_mcp_urls_apply_to_new_and_resumed_sessions(
+    tmp_path: Path, resume: str | None
+) -> None:
+    endpoint = "http://localhost:8280/mcp/local"
+    config = BridgeConfig(
+        cwd=tmp_path,
+        mcp_servers=(StdioMcpServer("chrome", Path("/usr/bin/mcp")),),
+        denied_mcp_urls=(endpoint,),
+    )
+    args = build_cli_args(config, cli_path="/bin/claude", resume=resume)
+    assert json.loads(args[args.index("--settings") + 1]) == {
+        "deniedMcpServers": [{"serverUrl": endpoint}, {"serverUrl": endpoint + "/"}],
+    }
+    assert object_of(json.loads, args[args.index("--mcp-config") + 1]) == {
+        "mcpServers": {
+            "chrome": {
+                "type": "stdio",
+                "command": "/usr/bin/mcp",
+                "args": [],
+                "env": {},
+            }
+        },
+    }
+    assert "--strict-mcp-config" not in args
+    assert "--setting-sources" not in args
 
 
 def test_build_cli_args_supports_append_session_id_empty_tools_and_mcp(tmp_path: Path) -> None:

@@ -40,6 +40,7 @@ def executable(tmp_path: Path) -> Path:
 @pytest.mark.parametrize("full_access", [False, True])
 def test_host_codex_bypass_requires_full_access_opt_in(executable: Path, full_access: bool) -> None:
     root = executable.parent
+    endpoint = "http://localhost:18280/mcp/local"
     config = open_host_codex_session(
         HostHarnessConfig(
             Harness.CODEX,
@@ -48,6 +49,7 @@ def test_host_codex_bypass_requires_full_access_opt_in(executable: Path, full_ac
             executable,
             root,
             harness_skip_permissions=full_access,
+            bridge_mcp_urls=(endpoint,),
             meiva_home=Path("/meiva-home"),
             settings=prompt_settings(),
         ),
@@ -55,6 +57,7 @@ def test_host_codex_bypass_requires_full_access_opt_in(executable: Path, full_ac
     ).config
 
     assert config.approval_policy == "never"
+    assert config.denied_mcp_urls == (endpoint,)
     assert (config.sandbox, config.approval_decision) == (
         ("danger-full-access", "accept") if full_access else ("workspace-write", "decline")
     )

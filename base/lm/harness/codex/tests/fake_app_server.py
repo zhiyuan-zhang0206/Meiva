@@ -38,9 +38,11 @@ class FakeAppServer:
         fork_thread_id: str | None = None,
         fork_error: JsonRpcError | None = None,
         resume_cwd: str = "workspace",
+        config: JsonObject | None = None,
         returncode: int | None = None,
     ) -> None:
         self.thread_id = thread_id
+        self.config = {} if config is None else config
         self._pid = pid
         # meiva:note
         # The exit status the session records on close. A fake server has
@@ -101,6 +103,8 @@ class FakeAppServer:
         self.requests.append((method, params))
         if method == "initialize":
             return {"userAgent": "fake-app-server"}
+        if method == "config/read":
+            return {"config": self.config}
         if method == "thread/start":
             return {
                 "thread": {"id": self.thread_id, "cwd": params.get("cwd")},

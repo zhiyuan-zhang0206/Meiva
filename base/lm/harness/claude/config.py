@@ -86,6 +86,7 @@ class BridgeConfig:
     fallback_model: str | None = None
     mcp_servers: tuple[StdioMcpServer, ...] = ()
     allowed_tools: tuple[str, ...] = ()
+    denied_mcp_urls: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (

@@ -62,9 +62,12 @@ exports come from `base.lm.harness.claude.session`, so the door itself stays `st
 Native user, project and local settings remain enabled, including CLAUDE.md,
 skills, hooks, plugins and configured MCP servers. The adapter does not set
 `setting_sources=[]` or strict MCP isolation, which would also drop the user's own
-connectors. It adds only `mcp_servers` (a Host turn names the
+connectors. It adds `mcp_servers` (a Host turn names the
 [shared Chrome tools](../../../../../meiva_builtins/mcps/docs/chrome/chrome.md#one-shared-chrome)),
-passes `--no-chrome`, and never overrides the provider system prompt. Model/effort selections override
+passes `--no-chrome`, and never overrides the provider system prompt. The Host
+uses the native session URL denylist for its Bridge endpoints, which lets Claude
+keep loading and approving the rest of the MCP configuration in its usual way.
+Model/effort selections override
 only those execution choices; authentication still follows the credential boundary.
 
 ## Background tasks

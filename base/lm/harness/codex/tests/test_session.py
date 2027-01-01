@@ -20,6 +20,7 @@ from base.api_contracts.harness.arp.events import (
     TurnCompleted,
     TurnStarted,
 )
+from base.clock.tests.fakes import system_clock
 from base.lm.harness.base_session import SessionBinding
 from base.lm.harness.codex import CodexConfig
 from base.lm.harness.codex.app_server.requests import open_thread_request
@@ -34,6 +35,7 @@ from base.lm.harness.session.failure import (
     HarnessCompactError,
     HarnessConfigurationError,
 )
+from base.lm.harness.session.mcp_server import StdioMcpServer
 from base.log import logger
 
 
@@ -73,6 +75,50 @@ async def test_start_binds_the_thread_and_handshakes(tmp_path: Path) -> None:
         assert ("initialized", None) in harness.server.notifications
     finally:
         await harness.stop()
+
+
+@pytest.mark.parametrize("resume", [None, "thread-1"])
+async def test_thread_disables_only_inherited_servers_at_denied_endpoints(
+    tmp_path: Path,
+    resume: str | None,
+) -> None:
+    bridge = "http://127.0.0.1:8280/mcp/local"
+    server = FakeAppServer(
+        config={
+            "mcp_servers": {
+                "meiva_local": {"url": bridge},
+                "project-bridge": {"url": bridge + "/"},
+                "other-port": {"url": "http://127.0.0.1:8800/mcp/local"},
+                "other-path": {"url": bridge + "-notes"},
+                "stdio": {"command": "/bin/tool"},
+            }
+        }
+    )
+    config = CodexConfig(
+        cwd=tmp_path,
+        denied_mcp_urls=(bridge,),
+        mcp_servers=(StdioMcpServer("meiva_chrome", Path("/bin/bridge")),),
+    )
+    session = CodexSession(
+        config,
+        environ={"HOME": str(tmp_path)},
+        binding=SessionBinding(),
+        transport=server,
+        clock=system_clock(),
+    )
+    await session.start(resume=resume)
+    try:
+        read, opened = server.requests[-2:]
+        assert read == ("config/read", {"cwd": str(tmp_path)})
+        assert opened[0] == ("thread/resume" if resume else "thread/start")
+        assert opened[1]["config"] == {
+            "shell_environment_policy": {"inherit": "all"},
+            "mcp_servers.meiva_local.enabled": False,
+            "mcp_servers.project-bridge.enabled": False,
+            "mcp_servers.meiva_chrome": {"command": "/bin/bridge", "args": [], "env": {}},
+        }
+    finally:
+        await session.close()
 
 
 async def test_turn_streams_text_and_reports_usage(tmp_path: Path) -> None:

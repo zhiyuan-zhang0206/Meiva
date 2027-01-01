@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
-from collections.abc import AsyncIterator, Awaitable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
 
@@ -105,6 +105,9 @@ class AgyTransport:
         clock: WaitClock,
         max_frame_bytes: int = MAX_FRAME_BYTES,
         mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
+        gemini_dir: Callable[
+            [], contextlib.AbstractContextManager[Path | None]
+        ] = contextlib.nullcontext,
         process_control: ProcessControl = SYSTEM_PROCESS_CONTROL,
     ) -> None:
         if not generation_id:
@@ -112,6 +115,7 @@ class AgyTransport:
         self._config = config
         self._clock = clock
         self._mcp_scopes = mcp_scopes
+        self._gemini_dir = gemini_dir
         self._prompt_capabilities = PromptCapabilities()
         self._initialized: dict[str, object] | None = None
         self._environ = dict(environ)
@@ -142,6 +146,7 @@ class AgyTransport:
             process_control=process_control,
         )
         self._close_lock = asyncio.Lock()
+        self._cli_files = contextlib.ExitStack()
         self._closing = False
         self._agent_id: int | None = None
         self._spawn_ms = 0.0
@@ -158,6 +163,9 @@ class AgyTransport:
         generation_id: str,
         clock: WaitClock,
         mcp_scopes: tuple[StdioMcpToolScope, ...] = (),
+        gemini_dir: Callable[
+            [], contextlib.AbstractContextManager[Path | None]
+        ] = contextlib.nullcontext,
     ) -> AgyTransport:
         home_raw = environ.get("HOME")
         resolved = resolve_harness_binary(
@@ -173,6 +181,7 @@ class AgyTransport:
             generation_id=generation_id,
             clock=clock,
             mcp_scopes=mcp_scopes,
+            gemini_dir=gemini_dir,
         )
 
     @property
@@ -219,11 +228,13 @@ class AgyTransport:
     async def start(self, *, agent_id: int | None = None) -> None:
         started = self._clock.monotonic()
         self._agent_id = agent_id
-        await self.acp.start(
-            self._config.command(),
-            secrets=(self._csrf_token,),
-            on_stderr=self._log_stderr,
-        )
+        with contextlib.ExitStack() as cli_files:
+            gemini_dir = cli_files.enter_context(self._gemini_dir())
+            argv = self._config.command()
+            if gemini_dir is not None:
+                argv = (*argv, "--gemini-dir", str(gemini_dir))
+            await self.acp.start(argv, secrets=(self._csrf_token,), on_stderr=self._log_stderr)
+            self._cli_files = cli_files.pop_all()
         self._spawn_ms = (self._clock.monotonic() - started) * 1000
 
     def _log_stderr(self, text: str) -> None:
@@ -526,6 +537,7 @@ class AgyTransport:
             try:
                 await self.acp.close(broken=broken)
             finally:
+                self._cli_files.close()
                 client, self._rpc_client = self._rpc_client, None
                 if client is not None:
                     await client.aclose()

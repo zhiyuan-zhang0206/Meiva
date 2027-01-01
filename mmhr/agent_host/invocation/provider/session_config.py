@@ -34,6 +34,7 @@ class HostHarnessConfig:
     shared_browser: bool = False
     computer_service: bool = False
     fork_from_session_id: str | None = None
+    bridge_mcp_urls: tuple[str, ...] = ()
 
     @property
     def user_home(self) -> Path:

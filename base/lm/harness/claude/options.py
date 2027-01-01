@@ -66,6 +66,11 @@ def build_cli_args(
     if config.exclude_dynamic_system_prompt_sections:
         args.append("--exclude-dynamic-system-prompt-sections")
     _append_mcp_and_tools(args, config)
+    if config.denied_mcp_urls:
+        denied = [
+            {"serverUrl": url + suffix} for url in config.denied_mcp_urls for suffix in ("", "/")
+        ]
+        args.extend(["--settings", json.dumps({"deniedMcpServers": denied})])
     args.extend(["--model", config.model])
     if config.fallback_model is not None:
         args.extend(["--fallback-model", config.fallback_model])

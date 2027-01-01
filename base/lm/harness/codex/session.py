@@ -517,7 +517,15 @@ class CodexSession(CodexSessionEvents):
         self, resume: str | None, *, fork_from: str | None = None
     ) -> JsonObject:
         try:
-            return await self._call(*open_thread_request(resume, self.config, fork_from=fork_from))
+            inherited = None
+            if self.config.denied_mcp_urls:
+                settings = await self._call("config/read", {"cwd": str(self.config.cwd)})
+                inherited = as_object(settings.get("config"))
+            return await self._call(
+                *open_thread_request(
+                    resume, self.config, fork_from=fork_from, inherited_config=inherited
+                )
+            )
         except JsonRpcError as error:
             target = fork_from or resume
             if target is None or f"no rollout found for thread id {target}" not in error.message:
