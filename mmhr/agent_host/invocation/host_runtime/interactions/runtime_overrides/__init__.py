@@ -14,7 +14,7 @@ from base.api_contracts.conversation.chat.live_chat import LiveHostModel
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.host.agents.agent_roster import RosterPendingRuntime
 from base.api_contracts.host.capabilities.host_capability_wire.agents.self import RestartSelf
-from base.api_contracts.runtime.agent.agent_contract import DEFAULT_HARNESS, Harness, is_built_in
+from base.api_contracts.runtime.agent.agent_contract import Harness, is_built_in
 from base.clock import Clock
 from base.lm.harness.protocol import HarnessSession
 from base.log import logger
@@ -58,7 +58,7 @@ from ...capabilities.user.contracts import user_json as json_response
 from ...config import AgentConfig
 from ...provider_settings import CatalogueUnreadError, CheckModel
 from .handoff import compose_handoff as compose_handoff
-from .handoff import pin_for, switch_handoff
+from .handoff import pin_for, prepare_runtime_notice, switch_handoff
 from .handoff import prepare_handoff as prepare_handoff
 from .handoff import record_handoff as record_handoff
 from .store import RuntimeConflictError as RuntimeConflictError
@@ -242,10 +242,6 @@ class RuntimeHarnesses:
         base = self.store.entries[agent].harness
         return base if change.target is None else change.target.harness or base
 
-    # meiva:note
-    # The change that `request` asks for, on top of the one that waits: without a harness it keeps
-    # the next turn's, and a switch that was asked for already stays the same switch, with its letter
-    # unless there is a new one.
     def _change(
         self,
         agent: UUID,
@@ -256,39 +252,25 @@ class RuntimeHarnesses:
         handing_over: bool,
     ) -> PendingRuntime:
         override = request.override
-        waiting = self.store.waiting(agent)
-        following = self.next_harness(agent, current)
-        if override is not None:
-            override = override.model_copy(update={"harness": override.harness or following})
+        if override is not None and override.harness is None:
+            override = override.model_copy(update={"harness": self.next_harness(agent, current)})
         change = PendingRuntime(
-            revision=fresh_agent(self.clock).hex, target=override, handing_over=handing_over
+            revision=fresh_agent(self.clock).hex,
+            target=override,
+            message=request.message,
+            handing_over=handing_over,
         )
         target = self._target(agent, change)
-        if target == current:
-            if request.message is not None:
-                raise ValueError("A restart letter requires a harness switch")
+        if target == current and request.message is None:
             return change
-        if waiting is not None and waiting.transition is not None and target == following:
-            message, transition = waiting.message, waiting.transition
-            if request.message is not None:
-                # The letter that a release before has written already is not this one.
-                message = request.message
-                transition = transition.model_copy(update={"inbox_id": None})
-            return PendingRuntime(
-                revision=change.revision,
-                target=override,
-                transition=transition,
-                message=message,
-                handing_over=handing_over or waiting.handing_over,
-            )
         transition = HarnessTransition(
             from_harness=current,
             to_harness=target,
             reason=reason,
             decided_at=self.clock.now(),
-            wake=True,
+            wake=request.message is not None,
         )
-        return change.model_copy(update={"transition": transition, "message": request.message})
+        return change.model_copy(update={"transition": transition})
 
     def _show_waiting(self, agent: UUID, problem: str | None = None) -> None:
         change = self.store.waiting(agent)
@@ -367,6 +349,17 @@ class RuntimeHarnesses:
         async with self._change_lock(agent):
             if self._basis(agent) != basis:
                 return False
+            if handing_over:
+                current = self.store.effective(agent, self.store.pin(agent))
+                target = request.override
+                if target is not None and (
+                    target.harness,
+                    target.model,
+                    target.reasoning_effort,
+                ) == (basis.harness, current.model, current.reasoning_effort):
+                    raise ValueError(
+                        "Self restart must change the harness, model or reasoning effort"
+                    )
             await self._tell_refusal(agent)
             change = self._change(
                 agent, request, basis.harness, reason=reason, handing_over=handing_over
@@ -379,10 +372,8 @@ class RuntimeHarnesses:
         return True
 
     async def restart(self, agent: UUID, request: RestartSelf) -> None:
-        """The Agent hands its work to another harness when its turn ends."""
-        current, overlay = self.active_harness(agent), request.config_overlay
-        if current is None or current is overlay.harness:
-            raise ValueError("Self restart requires a different available harness")
+        """The Agent hands its work to the new runtime when its turn ends."""
+        overlay = request.config_overlay
         override = RuntimePin(
             harness=overlay.harness,
             model=overlay.llm_model,
@@ -428,8 +419,7 @@ class RuntimeHarnesses:
         """Apply a change, or refuse it. What it raises may pass by itself."""
         try:
             if change.transition is not None and change.target is not None:
-                # The harness it leaves works; the other one may have stopped working since.
-                # It was offered when the change was saved: only a refusal takes that back.
+                # The target was offered when the change was saved. Only a refusal takes that back.
                 with suppress(CatalogueUnreadError):
                     _ = await self._offered(agent, change.target, change.transition.to_harness)
             await self._apply(agent, change, roster)
@@ -473,38 +463,26 @@ class RuntimeHarnesses:
         agent: UUID,
         pin: StoredRuntimePin | None,
         change: PendingRuntime,
-        *,
-        switched: bool,
+        entry: AgentConfig,
     ) -> None:
-        transition = None if pin is None else pin.transition
+        switched = entry.harness != self.active_harness(agent)
+        transition = change.transition
         request = None
-        if switched and transition is not None and transition.inbox_id is None:
-            request = await prepare_handoff(
-                self.projection, agent, transition, change.message, change.revision
-            )
+        if transition is not None and transition.inbox_id is None:
+            if switched:
+                request = await prepare_handoff(
+                    self.projection, agent, transition, change.message, change.revision
+                )
+            else:
+                before = self.store.effective(agent, self.store.pin(agent))
+                request = prepare_runtime_notice(before, entry, change, self.clock.now())
         await self._retire_for_switch(agent)
-        if switched:
+        if transition is not None:
             pin = await asyncio.to_thread(switch_handoff, self.store.writes, agent, pin, request)
         await asyncio.to_thread(self.store.save, agent, pin, switched=switched)
         self._show_waiting(agent)
-        if switched and self.notify is not None:
+        if transition is not None and self.notify is not None:
             self.notify(agent)
-
-    async def _swap(
-        self, agent: UUID, pin: StoredRuntimePin | None, change: PendingRuntime
-    ) -> HostHarnessConfig:
-        old = self.active_harness(agent)
-        pin = (
-            pin.model_copy(update={"harness": old})
-            if pin is not None and pin.harness is None
-            else pin
-        )
-        profile = self.make_settings(self.store.effective(agent, pin))
-        new_adapter = self.make_adapter({agent: profile})
-        await self._activate_pin(agent, pin, change, switched=profile.harness != old)
-        self.revisions[agent] = new_adapter
-        self.settings[agent] = profile
-        return profile
 
     async def _retire_for_switch(self, agent: UUID) -> None:
         await asyncio.to_thread(self.store.check_idle, agent)
@@ -525,7 +503,7 @@ class RuntimeHarnesses:
     async def _commit(
         self, agent: UUID, request: UserConfigure, basis: _Basis, roster: dict[UUID, Harness]
     ) -> bool:
-        reason = "the user requested a harness switch"
+        reason = "the user requested a runtime change"
         if not self.store.busy(agent):
             async with self.locks.setdefault(agent, asyncio.Lock()):
                 # A turn may have started while this waited for the lane.
@@ -545,46 +523,27 @@ class RuntimeHarnesses:
         self, agent: UUID, change: PendingRuntime, roster: dict[UUID, Harness]
     ) -> None:
         base = self.store.entries[agent]
-        target = self._target(agent, change)
         pin = pin_for(base, change, self.store.pin(agent))
-        if is_built_in(target):
-            if pin is None:
-                pin = StoredRuntimePin(harness=target, model=base.model)
-            install = await asyncio.to_thread(
-                self._prepare_built_in, self.store.effective(agent, pin)
-            )
-            await self._swap_built_in(agent, pin, change, roster)
+        entry = self.store.effective(agent, pin)
+        if is_built_in(entry.harness):
+            if entry.model is None:
+                raise ValueError("Meiva requires an explicit model")
+            install = await asyncio.to_thread(self._prepare_built_in, entry)
+            await self._activate_pin(agent, pin, change, entry)
             install()
-            return
-        profile = await self._swap(agent, pin, change)
-        self._publish(agent, profile, roster)
-
-    def _publish(
-        self,
-        agent: UUID,
-        profile: HostHarnessConfig,
-        roster: dict[UUID, Harness],
-    ) -> None:
-        roster[agent] = profile.harness
-        model = _model(profile)
+            _ = self.revisions.pop(agent, None)
+        else:
+            profile = self.make_settings(entry)
+            adapter = self.make_adapter({agent: profile})
+            await self._activate_pin(agent, pin, change, entry)
+            self.revisions[agent] = adapter
+            self.settings[agent] = profile
+        roster[agent] = entry.harness
+        model = _model(entry)
         if model is None:
             _ = self.models.pop(agent, None)
         else:
             self.models[agent] = model
-
-    async def _swap_built_in(
-        self,
-        agent: UUID,
-        pin: StoredRuntimePin,
-        change: PendingRuntime,
-        roster: dict[UUID, Harness],
-    ) -> None:
-        if pin.model is None:
-            raise ValueError("Meiva requires an explicit model")
-        await self._activate_pin(agent, pin, change, switched=not is_built_in(roster[agent]))
-        _ = self.revisions.pop(agent, None)
-        roster[agent] = DEFAULT_HARNESS
-        self.models[agent] = LiveHostModel(model=pin.model, reasoning_effort=pin.reasoning_effort)
 
     async def _offered(self, agent: UUID, pin: RuntimePin, current: Harness) -> RuntimePin:
         """The pin with its model as this host's catalogue names it, or a refusal."""

@@ -2,6 +2,7 @@ import asyncio
 import json
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from datetime import datetime
 from sqlite3 import Connection
 from typing import TypedDict
 from uuid import UUID
@@ -10,6 +11,7 @@ from pydantic import TypeAdapter
 
 from base.agents.messages.timestamp_policy import TimestampPolicy
 from base.agents.prompt.handoff import RECENT_EXCHANGES, HandoffFacts, HumanExchange, handoff_notes
+from base.agents.prompt.note import render_note
 from base.api_contracts.conversation.inbox.inbox_kind import DELIVERABLE_INBOX_KINDS, InboxKind
 from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineBodyState,
@@ -17,6 +19,7 @@ from base.api_contracts.conversation.timeline.timeline_v4 import (
     TimelineItemMeta,
 )
 from base.api_contracts.harness.arp.jsonl import OpeningNote
+from base.api_contracts.harness.values import NoteTag
 from base.host.boundary.untyped import object_of
 from base.log import logger
 from mmhr.agent_host.invocation.external.host_projection_reads import (
@@ -183,14 +186,40 @@ def _recent_exchanges(
     return tuple(reversed(exchanges)), unreadable
 
 
-def _shown_handoff(facts: HandoffFacts) -> str:
-    """What the timeline shows of the switch; the harness reads the notes in the payload instead.
-
-    `parseHarnessSwitch` in the web UI reads the first line."""
-    switch = (
-        f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
+def _handoff_request(
+    agent: UUID, revision: str, switch: str, letter: str | None, notes: tuple[OpeningNote, ...]
+) -> InboundRequest:
+    # The timeline shows the first line and the letter. The harness reads the payload instead.
+    return InboundRequest(
+        agent,
+        OriginPrincipal("system"),
+        OperationKey(f"harness-switch:{revision}"),
+        InboxKind.HARNESS_HANDOFF,
+        switch if letter is None else f"{switch}\n\n{letter}",
+        _PAYLOAD.dump_json({"notes": notes}).decode(),
     )
-    return switch if facts.letter is None else f"{switch}\n\n{facts.letter}"
+
+
+def prepare_runtime_notice(
+    before: AgentConfig,
+    after: AgentConfig,
+    change: PendingRuntime,
+    now: datetime,
+) -> InboundRequest:
+    """The native session already holds the conversation. Give it the change and the letter."""
+    old = f"{before.model or 'provider default'} (effort {before.reasoning_effort or 'default'})"
+    new = f"{after.model or 'provider default'} (effort {after.reasoning_effort or 'default'})"
+    switch = f"Runtime switched on {after.harness.value} from {old} to {new}."
+    content = switch if change.message is None else f"{switch}\n\n{change.message}"
+    note = render_note(
+        content=content,
+        heading="Runtime switch from MMHR",
+        tag=NoteTag.HARNESS_SWITCH,
+        picked_up_at=now,
+        created_at=now,
+        inputs=TimestampPolicy.off(),
+    )
+    return _handoff_request(after.agent, change.revision, switch, change.message, (note,))
 
 
 async def prepare_handoff(
@@ -207,14 +236,10 @@ async def prepare_handoff(
         now=reader.now(),
         inputs=TimestampPolicy.off(),
     )
-    return InboundRequest(
-        agent,
-        OriginPrincipal("system"),
-        OperationKey(f"harness-switch:{revision}"),
-        InboxKind.HARNESS_HANDOFF,
-        _shown_handoff(facts),
-        _PAYLOAD.dump_json({"notes": notes}).decode(),
+    switch = (
+        f"Harness switched from {facts.before.value} to {facts.after.value} because {facts.reason}."
     )
+    return _handoff_request(agent, revision, switch, letter, notes)
 
 
 def compose_handoff(request: HarnessTurn) -> tuple[OpeningNote, ...]:

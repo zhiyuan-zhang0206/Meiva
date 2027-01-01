@@ -67,7 +67,6 @@ async def test_a_refused_change_leaves_the_one_that_waits(tmp_path: Path) -> Non
     assert await agent.configure({"model": "first"}) == 200
     agent.refused = "typo"
     assert await agent.configure({"model": "typo"}) == 400
-    assert await agent.configure({"model": "second"}, message="no switch, no letter") == 400
 
     assert agent.waiting() == (Harness.CLAUDE_CODE, "first", None)
 
@@ -91,17 +90,89 @@ async def test_a_change_no_one_can_read_is_told_and_stops_neither_host_nor_agent
     assert after.waiting() == (Harness.CLAUDE_CODE, "second", None)
 
 
-async def test_new_settings_for_a_waiting_switch_keep_its_letter(tmp_path: Path) -> None:
+async def test_quiet_configure_replaces_a_waiting_restart_without_waking(tmp_path: Path) -> None:
     agent = on_claude(tmp_path)
     await agent.harnesses.restart(AGENT, _to_codex())
     assert agent.harnesses.hands_over(AGENT)
     assert await agent.configure({"model": "second"}) == 200
 
     assert agent.waiting() == (Harness.CODEX, "second", None)
-    assert agent.harnesses.hands_over(AGENT)
     assert await agent.end_turn()
     assert agent.runs_on() == (Harness.CODEX, "second")
-    assert "Continue with the task" in agent.letter()
+    assert agent.harnesses.active_handoff(AGENT)[1] is False
+    assert "Recent human-visible exchanges" in agent.letter()
+    assert "Continue with the task" not in agent.letter()
+
+
+@pytest.mark.parametrize("running", [False, True])
+@pytest.mark.parametrize("cross_harness", [False, True])
+@pytest.mark.parametrize("message", [None, "", "Continue with the task"])
+async def test_configure_wake_follows_the_message(
+    tmp_path: Path, running: bool, cross_harness: bool, message: str | None
+) -> None:
+    agent = on_claude(tmp_path)
+    agent.running = running
+    retired: list[UUID] = []
+
+    async def retire(agent_id: UUID) -> None:
+        retired.append(agent_id)
+
+    agent.harnesses.retire_session = retire
+    harness = Harness.CODEX if cross_harness else Harness.CLAUDE_CODE
+    assert await agent.configure({"harness": harness.value, "model": "first"}, message) == 200
+    if running:
+        assert not retired
+        assert agent.runs_on() == (Harness.CLAUDE_CODE, None)
+        assert await agent.end_turn()
+
+    assert retired == [AGENT]
+    assert agent.next_boot().runs_on() == (harness, "first")
+    inbox_id, wakes = agent.harnesses.active_handoff(AGENT)
+    assert wakes is (message is not None)
+    assert (inbox_id is not None) is (cross_harness or message is not None)
+    if inbox_id is not None:
+        note = agent.letter()
+        assert ("Recent human-visible exchanges" in note) is cross_harness
+        assert (message or "") in note
+
+
+@pytest.mark.parametrize("cross_harness", [False, True])
+@pytest.mark.parametrize("message", [None, "Continue on the birth settings"])
+async def test_clear_follows_the_same_wake_rule(
+    tmp_path: Path, cross_harness: bool, message: str | None
+) -> None:
+    agent = on_claude(tmp_path)
+    agent.running = False
+    harness = Harness.CODEX if cross_harness else Harness.CLAUDE_CODE
+    assert await agent.configure({"harness": harness.value, "model": "first"}) == 200
+    assert await agent.configure(None, message) == 200
+
+    assert agent.next_boot().runs_on() == (Harness.CLAUDE_CODE, None)
+    inbox_id, wakes = agent.harnesses.active_handoff(AGENT)
+    assert wakes is (message is not None)
+    assert (inbox_id is not None) is (cross_harness or message is not None)
+    if inbox_id is not None:
+        assert ("Recent human-visible exchanges" in agent.letter()) is cross_harness
+
+
+async def test_self_restart_rejects_an_unchanged_runtime(tmp_path: Path) -> None:
+    agent = on_claude(tmp_path)
+    agent.running = False
+    assert await agent.configure({"model": "first", "reasoning_effort": "high"}) == 200
+
+    request = RestartSelf.model_validate(
+        {
+            "message": "Same settings",
+            "config_overlay": {
+                "harness": Harness.CLAUDE_CODE,
+                "llm_model": "first",
+                "reasoning_effort": "high",
+            },
+        }
+    )
+    with pytest.raises(ValueError, match="must change the harness, model or reasoning effort"):
+        await agent.harnesses.restart(AGENT, request)
+    assert agent.waiting() is None
 
 
 async def test_a_change_back_to_the_running_harness_drops_the_switch(tmp_path: Path) -> None:

@@ -35,7 +35,7 @@ def add_host_parsers(
 ) -> None:
     """Register the local Agent Host subcommands (`configure`, `transfer`)."""
     configure = agents_sub.add_parser(
-        "configure", help="change the local Agent Host runtime for subsequent turns"
+        "configure", help="change an Agent's harness, model or reasoning effort between turns"
     )
     configure.add_argument("agent_id", type=integer_or_uuid)
     _add_host_config_arg(configure)
@@ -47,9 +47,8 @@ def add_host_parsers(
     configure.add_argument(
         "--message",
         help=(
-            "letter for the successor on a harness switch, up to 64 KiB UTF-8. "
-            "Write it like a compact summary: goal, current state, decisions and why, "
-            "done and next, and relevant files and IDs"
+            "resume with this message after applying the change (up to 64 KiB UTF-8). "
+            "Omit it to wait for the next inbox input"
         ),
     )
     configure.set_defaults(func=_h_agents_configure)

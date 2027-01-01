@@ -15,15 +15,15 @@ const AGENT = "0190a000-0000-7000-8000-000000000001";
 
 afterEach(cleanupTimelineTest);
 
-function openCard(page: unknown): HTMLElement {
+function openCard(page: unknown, title = "Harness switch · Claude Code → Codex"): HTMLElement {
   const rows = createTimelineState(readTimelinePageV4(page).items);
   const items = [...rows.values()].map((row) => toBackendTimelineItem(row, AGENT));
   const { container } = render(<TimelineView items={items} />);
   const run = screen.queryByTestId("turn-toggle");
   if (run?.getAttribute("aria-expanded") === "false") fireEvent.click(run);
-  const header = screen.getByRole("button", { name: /Harness switch · Claude Code → Codex/ });
+  const header = screen.getByRole("button", { name: title });
   expect(header.getAttribute("aria-expanded")).toBe("false");
-  expect(container.textContent).not.toContain("because");
+  expect(container.textContent).not.toContain("switched");
   fireEvent.click(header);
   return container;
 }
@@ -43,7 +43,16 @@ it("shows why the harness switched, then the whole letter as Markdown", () => {
 it("shows only the reason when nobody left a letter", () => {
   const card = openCard(pages.no_letter);
   expect(card.textContent).toContain(
-    "Harness switched from Claude Code to Codex because the user requested a harness switch.",
+    "Harness switched from Claude Code to Codex because the user requested a runtime change.",
   );
   expect(screen.queryByRole("heading")).toBeNull();
+});
+
+it("shows the model change and letter on the same harness", () => {
+  const card = openCard(pages.same_harness, "Runtime switch · Claude Code");
+  expect(card.textContent).toContain(
+    "Runtime switched on Claude Code from provider default (effort default) to first (effort default).",
+  );
+  expect(screen.getByRole("heading", { name: "Where things stand" })).toBeTruthy();
+  expect(card.textContent).not.toContain("Recent human-visible exchanges");
 });

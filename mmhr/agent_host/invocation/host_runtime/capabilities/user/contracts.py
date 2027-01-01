@@ -130,7 +130,7 @@ def _missing(value: object) -> bool:
 # A change of what an Agent runs on that waits for the end of its turn. There is one per Agent: a
 # later request replaces it, under a new `revision`; what was read, checked or written for one revision
 # holds for that one alone. `target` None goes back to the birth configuration. `transition` and
-# `message`, the letter to the successor, belong to a harness switch. `handing_over`: the Agent asked
+# `message`, the letter to the successor, describe the runtime transition. `handing_over`: the Agent asked
 # for the switch itself and ends its turn, so new messages are left to its successor.
 class PendingRuntime(StrictJSON):
     revision: str

@@ -47,9 +47,11 @@
   `POST /api/fleet/activity` (read-only; offline peers are listed in `unavailable_hosts` and printed
   on stderr as `incomplete: <host>` in text mode). `--since-host` overrides `--since` for the named
   host. `--json` prints the `FleetActivitySnapshot` payload, including per-host `host_watermarks`.
-- `meiva agents configure ID --model M [--harness H] [--reasoning-effort E] | --clear` changes the
-  agent's runtime for subsequent turns (`--clear` restores the birth configuration). During a turn
-  the change is saved, stderr says so, and it applies when the turn ends. It posts to
+- `meiva agents configure ID` changes the agent's runtime between turns. Use `--model M` with
+  optional `--harness H` and `--reasoning-effort E`, or use `--clear` to restore the birth
+  configuration. Add `--message` to resume when the change applies. A quiet change waits for
+  the next inbox input. During a turn the change is saved, stderr says so, and it applies when
+  the turn ends. It posts to
   the local Agent Host, which serves it on the host that runs the agent: this node, or another
   node through its user relay (a peer on an older release refuses the relayed action).
 - `meiva agents transfer ID --to MACHINE --message REASON` moves an Agent and its history to

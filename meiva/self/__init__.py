@@ -122,22 +122,22 @@ def claim_alias() -> int:
 
 
 def restart(message: str, *, config_overlay: Mapping[str, object]) -> str:
-    """Queue a harness switch for the end of your current turn.
+    """Switch your harness, model or reasoning effort at the end of this turn.
 
     Pass `harness`, `llm_model` and optionally `reasoning_effort` in
-    `config_overlay`. Write `message` like a compact summary for your successor:
-    goal, current state, decisions and why, completed work and next steps,
-    and relevant files and IDs. End the turn to apply the switch. MMHR delivers
-    the letter verbatim up to 64 KiB of UTF-8, followed by its system note.
+    `config_overlay`. At least one setting must change. End the turn to
+    apply the switch and resume with `message` (up to 64 KiB UTF-8).
+    On the same harness your conversation continues. Across harnesses,
+    write the goal, current state, decisions and next steps in the message.
     """
     host = host_client()
     if host is None:
-        raise RuntimeError("Harness restart requires a local Agent Host SDK")
+        raise RuntimeError("Runtime restart requires a local Agent Host SDK")
     request = RestartSelf.model_validate_json(
         json.dumps({"message": message, "config_overlay": dict(config_overlay)})
     )
     host.restart_self(request)
-    return "Harness switch queued. End the current turn to apply it."
+    return "Runtime switch queued. End the current turn to apply it."
 
 
 def attach(path: str | Path, *, label: str | None = None) -> None:

@@ -18,8 +18,8 @@ report the result and end the turn.
 - `restart` — an agent queues a switch of its own harness, model or effort with
   `meiva.self.restart(message, config_overlay=...)`; it applies when the turn
   ends. `message` and a `config_overlay` naming `harness` and `llm_model` are
-  required. A harness switch shares no conversation, so the `message` must carry
-  the handoff, see [Switching Harnesses](#switching-harnesses--handoff-process).
+  required. Keep the harness to resume the same session with a new model or effort.
+  See [Switching harnesses](#switching-harnesses) for what to include in the message.
 - `interrupt` — stop the agent's running turn now so it reads your message
   (`meiva.agents.interrupt(agent_id, message)`).
   The mandatory `message` is your reason: the agent is told its turn was
@@ -72,22 +72,22 @@ Its UUID, workspace, current steps, and open questions follow it.
 - **As the agent**, call
   `meiva.self.restart(letter, config_overlay={"harness": "codex", "llm_model": "gpt-6.3-astra"})`.
   Choose the model and optional `reasoning_effort` for the target harness. End your turn
-  normally once the Host accepts the request. The Host applies the switch before taking
-  the next inbox item.
+  normally once the Host accepts the request. The successor resumes with your message,
+  alongside the next input if one is already queued to open a turn.
 - **As the user**, use
   `meiva agents configure <agent_id> --harness codex --model gpt-6.3-astra --message "$letter"`.
-  During a turn the change is saved and applies when the turn ends; the last one counts.
-  Use `--clear` to restore the birth profile.
+  Omit `--harness` to change model or effort on the next turn's harness. Use `--clear` to
+  restore the birth profile. With `--message` the Agent resumes as soon as the change
+  applies. A quiet change waits for the next inbox input. During a turn the last
+  request applies at turn end.
 
-Write the letter like a compact summary. Include the goal, current state, decisions and
-why, completed work, next steps, and files and IDs that matter. Include what is waiting,
-who will wake the agent, and where to resume. The first input carries the letter verbatim
-(up to 64 KiB of UTF-8), followed by an MMHR note with the previous harness and reason,
-current steps, open questions, recent human-visible excerpts, and pending inbox count.
-For a switch without a letter, the MMHR note still arrives.
-
-The successor uses its own harness conversation. A returning harness continues its
-previous session. Read the agent's cross-harness timeline with `meiva.self.timeline()`
+On the same harness, the agent resumes its native session and reads the short switch note
+and message when supplied. Across harnesses, the successor uses the target harness's
+conversation. Write the letter as a compact summary of the goal, current state, decisions,
+completed work, next steps, and relevant files or IDs. The first input carries the letter
+verbatim (up to 64 KiB UTF-8) when supplied, plus an MMHR snapshot of steps, open questions,
+recent human-visible exchanges and pending inbox count. A quiet cross-harness change
+delivers the snapshot with the next inbox input. Read the agent's cross-harness timeline with `meiva.self.timeline()`
 and the returned cursors, or use `meiva agents timeline <agent_id>` as a user.
 
 ## Introspection

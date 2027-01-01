@@ -385,6 +385,9 @@ def _fixture_answer(
         answer = sdk_roundtrip(prompt.removeprefix("sdk send to "))
     if prompt == "fixture self restart":
         answer = sdk_restart()
+    elif prompt.startswith("fixture self restart claude_code "):
+        model, effort = prompt.removeprefix("fixture self restart claude_code ").split()
+        answer = sdk_restart("claude_code", model, effort)
     if prompt in {"fixture ask user", "fixture stream reply"}:
         answer = (
             sdk_ask() if prompt == "fixture ask user" else _stream_fixture(record, session, key)

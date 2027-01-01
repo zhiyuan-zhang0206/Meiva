@@ -4,7 +4,7 @@ export type NoteTag = (typeof NOTE_TAGS)[number];
 
 const NOTE_TAG_SET: ReadonlySet<string> = new Set(NOTE_TAGS);
 const ARCHIVED_TASK_NOTE = "task";
-// Written by the Host when an Agent changes harness (runtime_overrides/handoff.py).
+// Written by the Host when an Agent receives a runtime switch note (runtime_overrides/handoff.py).
 export const HARNESS_HANDOFF_SOURCE = "harness_handoff";
 // Written by the Host when a turn fails, when the Agent is not started again, and when something is
 // missing here (turn_rows.py, stop_note.py, refusal_note.py, timeline_display.py).
@@ -45,16 +45,19 @@ export interface HarnessSwitch {
 }
 
 export interface ParsedHarnessSwitch extends HarnessSwitch {
-  /** Why it switched, and the letter to the successor when there is one. */
+  /** Details of the switch and the letter when there is one. */
   readonly rest: string;
 }
 
 const SWITCH_LINE = /^Harness switched from (\S+) to (\S+)(?= because )/u;
+const RUNTIME_SWITCH_LINE = /^Runtime switched on (\S+)(?= from )/u;
 
 export function parseHarnessSwitch(payload: string): ParsedHarnessSwitch | null {
-  const match = SWITCH_LINE.exec(payload);
-  if (!match) return null;
-  return { from: match[1], to: match[2], rest: payload.slice(match[0].length) };
+  const cross = SWITCH_LINE.exec(payload);
+  if (cross) return { from: cross[1], to: cross[2], rest: payload.slice(cross[0].length) };
+  const same = RUNTIME_SWITCH_LINE.exec(payload);
+  if (same) return { from: same[1], to: same[1], rest: payload.slice(same[0].length) };
+  return null;
 }
 
 export type MarkerClass =

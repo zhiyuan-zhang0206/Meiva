@@ -52,23 +52,20 @@ notice that the timeline refused
 is shown, the note gets the source `now_shown`, and `isSilentMarker` hides it. The row itself stays,
 because the change feed cannot tell a client to drop one.
 
-The Host writes a row with the source `harness_handoff` when an Agent changes harness
+The Host writes a row with the source `harness_handoff` for a cross-harness handoff or a
+same-harness switch with a message
 (`mmhr/agent_host/invocation/host_runtime/interactions/runtime_overrides/handoff.py`).
-It is classified by source and renders as a `Harness switch` (`ArrowLeftRight`) card. The text is
-`Harness switched from a to b because <reason>.`, followed by a blank line and the predecessor's
-letter when there is one. `parseHarnessSwitch` reads the two harnesses from the first line, and the
-collapsed title becomes `Harness switch · A → B` with each harness shown by its display name
-(`lib/harness/harness.ts:harnessDisplayName`; an unknown value is shown as it is). The expanded
-body shows the reason with the same names (`harnessSwitchBody`), then the whole letter as Markdown.
-A text that names no harnesses keeps the plain `Harness switch` title and is shown as it is.
+`parseHarnessSwitch` reads the harnesses from the first line. Cross-harness cards show
+`Harness switch · A → B` and the reason. Same-harness cards show `Runtime switch · A` and
+the model and effort change. Titles and bodies use the harness display names. An optional
+message follows as Markdown.
 Tests on both sides share the rows in
 [harness_handoff_pages.json](../../../../../../base/api_contracts/tests/fixtures/harness_handoff_pages.json).
 It is an ordinary work-level row: it folds into the surrounding Work Block beside
 thinking and tool rows, starts collapsed, and adds no divider and no primary message:
 a switch draws no boundary. It is a wake marker for active-time summaries, so the idle gap between the
 two sessions is not counted as work: `work-span.ts` treats it as standing context, so it never
-sets either end of a Work Block's span. A harness switch shares no conversation with the
-new harness; the card only records that it happened.
+sets either end of a Work Block's span.
 
 `data-testid="marker-error"` is the stable assertion hook for the error path.
 

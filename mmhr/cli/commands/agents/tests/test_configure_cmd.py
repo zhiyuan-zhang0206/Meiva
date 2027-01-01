@@ -46,12 +46,12 @@ def test_configure_sends_authenticated_host_request(
             run(
                 "--model",
                 "gpt-6.3-astra",
-                "--harness",
-                "codex",
                 "--reasoning-effort",
                 "xhigh",
+                "--message",
+                "Resume with the results",
             )
-            run("--clear")
+            run("--clear", "--message", "Use the birth settings")
         finally:
             server.shutdown()
             runner.join(5)
@@ -63,13 +63,18 @@ def test_configure_sends_authenticated_host_request(
             {
                 "agent": 305,
                 "override": {
-                    "harness": "codex",
+                    "harness": None,
                     "model": "gpt-6.3-astra",
                     "reasoning_effort": "xhigh",
                 },
+                "message": "Resume with the results",
             },
         ),
-        ("/host-local/agents/runtime", "Bearer " + "a" * 40, {"agent": 305, "override": None}),
+        (
+            "/host-local/agents/runtime",
+            "Bearer " + "a" * 40,
+            {"agent": 305, "override": None, "message": "Use the birth settings"},
+        ),
     ]
 
 
