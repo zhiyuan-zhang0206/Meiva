@@ -4,8 +4,8 @@
 
 Every visible message costs attention, including queued unread messages. The
 [skill](SKILL.md) applies the core user-attention test before choosing recipient
-and queue versus push. Useful requested results, important changes and needed
-corrections remain visible; routine work stays in records or owner reports.
+and queue versus push. It shows what changes the user's expectation or completes
+their request; expected progress waits in the steps and `to_user.md`.
 
 ## Discipline
 

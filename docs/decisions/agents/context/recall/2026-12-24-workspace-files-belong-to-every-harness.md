@@ -81,3 +81,5 @@ characters.
 - A bridged session gets the text once, when it connects, and no request after a compaction. The Host
   does not write into its context.
 - An Agent without `workspace_in_system_prompt` is told of neither file.
+
+Partly superseded by: [Show what changes the user's expectation](../../../engineering/notifications/2027-01-02-show-what-changes-the-users-expectation.md)

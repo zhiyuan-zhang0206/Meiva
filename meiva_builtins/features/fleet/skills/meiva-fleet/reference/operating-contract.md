@@ -13,9 +13,7 @@ closure settle the queue, so do not erase unanswered questions on the user's beh
 Apply the core user-attention test before choosing a user delivery route. A
 completion, milestone, error, standing role or lack of a delegator is not by
 itself a reason to occupy the user's attention. Deliver qualifying results once
-through the configured text protocol; they retain unread
-history. Required narration can stay internal without suppressing useful answers,
-changed commitments, adverse outcomes or corrections the user needs.
+through the configured text protocol; they retain unread history.
 
 **Before queueing, answer three questions.**
 
