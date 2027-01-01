@@ -57,8 +57,8 @@ from ...capabilities.user.contracts import (
 from ...capabilities.user.contracts import user_json as json_response
 from ...config import AgentConfig
 from ...provider_settings import CatalogueUnreadError, CheckModel
+from .handoff import carry_unsettled_handoff, pin_for, prepare_runtime_notice, switch_handoff
 from .handoff import compose_handoff as compose_handoff
-from .handoff import pin_for, prepare_runtime_notice, switch_handoff
 from .handoff import prepare_handoff as prepare_handoff
 from .handoff import record_handoff as record_handoff
 from .store import RuntimeConflictError as RuntimeConflictError
@@ -466,18 +466,25 @@ class RuntimeHarnesses:
         entry: AgentConfig,
     ) -> None:
         switched = entry.harness != self.active_harness(agent)
+        previous = self.store.pin(agent)
         transition = change.transition
-        request = None
-        if transition is not None and transition.inbox_id is None:
-            if switched:
-                request = await prepare_handoff(
-                    self.projection, agent, transition, change.message, change.revision
-                )
-            else:
-                before = self.store.effective(agent, self.store.pin(agent))
-                request = prepare_runtime_notice(before, entry, change, self.clock.now())
+        # Closing the previous writer settles any handoff it already took.
         await self._retire_for_switch(agent)
-        if transition is not None:
+        if pin is not None and transition is not None:
+            request = None
+            if transition.inbox_id is None:
+                if not switched:
+                    transition = await asyncio.to_thread(
+                        carry_unsettled_handoff, self.store.writes, agent, previous, transition
+                    )
+                    pin = pin.model_copy(update={"transition": transition})
+                if transition.from_harness != transition.to_harness:
+                    request = await prepare_handoff(
+                        self.projection, agent, transition, change.message, change.revision
+                    )
+                else:
+                    before = self.store.effective(agent, previous)
+                    request = prepare_runtime_notice(before, entry, change, self.clock.now())
             pin = await asyncio.to_thread(switch_handoff, self.store.writes, agent, pin, request)
         await asyncio.to_thread(self.store.save, agent, pin, switched=switched)
         self._show_waiting(agent)

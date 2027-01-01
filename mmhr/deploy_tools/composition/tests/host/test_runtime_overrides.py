@@ -542,7 +542,8 @@ def _fixture_agy(tmp_path: Path) -> Path:
 from mmhr.agent_host.invocation.provider.tests.host_agy_cli import main
 
 if sys.argv[1:] == ["models"]:
-    print("gemini-3.1-pro-high  Gemini fixture")
+    print("gemini-3.1-pro-high  Gemini Pro fixture")
+    print("gemini-3-flash-high  Gemini Flash fixture")
 else:
     main()
 """
@@ -690,8 +691,9 @@ def _assert_resumed_claude(
     assert args[args.index("--effort") + 1] == effort
 
 
-async def test_quiet_cross_harness_switch_delivers_handoff_on_the_next_real_input(
-    tmp_path: Path, unused_tcp_port: int
+@pytest.mark.parametrize("wake_with_configure", [False, True])
+async def test_quiet_cross_harness_switch_delivers_handoff_on_the_next_turn(
+    tmp_path: Path, unused_tcp_port: int, wake_with_configure: bool
 ) -> None:
     request, entry = birth_fixture(tmp_path)
     raw = read_config(request.config, home=request.home)
@@ -727,13 +729,42 @@ async def test_quiet_cross_harness_switch_delivers_handoff_on_the_next_real_inpu
         assert any(handoff in item.payload for item in page.items)
         assert not list(transcripts.glob("*/.system_generated/logs/transcript_full.jsonl"))
 
-        await _send_chat(client, agent, "next real input")
-        _ = await _await_entry(client, agent, "next real input", "completed")
+        opening = "Go with the new model" if wake_with_configure else "next real input"
+        if wake_with_configure:
+            await _configure_with_letter(client, agent, "gemini-3-flash", opening)
+        else:
+            await _send_chat(client, agent, opening)
+        _ = await _await_entry(client, agent, opening, "completed")
         (record,) = transcripts.glob("*/.system_generated/logs/transcript_full.jsonl")
-        given = record.read_text().splitlines()[0]
-        assert "Harness handoff from MMHR" in given
-        assert "Recent human-visible exchanges" in given and "earlier user exchange" in given
-        assert "next real input" in given
+        _assert_cross_harness_input(record.read_text().splitlines()[0], opening)
+
+        followup = "Keep working after the handoff"
+        followup_model = "gemini-3.1-pro" if wake_with_configure else "gemini-3-flash"
+        await _configure_with_letter(client, agent, followup_model, followup)
+        _ = await _await_entry(client, agent, followup, "completed")
+        _, second = (
+            row for row in record.read_text().splitlines() if '"type": "USER_INPUT"' in row
+        )
+        assert "Runtime switch from MMHR" in second
+        assert second.count(followup) == 1 and "Harness handoff from MMHR" not in second
+
+
+def _assert_cross_harness_input(given: str, opening: str) -> None:
+    assert "Harness handoff from MMHR" in given
+    assert "Previous harness: claude_code. Current harness: antigravity." in given
+    assert "Recent human-visible exchanges" in given and "earlier user exchange" in given
+    assert given.count(opening) == 1
+
+
+async def _configure_with_letter(
+    client: httpx.AsyncClient, agent: str, model: str, message: str
+) -> None:
+    reply = await client.post(
+        _RUNTIME,
+        json={"agent": agent, "override": {"model": model}, "message": message},
+    )
+    assert reply.status_code == 200, reply.text
+    await _assert_roster(client, Harness.ANTIGRAVITY, model, None)
 
 
 async def test_an_exhausted_subscription_balance_does_not_change_delivery(

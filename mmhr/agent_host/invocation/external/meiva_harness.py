@@ -286,6 +286,9 @@ class MeivaHarnessSessions:
         with self._writes.local_turn_transaction(request.agent, write=False) as (conn, _):
             members: list[InputMember] = []
             for fact in request.members:
+                # The handoff is lead text, including when another member opens the turn.
+                if fact.kind is InboxKind.HARNESS_HANDOFF and fact is not first:
+                    continue
                 source = inbound_source(fact)
                 peer = inbound_peer_for(source, request.sender_lookup, fact)
                 members.append(

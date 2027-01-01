@@ -80,7 +80,9 @@ for the next inbox input.
   64 KiB of UTF-8. The handoff also includes current steps, open questions, up to
   three human-visible exchanges (600 characters per excerpt), pending inbox count
   and instructions for reading the full timeline with `meiva.self.timeline()`.
-  A quiet cross-harness change still prepares this snapshot for the next input.
+  A quiet cross-harness change prepares this snapshot for the next input. If the
+  model or effort changes again before the target consumes it, the first turn
+  still gets the cross-harness snapshot alongside the new message when supplied.
 
 The successor consumes the note with its first successful input. If the provider
 refuses before submission, the note stays available for the next input.

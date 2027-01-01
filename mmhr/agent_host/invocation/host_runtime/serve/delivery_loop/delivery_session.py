@@ -417,7 +417,7 @@ class AgentLane:
         if batch is not None:
             for fact in batch.members:
                 if fact is self.handoff:
-                    self.handoff_wake = True
+                    self.handoff_wake = batch.inbound is fact
                 else:
                     self.pending[fact.receipt.inbox_id] = fact
 

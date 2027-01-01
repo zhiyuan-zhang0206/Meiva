@@ -29,7 +29,7 @@ from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
 )
-from mmhr.agent_host.invocation.settlement.settled_input import INPUT_IS_SETTLED
+from mmhr.agent_host.invocation.settlement.settled_input import INPUT_IS_SETTLED, is_settled
 from mmhr.domain.inbox.host_write import (
     InboundRequest,
     OperationKey,
@@ -220,6 +220,22 @@ def prepare_runtime_notice(
         inputs=TimestampPolicy.off(),
     )
     return _handoff_request(after.agent, change.revision, switch, change.message, (note,))
+
+
+def carry_unsettled_handoff(
+    writes: HostLocalWrites,
+    agent: UUID,
+    previous: StoredRuntimePin | None,
+    transition: HarnessTransition,
+) -> HarnessTransition:
+    """A new notice on the same harness still introduces it if it has yet to take the handoff."""
+    handoff = None if previous is None else previous.transition
+    if handoff is None or handoff.from_harness == handoff.to_harness or handoff.inbox_id is None:
+        return transition
+    with writes.local_turn_transaction(agent, write=False) as (conn, _):
+        if is_settled(conn, handoff.inbox_id):
+            return transition
+    return handoff.model_copy(update={"inbox_id": None, "wake": transition.wake})
 
 
 async def prepare_handoff(
