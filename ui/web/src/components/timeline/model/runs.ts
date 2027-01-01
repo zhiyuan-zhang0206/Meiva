@@ -11,7 +11,7 @@ import { AGENT_PREFIX, EXTERNAL_AGENT_PREFIX } from "@/lib/format/inbound-source
 import { orderSdkCalls, type SdkCall } from "@/lib/format/item-summary";
 import { repairStreamingMarkdown } from "@/lib/markdown/streaming-repair";
 
-import { classifyMarker, FAILURE_SOURCE, isSilentMarker } from "./marker-classify";
+import { FAILURE_SOURCE, isSilentMarker } from "./marker-classify";
 import { classifyAssistantReply, displayPayloadFor } from "./visibility";
 
 // meiva:note
@@ -117,117 +117,36 @@ export function classifyItem(item: BackendTimelineItem): ItemClass {
 }
 
 export interface TurnSummary {
-  readonly thinking: number;
-  readonly code: number;
-  readonly output: number;
-  readonly turns: number;
-  readonly systemPrompts: number;
-  readonly compactSummaries: number;
-  readonly memories: number;
-  readonly agentMessages: number;
-  readonly systemNotes: number;
+  readonly hasWork: boolean;
   readonly sdkCalls: readonly SdkCall[];
 }
 
 export function summarizeTurn(items: readonly BackendTimelineItem[]): TurnSummary {
-  let thinking = 0;
-  let code = 0;
-  let output = 0;
-  const systemPrompts = 0;
-  let compactSummaries = 0;
-  let memories = 0;
-  let agentMessages = 0;
-  let systemNotes = 0;
+  let hasWork = false;
   const sdkCounts = new Map<string, number>();
 
-  for (const it of items) {
-    if (it.kind === "reasoning") {
-      thinking += 1;
-    } else if (it.kind === "tool_call") {
-      code += 1;
-      if (it.sdk_calls) {
-        for (const c of it.sdk_calls) {
-          sdkCounts.set(c.method, (sdkCounts.get(c.method) ?? 0) + c.count);
-        }
-      }
-    } else if (it.kind === "tool_call_output") {
-      output += 1;
-    } else if (it.kind === "system_note") {
-      if (it.note_type === "compact_summary" || it.note_type === "compact_request") {
-        compactSummaries += 1;
-      } else if (it.note_type === "peer_message") {
-        agentMessages += 1;
-      } else if (classifyMarker(it.source, it.payload).kind === "memory") {
-        memories += 1;
-      } else {
-        systemNotes += 1;
-      }
-    } else {
-      systemNotes += 1;
+  for (const item of items) {
+    if (item.kind === "reasoning" || item.kind === "tool_call" || item.kind === "tool_call_output") {
+      hasWork = true;
+    }
+    if (item.kind !== "tool_call") continue;
+    for (const call of item.sdk_calls ?? []) {
+      sdkCounts.set(call.method, (sdkCounts.get(call.method) ?? 0) + call.count);
     }
   }
+
   const sdkCalls = orderSdkCalls(
     [...sdkCounts.entries()].map(([method, count]) => ({ method, count })),
   );
-
-  return {
-    thinking,
-    code,
-    output,
-    turns: Math.max(thinking, code, output),
-    systemPrompts,
-    compactSummaries,
-    memories,
-    agentMessages,
-    systemNotes,
-    sdkCalls,
-  };
+  return { hasWork, sdkCalls };
 }
 
 export function turnSummaryEqual(a: TurnSummary, b: TurnSummary): boolean {
   if (a === b) return true;
   return (
-    a.thinking === b.thinking &&
-    a.code === b.code &&
-    a.output === b.output &&
-    a.turns === b.turns &&
-    a.systemPrompts === b.systemPrompts &&
-    a.compactSummaries === b.compactSummaries &&
-    a.memories === b.memories &&
-    a.agentMessages === b.agentMessages &&
-    a.systemNotes === b.systemNotes &&
+    a.hasWork === b.hasWork &&
     a.sdkCalls.length === b.sdkCalls.length &&
     a.sdkCalls.every((call, index) =>
       call.method === b.sdkCalls[index].method && call.count === b.sdkCalls[index].count)
   );
-}
-
-export function formatTurnSummary(summary: TurnSummary): string {
-  const parts: string[] = [];
-  if (summary.turns > 0) {
-    parts.push(`${summary.turns} ${summary.turns === 1 ? "turn" : "turns"}`);
-  }
-  // meiva:note
-  // Omit the ever-present system prompt from the collapsed turn label while
-  // keeping compact summaries, memories, system notes, and agent messages in sentence case.
-  // meiva:link ui/web/src/docs/frontend-components/timeline-view/timeline-view.md
-  if (summary.compactSummaries > 0) {
-    parts.push(
-      summary.compactSummaries === 1
-        ? "compact summary"
-        : `${summary.compactSummaries} compact summaries`,
-    );
-  }
-  if (summary.memories > 0) {
-    parts.push(`${summary.memories} ${summary.memories === 1 ? "memory" : "memories"}`);
-  }
-  if (summary.systemNotes > 0) {
-    parts.push(`${summary.systemNotes} ${summary.systemNotes === 1 ? "system note" : "system notes"}`);
-  }
-  if (summary.agentMessages > 0) {
-    parts.push(
-      `${summary.agentMessages} ${summary.agentMessages === 1 ? "agent message" : "agent messages"}`,
-    );
-  }
-  return parts.join(" · ");
 }

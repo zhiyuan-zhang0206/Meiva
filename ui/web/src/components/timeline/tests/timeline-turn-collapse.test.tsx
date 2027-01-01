@@ -105,7 +105,7 @@ describe("work block expansion", () => {
     expect(screen.queryByText(/isolated failure|Retrying attempt|finished with result|unexpected marker body/)).toBeNull();
   });
 
-  it("starts live work collapsed and reveals its summary and details on click", () => {
+  it("starts live work collapsed and reveals its details on click", () => {
     const now = Date.now();
     render(
       <TimelineView
@@ -124,8 +124,7 @@ describe("work block expansion", () => {
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByText("Working for 5s")).toBeTruthy();
-    expect(screen.getByText("1 turn · 1 agent message")).toBeTruthy();
+    expect(toggle.closest("[data-turn-header]")?.textContent).toBe("Working for 5s");
     const message = screen.getByRole("button", { name: "Peer message · Agent 7" });
     expect(message.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("incoming update")).toBeNull();
@@ -192,7 +191,7 @@ describe("work block expansion", () => {
       />,
     );
     const runHeader = runToggle();
-    expect(runHeader.textContent).not.toContain("1 turn");
+    expect(runHeader.textContent).toBe("Worked");
     expect(runHeader.getAttribute("aria-expanded")).toBe("false");
     expect(runHeader.getAttribute("title")).toBeNull();
     revealCollapsedCards();

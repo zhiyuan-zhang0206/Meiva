@@ -1,6 +1,6 @@
 import { fireEvent, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanupTimelineTest, makeItem, renderTimeline as render, timelineLayout } from "../view/timeline-test-mock";
+import { cleanupTimelineTest, makeItem, renderTimeline as render, revealCollapsedCards, timelineLayout } from "../view/timeline-test-mock";
 import { TimelineView } from "..";
 afterEach(cleanupTimelineTest);
 describe("continuous compact history", () => {
@@ -77,8 +77,10 @@ describe("continuous compact history", () => {
     expect(turns[0].getAttribute("data-turn-member-ranks")).toContain("1:s1.prev.0.0");
     expect(turns[0].getAttribute("data-turn-member-ranks")).toContain("0:3.1");
     expect(turns[0].textContent).toContain("Worked for 10s");
-    fireEvent.click(screen.getByTestId("turn-toggle"));
-    expect(turns[0].textContent).toContain("2 compact summaries");
+    revealCollapsedCards();
+    expect(turns[0].querySelector("[data-turn-header]")?.textContent).toBe("Worked for 10s");
+    expect(screen.getByText("summary 1")).toBeTruthy();
+    expect(screen.getByText("summary 2")).toBeTruthy();
   });
   it("lets a keyboard user request older messages without a wheel gesture", () => {
     const loadOlder = vi.fn();

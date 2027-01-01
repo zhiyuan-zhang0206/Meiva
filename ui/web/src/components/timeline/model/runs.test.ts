@@ -6,7 +6,6 @@ import type { BackendTimelineItem } from "@/lib/contracts/types";
 
 import {
   classifyItem,
-  formatTurnSummary,
   inboundKind,
   summarizeTurn,
 } from "./runs";
@@ -69,20 +68,42 @@ describe("classifyItem", () => {
   });
 });
 
-describe("summarizeTurn / formatTurnSummary", () => {
-  it("counts action items (thinking/code/output) — the specific metrics shown in the header", () => {
-    const run = [
-      item("reasoning"),
-      item("tool_call"),
-      item("tool_call_output"),
-      item("reasoning"),
+describe("summarizeTurn", () => {
+  it.each(["reasoning", "tool_call", "tool_call_output"] as const)(
+    "treats a %s item as work even when it is the only work item",
+    (kind) => {
+      expect(summarizeTurn([item(kind)])).toEqual({ hasWork: true, sdkCalls: [] });
+    },
+  );
+
+  it("treats a hidden reply and system notes as context", () => {
+    const context = [
+      item("assistant_message", null, undefined, {
+        reply_mode: "bridge",
+        payload: "MEIVA_HIDE_FROM_USER\nInternal reply",
+      }),
       item("system_note", "agent:2", undefined, { note_type: "peer_message" }),
       item("system_note", "heartbeat"),
     ];
-    const s = summarizeTurn(run);
-    expect(s.thinking).toBe(2);
-    expect(s.code).toBe(1);
-    expect(s.output).toBe(1);
-    expect(formatTurnSummary(s)).toBe("2 turns · 1 system note · 1 agent message");
+    expect(summarizeTurn(context)).toEqual({ hasWork: false, sdkCalls: [] });
+  });
+
+  it("aggregates recorded SDK calls across tools and orders the chips", () => {
+    const work = [
+      item("tool_call", null, undefined, {
+        sdk_calls: [{ method: "shell.run", count: 5 }, { method: "files.read", count: 1 }],
+      }),
+      item("tool_call", null, undefined, {
+        sdk_calls: [{ method: "files.write", count: 2 }, { method: "files.read", count: 2 }],
+      }),
+    ];
+    expect(summarizeTurn(work)).toEqual({
+      hasWork: true,
+      sdkCalls: [
+        { method: "files.read", count: 3 },
+        { method: "files.write", count: 2 },
+        { method: "shell.run", count: 5 },
+      ],
+    });
   });
 });
