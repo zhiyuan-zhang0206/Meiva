@@ -57,7 +57,7 @@ def open_antigravity_session(
                 session_gemini_dir,
                 Path(environ["HOME"]),
                 denied_mcp_urls,
-                partial(TemporaryDirectory, prefix="agy-mcp-"),
+                lambda: TemporaryDirectory(prefix="agy-mcp-"),
             ),
         ),
     )
