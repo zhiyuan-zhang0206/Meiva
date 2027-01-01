@@ -139,6 +139,8 @@ class LiveTimeline:
 
     def place_inputs(self, agent: UUID, view: TurnView, inbox_ids: Collection[int]) -> None:
         """Reserve live positions for the inbox rows entering this turn."""
+        if self.publish_item is None:
+            return
         with _only_shown(agent):
             for inbox_id in inbox_ids:
                 item_id = f"inbox:{inbox_id}"

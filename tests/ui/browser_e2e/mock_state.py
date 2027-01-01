@@ -153,8 +153,10 @@ def _active_turn(agent: str) -> str:
     return f"turn-{agent[-3:]}-active"
 
 
-def _upsert_frame(item: dict[str, object]) -> str:
+def _upsert_frame(item: dict[str, object], *, replay: bool = False) -> str:
     payload = {"type": "item_upsert", "rev": item["rev"], "item": item}
+    if replay:
+        payload["replay"] = True
     return f"event: item_upsert\ndata: {json.dumps(payload)}\n\n"
 
 
@@ -301,7 +303,7 @@ class MockClusterState:
     def missed_frames(self, agent_id: str, after_rev: int) -> list[str]:
         """What a stream that goes on from `after_rev` has yet to say."""
         return [
-            _upsert_frame(item)
+            _upsert_frame(item, replay=True)
             for item in self.timelines.get(agent_id, [])
             if int(str(item["rev"])) > after_rev
         ]
@@ -441,8 +443,14 @@ class MockClusterState:
             "applied": {"node": NODE_ID, "seq": self.roster_seq},
         }
 
-    def finish_turn(self, agent_id: str) -> None:
-        """End the running turn, for a list and a conversation that learn of it apart."""
+    def finish_turn(self, agent_id: str, *, reply: str | None = None) -> None:
+        """End the turn and deliver its recorded reply in a replay batch when present."""
+        if reply is not None:
+            previous = self.revs[agent_id]
+            self.say(agent_id, reply, publish=False)
+            self.read_inbox(agent_id, publish=False)
+            for frame in self.missed_frames(agent_id, previous):
+                self._push_to_agent(agent_id, frame)
         capabilities = {"stop": False, "attachments": True, "workspace_files": True}
         self.change_row(
             agent_id,
@@ -454,7 +462,7 @@ class MockClusterState:
         )
         self._push_to_agent(agent_id, self.run_state_frame(agent_id))
 
-    def read_inbox(self, agent_id: str) -> None:
+    def read_inbox(self, agent_id: str, *, publish: bool = True) -> None:
         """The running turn reads the messages that waited for it."""
         for item in self.timelines[agent_id]:
             if item["status"] != "pending":
@@ -463,7 +471,8 @@ class MockClusterState:
             item.update(
                 status="completed", rev=str(self.revs[agent_id]), turn_id=_active_turn(agent_id)
             )
-            self._push_to_agent(agent_id, _upsert_frame(item))
+            if publish:
+                self._push_to_agent(agent_id, _upsert_frame(item))
 
     def set_steps(self, agent_id: str, goal: str, steps: dict[str, StepStatus]) -> None:
         now = _utc_now()
@@ -502,7 +511,7 @@ class MockClusterState:
         )
         self._push_to_agent(agent_id, _upsert_frame(item))
 
-    def say(self, agent_id: str, text: str) -> None:
+    def say(self, agent_id: str, text: str, *, publish: bool = True) -> None:
         """The Agent writes one more message."""
         fields: dict[str, object] = {
             "item_id": f"{agent_id}:said:{len(self.timelines[agent_id]) + 1}",
@@ -510,7 +519,7 @@ class MockClusterState:
             "inbox_id": None,
             "payload": text,
         }
-        self._append_item(agent_id, fields)
+        self._append_item(agent_id, fields, publish=publish)
 
     def _append_item(
         self, agent_id: str, fields: dict[str, object], *, publish: bool = True
@@ -623,6 +632,8 @@ class MockClusterState:
             "run_status": "running" if working else "idle",
             "active_turn_id": _active_turn(agent_id) if working else None,
             "turn_started_at": self.turn_started_at if working else None,
+            "replay_head_rev": str(self.revs.get(agent_id, 0)),
+            "preview_turn_ids": [_active_turn(agent_id)] if working else [],
         }
         return f"event: run_state\ndata: {json.dumps(payload)}\n\n"
 

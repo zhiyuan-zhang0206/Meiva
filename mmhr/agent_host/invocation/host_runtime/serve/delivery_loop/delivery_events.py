@@ -132,8 +132,8 @@ class SessionEvents:
         active.view = self._timeline.begin(
             agent, event, active.selection, active.provider_turn, Harness(session.harness)
         )
-        self._timeline.place_inputs(agent, active.view, active.members)
         await self._records.open_turn(agent, self._open_turn(state, session, active))
+        self._timeline.place_inputs(agent, active.view, active.members)
         self.notify_timeline(agent)
 
     async def _finished(self, agent: UUID, state: AgentLane, *, projecting: bool = False) -> None:
@@ -163,11 +163,11 @@ class SessionEvents:
             return None
         if isinstance(event, InputInContext):
             state.attribute(event.key, active)
-            if active.view is not None:
-                self._timeline.place_inputs(agent, active.view, active.members)
         if isinstance(event, _PROGRESS):
             await self._records.open_turn(agent, self._open_turn(state, session, active))
         if isinstance(event, InputInContext):
+            if active.view is not None:
+                self._timeline.place_inputs(agent, active.view, active.members)
             self.notify_timeline(agent)
         return active
 

@@ -591,7 +591,9 @@ async def test_inbound_pickup_keeps_its_pending_row_when_the_record_has_a_gap(
         )
         assert _inbox_item(db_path, store, user_inbox) == user_before
         assert _inbox_item(db_path, store, peer_inbox) == peer_before
-        assert not published
+        await wait_for(lambda: len(published) == 2, "Live input placements were not published")
+        assert [item.inbox_id for item in published] == [user_inbox, peer_inbox]
+        assert all(item.item_id.startswith("preview:") and not item.payload for item in published)
         await session._events.put(TurnFaulted(turn_id="agy:gap-1", error="gap"))
         await wait_for(lambda: driver.projected, "Live projection did not execute")
         with AGENT_DB.read(db_path, timeout_s=2) as conn:

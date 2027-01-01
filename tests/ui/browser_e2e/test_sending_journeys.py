@@ -120,9 +120,7 @@ def test_streaming_reply_selection_sends_and_survives_the_preview(journey: Journ
     assert body["quote"] == {"role": "assistant", "text": "`harborctl status` before deploying."}
     expect(page.get_by_test_id("pending-quote")).to_contain_text(quoted_text)
 
-    state.finish_turn(BUSY_AGENT_ID)
-    state.say(BUSY_AGENT_ID, "Run `harborctl status` at the end of the deployment.")
-    state.read_inbox(BUSY_AGENT_ID)
+    state.finish_turn(BUSY_AGENT_ID, reply="Run `harborctl status` at the end of the deployment.")
     expect(preview).to_have_count(0)
     quote_card = page.get_by_test_id("quote-card")
     expect(quote_card).to_contain_text(quoted_text)

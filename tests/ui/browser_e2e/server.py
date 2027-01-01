@@ -331,9 +331,9 @@ def _agent_routes(state: MockClusterState, authorized: _Authorized) -> list[Rout
                 request,
                 queue,
                 [
+                    *missed,
                     state.run_state_frame(agent_id),
                     state.questions_steps_frame(agent_id),
-                    *missed,
                 ],
                 lambda: subscribers.discard(queue),
                 authorized,
