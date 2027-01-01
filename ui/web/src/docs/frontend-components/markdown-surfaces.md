@@ -28,8 +28,8 @@ preview from the host without filesystem path-scope restrictions. Open questions
 and answer notes resolve relative paths against that Agent's workspace because
 they have no source reply.
 
-Question titles and question option labels/descriptions use the same renderer in
-inline mode, including resolved history. Emphasis, links and inline code render
+Open-question titles and option labels/descriptions use the same renderer in
+inline mode. Emphasis, links and inline code render
 inside phrasing-only spans, keeping headings and form labels valid and retaining
 their compact typography. Paragraphs flatten to inline text; block layout and
 code-copy controls stay in the full content surface. Inline mode narrows the HTML
