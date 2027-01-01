@@ -15,6 +15,10 @@ MCP servers a caller names (`CodexConfig.mcp_servers`) go in the `config` of `th
 `thread/resume`, one `mcp_servers.<name>` key each, so the user's own servers stay and nothing is on
 the command line. A Host turn names the
 [shared Chrome tools](../../../../../meiva_builtins/mcps/docs/chrome/chrome.md#one-shared-chrome).
+Before opening a managed thread, the adapter asks the app server for the
+effective configuration in the workspace. This lets Codex resolve user and
+project settings itself and disable just the entries that point to the Host's
+Bridge endpoints.
 
 ## Three responsibilities
 

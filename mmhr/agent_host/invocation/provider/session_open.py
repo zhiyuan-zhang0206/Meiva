@@ -185,6 +185,7 @@ def open_host_claude_session(
         new_session_id=fresh,
         fork_session=fork_session,
         mcp_servers=servers,
+        denied_mcp_urls=config.bridge_mcp_urls,
         system_prompt_append=provider_instructions(
             config.tools,
             display_to_user=config.display_to_user,
@@ -212,6 +213,7 @@ def open_host_codex_session(config: HostHarnessConfig, clock: SessionClock) -> C
     names = {server.name for server in servers}
     settings = CodexConfig(
         mcp_servers=servers,
+        denied_mcp_urls=config.bridge_mcp_urls,
         developer_instructions=provider_instructions(
             config.tools,
             display_to_user=config.display_to_user,
@@ -258,6 +260,7 @@ def open_host_agy_session(
         binding=SessionBinding(),
         clock=clock,
         mcp_scopes=desktop_scopes,
+        denied_mcp_urls=config.bridge_mcp_urls,
         on_process=on_process,
     )
 

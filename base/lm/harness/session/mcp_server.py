@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,3 +27,30 @@ class StdioMcpServer:
             "args": list(self.args),
             "env": [{"name": name, "value": value} for name, value in self.env],
         }
+
+
+def matches_mcp_url(value: object, urls: tuple[str, ...]) -> bool:
+    """Match an HTTP endpoint independently of the configured MCP server name."""
+    if not isinstance(value, str):
+        return False
+    return (endpoint := _endpoint(value)) is not None and any(
+        endpoint == _endpoint(url) for url in urls
+    )
+
+
+def _endpoint(url: str) -> tuple[str, str, int, str] | None:
+    try:
+        parsed = urlsplit(url)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not hostname:
+        return None
+    default_port = 443 if parsed.scheme == "https" else 80
+    return (
+        parsed.scheme,
+        hostname.rstrip("."),
+        default_port if port is None else port,
+        parsed.path.rstrip("/"),
+    )

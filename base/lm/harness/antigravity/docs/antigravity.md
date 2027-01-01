@@ -16,7 +16,12 @@ subcommand (added in 1.5.22, headless `/dev/tty` and stray-conversation fixes th
 default lazy tool loading through `call_mcp_tool` instead of injecting every tool
 schema into every prompt; note that any future `StdioMcpToolScope` relying on
 `authorize` will need to account for `call_mcp_tool` wrapping rather than direct
-tool names. The protocol ends history playback at the load response. The adapter queues
+tool names. ACP also loads its native user MCP file. When that file contains a
+Host Bridge endpoint, the managed process uses a private Gemini directory with
+a filtered MCP file and links to the normal settings and conversation data.
+Keeping that data at its native location allows resumed sessions and independent
+clients to keep using the same application state. The protocol ends history
+playback at the load response. The adapter queues
 later frames, including while it reapplies the configured model and reasoning effort
 with the combined model ID in `session/set_model` (CLI effort levels accepted by
 `resolve_antigravity_cli_model`: `none`, `low`, `medium`, `high`, `xhigh`, `max`;

@@ -6,6 +6,7 @@ from base.lm.harness.codex.app_server.config import CodexConfig
 from base.lm.harness.codex.frames import JsonObject, RequestParams, as_object, as_text
 from base.lm.harness.codex.mapping import approval_denial
 from base.lm.harness.delivery import HarnessInput, ImageBlock, TextBlock
+from base.lm.harness.session.mcp_server import matches_mcp_url
 
 # meiva:note
 # What this bridge tells the app-server about itself. The version is the protocol handshake's, not a
@@ -47,11 +48,22 @@ def initialize_request() -> tuple[str, JsonObject]:
 # network and strips inherited environment variables. `model` is omitted rather than sent empty: an unset model means the account's default, not a request for
 # no model.
 def open_thread_request(
-    resume: str | None, config: CodexConfig, *, fork_from: str | None = None
+    resume: str | None,
+    config: CodexConfig,
+    *,
+    fork_from: str | None = None,
+    inherited_config: JsonObject | None = None,
 ) -> tuple[str, JsonObject]:
     if resume is not None and fork_from is not None:
         raise ValueError("cannot set both resume and fork_from")
     overrides: JsonObject = {"shell_environment_policy": {"inherit": "all"}}
+    inherited = as_object(as_object(inherited_config).get("mcp_servers"))
+    mounted = {server.name for server in config.mcp_servers}
+    for name, server in inherited.items():
+        if name not in mounted and matches_mcp_url(
+            as_object(server).get("url"), config.denied_mcp_urls
+        ):
+            overrides[f"mcp_servers.{name}.enabled"] = False
     for server in config.mcp_servers:
         overrides[f"mcp_servers.{server.name}"] = {
             "command": str(server.command),

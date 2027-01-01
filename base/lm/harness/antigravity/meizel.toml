@@ -1,4 +1,4 @@
-exports = ["config.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "subagents.py", "task_snapshot.py", "tests", "trajectory.py", "transcript", "transport.py"]
+exports = ["config.py", "mcp_config.py", "reconciliation", "rpc.py", "session.py", "session_ops.py", "subagents.py", "task_snapshot.py", "tests", "trajectory.py", "transcript", "transport.py"]
 
 [uses]
 "__init__.py" = ["background", "config.py", "rpc.py", "session.py", "transport.py"]
@@ -7,7 +7,7 @@ exports = ["config.py", "reconciliation", "rpc.py", "session.py", "session_ops.p
 "rpc.py" = ["subagents.py", "trajectory.py", "trajectory_fields.py", "wire"]
 "session.py" = ["config.py", "reconciliation", "session_ops.py", "trajectory.py", "transcript", "transport.py", "turns", "wire"]
 "session_ops.py" = ["transcript", "transport.py", "turns"]
-"tests" = ["config.py", "rpc.py", "session.py", "subagents.py", "trajectory.py", "trajectory_fields.py", "transcript", "transport.py", "turns"]
+"tests" = ["config.py", "mcp_config.py", "rpc.py", "session.py", "subagents.py", "trajectory.py", "trajectory_fields.py", "transcript", "transport.py", "turns"]
 "transcript" = ["wire"]
 "task_snapshot.py" = ["rpc.py", "trajectory.py", "trajectory_fields.py"]
 "trajectory.py" = ["trajectory_fields.py", "wire"]

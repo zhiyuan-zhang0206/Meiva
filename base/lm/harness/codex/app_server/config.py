@@ -50,6 +50,7 @@ class CodexConfig:
     oom_score_adj: int | None = None
     developer_instructions: str | None = None
     mcp_servers: tuple[StdioMcpServer, ...] = ()
+    denied_mcp_urls: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.oom_score_adj is not None and (

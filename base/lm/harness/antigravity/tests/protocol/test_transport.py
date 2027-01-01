@@ -4,9 +4,12 @@ import asyncio
 import json
 import os
 import sys
+from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
+import psutil
 import pytest
 
 from base.clock.tests.fakes import system_clock
@@ -21,6 +24,7 @@ from base.lm.harness.antigravity.config import (
     resolve_antigravity_cli_model,
     split_antigravity_model_effort,
 )
+from base.lm.harness.antigravity.mcp_config import session_gemini_dir
 from base.lm.harness.antigravity.transport import AgyTransport
 from base.lm.harness.process import PsutilChildProbe
 from base.lm.harness.session.acp.transport import (
@@ -140,6 +144,61 @@ async def test_open_session_with_mcp_scopes_uses_default_lazy_loading(tmp_path: 
         names.append(entry["name"])
     assert names == ["chrome"]
     assert "_meta" not in params
+
+
+@pytest.mark.parametrize("resume", [None, "conv-acp"])
+async def test_agy_launch_isolates_bridge_config_and_mounts_desktop_tools(
+    tmp_path: Path,
+    resume: str | None,
+) -> None:
+    config = tmp_path / ".gemini" / "config"
+    config.mkdir(parents=True)
+    native = config / "mcp_config.json"
+    bridge = "http://localhost:8280/mcp/local"
+    _ = native.write_text(json.dumps({"mcpServers": {"user-alias": {"serverUrl": bridge}}}))
+    scopes = tuple(
+        StdioMcpToolScope(
+            StdioMcpServer(name, Path(sys.executable)), name, (), lambda _p, _s: False
+        )
+        for name in ("chrome", "computer_use")
+    )
+    transport = AgyTransport(
+        AntigravityConfig(
+            cwd=tmp_path,
+            executable=(sys.executable, str(FAKE_CLI)),
+        ),
+        environ={"HOME": str(tmp_path)},
+        owner_uid=os.getuid(),
+        generation_id=uuid4().hex,
+        clock=system_clock(),
+        mcp_scopes=scopes,
+        gemini_dir=partial(
+            session_gemini_dir, tmp_path, (bridge,), partial(TemporaryDirectory, dir=tmp_path)
+        ),
+    )
+    await transport.start()
+    try:
+        pid = transport.pid
+        assert pid is not None
+        argv = psutil.Process(pid).cmdline()
+        projection = Path(argv[argv.index("--gemini-dir") + 1])
+        projected = (projection / "config" / native.name).read_text()
+        assert object_of(json.loads, projected) == {"mcpServers": {}}
+        assert "user-alias" in native.read_text()
+        assert await transport.open_session(resume=resume) == "conv-acp"
+    finally:
+        await transport.close()
+    assert not projection.exists()
+    mode = "session/load" if resume is not None else "session/new"
+    frames = [
+        item
+        for line in (tmp_path / "frames.jsonl").read_text().splitlines()
+        if is_object_dict(item := object_of(json.loads, line)) and item.get("method") == mode
+    ]
+    [frame] = frames
+    assert is_object_dict(params := frame["params"])
+    assert is_object_list(servers := params["mcpServers"])
+    assert {item["name"] for item in servers if is_object_dict(item)} == {"chrome", "computer_use"}
 
 
 async def test_cli_that_cannot_start_acp_reports_version_exit_and_stderr(
