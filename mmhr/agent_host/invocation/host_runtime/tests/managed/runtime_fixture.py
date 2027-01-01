@@ -96,6 +96,7 @@ def _runtime(tmp_path: Path, writes: HostLocalWrites, harness: Harness) -> Runti
             meiva_home=tmp_path,
             settings=prompt_settings(),
             model=entry.model,
+            reasoning_effort=entry.reasoning_effort,
         )
 
     def adapter(profiles: dict[UUID, HostHarnessConfig]) -> HostHarnessAdapter:

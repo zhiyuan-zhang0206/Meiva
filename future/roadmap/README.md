@@ -82,7 +82,7 @@ grown for adoption: the reasons are positioning, not architecture. Detail: [`ope
 |---|---|---|
 | MediaGen skill | skill, not framework | No current need. When wanted: a skill carrying AIGC API templates (image/video/TTS) for the major providers — the only work is the templates. Pure primitive 2 + 5. |
 | Session / transcript search | nice-to-have | The agent list shows each agent's label and activity, which answers most of "what was that agent doing". |
-| Live mid-session model / effort switch | minor todo | A new model or effort takes effect through a restart (`meiva.self.restart(config_overlay=...)`), with no swap inside a turn. Pure ergonomics; not important. |
+| Live mid-session model / effort switch | minor todo | A new model or effort takes effect between turns via `meiva.self.restart(message, config_overlay=...)` or `meiva agents configure`. Changing it inside a turn is a separate, low-priority feature. |
 | `meiva doctor` (guided diagnose + fix) | minor todo | A guided check over the probes that already exist, only if onboarding friction ever surfaces. |
 
 ## Deliberate-no (permanent, architectural)

@@ -165,6 +165,10 @@ class DeliveryService(SessionEvents):
         self, agent: UUID, state: AgentLane, facts: tuple[HostInboundFact, ...]
     ) -> HarnessTurn:
         previous = None
+        handoff = state.pending_handoff() if state.session is None else None
+        if handoff is not None and handoff not in facts:
+            # Settle the note with the input that carries it, keeping that input first.
+            facts = (*facts, handoff)
         if state.session is None and self._previous_turn is not None:
             previous = await self._previous_turn(agent)
         batch = HarnessTurn(
@@ -172,7 +176,7 @@ class DeliveryService(SessionEvents):
             facts,
             previous=previous,
             sender_lookup=None if self._sender_lookup is None else self._sender_lookup(agent),
-            handoff=state.handoff if state.session is None else None,
+            handoff=handoff,
             hosted_context=None if self._hosted_context is None else self._hosted_context(agent),
         )
         if state.session is None and self._opening_notes is not None:

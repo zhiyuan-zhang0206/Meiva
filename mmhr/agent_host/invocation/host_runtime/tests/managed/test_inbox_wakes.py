@@ -15,7 +15,7 @@ from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.conversation.questions.ask import AnswerQuestions, parse_ask_items
 from base.api_contracts.harness.arp.events import TurnFaulted
 from base.clock.tests.fakes import system_clock
-from mmhr.agent_host.invocation.host_local import HostLocalWrites
+from mmhr.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
 )
@@ -25,6 +25,7 @@ from mmhr.agent_host.invocation.host_runtime.interactions.runtime_overrides impo
 from mmhr.agent_host.invocation.host_runtime.quiesce import QuiesceGate
 from mmhr.agent_host.invocation.host_runtime.serve.delivery import DeliveryService
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.delivery_session import (
+    AgentLane,
     SessionDriver,
 )
 from mmhr.agent_host.invocation.host_runtime.serve.delivery_loop.lane_records import (
@@ -52,7 +53,7 @@ from mmhr.domain.inbox.host_write import (
     OperationKey,
     OriginPrincipal,
 )
-from mmhr.domain.inbox.sqlite_store import newest_inbox_id
+from mmhr.domain.inbox.sqlite_store import newest_inbox_id, read_inbound_facts
 from mmhr.domain.peer_contract.tests.ids import AGENT
 
 
@@ -144,6 +145,41 @@ async def test_each_arrival_wakes_the_agent_once_its_input_can_be_read(
     if arriving is not None:
         await arriving
     assert wakes.readable == [1]
+
+
+@pytest.mark.parametrize("wake", [False, True])
+def test_a_released_handoff_keeps_its_wake_policy(tmp_path: Path, wake: bool) -> None:
+    writes = fixture_host(tmp_path)
+    handoff_id = record_handoff(writes, _request("system", InboxKind.HARNESS_HANDOFF))
+    _send(writes)
+    with writes.read_agent(AGENT) as conn:
+        handoff, message = read_inbound_facts(conn, AGENT, after_id=0, limit=2)
+    lane = AgentLane()
+    lane.stage(handoff, (handoff_id, wake))
+    lane.stage(message, (None, False))
+    members = (handoff,) if wake else (message, handoff)
+    batch = HarnessTurn("offered", members, handoff=handoff)
+
+    lane.offer(batch, opens=True)
+    lane.release(batch.key)
+
+    assert lane.waking() == ((handoff,) if wake else (message,))
+
+
+def test_a_handoff_awaiting_record_evidence_is_held_until_it_is_decided(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path)
+    handoff_id = record_handoff(writes, _request("system", InboxKind.HARNESS_HANDOFF))
+    with writes.read_agent(AGENT) as conn:
+        (handoff,) = read_inbound_facts(conn, AGENT, after_id=0, limit=1)
+    lane = AgentLane()
+    lane.stage(handoff, (handoff_id, True))
+
+    lane.undecided.add(handoff_id)
+    assert lane.pending_handoff() is None and lane.waking() == ()
+
+    lane.drop_settled(frozenset((handoff_id,)))
+    assert not lane.undecided
+    assert lane.pending_handoff() is None and lane.waking() == ()
 
 
 def test_only_a_committed_input_wakes(tmp_path: Path) -> None:

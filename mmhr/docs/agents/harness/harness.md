@@ -64,34 +64,28 @@ The config-field validators reject a `harness` key that was not taken out first 
 
 ## Switching and the first input
 
-An agent can run on whichever harness fits the task or has available subscription
-quota. Its UUID and workspace persist across switches, and only one harness runs it
-at a time. Use `meiva.self.restart(letter, config_overlay=...)` inside a running turn,
-naming the target harness and model. MMHR records the request, waits for the turn to
-settle, and applies it before taking the next queued input. Users use
-`meiva agents configure` with `--harness`, `--model`, and an optional `--message`
-for an idle agent.
+An agent keeps its UUID and workspace when it changes harness, model or reasoning effort.
+An idle agent applies a change at once. A running agent applies it after its current
+turn settles, before taking the next input.
 
-**A switch shares no conversation.** The target starts with its own history and prompt.
-Returning to a harness resumes its own saved session when one exists. The switch
-does not replay an earlier transcript or call a model to summarize it. The first
-input carries these MMHR system notes in order:
+A message opens a turn on the updated runtime. If an inbox input is already queued
+to open a turn, it carries the message with it. A user change without a message waits
+for the next inbox input.
 
-1. The caller's letter, when present, verbatim up to 64 KiB of UTF-8. Write it like
-   a compact summary, with the goal, current state, decisions and their reasons,
-   completed work, next steps, and relevant files and IDs.
-2. The mechanical handoff. It states the previous harness and why its stretch
-   ended, the current steps checklist goal and items, open questions, up to three recent exchanges
-   visible to the human (600 characters per excerpt), the unprocessed inbox count,
-   and how to page the full timeline through `meiva.self.timeline()`.
+- On the same harness, the replacement provider process resumes the existing session.
+  If a message was supplied, the first input carries it with a short note stating the
+  previous and new runtime settings.
+- Across harnesses, the target opens its own conversation or resumes its previous
+  session. Its first input carries the caller's letter, when present, verbatim up to
+  64 KiB of UTF-8. The handoff also includes current steps, open questions, up to
+  three human-visible exchanges (600 characters per excerpt), pending inbox count
+  and instructions for reading the full timeline with `meiva.self.timeline()`.
+  A quiet cross-harness change prepares this snapshot for the next input. If the
+  model or effort changes again before the target consumes it, the first turn
+  still gets the cross-harness snapshot alongside the new message when supplied.
 
-The Host queues the letter and mechanical snapshot as one inbox entry. Runtime
-overrides point to that receipt, and the successor consumes it with its first
-successful input, including when a saved session is resumed. If the provider
-refuses before submission, the same inbox note remains available for the next
-input. An explicit restart can wake the agent with its system note. A quota
-fallback delivers the note with runnable work, ahead of the failed input when
-it is retried.
+The successor consumes the note with its first successful input. If the provider
+refuses before submission, the note stays available for the next input.
 See [the switch decision and its addendum](../../../../docs/decisions/agents/graph/2026-11-12-harness-switch-keeps-session-records.md).
 
 ## MMHR input composition
@@ -195,19 +189,15 @@ keeps running on it, but changing only its effort is refused until the model is 
 
 ## Switching harnesses
 
-A harness switch keeps the Agent UUID, alias, workspace, inbox and timeline.
-The Host isolates the outgoing provider writer, commits the new runtime and
-records the handoff in the existing timeline.
+Use `meiva agents configure 101 --harness codex --model gpt-6.3-astra` to change an
+Agent's runtime. Omit `--harness` to keep the next turn's harness, or use `--clear` to
+restore the birth configuration. Add `--message` to either form to resume with a message
+as soon as the change applies.
 
-Use `meiva agents configure 101 --harness codex --model gpt-6.3-astra` to
-switch an Agent. Pass `--message` to leave a catch-up letter for the
-successor. `--clear` restores the birth configuration.
-
-An Agent with the Host SDK enabled can request its own switch with
-`meiva.self.restart(message=letter, config_overlay={"harness": "codex",
-"llm_model": "gpt-6.3-astra", "reasoning_effort": "high"})`. The Host validates
-the target's launch and model, stores the request and applies it after the
-outgoing turn ends. New messages wait for the successor from then on.
+An Agent with the Host SDK enabled can change its own harness, model or reasoning effort
+with `meiva.self.restart(message=letter, config_overlay={"harness": "codex",
+"llm_model": "gpt-6.3-astra", "reasoning_effort": "high"})`. At least one setting must change.
+After the Host accepts the request, end the current turn. New messages wait for the successor.
 
 ### A change during a turn
 
@@ -216,12 +206,11 @@ turn. The Host checks it at once, stores it next to the present settings and app
 turn ends, before it takes the next input. It survives a Host restart.
 
 - There is one waiting change per Agent, and the last request wins. A request that names no harness
-  is about the harness of the next turn: new settings for a waiting switch keep that switch and its
-  letter. A request for the harness that runs now drops the switch.
+  keeps the next turn's harness. The latest request supplies the message and the wake behavior.
 - The reply of `configure` carries it as `pending_runtime`, and so do the roster row and the
   `after_turn` column of `meiva agents ls`.
-- The handoff note is written when the switch happens, so it describes the finished turn. The
-  timeline shows the reason and the letter; the harness reads the letter once, with its first input.
+- The note is written when the change applies. The timeline shows the switch and any message.
+  The successor takes the note with its first input.
 - If the change is refused when the turn has ended, for example because the other CLI was logged out,
   it is over: the Agent works on with its present settings and a system notice, which the timeline
   shows, says why. The notice opens a turn only after a self-restart, whose Agent has stopped

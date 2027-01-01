@@ -54,13 +54,21 @@ async def _user_switches(root: Path) -> RuntimeAgent:
     return agent
 
 
+async def _model_switches(root: Path) -> RuntimeAgent:
+    agent = on_claude(root)
+    assert await agent.configure({"model": "first"}, message=_LETTER) == 200
+    _ = await agent.end_turn()
+    return agent
+
+
 async def _pages(root: Path) -> str:
-    with_letter, without_letter = root / "agent", root / "user"
-    with_letter.mkdir()
-    without_letter.mkdir()
+    with_letter, without_letter, same_harness = root / "agent", root / "user", root / "model"
+    for folder in (with_letter, without_letter, same_harness):
+        folder.mkdir()
     pages = {
         "letter": _page(await _agent_switches(with_letter)),
         "no_letter": _page(await _user_switches(without_letter)),
+        "same_harness": _page(await _model_switches(same_harness)),
     }
     return json.dumps(pages, indent=2, sort_keys=True) + "\n"
 

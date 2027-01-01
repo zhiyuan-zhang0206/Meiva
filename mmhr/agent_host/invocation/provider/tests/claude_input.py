@@ -13,6 +13,7 @@ _ADDED_CONTEXT_NOTES = (
     "Harness handoff from MMHR",
     "Predecessor letter delivered by MMHR",
     "Harness switch from MMHR",
+    "Runtime switch from MMHR",
 )
 
 
@@ -132,23 +133,30 @@ print("Fixture questions created")
     return result.stdout.strip()
 
 
-def sdk_restart() -> str:
+def sdk_restart(
+    harness: str = "antigravity", model: str = "gemini-3.1-pro", effort: str | None = None
+) -> str:
     result = run_sdk_program(
         """
+import sys
 import time
 from pathlib import Path
 
 import meiva
 
+harness, model, effort = sys.argv[1:]
 message = meiva.self.restart(
     "Fixture letter for the next harness.",
-    config_overlay={"harness": "antigravity", "llm_model": "gemini-3.1-pro"},
+    config_overlay={"harness": harness, "llm_model": model, "reasoning_effort": effort or None},
 )
 Path("restart-queued").write_text(message)
 while not Path("release-restart").exists():
     time.sleep(0.05)
 print(message)
-"""
+""",
+        harness,
+        model,
+        effort or "",
     )
     if result.returncode != 0:
         raise RuntimeError(result.stderr)

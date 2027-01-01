@@ -49,7 +49,9 @@ function harnessSwitchVisual(transition: HarnessSwitch | null): MarkerVisual {
   const to = harnessDisplayName(transition.to);
   return {
     icon: ArrowLeftRight,
-    title: `Harness switch · ${from} → ${to}`,
+    title: transition.from === transition.to
+      ? `Runtime switch · ${to}`
+      : `Harness switch · ${from} → ${to}`,
   };
 }
 
@@ -58,7 +60,9 @@ export function harnessSwitchBody(payload: string): string {
   if (parsed === null) return payload;
   const from = harnessDisplayName(parsed.from);
   const to = harnessDisplayName(parsed.to);
-  return `Harness switched from ${from} to ${to}${parsed.rest}`;
+  return parsed.from === parsed.to
+    ? `Runtime switched on ${to}${parsed.rest}`
+    : `Harness switched from ${from} to ${to}${parsed.rest}`;
 }
 
 const MEMORY_META: MarkerVisual = { icon: NotebookText, title: "Memory" };

@@ -507,9 +507,29 @@ def _write_subscription_window(home: Path, account: str, remaining: float, reset
 
 
 def _fixture_claude(tmp_path: Path) -> Path:
-    fixture = Path(__file__).parents[4] / "agent_host/invocation/provider/tests/host_claude_cli.py"
     executable = tmp_path / "claude"
-    _ = executable.write_text(f"#!{sys.executable}\n{fixture.read_text(encoding='utf-8')}")
+    _ = executable.write_text(
+        f"#!{sys.executable}\n"
+        + """import json
+import sys
+from pathlib import Path
+
+from mmhr.agent_host.invocation.provider.tests.host_claude_cli import main
+
+if sys.argv[1] == "auth":
+    print(json.dumps({"loggedIn": True}))
+elif "--no-session-persistence" in sys.argv:
+    models = [
+        {"value": model, "supportedEffortLevels": ["low", "high"]}
+        for model in ("claude-fixture", "claude-next")
+    ]
+    print(json.dumps({"type": "control_response", "response": {"response": {"models": models}}}))
+else:
+    if sys.argv[1] != "-v":
+        Path("claude-launch-args").write_text(json.dumps(sys.argv[1:]))
+    main()
+"""
+    )
     executable.chmod(0o700)
     return executable
 
@@ -522,7 +542,8 @@ def _fixture_agy(tmp_path: Path) -> Path:
 from mmhr.agent_host.invocation.provider.tests.host_agy_cli import main
 
 if sys.argv[1:] == ["models"]:
-    print("gemini-3.1-pro-high  Gemini fixture")
+    print("gemini-3.1-pro-high  Gemini Pro fixture")
+    print("gemini-3-flash-high  Gemini Flash fixture")
 else:
     main()
 """
@@ -561,7 +582,7 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
             queued = await _wait_for_launch(
                 agent_workspace_path(request.home, entry.agent) / "restart-queued"
             )
-            assert "Harness switch queued" in queued
+            assert "Runtime switch queued" in queued
             assert await _read_roster(client) == {agent: Harness.CLAUDE_CODE}
             waiting = await _waiting(client)
             assert waiting is not None and waiting.harness is Harness.ANTIGRAVITY
@@ -581,6 +602,169 @@ async def test_sdk_restart_delivers_handoff_without_another_user_input(
         )
         given = transcript.read_text().splitlines()[0]
         assert given.count("Fixture letter for the next harness.") == 1
+
+
+@pytest.mark.parametrize(
+    ("self_restart", "model", "effort"),
+    [
+        (True, "claude-next", "high"),
+        (True, "claude-fixture", "low"),
+        (False, "claude-next", "high"),
+    ],
+)
+async def test_same_harness_switch_wakes_and_resumes_the_native_session(
+    tmp_path: Path, unused_tcp_port: int, self_restart: bool, model: str, effort: str
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    config = raw.model_copy(
+        update={
+            "claude": _fixture_claude(tmp_path),
+            "agents": [
+                entry.model_copy(update={"model": "claude-fixture", "reasoning_effort": "high"})
+            ],
+            "enable_sdk": True,
+            "port": unused_tcp_port,
+        }
+    )
+    write_host_config(request, config)
+    agent = str(entry.agent)
+    workspace = agent_workspace_path(request.home, entry.agent)
+    (prompt, letter) = (
+        (
+            f"fixture self restart claude_code {model} {effort}",
+            "Fixture letter for the next harness.",
+        )
+        if self_restart
+        else ("first turn before configure", "Continue on the new model.")
+    )
+
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        await _send_chat(client, agent, prompt)
+        if self_restart:
+            try:
+                _ = await _wait_for_launch(workspace / "restart-queued", "Runtime switch queued")
+                await _assert_roster(client, Harness.CLAUDE_CODE, "claude-fixture", "high")
+                assert await _waiting(client) == RosterPendingRuntime(
+                    harness=Harness.CLAUDE_CODE, model=model, reasoning_effort=effort
+                )
+            finally:
+                (workspace / "release-restart").touch()
+        _ = await _await_entry(client, agent, prompt, "completed")
+        if not self_restart:
+            reply = await client.post(
+                _RUNTIME,
+                json={
+                    "agent": agent,
+                    "override": {"model": model, "reasoning_effort": effort},
+                    "message": letter,
+                },
+            )
+            assert reply.status_code == 200, reply.text
+        switch = (
+            "Runtime switched on claude_code from claude-fixture "
+            f"(effort high) to {model} (effort {effort})."
+        )
+        _ = await _await_entry(client, agent, switch, "completed")
+        await _assert_roster(client, Harness.CLAUDE_CODE, model, effort)
+
+        _assert_resumed_claude(request.home, workspace, switch, letter, model, effort)
+
+
+def _assert_resumed_claude(
+    home: Path, workspace: Path, switch: str, letter: str, model: str, effort: str
+) -> None:
+    launches = home / ".claude" / "launches"
+    first, successor = (line.split() for line in launches.read_text().splitlines())
+    assert (first[0], successor[0]) == ("new", "resume")
+    assert first[1] == successor[1] and first[2] != successor[2]
+    (record,) = (home / ".claude" / "projects").glob("*/*.jsonl")
+    rows = record.read_text().splitlines()
+    (notice,) = (row for row in rows if '"type": "user"' in row and switch in row)
+    assert notice.count(letter) == 1 and "Recent human-visible exchanges" not in notice
+    args = TypeAdapter(list[str]).validate_json((workspace / "claude-launch-args").read_bytes())
+    assert f"--resume={first[1]}" in args
+    assert args[args.index("--model") + 1] == model
+    assert args[args.index("--effort") + 1] == effort
+
+
+@pytest.mark.parametrize("wake_with_configure", [False, True])
+async def test_quiet_cross_harness_switch_delivers_handoff_on_the_next_turn(
+    tmp_path: Path, unused_tcp_port: int, wake_with_configure: bool
+) -> None:
+    request, entry = birth_fixture(tmp_path)
+    raw = read_config(request.config, home=request.home)
+    _ = meiva_token_file(request.home).write_text(_TOKEN)
+    meiva_token_file(request.home).chmod(0o600)
+    config = raw.model_copy(
+        update={
+            "claude": _fixture_claude(tmp_path),
+            "antigravity": _fixture_agy(tmp_path),
+            "port": unused_tcp_port,
+        }
+    )
+    write_host_config(request, config)
+    agent = str(entry.agent)
+    transcripts = request.home / ".gemini/antigravity-cli/brain"
+    handoff = "Harness switched from claude_code to antigravity"
+
+    async with _host(request.home, request.config, config.port) as client:
+        client.headers["Authorization"] = f"Bearer {_TOKEN}"
+        await _send_chat(client, agent, "earlier user exchange")
+        _ = await _await_entry(client, agent, "earlier user exchange", "completed")
+        reply = await client.post(
+            _RUNTIME,
+            json={
+                "agent": agent,
+                "override": {"harness": "antigravity", "model": "gemini-3.1-pro"},
+            },
+        )
+        assert reply.status_code == 200, reply.text
+        await _assert_roster(client, Harness.ANTIGRAVITY, "gemini-3.1-pro", None)
+        page = await _read_timeline(client, agent)
+        assert page.run_status == "idle"
+        assert any(handoff in item.payload for item in page.items)
+        assert not list(transcripts.glob("*/.system_generated/logs/transcript_full.jsonl"))
+
+        opening = "Go with the new model" if wake_with_configure else "next real input"
+        if wake_with_configure:
+            await _configure_with_letter(client, agent, "gemini-3-flash", opening)
+        else:
+            await _send_chat(client, agent, opening)
+        _ = await _await_entry(client, agent, opening, "completed")
+        (record,) = transcripts.glob("*/.system_generated/logs/transcript_full.jsonl")
+        _assert_cross_harness_input(record.read_text().splitlines()[0], opening)
+
+        followup = "Keep working after the handoff"
+        followup_model = "gemini-3.1-pro" if wake_with_configure else "gemini-3-flash"
+        await _configure_with_letter(client, agent, followup_model, followup)
+        _ = await _await_entry(client, agent, followup, "completed")
+        _, second = (
+            row for row in record.read_text().splitlines() if '"type": "USER_INPUT"' in row
+        )
+        assert "Runtime switch from MMHR" in second
+        assert second.count(followup) == 1 and "Harness handoff from MMHR" not in second
+
+
+def _assert_cross_harness_input(given: str, opening: str) -> None:
+    assert "Harness handoff from MMHR" in given
+    assert "Previous harness: claude_code. Current harness: antigravity." in given
+    assert "Recent human-visible exchanges" in given and "earlier user exchange" in given
+    assert given.count(opening) == 1
+
+
+async def _configure_with_letter(
+    client: httpx.AsyncClient, agent: str, model: str, message: str
+) -> None:
+    reply = await client.post(
+        _RUNTIME,
+        json={"agent": agent, "override": {"model": model}, "message": message},
+    )
+    assert reply.status_code == 200, reply.text
+    await _assert_roster(client, Harness.ANTIGRAVITY, model, None)
 
 
 async def test_an_exhausted_subscription_balance_does_not_change_delivery(

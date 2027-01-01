@@ -312,16 +312,21 @@ class AgentLane:
             terminal = Terminal(event, active.turn, keys, active.cancelled, active.started)
         self.terminals.append(terminal)
 
+    def pending_handoff(self) -> HostInboundFact | None:
+        handoff = self.handoff
+        return None if handoff is None or handoff.receipt.inbox_id in self.undecided else handoff
+
     def eligible(self) -> tuple[HostInboundFact, ...]:
         """The inputs the next turn may take, in the order it takes them."""
         through = self.controls[0].through if self.controls else None
+        handoff = self.pending_handoff()
         if (
             self.active is None
             and self.handoff_wake
-            and self.handoff is not None
-            and (through is None or self.handoff.receipt.inbox_id <= through)
+            and handoff is not None
+            and (through is None or handoff.receipt.inbox_id <= through)
         ):
-            return (self.handoff,)
+            return (handoff,)
         facts = (
             self.pending[inbox_id]
             for inbox_id in sorted(self.pending)
@@ -416,10 +421,10 @@ class AgentLane:
             self.opening = None
         if batch is not None:
             for fact in batch.members:
-                if fact is self.handoff:
-                    self.handoff_wake = True
-                else:
+                if fact.kind is not InboxKind.HARNESS_HANDOFF:
                     self.pending[fact.receipt.inbox_id] = fact
+                elif fact is self.handoff:
+                    self.handoff_wake = batch.inbound is fact
 
     @property
     def held(self) -> bool:
@@ -486,6 +491,8 @@ class AgentLane:
         )
 
     def drop_settled(self, settled: frozenset[int]) -> None:
+        if self.handoff is not None and self.handoff.receipt.inbox_id in settled:
+            self.handoff, self.handoff_wake = None, False
         for inbox_id in settled:
             _ = self.pending.pop(inbox_id, None)
             _ = self.unread.pop(inbox_id, None)
