@@ -142,12 +142,15 @@ export function isMarkdownMetadataOnly(content: string): boolean {
   return !hasVisibleContent;
 }
 
-export interface UserImages {
-  scope: string;
+interface WorkspaceReferences {
   workspace?: HostWorkspace;
   base: string;
   replyReference?: boolean;
   sourceItemId?: string;
+}
+
+export interface UserImages extends WorkspaceReferences {
+  scope: string;
   via?: readonly string[];
   markdownImageDimensions?: Readonly<Record<string, ImageDimensions>>;
 }
@@ -271,7 +274,7 @@ function UserImage({ src, alt, user }: { src: string; alt?: string; user: UserIm
     );
 }
 
-function hostResourcePath(user: UserImages, reference: string): string | null {
+function hostResourcePath(user: WorkspaceReferences, reference: string): string | null {
   const fileUri = /^file:\/\/(?:localhost)?(?=\/)/i;
   if (reference.startsWith("#") ||
       (/^(?:[a-z][a-z+.-]*:|\/\/)/i.test(reference) && !fileUri.test(reference))) return null;
@@ -285,34 +288,35 @@ const ignoreOpenFile = () => undefined;
 
 const MarkdownRenderEnvContext = createContext<{
   onOpenFile: NonNullable<ChatMarkdownProps["onOpenFile"]>;
-  user?: UserImages;
+  userImages?: UserImages;
+  workspaceLinks?: WorkspaceReferences;
 }>({ onOpenFile: ignoreOpenFile });
 
 const DEFAULT_COMPONENTS: Components = {
   img: function MarkdownImage({ node: _node, src, alt, ...props }) {
-    const { user } = useContext(MarkdownRenderEnvContext);
-    return user && typeof src === "string"
-      ? <UserImage src={src} alt={alt} user={user} />
+    const { userImages } = useContext(MarkdownRenderEnvContext);
+    return userImages && typeof src === "string"
+      ? <UserImage src={src} alt={alt} user={userImages} />
       : <MarkdownZoomableImage {...props} src={typeof src === "string" ? src : undefined} alt={alt} />;
   },
   pre: ({ node: _node, children }) => <>{children}</>,
   a: function MarkdownLink({ node: _node, href, children, ...props }) {
-    const { onOpenFile, user } = useContext(MarkdownRenderEnvContext);
+    const { onOpenFile, workspaceLinks } = useContext(MarkdownRenderEnvContext);
     const external = /^https?:/i.test(href ?? "");
-    const fileMatch = href ? isFilePath(href, { replyReference: user?.replyReference }) : null;
+    const fileMatch = href ? isFilePath(href, { replyReference: workspaceLinks?.replyReference }) : null;
     const isFile = Boolean(fileMatch?.isPath);
-    if (user?.replyReference && !isFile && /^file:\/\//i.test(href ?? "")) return <span>{children}</span>;
+    if (workspaceLinks?.replyReference && !isFile && /^file:\/\//i.test(href ?? "")) return <span>{children}</span>;
     if (isFile && fileMatch) {
-      if (user && !user.workspace) return <span>{children}</span>;
+      if (workspaceLinks && !workspaceLinks.workspace) return <span>{children}</span>;
       return (
         <a
           {...props}
-          href={user ? "#workspace-file-view" : href}
+          href={workspaceLinks ? "#workspace-file-view" : href}
           data-testid="file-path-link"
           onClick={(e) => {
             if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
             e.preventDefault();
-            const path = user && href ? hostResourcePath(user, href) : fileMatch.path;
+            const path = workspaceLinks && href ? hostResourcePath(workspaceLinks, href) : fileMatch.path;
             if (path) onOpenFile(path, fileMatch.lineRange);
           }}
           className={cn("cursor-pointer", props.className)}
@@ -321,7 +325,7 @@ const DEFAULT_COMPONENTS: Components = {
         </a>
       );
     }
-    if (user && href && !/^(?:https?:|mailto:|#)/i.test(href)) return <span>{children}</span>;
+    if (workspaceLinks && href && !/^(?:https?:|mailto:|#)/i.test(href)) return <span>{children}</span>;
     return external ? (
       <a href={href} {...props} target="_blank" rel="noopener noreferrer">
         {children}
@@ -379,6 +383,7 @@ export interface ChatMarkdownProps {
   components?: Components;
   resolveUrl?: UrlTransform;
   userImages?: UserImages;
+  workspaceLinks?: WorkspaceReferences;
   inline?: boolean;
   onOpenFile?: (path: string, lineRange?: string) => void;
 }
@@ -389,14 +394,16 @@ export const ChatMarkdownRenderer = memo(function ChatMarkdownRenderer({
   components: overrides,
   resolveUrl,
   userImages,
+  workspaceLinks,
   inline = false,
   onOpenFile,
 }: ChatMarkdownProps) {
   const [math, setMath] = useState<MarkdownMath | null>(null);
   const renderEnv = useMemo(() => ({
     onOpenFile: onOpenFile ?? ignoreOpenFile,
-    user: userImages,
-  }), [onOpenFile, userImages]);
+    userImages,
+    workspaceLinks: workspaceLinks ?? userImages,
+  }), [onOpenFile, userImages, workspaceLinks]);
 
   const needsMath = hasMathSyntax(content);
   useEffect(() => {
