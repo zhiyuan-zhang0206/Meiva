@@ -170,25 +170,6 @@ def _selected_numbers(question: ChoiceQuestion, first: str) -> list[int]:
     return numbers
 
 
-# meiva:note
-# Build a readable projection with every numbered reference preserved.
-def answer_reply(question: QuestionSpec, answer: QuestionAnswer) -> str:
-    answer = validate_answer(question, answer)
-    if isinstance(question, TextQuestion):
-        lines = [f"Answer: {answer.text}"]
-    else:
-        selected = [str(i) for i, o in enumerate(question.options, 1) if o.id in answer.option_ids]
-        lines = [
-            "Options:",
-            numbered_options(question),
-            "",
-            f"Selected: {', '.join(selected) or 'none'}",
-        ]
-    if answer.comment is not None:
-        lines.append(f"Comment: {answer.comment}")
-    return "\n".join(lines)
-
-
 class OpenQuestion(BaseModel):
     id: int
     title: str

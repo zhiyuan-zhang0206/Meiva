@@ -1,0 +1,193 @@
+[
+  {
+    "name": "single choice with a comment",
+    "payload": "Re: question #11 \"When should this deploy?\"\n\nOptions:\n1. Deploy now\n2. Wait for the review — Safer; see [the plan](./reports/plan.md)\n3. Cancel it — Nothing ships\n\n- the branch stays\n- the build is dropped\n\nSelected: 2\nComment: Review ends at noon.\n\nThen ship.",
+    "questions": [
+      {
+        "id": 11,
+        "title": "When should this deploy?",
+        "reply": {
+          "kind": "choice",
+          "options": [
+            {
+              "label": "Deploy now",
+              "description": null,
+              "selected": false
+            },
+            {
+              "label": "Wait for the review",
+              "description": "Safer; see [the plan](./reports/plan.md)",
+              "selected": true
+            },
+            {
+              "label": "Cancel it",
+              "description": "Nothing ships\n\n- the branch stays\n- the build is dropped",
+              "selected": false
+            }
+          ],
+          "comment": "Review ends at noon.\n\nThen ship."
+        }
+      }
+    ]
+  },
+  {
+    "name": "multiple choices",
+    "payload": "Re: question #12 \"Which \"surfaces\"\nchange?\"\n\nOptions:\n1. Web\n2. Desktop\n3. CLI\n\nSelected: 1, 3",
+    "questions": [
+      {
+        "id": 12,
+        "title": "Which \"surfaces\"\nchange?",
+        "reply": {
+          "kind": "choice",
+          "options": [
+            {
+              "label": "Web",
+              "description": null,
+              "selected": true
+            },
+            {
+              "label": "Desktop",
+              "description": null,
+              "selected": false
+            },
+            {
+              "label": "CLI",
+              "description": null,
+              "selected": true
+            }
+          ],
+          "comment": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "a comment alone",
+    "payload": "Re: question #11 \"When should this deploy?\"\n\nOptions:\n1. Deploy now\n2. Wait for the review — Safer; see [the plan](./reports/plan.md)\n3. Cancel it — Nothing ships\n\n- the branch stays\n- the build is dropped\n\nSelected: none\nComment: Neither.\nSelected: 1 is wrong.",
+    "questions": [
+      {
+        "id": 11,
+        "title": "When should this deploy?",
+        "reply": {
+          "kind": "choice",
+          "options": [
+            {
+              "label": "Deploy now",
+              "description": null,
+              "selected": false
+            },
+            {
+              "label": "Wait for the review",
+              "description": "Safer; see [the plan](./reports/plan.md)",
+              "selected": false
+            },
+            {
+              "label": "Cancel it",
+              "description": "Nothing ships\n\n- the branch stays\n- the build is dropped",
+              "selected": false
+            }
+          ],
+          "comment": "Neither.\nSelected: 1 is wrong."
+        }
+      }
+    ]
+  },
+  {
+    "name": "text",
+    "payload": "Re: question #13 \"What should it be called?\"\n\nAnswer: Harbor\n\n1. or Haven",
+    "questions": [
+      {
+        "id": 13,
+        "title": "What should it be called?",
+        "reply": {
+          "kind": "text",
+          "text": "Harbor\n\n1. or Haven"
+        }
+      }
+    ]
+  },
+  {
+    "name": "skipped",
+    "payload": "Re: question #11 \"When should this deploy?\"\n\nSkipped by the user.",
+    "questions": [
+      {
+        "id": 11,
+        "title": "When should this deploy?",
+        "reply": {
+          "kind": "skipped"
+        }
+      }
+    ]
+  },
+  {
+    "name": "one submission of several questions",
+    "payload": "Re: question #11 \"When should this deploy?\"\n\nOptions:\n1. Deploy now\n2. Wait for the review — Safer; see [the plan](./reports/plan.md)\n3. Cancel it — Nothing ships\n\n- the branch stays\n- the build is dropped\n\nSelected: 3\n\nRe: question #12 \"Which \"surfaces\"\nchange?\"\n\nOptions:\n1. Web\n2. Desktop\n3. CLI\n\nSelected: 2\nComment: Start small.\n\nThe rest follows.\n\nRe: question #13 \"What should it be called?\"\n\nAnswer: Harbor\n\nRe: question #14 \"Anything else?\"\n\nSkipped by the user.",
+    "questions": [
+      {
+        "id": 11,
+        "title": "When should this deploy?",
+        "reply": {
+          "kind": "choice",
+          "options": [
+            {
+              "label": "Deploy now",
+              "description": null,
+              "selected": false
+            },
+            {
+              "label": "Wait for the review",
+              "description": "Safer; see [the plan](./reports/plan.md)",
+              "selected": false
+            },
+            {
+              "label": "Cancel it",
+              "description": "Nothing ships\n\n- the branch stays\n- the build is dropped",
+              "selected": true
+            }
+          ],
+          "comment": null
+        }
+      },
+      {
+        "id": 12,
+        "title": "Which \"surfaces\"\nchange?",
+        "reply": {
+          "kind": "choice",
+          "options": [
+            {
+              "label": "Web",
+              "description": null,
+              "selected": false
+            },
+            {
+              "label": "Desktop",
+              "description": null,
+              "selected": true
+            },
+            {
+              "label": "CLI",
+              "description": null,
+              "selected": false
+            }
+          ],
+          "comment": "Start small.\n\nThe rest follows."
+        }
+      },
+      {
+        "id": 13,
+        "title": "What should it be called?",
+        "reply": {
+          "kind": "text",
+          "text": "Harbor"
+        }
+      },
+      {
+        "id": 14,
+        "title": "Anything else?",
+        "reply": {
+          "kind": "skipped"
+        }
+      }
+    ]
+  }
+]

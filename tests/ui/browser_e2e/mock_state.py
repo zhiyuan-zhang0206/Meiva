@@ -24,10 +24,10 @@ from base.api_contracts.conversation.chat.live_chat import (
     SetChatVisibility,
 )
 from base.api_contracts.conversation.chat.user_delivery import AgentStepsSnapshot, StepItem
-from base.api_contracts.conversation.questions.ask import AnswerQuestions, QuestionResult
+from base.api_contracts.conversation.questions.ask import AnswerQuestions
 from base.api_contracts.conversation.questions.open_question import PendingQuestion
 from base.api_contracts.conversation.timeline.timeline_v4 import QuestionsStepsFrame
-from base.api_contracts.harness.values import QuestionSpec, answer_reply
+from base.api_contracts.harness.values import QuestionSpec, answer_block
 from base.api_contracts.host.agents.create_agent import CreateAgentResult, CreateAgentSubmission
 from base.api_contracts.runtime.execution.idempotency import (
     BROWSER_SEND_PREFIX,
@@ -173,15 +173,6 @@ def _browser_send_id(operation_key: str) -> str | None:
     ):
         return f"{BROWSER_SEND_PREFIX}{suffix}"
     return None
-
-
-def _reply_block(question: PendingQuestion, result: QuestionResult) -> str:
-    reply = (
-        "Skipped by the user."
-        if result.answer is None
-        else answer_reply(question.question, result.answer)
-    )
-    return f'Re: question #{question.id} "{question.title}"\n\n{reply}'
 
 
 @dataclass(slots=True)
@@ -396,7 +387,9 @@ class MockClusterState:
         results = {result.id: result for result in body.results}
         if [question.id for question in open_questions] != sorted(results):
             return None
-        blocks = [_reply_block(question, results[question.id]) for question in open_questions]
+        blocks = [
+            answer_block(question, results[question.id].answer) for question in open_questions
+        ]
         self.open_questions[agent_id] = []
         self._set_chat_view(
             agent_id, self.chat_view(agent_id).model_copy(update={"has_open_question": False})

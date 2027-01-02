@@ -8,6 +8,8 @@ from base.api_contracts.harness.agent_run_status import (
 from base.api_contracts.harness.agent_run_status import (
     agent_run_status_from_attached as agent_run_status_from_attached,
 )
+from base.api_contracts.harness.answer_text import answer_block as answer_block
+from base.api_contracts.harness.answer_text import answer_reply as answer_reply
 from base.api_contracts.harness.attachment_info import MAX_UPLOAD_BYTES as MAX_UPLOAD_BYTES
 from base.api_contracts.harness.attachment_info import AttachmentId as AttachmentId
 from base.api_contracts.harness.attachment_info import AttachmentInfo as AttachmentInfo
@@ -20,7 +22,6 @@ from base.api_contracts.harness.question import QuestionOption as QuestionOption
 from base.api_contracts.harness.question import QuestionSpec as QuestionSpec
 from base.api_contracts.harness.question import QuestionType as QuestionType
 from base.api_contracts.harness.question import TextQuestion as TextQuestion
-from base.api_contracts.harness.question import answer_reply as answer_reply
 from base.api_contracts.harness.question import numbered_options as numbered_options
 from base.api_contracts.harness.question import parse_numbered_answer as parse_numbered_answer
 from base.api_contracts.harness.question import parse_question as parse_question

@@ -19,13 +19,13 @@ explicit document resolver remains authoritative for its registered resources.
 Only explicit Markdown links (`[label](target)`, including `file://` and workspace-relative targets) and standard protocol URLs (`http://`, `https://`) are clickable; plain text and inline code spans remain inert and are never heuristically turned into file links.
 
 In Host Chat, clicking a file link in an Agent reply, open question, or
-question-answer note opens the file in Workbench. Live and imported replies carry their exact
+answer card opens the file in Workbench. Live and imported replies carry their exact
 `source_item_id` and original href to the conversation Agent's Host, including
 relative paths, local file URIs, and line or heading fragments. Paths resembling
 another Agent's workspace still go to the conversation Host. The file viewer
 uses its existing line highlighting or Markdown heading, and refreshes the
 preview from the host without filesystem path-scope restrictions. Open questions
-and answer notes resolve relative paths against that Agent's workspace because
+and answer cards resolve relative paths against that Agent's workspace because
 they have no source reply.
 
 Open-question titles and option labels/descriptions use the same renderer in
@@ -35,8 +35,8 @@ their compact typography. Paragraphs flatten to inline text; block layout and
 code-copy controls stay in the full content surface. Inline mode narrows the HTML
 allowlist before KaTeX runs, preserving its generated SVG and accessible MathML;
 both modes keep the same safe URL handling. The lazy fallback also remains inline
-inside these labels. The conversation shows an answer note with the question
-title and the submitted reply, which includes the options for a choice answer.
+inside these labels. The conversation's [answer card](timeline-view/question-answers.md) renders its
+question titles and options the same way, and the user's own words as full Markdown.
 
 Default Markdown images outside the timeline render directly as a phrasing `<img>` inside `<p>`
 (`MarkdownZoomableImage`) with no wrapper `<span>` or corner hover button.

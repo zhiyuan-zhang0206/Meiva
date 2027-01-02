@@ -13,7 +13,7 @@ type QuestionCategory = Literal[
     "ui_screenshot_preview", "delete_cleanup", "rollout_release_restart", "other"
 ]
 
-# Match the host's question blocks and the choice reply rendered by answer_reply.
+# Match the question blocks rendered by answer_block and their choice reply.
 _QUESTION_HEADER = re.compile(
     r'(?:\A|\n\n)Re: question #[0-9]+ "(.+?)"\n\n'
     r"(?=Options:\n|Answer: |Skipped by the user\.)",

@@ -32,6 +32,11 @@ describe("Copy is scoped to message text (per-kind whitelist)", () => {
       true,
     ],
     [
+      "the user's answer to a question: offers copy control",
+      { kind: "system_note", note_type: "question_answer", source: "reply", payload: 'Re: question #1 "Ship it?"\n\nAnswer: yes' },
+      true,
+    ],
+    [
       "inbound_chat from the system (no author to quote): offers no copy control",
       { kind: "system_note", note_type: "platform_notice", source: "scheduler", payload: "wake-up" },
       false,

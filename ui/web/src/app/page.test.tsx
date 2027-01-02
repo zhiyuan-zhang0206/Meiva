@@ -402,6 +402,7 @@ it("opens question Markdown links in the conversation's Workbench", async () => 
 
   const history = screen.getByRole("region", { name: "Question history" });
   await openFile(history, "title file", relative);
+  fireEvent.click(within(history).getByRole("button", { name: "Options (1)" }));
   await openFile(history, "option file", home);
 });
 

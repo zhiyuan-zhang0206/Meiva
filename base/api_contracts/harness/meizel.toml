@@ -2,6 +2,7 @@ exports = ["arp", "launch.py", "model", "values.py"]
 
 [uses]
 "__init__.py" = ["records.py"]
+"answer_text.py" = ["question.py"]
 "arp" = ["inputs.py", "model", "notes.py", "records.py", "results.py", "timeline_item.py", "version.py"]
 "inputs.py" = ["question.py", "version.py"]
 "launch.py" = ["version.py"]
@@ -9,7 +10,7 @@ exports = ["arp", "launch.py", "model", "values.py"]
 "notes.py" = ["note_tag.py", "version.py"]
 "records.py" = ["results.py", "version.py"]
 "results.py" = ["timeline_item.py", "version.py"]
-"values.py" = ["agent_run_status.py", "attachment_info.py", "note_tag.py", "question.py", "timeline_item.py"]
+"values.py" = ["agent_run_status.py", "answer_text.py", "attachment_info.py", "note_tag.py", "question.py", "timeline_item.py"]
 
 [purity]
 "." = "strict"

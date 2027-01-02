@@ -44,3 +44,12 @@ after a harness switch, with and without a letter to the successor. Regenerate i
 The Python test runs the switch and compares the result byte for byte; the
 [web test](../../../../ui/web/src/app/live-conversation/timeline/harness-handoff.test.tsx) draws the
 same rows.
+
+## Question answers
+
+[question_answer_cases.json](question_answer_cases.json) pairs the text the Host writes for a
+submission of answers with the questions and answers it was written from. Regenerate it with
+`.venv/bin/python -m base.api_contracts.tests.test_question_answer_cases`. The Python test compares
+the result byte for byte; the
+[web test](../../../../ui/web/src/components/timeline/model/question-answer.test.ts) reads the same
+texts back into the same answers.

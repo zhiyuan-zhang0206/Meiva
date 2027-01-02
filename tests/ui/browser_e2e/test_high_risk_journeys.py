@@ -302,14 +302,21 @@ def test_answering_questions_settles_them_all(journey: Journey) -> None:
     assert agent == IDLE_AGENT_ID
     assert body.expected_ids == [11, 12]
     assert body.results == [*_ANSWERED, QuestionResult(id=12, answer=QuestionAnswer(text="Harbor"))]
-    # The conversation keeps the reply, folded away with the rest of what the Agent was told.
-    journey.press(page.get_by_role("button", name="Context"))
-    journey.press(page.get_by_role("button", name="Question answer"))
-    expect(page.get_by_text("Harbor")).to_be_visible()
+    # The conversation keeps the answers in the open, as one message of the user.
+    answers = page.get_by_test_id("question-answer")
+    expect(answers).to_contain_text("When should this deploy?")
+    expect(answers.get_by_text("Wait for the review")).to_be_visible()
+    expect(answers.get_by_text(_NOTE)).to_be_visible()
+    expect(answers.get_by_text("Harbor")).to_be_visible()
+    expect(answers.get_by_text("Deploy now")).to_have_count(0)
+    journey.press(answers.get_by_role("button", name="Options (2)"))
+    expect(answers.get_by_text("Deploy now")).to_be_visible()
+    expect(answers.get_by_text("Safer")).to_be_visible()
 
     _ = page.reload(wait_until="domcontentloaded")
     journey.expect_agent("101", "Idle Worker", IDLE_TEXT)
     _expect_answered(journey)
+    expect(answers.get_by_text("Wait for the review")).to_be_visible()
 
 
 def test_a_failed_answer_keeps_the_draft_and_is_sent_again_as_the_same_one(

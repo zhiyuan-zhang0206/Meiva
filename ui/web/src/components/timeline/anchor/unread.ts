@@ -1,13 +1,14 @@
 import type { BackendTimelineItem } from "@/lib/contracts/types";
 import { isDisplayOnlyItemId, isLiveOverlayId, isReattachedTimelineContext, standingHeadNoteIds } from "@/lib/timeline/timeline";
 
-import { isSilentTimelineItem, type MarkdownMetadataClassifier } from "../model/runs";
+import { isFromUser, isSilentTimelineItem, type MarkdownMetadataClassifier } from "../model/runs";
 import { displayPayloadFor, isUserFacingAssistantMessage } from "../model/visibility";
 import type { RowRef } from "./dom";
 import { identify, rankOf } from "./rows";
 import type { TailDeparture } from "./saved";
 
-const isHumanMessage = (item: BackendTimelineItem) => item.kind === "user_message";
+// An answer that waits for a turn stands below the work, so replies yet to come land above it.
+const isHumanMessage = (item: BackendTimelineItem) => isFromUser(item) && !item.waiting_input;
 const isReply = (item: BackendTimelineItem, isMetadataOnly?: MarkdownMetadataClassifier) =>
   isUserFacingAssistantMessage(item) && !isLiveOverlayId(item.item_id) &&
   !isSilentTimelineItem(item, isMetadataOnly);

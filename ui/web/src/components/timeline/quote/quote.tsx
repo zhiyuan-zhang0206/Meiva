@@ -13,6 +13,7 @@ import {
 import { parentElement, quoteExcluded, selectionMarkdown } from "@/components/quote/selection-markdown";
 import { quoteExcerptText } from "./quote-range";
 import { inboundChatAuthor, messageCardConfig } from "../card";
+import { isFromUser } from "../model/runs";
 import { useSenderRoster } from "../sender-roster";
 import type { SenderRoster } from "@/lib/format/inbound-source";
 import { isHostFileQuote, type BackendTimelineItem, type ChatQuote, type ConversationAddress, type HostFileQuote } from "@/lib/contracts/types";
@@ -69,7 +70,7 @@ export function quoteFromRange(range: Range, scope: Element, items: readonly Bac
   // meiva:note
   // The conversation's own agent is named without its alias: a quote can only come from the
   // conversation it is sent in, so the number says nothing.
-  const isInbound = item.kind === "user_message" || (item.kind === "system_note" && item.note_type === "peer_message");
+  const isInbound = isFromUser(item) || (item.kind === "system_note" && item.note_type === "peer_message");
   return {
     ...(typeof agentId === "number" ? { source_agent_id: agentId } : {
       source_agent_id: agentId,

@@ -287,6 +287,17 @@ describe("live conversation UUID quotes", () => {
       {
         item: {
           ...item,
+          item_id: "inbox:7",
+          kind: "system_note",
+          note_type: "question_answer",
+          source: "reply",
+          runtimeQuoteMode: "anchored",
+        },
+        role: "user",
+      },
+      {
+        item: {
+          ...item,
           item_id: "4.0",
           kind: "assistant_message",
           runtimeQuoteMode: undefined,
