@@ -24,7 +24,7 @@ import { cn } from "@/lib/format/utils";
 import { markerVisual } from "./markers";
 import { resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker } from "./model/marker-classify";
-import { inboundKind } from "./model/runs";
+import { inboundKind, isFromUser, isQuestionAnswer } from "./model/runs";
 import { agentSenderName, externalAgentName, type SenderRoster } from "@/lib/format/inbound-source";
 import { isLiveCode, isLiveExecution, isLiveReasoning, LiveClockGate, useNow } from "./model/reasoning-clock";
 import {
@@ -64,7 +64,7 @@ export function inboundChatAuthor(
   item: BackendTimelineItem,
   roster?: SenderRoster,
 ): string | null {
-  if (item.kind === "user_message") return "Human";
+  if (isFromUser(item)) return "Human";
   if (item.kind === "system_note" && item.note_type === "peer_message") {
     const kind = inboundKind(item.source);
     if (kind === "agent") return agentSenderName(item.source ?? "", roster, item.input_sender_alias);
@@ -134,7 +134,7 @@ export function messageCardConfig(
           title: visual.title,
           fixedDefault: false,
           showTimestamp: item.show_timestamp,
-          copy: item.note_type === "peer_message",
+          copy: item.note_type === "peer_message" || isQuestionAnswer(item),
         };
       }
       if (isSilentMarker(item.source, item.payload)) return null;

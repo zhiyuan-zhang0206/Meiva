@@ -1,10 +1,12 @@
-exports = ["image-loading.tsx", "marker-classify.ts", "note-registry.ts", "reading-position.ts", "reasoning-clock.ts", "runs.ts", "segments.ts", "sticky-thresholds.ts", "use-timeline-window.ts", "visibility.ts", "work-span.ts"]
+exports = ["image-loading.tsx", "marker-classify.ts", "note-registry.ts", "question-answer.ts", "reading-position.ts", "reasoning-clock.ts", "runs.ts", "segments.ts", "sticky-thresholds.ts", "use-timeline-window.ts", "visibility.ts", "work-span.ts"]
 
 [purity]
+"question-answer.ts" = "strict"
 "visibility.ts" = "strict"
 
 [uses]
 "note-registry.ts" = []
+"question-answer.test.ts" = ["question-answer.ts"]
 "reasoning-clock.test.tsx" = ["reasoning-clock.ts"]
 "runs.test.ts" = ["runs.ts"]
 "runs.ts" = ["marker-classify.ts", "visibility.ts"]

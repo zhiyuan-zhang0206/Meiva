@@ -53,17 +53,21 @@ def _is_admissible_file_source(item: TimelineItemV4 | None) -> bool:
     )
 
 
+# What a person or a peer said to the Agent, though the Agent reads it as a system note.
+_INBOUND_NOTES = frozenset({"peer_message", "question_answer"})
+
+
 def _is_admissible_message_quote(item: TimelineItemV4 | None, quote: HostMessageQuote) -> bool:
     if item is None or item.body_state is TimelineBodyState.UNAVAILABLE:
         return False
     if quote.role == "user":
         return item.kind is TimelineItemKind.USER_MESSAGE or (
-            item.kind is TimelineItemKind.SYSTEM_NOTE and item.note_type == "peer_message"
+            item.kind is TimelineItemKind.SYSTEM_NOTE and item.note_type in _INBOUND_NOTES
         )
     if item.kind is TimelineItemKind.ASSISTANT_MESSAGE:
         return evaluate_assistant_visibility(item).user_facing
     if item.kind is TimelineItemKind.SYSTEM_NOTE:
-        return item.note_type != "peer_message"
+        return item.note_type not in _INBOUND_NOTES
     return item.kind in (
         TimelineItemKind.REASONING,
         TimelineItemKind.TOOL_CALL,

@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { ChatMarkdown, ConversationMarkdown } from "@/components/content/markdown";
+import { ChatMarkdown } from "@/components/content/markdown";
 import { cn } from "@/lib/format/utils";
 import { harnessDisplayName } from "@/lib/harness/harness";
 
@@ -96,12 +96,11 @@ export function markerVisual(cls: MarkerClass): MarkerVisual {
   }
 }
 
-export function MarkerBody({ payload, format }: { payload: string; format?: "markdown" | "conversation-markdown" }) {
+export function MarkerBody({ payload, format }: { payload: string; format?: "markdown" }) {
   if (format !== undefined) {
-    const Markdown = format === "conversation-markdown" ? ConversationMarkdown : ChatMarkdown;
     return (
       <div className="text-[12px] leading-relaxed">
-        <Markdown content={payload} />
+        <ChatMarkdown content={payload} />
       </div>
     );
   }

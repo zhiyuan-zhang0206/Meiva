@@ -1,7 +1,7 @@
 # Timeline card chrome
 
 `components/timeline/row.tsx` — `TimelineRow` — renders three visual tiers:
-1. **Human message** (`inbound_chat` with `inboundKind(source) === "human"`): a right-aligned conversational bubble (`data-testid="user-message-bubble"`, `max-w-[85%] sm:max-w-[min(70%,34rem)]`, display-ready body without frontend header parsing) wrapped in a bubble-width hover/touch scope (`data-testid="user-message-hover-scope"`, `w-fit group/msgcard pointer-events-none pb-4 -mb-4`, with `pointer-events-auto` on the bubble) and a right-aligned hover chrome band (`CARD_FOOTER_CLS`, `h-4 pt-1 whitespace-nowrap`) below it so hovering empty space beside or beneath the bubble never reveals the band, while moving straight down from the bubble onto Copy keeps it open.
+1. **Human message** (a user message, or the user's [answers to questions](question-answers.md); `isFromUser`): a right-aligned conversational bubble (`data-testid="user-message-bubble"`, `max-w-[85%] sm:max-w-[min(70%,34rem)]`, display-ready body without frontend header parsing) wrapped in a bubble-width hover/touch scope (`data-testid="user-message-hover-scope"`, `w-fit group/msgcard pointer-events-none pb-4 -mb-4`, with `pointer-events-auto` on the bubble) and a right-aligned hover chrome band (`CARD_FOOTER_CLS`, `h-4 pt-1 whitespace-nowrap`) below it so hovering empty space beside or beneath the bubble never reveals the band, while moving straight down from the bubble onto Copy keeps it open.
 2. **Agent reply** (`agent_chat` with `user_facing !== false`): unboxed Markdown prose directly on the canvas (`data-testid="agent-message-prose"`) and a right-aligned hover chrome band (`CARD_FOOTER_CLS`) below it (primary timestamps and Copy align uniformly on the right).
 3. **Secondary work item** (thinking, tool call, tool output, system prompt, attach, inter-agent / categorized system inbound such as `Shell`, `Watcher`, `Schedule`, `System`, all non-silent `system_marker` cards including notes, memory, lifecycle, `Background task`, `System notice`, `Error`, and non-user-facing `agent_chat` with `user_facing === false`): a borderless `MessageCard` + `CardHeader` (icon, title or summary, and inline chevron) inside an inline `TurnBlock` (`ml-1.5 pl-2` indentation), with its expanded body flush with the card header (`px-1 pt-0.5 pb-1.5`, or `pb-4` when mounting a message footer, no nested body indentation) and `code_output` / non-human items rendering their full payload without splitting a separate first-line header. Inside an opened `TurnBlock`, only `agent_chat` opens by default; every other secondary card starts collapsed. Non-message secondary items omit below-card chrome, while expanded copyable secondary messages (inter-agent / external-agent messages and non-user-facing `agent_chat`) mount the same borderless right-aligned `CARD_FOOTER_CLS` hover chrome band (timestamp + compact Copy, outside `[data-quote-body]`) as primary messages.
 
@@ -33,10 +33,11 @@ unstamped. Current reply drafts and Host Work steps have no message timestamp.
 
 Copy is **decided per block kind**, in `messageCardConfig`'s `copy` field — a
 whitelist, not "everything except …", so a kind added later has to opt in rather
-than inherit a button. Only the two kinds whose payload is a message a reader can
+than inherit a button. Only the kinds whose payload is a message a reader can
 quote offer it: `inbound_chat` from a human or an agent (a peer or an external
 agent, with Copy preserving the display-ready payload via `copyPayloadFor`)
-and the agent's own reply (`agent_chat`). A system-generated inbound —
+and the agent's own reply (`agent_chat`). The user's answers to questions are such a
+message too, and Copy takes their stored text with all options. A system-generated inbound —
 scheduler, watcher, framework — is not text a person or an agent wrote and
 carries none. Thinking, tool calls and their output, the system prompt,
 attachments and system notes are the agent's machinery, not its conversation, and

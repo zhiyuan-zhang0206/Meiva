@@ -62,6 +62,10 @@ describe("classifyItem", () => {
     expect(classifyItem(item("system_note", "watcher:1", undefined, { note_type: "platform_notice" }))).toBe("secondary");
   });
 
+  it("the user's answer to a question is primary", () => {
+    expect(classifyItem(item("system_note", "reply", undefined, { note_type: "question_answer" }))).toBe("primary");
+  });
+
   it("the reason a turn failed is primary", () => {
     expect(classifyItem(item("system_note", "status:failed", undefined, { note_type: "platform_notice" }))).toBe("primary");
     expect(classifyItem(item("system_note", "status:interrupted", undefined, { note_type: "platform_notice" }))).toBe("secondary");

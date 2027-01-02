@@ -26,6 +26,18 @@ export function inboundKind(source: string | null): "human" | "agent" | "externa
   return "system";
 }
 
+// meiva:note
+// What the user said to the Agent: a message, or their answers to its questions. The Agent reads an
+// answer as a system note; the conversation shows both as the user's own words.
+// meiva:link ui/web/src/docs/frontend-components/timeline-view/question-answers.md
+export function isFromUser(item: BackendTimelineItem): boolean {
+  return item.kind === "user_message" || isQuestionAnswer(item);
+}
+
+export function isQuestionAnswer(item: BackendTimelineItem): boolean {
+  return item.kind === "system_note" && item.note_type === "question_answer";
+}
+
 export type ItemClass = "primary" | "secondary" | "bare";
 
 // meiva:note
@@ -109,7 +121,7 @@ export function classifyItem(item: BackendTimelineItem): ItemClass {
     case "tool_call_output":
       return "secondary";
     case "system_note":
-      return item.source === FAILURE_SOURCE ? "primary" : "secondary";
+      return item.source === FAILURE_SOURCE || isQuestionAnswer(item) ? "primary" : "secondary";
   }
   const _exhaustive: never = item.kind;
   console.warn("[timeline] classifyItem: unknown item kind", _exhaustive);

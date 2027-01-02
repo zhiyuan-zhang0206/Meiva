@@ -16,7 +16,7 @@ from base.api_contracts.conversation.questions.ask import (
 from base.api_contracts.conversation.questions.open_question import PendingQuestion
 from base.api_contracts.harness.values import (
     QuestionAnswer,
-    answer_reply,
+    answer_block,
     parse_numbered_answer,
     validate_answer,
 )
@@ -74,18 +74,13 @@ def _record(conn: Connection, action: str, key: OperationKey, digest: str, resul
     )
 
 
-def _resolve(
-    question: PendingQuestion, result: QuestionResult
-) -> tuple[str, QuestionAnswer | None]:
-    """What the Agent reads, and the answer; None when the user skipped the question."""
-    if result.answer is None and result.reply is None:
-        return "Skipped by the user.", None
-    answer = (
-        validate_answer(question.question, result.answer)
-        if result.answer is not None
-        else parse_numbered_answer(question.question, result.reply or "")
-    )
-    return answer_reply(question.question, answer), answer
+def _resolve(question: PendingQuestion, result: QuestionResult) -> QuestionAnswer | None:
+    """The valid answer; None when the user skipped the question."""
+    if result.answer is not None:
+        return validate_answer(question.question, result.answer)
+    if result.reply is not None:
+        return parse_numbered_answer(question.question, result.reply)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,7 +173,7 @@ class HostQuestions:
                 blocks: list[str] = []
                 wrote = False
                 for question, result in zip(open_questions, ordered, strict=True):
-                    reply, answer = _resolve(question, result)
+                    answer = _resolve(question, result)
                     if answer is None:
                         stored = ("skipped", None)
                     else:
@@ -188,7 +183,7 @@ class HostQuestions:
                         "UPDATE host_questions SET resolution=?, answer=? WHERE id=?",
                         (*stored, question.id),
                     )
-                    blocks.append(f'Re: question #{question.id} "{question.title}"\n\n{reply}')
+                    blocks.append(answer_block(question, answer))
                 request = InboundRequest(
                     agent,
                     principal,

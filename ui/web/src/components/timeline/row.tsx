@@ -21,7 +21,7 @@ import {
 } from "./card";
 import { copyPayloadFor, ItemView } from "./item";
 import { ItemErrorBoundary } from "./item-error-boundary";
-import { isRenderedKind, isSilentTimelineItem } from "./model/runs";
+import { isFromUser, isRenderedKind, isSilentTimelineItem } from "./model/runs";
 import { isUserFacingAssistantMessage } from "./model/visibility";
 
 // meiva:note
@@ -126,8 +126,7 @@ export const TimelineRow = memo(function TimelineRow({
   // share the same borderless right-aligned CARD_FOOTER_CLS hover chrome band
   // carrying the timestamp and Copy. Non-message secondary work items omit it.
   // meiva:link ui/web/src/docs/frontend-components/timeline-view/card-chrome.md
-  const isHumanBubble =
-    item.kind === "user_message";
+  const isHumanBubble = isFromUser(item);
   const isAgentProse = isUserFacingAssistantMessage(item);
   const isPrimaryMessage = isHumanBubble || isAgentProse;
   const showExpandedBody =

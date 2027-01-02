@@ -37,6 +37,7 @@ import { cn } from "@/lib/format/utils";
 
 import { TimelineItemImageBatch } from "./model/image-loading";
 import { ErrorMarkerBody, harnessSwitchBody, MarkerBody } from "./markers";
+import { QuestionAnswerBody } from "./question-answer";
 import { resolveSystemNoteVisual } from "./model/note-registry";
 import { classifyMarker, isSilentMarker, stripStatusPrefix } from "./model/marker-classify";
 import { isLiveReasoning } from "./model/reasoning-clock";
@@ -358,10 +359,17 @@ export const ItemView = memo(function ItemView({
           </TimelineItemImageBatch>
         );
       }
-      if (item.note_type === "question_answer" || item.note_type === "background_task") {
+      if (item.note_type === "question_answer") {
         return (
           <TimelineItemImageBatch>
-            <MarkerBody payload={item.payload} format={item.note_type === "question_answer" ? "conversation-markdown" : "markdown"} />
+            <QuestionAnswerBody payload={item.payload} />
+          </TimelineItemImageBatch>
+        );
+      }
+      if (item.note_type === "background_task") {
+        return (
+          <TimelineItemImageBatch>
+            <MarkerBody payload={item.payload} format="markdown" />
           </TimelineItemImageBatch>
         );
       }

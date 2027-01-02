@@ -64,6 +64,31 @@ def test_parse_after_rev_prefers_last_event_id_and_fails_closed() -> None:
         assert exc.value.status_code == 400
 
 
+async def test_an_answer_is_quoted_as_the_users_words(tmp_path: Path) -> None:
+    writes = fixture_host(tmp_path.resolve())
+    _ = writes.accept(
+        InboundRequest(
+            AGENT,
+            OriginPrincipal("user"),
+            OperationKey("op-1"),
+            InboxKind.QUESTION_ANSWER,
+            'Re: question #1 "Ship it?"\n\nAnswer: yes',
+        )
+    )
+    assert await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostMessageQuote(source_item_id="inbox:1", text="yes", role="user"),
+    )
+    assert not await valid_host_quote(
+        writes,
+        OriginPrincipal("user"),
+        AGENT,
+        HostMessageQuote(source_item_id="inbox:1", text="yes", role="assistant"),
+    )
+
+
 async def test_single_table_page_and_quote_admission(tmp_path: Path) -> None:
     writes = fixture_host(tmp_path.resolve())
     _ = writes.accept(

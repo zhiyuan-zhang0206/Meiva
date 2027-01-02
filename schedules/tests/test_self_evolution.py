@@ -14,9 +14,10 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from base.api_contracts.harness.values import (
+    OpenQuestion,
     QuestionAnswer,
     QuestionSpec,
-    answer_reply,
+    answer_block,
     parse_question,
 )
 from base.host.env.agent_env import HOST_SCHEDULE_SDK_SOCKET_ENV
@@ -459,8 +460,9 @@ def test_non_message_trigger_writes_three_private_files_and_holds_offline_cursor
 def _question_block(
     question_id: int, title: str, spec: QuestionSpec, answer: QuestionAnswer | None
 ) -> str:
-    reply = "Skipped by the user." if answer is None else answer_reply(spec, answer)
-    return f'Re: question #{question_id} "{title}"\n\n{reply}'
+    return answer_block(
+        OpenQuestion(id=question_id, title=title, content=None, question=spec), answer
+    )
 
 
 def test_batch_writes_direct_approval_counts_per_answered_card(tmp_path: Path) -> None:

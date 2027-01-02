@@ -57,6 +57,11 @@ shows the same status title as the collapsed block, with SDK-call chips beneath
 it when recorded calls are available. Item details remain in the body. See
 [Timeline deep collapse](deep-collapse.md) for grouping and expansion behavior.
 
+## Answers to questions
+
+The user's answers stand in the conversation as a message of theirs: see
+[answers to questions](question-answers.md).
+
 ## Column geometry
 
 The scroll surface is full-bleed — the scrollbar sits at the pane edge and the

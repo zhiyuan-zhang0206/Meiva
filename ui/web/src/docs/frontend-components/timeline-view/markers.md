@@ -7,7 +7,7 @@ transitions, memory recall, guidance notes, `system_notice` (`status:*` payloads
 and `error` (`error:*`) — so no status line, task return, or receipt ever
 dumps bare text into the timeline. Every rendered marker
 belongs inside a Work Block and starts collapsed (`fixedDefault: false`), except the
-`status:failed` card below.
+`status:failed` card below and the user's [answers to questions](question-answers.md).
 `components/timeline/markers.tsx` owns rendered marker visuals (`markerVisual`) and
 bodies (`MarkerBody`, `ErrorMarkerBody`). All marker families share the same borderless monochrome
 `CardHeader` chrome inside a `TurnBlock` (no colored accent overrides); titles are the plain English strings owned by

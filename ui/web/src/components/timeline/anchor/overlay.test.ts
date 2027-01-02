@@ -34,6 +34,15 @@ describe("an overlay row is not a reading or paging position", () => {
     expect(unreadBoundary([user, live], { itemId: null }, departure).row).toBeNull();
   });
 
+  it("counts an answer as the user's message once a turn has read it", () => {
+    const answer = row("inbox:4", { kind: "system_note", note_type: "question_answer", source: "reply", payload: "a" });
+    const waiting = { ...answer, waiting_input: true };
+    const later = row("h130.0", { payload: "written before the answer was read" });
+    expect(tailDeparture([user, reply, answer]).last?.row.itemId).toBe("inbox:4");
+    const departure = tailDeparture([user, reply, waiting]);
+    expect(unreadBoundary([user, reply, later, waiting], { itemId: null }, departure).row?.itemId).toBe("h130.0");
+  });
+
   it("is not stored as a reload bookmark", () => {
     const browser = fakeBrowser({ session: {} });
     const place = { itemId: LIVE, rank: 0, viewportTop: 10, scrollTop: 100, savedAt: 1 };
