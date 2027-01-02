@@ -442,6 +442,13 @@ class DeliveryService(SessionEvents):
                 await self._count_failed_close(agent, state, close, error)
                 raise
             state.session_closed()
+            logger.info(
+                "Closed the harness session of agent {}: {}",
+                agent,
+                close.reason,
+                event="harness_session_closed",
+                agent_id=str(agent),
+            )
             state.unshown = True
             try:
                 await self.close_left_open(agent)

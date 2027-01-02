@@ -15,6 +15,9 @@ from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.conversation.questions.ask import AnswerQuestions, parse_ask_items
 from base.api_contracts.harness.arp.events import TurnFaulted
 from base.clock.tests.fakes import system_clock
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
+from mmhr.agent_host.invocation.external.resident_policy import ResidentPolicy
 from mmhr.agent_host.invocation.host_local import HarnessTurn, HostLocalWrites
 from mmhr.agent_host.invocation.host_runtime.interactions.questions import (
     HostQuestions,
@@ -224,7 +227,9 @@ async def test_an_input_refused_at_first_is_tried_again_without_a_wake(tmp_path:
     assert len(tries) == 2
 
 
-async def test_a_draining_host_closes_an_idle_session_at_once(tmp_path: Path) -> None:
+async def test_a_draining_host_closes_an_idle_session_at_once(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
     session = FixtureSession()
     gate = QuiesceGate(fixed_now)
     service = _service(
@@ -237,8 +242,32 @@ async def test_a_draining_host_closes_an_idle_session_at_once(tmp_path: Path) ->
         session.output.put_nowait(TurnFaulted(turn, "done"))
         await _until(lambda: service.running_count == 0)
         assert not session.closed
+        assert loguru_records.events("harness_session_closed") == []
         _ = gate.begin()
         await _until(lambda: session.closed)
+        await _until(lambda: bool(loguru_records.events("harness_session_closed")))
+    [closed] = loguru_records.events("harness_session_closed")
+    assert closed["message"].endswith(f"{AGENT}: host quiesce")
+
+
+async def test_an_expired_idle_session_is_closed_and_the_log_says_why(
+    tmp_path: Path, loguru_records: LogRecords
+) -> None:
+    session = FixtureSession()
+    service = _service(
+        fixture_host(tmp_path),
+        FixtureSessionDriver(session),
+        policy=ResidentPolicy(idle_ttl_seconds=0),
+    )
+    async with _lane(service):
+        await service.queue_compact(AGENT, "open-the-session")
+        turn = await asyncio.wait_for(session.started.get(), 5)
+        session.output.put_nowait(TurnFaulted(turn, "done"))
+        await _until(lambda: bool(loguru_records.events("harness_session_closed")))
+        assert session.closed
+    [closed] = loguru_records.events("harness_session_closed")
+    assert closed["message"].endswith(f"{AGENT}: idle session")
+    assert closed["extra"]["agent_id"] == str(AGENT)
 
 
 def _service(
@@ -247,6 +276,7 @@ def _service(
     *,
     admit: Callable[[UUID], Awaitable[bool]] | None = None,
     draining: Callable[[], bool] | None = None,
+    policy: ResidentPolicy | None = None,
 ) -> DeliveryService:
     selections = count()
     return DeliveryService(
@@ -256,6 +286,7 @@ def _service(
         mint_selection=lambda: f"selection-{next(selections)}",
         admit=admit,
         block_new_claims=draining,
+        policy=policy or ResidentPolicy(),
     )
 
 

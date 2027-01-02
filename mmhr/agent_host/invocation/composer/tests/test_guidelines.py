@@ -98,3 +98,12 @@ def test_the_answer_to_the_human_closes_the_turn() -> None:
 def test_only_claude_is_told_that_text_before_a_tool_is_summarized(harness: Harness) -> None:
     text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
     assert ("replaces it with a short summary" in text) == (harness is Harness.CLAUDE_CODE)
+
+
+@pytest.mark.parametrize("harness", list(Harness))
+def test_only_antigravity_is_told_what_its_restart_notice_covers(harness: Harness) -> None:
+    text = startup_guidelines(prompt_settings().slices, harness=harness, model=None)
+    rules = text.split("# Working across turns\n")[1].split("\n# ")[0]
+    notices = [line for line in rules.splitlines() if "due to server restart" in line]
+    assert len(notices) == (1 if harness is Harness.ANTIGRAVITY else 0)
+    assert all("`meiva.agents`" in line and "`meiva.schedules`" in line for line in notices)

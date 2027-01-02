@@ -19,6 +19,8 @@ class InputProfile:
     user_tone: UserToneVariant | None = None
     # The API returns text before a tool call as a `thinking` block holding only a summary of it.
     summarizes_text_before_tools: bool = False
+    # The CLI tells the model of a server restart whenever it loads a session, whatever was running.
+    reports_restart_on_load: bool = False
 
 
 INPUT_PROFILES = {
@@ -36,6 +38,7 @@ INPUT_PROFILES = {
         # path: path is not absolute".
         file_tool_expands_home=False,
         user_tone=UserToneVariant.GEMINI,
+        reports_restart_on_load=True,
     ),
 }
 

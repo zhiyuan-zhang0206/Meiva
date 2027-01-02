@@ -27,6 +27,8 @@ Take the steps in order and stop when you have the cause.
    ```
 
    A `trace_id` joins the lines of one turn; a `boot_id` change marks a host restart.
+   `Closed the harness session of agent <uuid>: <reason>` says why a CLI process was closed
+   (`idle session`: nothing ran in it for the idle limit).
 4. **Last: the per-process files** ([Local files](#local-files-last)) for DEBUG, a daemon that
    died before it could log, or a stack trace the host log only summarizes.
 

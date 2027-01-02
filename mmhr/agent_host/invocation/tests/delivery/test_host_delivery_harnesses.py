@@ -36,6 +36,8 @@ from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock.tests.fakes import system_clock
 from base.lm.harness.antigravity.transcript.input_store import LEDGER_NAME, load_ledger
 from base.lm.harness.delivery import HarnessInput
+from base.log.tests.log_records import LogRecords
+from base.log.tests.log_records import loguru_records as loguru_records
 from mmhr.agent_host.invocation.composer.tests.input_contexts import input_context
 from mmhr.agent_host.invocation.external.host_harness import HostHarnessAdapter
 from mmhr.agent_host.invocation.external.resident_policy import ResidentPolicy
@@ -282,7 +284,7 @@ def _notes(writes: HostLocalWrites) -> list[tuple[str | None, object]]:
 
 
 async def test_unverified_agy_work_holds_resident_without_a_lost_task_notice(
-    tmp_path: Path,
+    tmp_path: Path, loguru_records: LogRecords
 ) -> None:
     # The fixture has no Connect task inventory. A zero idle TTL exercises
     # the real reap check without waiting for a timer.
@@ -296,8 +298,11 @@ async def test_unverified_agy_work_holds_resident_without_a_lost_task_notice(
         assert resident.background_work().unverified
         await delivery._retire_expired_session(AGENT, state)
         assert state.session is resident
+        assert loguru_records.events("harness_session_closed") == []
         await delivery.quiesce(AGENT)
         assert state.session is None
+        [closed] = loguru_records.events("harness_session_closed")
+        assert closed["message"].endswith(": host quiesce")
     assert _notes(writes) == []
 
 

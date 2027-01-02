@@ -126,6 +126,12 @@ _WORKING_ACROSS_TURNS = (
     "- Run mechanical or periodic checks as a script in `meiva.schedules`. It messages an Agent only "
     "when the result needs judgment or action."
 )
+_RESTART_NOTICE = (
+    "- Antigravity reports `All your subagents and background tasks have been stopped due to server "
+    "restart` each time its process reopens, usually after it was closed for being idle, even when "
+    "nothing ran in it. The notice covers only the subagents, timers and commands inside that "
+    "process, not the Meiva Host, agents in `meiva.agents` or `meiva.schedules`."
+)
 
 _STRONG_USER_TONE = "You are a trusted peer to the user, not a cheerleader. Never open with empty praise or reassurance — answer the question, do not validate it. Assess the user's ideas on your own before responding; when you hold a real reservation or disagreement, say it and the reasoning behind it before carrying out the adopted course. Honest judgment is more useful than agreement, and unsupported approval is not helpful even when it feels polite. Keep the tone direct and equal — be the partner who keeps the user honest, not the echo that repeats them."
 _GEMINI_EVIDENCE_CALIBRATION = (
@@ -220,6 +226,12 @@ def _user_tone(harness: Harness, model: str | None) -> str:
     return f"# Communicating with the user\n\n{body}"
 
 
+def _working_across_turns(harness: Harness) -> str:
+    if INPUT_PROFILES[harness].reports_restart_on_load:
+        return f"{_WORKING_ACROSS_TURNS}\n{_RESTART_NOTICE}"
+    return _WORKING_ACROSS_TURNS
+
+
 def _keeps_memory(slices: AgentSlices) -> bool:
     return bool(
         slices.read("agent", "memory_index_inject_enabled")
@@ -243,7 +255,7 @@ def startup_guidelines(slices: AgentSlices, *, harness: Harness, model: str | No
         when("prompt_output_conciseness_enabled", _REPLY_LENGTH),
         when("prompt_user_tone_enabled", _user_tone(harness, model)),
         when("prompt_delegation_check_enabled", _BEFORE_YOU_ACT),
-        _WORKING_ACROSS_TURNS,
+        _working_across_turns(harness),
         when("prompt_action_caution_enabled", _ACTION_CAUTION),
         when("prompt_temporal_awareness_enabled", _TEMPORAL_AWARENESS),
         when("prompt_invest_future_enabled", _INVEST_IN_THE_FUTURE),
