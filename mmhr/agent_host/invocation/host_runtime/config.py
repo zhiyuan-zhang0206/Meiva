@@ -48,6 +48,7 @@ type InboxID = Annotated[int, Field(gt=0, le=MAX_SEQ)]
 # At 3 open files per connection, 2048 connections leave 4096 of the 10240 files that the Host asks
 # for (`DAEMON_FD_LIMIT`) to everything else.
 type WritePoolSize = Annotated[int, Field(ge=1, le=2048)]
+type SessionCount = Annotated[int, Field(ge=0)]
 type HostName = Annotated[str, Field(min_length=1)]
 
 _PROTECTED_STATE = frozenset({"run", "state"})
@@ -198,6 +199,9 @@ class NodeConfig(StrictJSON):
     )
     enable_sdk: bool = False
     harness_skip_permissions: bool = False
+    harness_keep_open: dict[Harness, SessionCount] = Field(default_factory=dict)
+    """How many sessions of a harness stay open past the idle limit, so that the next message does
+    not wait for its CLI to start. Each is one more idle process; a harness not named keeps none."""
     # How soon a side service that failed is started again; each further failure doubles it.
     poll_s: PositiveSeconds = 1.0
     write_pool_max_connections: WritePoolSize = DEFAULT_POOL_MAX_CONNECTIONS

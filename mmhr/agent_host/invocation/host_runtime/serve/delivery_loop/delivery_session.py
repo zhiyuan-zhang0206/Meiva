@@ -410,7 +410,8 @@ class AgentLane:
         self.retries = 0
         if self.session is None:
             return None
-        # Background work of the session holds an idle session open past its time.
+        # Background work, or the number of sessions its harness keeps open, holds an idle session
+        # open past its time.
         return idle_left if idle_left > 0 else MAX_RETRY_S
 
     def next_retry(self) -> float:

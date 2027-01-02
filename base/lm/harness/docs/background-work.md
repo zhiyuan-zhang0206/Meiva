@@ -22,6 +22,15 @@ changes, freeze, an unresponsive interrupt, a [CLI update that breaks the
 session](cli-convergence.md#updates-under-a-running-session) and host shutdown use the session's
 close path to reap the owned processes. The provider owns in-band cancellation.
 
+The idle limit is 30 minutes. `harness_keep_open` in
+[`host.json`](../../../../docs/conventions/data/host-state-placement.md) lets a host keep a number of
+sessions of a harness open past it
+([why](../../../../docs/decisions/agents/graph/2027-01-02-keep-idle-sessions-open.md)). Every open
+session of that harness counts, also one that runs a turn or holds work. Beyond the number, the
+idle sessions past the limit close, the longest unused first. The host looks again when a session
+opens and at least once a minute while an expired one stays open. All other reasons to close a
+session apply as before. Each close writes its reason to the host log.
+
 Adapters report confirmed items and observation gaps separately. `BackgroundWork.unverified`
 keeps an idle session resident while its CLI may hold work. The activity and lost-work lists
 use the confirmed items, so a gap alone neither appears as active work nor generates a
