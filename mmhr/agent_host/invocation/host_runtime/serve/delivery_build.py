@@ -15,6 +15,7 @@ from mmhr.agent_host.invocation.external.meiva_harness import MeivaHarnessSessio
 from mmhr.agent_host.invocation.external.meiva_harness_config import (
     MeivaHarnessConfig,
 )
+from mmhr.agent_host.invocation.external.resident_policy import ResidentPolicy
 from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
@@ -202,6 +203,7 @@ def host_delivery(
         on_turn_finished=quiesce.notify_turn_finished,
         deploying=quiesce.updating.is_set,
         agent_lock=lambda agent: harness.locks.setdefault(agent, asyncio.Lock()),
+        policy=ResidentPolicy(keep_open=process.config.harness_keep_open),
     )
     harness.projection = replace(harness.projection, running_inputs=service.running_inputs)
     harness.store.running = service.busy

@@ -13,6 +13,10 @@ Every piece of Agent Host data belongs to one of two places:
   it, and the host reads it at startup. It holds only:
   - what must be known before the database opens, such as `write_pool_max_connections`, the number
     of `agent.db` files the host keeps open for writing (1 to 2048, default 256);
+  - what the operator allows the host to use of this machine: `harness_keep_open`, how many
+    sessions of each harness stay open past the 30-minute idle limit, for example
+    `{"antigravity": 5}` (integers from 0; a harness not named keeps 0;
+    [what it does](../../../base/lm/harness/docs/background-work.md#when-a-cli-process-is-closed));
   - what deploy tooling reads while the host is down;
   - what an older release must read when the user returns to it by hand, without a migration.
 
@@ -23,7 +27,7 @@ only when a host differs from `DEFAULT_HOST_PORT` (`mmhr/host/host_bootstrap.py`
 All Class-1 operator, browser, CLI, peer, and shared-service bearer auth uses `<host_home>/meiva.token`. `credentials_file` names the 0600 host credentials file, relative to the
 host home; the host reads it once at boot (`base/host/env/credentials.py`).
 
-A new field goes into SQLite unless it meets one of the three bootstrap reasons above. The
+A new field goes into SQLite unless it meets one of the bootstrap reasons above. The
 Agent registry is never a `host.json` field; a fresh node seeds `state/host.db` with the
 registry seed or offline birth command, and an existing home keeps its seeded registry. See
 [the host.db Agent registry](../../../mmhr/agent_host/lifecycle/docs/host-registry.md).

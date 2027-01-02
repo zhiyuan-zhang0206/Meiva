@@ -34,6 +34,7 @@ HOST_BOOTSTRAP_FIELDS: Final[tuple[str, ...]] = (
     "subscription_account_aliases",
     "enable_sdk",
     "harness_skip_permissions",
+    "harness_keep_open",
     "poll_s",
     "write_pool_max_connections",
     "external_mcp_issuer_url",

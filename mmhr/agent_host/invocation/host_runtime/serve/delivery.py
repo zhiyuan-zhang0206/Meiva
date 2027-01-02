@@ -12,6 +12,7 @@ from uuid import UUID
 from base.api_contracts.conversation.inbox.inbox_kind import InboxKind
 from base.api_contracts.conversation.timeline.timeline_v4 import TimelineItemV4
 from base.api_contracts.harness.arp.commands import SteerCommand
+from base.api_contracts.runtime.agent.agent_contract import Harness
 from base.clock import Clock
 from base.lm.harness.base_session import BaseHarnessSession
 from base.lm.harness.delivery import HarnessInput
@@ -20,7 +21,11 @@ from base.lm.harness.session import BackgroundItem, InputsNotWrittenError
 from base.lm.harness.session.failure import HarnessConfigurationError, HarnessStillRunningError
 from base.log import logger
 from mmhr.agent_host.invocation.completion import to_its_end
-from mmhr.agent_host.invocation.external.resident_policy import ResidentPolicy
+from mmhr.agent_host.invocation.external.resident_policy import (
+    ResidentPolicy,
+    ResidentState,
+    evictions,
+)
 from mmhr.agent_host.invocation.host_local import (
     HarnessTurn,
     HostLocalWrites,
@@ -107,6 +112,8 @@ class DeliveryService(SessionEvents):
         self._block_new_claims = block_new_claims
         self._agent_lock, self._policy = agent_lock, policy
         self._deploying, self._kill_after_s = deploying, kill_after_s
+        kept = ", ".join(f"{harness} {number}" for harness, number in policy.keep_open.items())
+        logger.info("Idle harness sessions kept open: {}", kept or "none")
 
     @property
     def writes(self) -> HostLocalWrites:
@@ -192,6 +199,9 @@ class DeliveryService(SessionEvents):
         state.session = session
         state.last_used = self._clock.monotonic()
         state.reader = state.task_group.create_task(self._read(agent, state, session))
+        # One more session of the harness is open, so an older one may have to close now.
+        for expired in self._expired_sessions():
+            self._agents[expired].wake.set()
         return session
 
     async def _send(
@@ -584,13 +594,29 @@ class DeliveryService(SessionEvents):
             return False
         return True
 
+    def _expired_sessions(self) -> tuple[UUID, ...]:
+        """The Agents whose sessions the idle limit closes now, judged over all lanes together."""
+        timestamp = self.now().timestamp()
+        residents = [
+            ResidentState(
+                agent,
+                Harness(state.session.harness),
+                state.last_used,
+                # A lane with something to do does not retire its session, so it must not take the
+                # place of one that can be.
+                in_turn=state.busy
+                or bool(state.controls or state.waking())
+                or self._change_waits(agent),
+                holds_work=bool(state.session.background_work().pending_at(timestamp)),
+            )
+            for agent, state in self._agents.items()
+            # A session that is closing already makes room.
+            if state.session is not None and state.close is None and not state.exited
+        ]
+        return evictions(residents, self._policy, now=self._clock.monotonic())
+
     async def _retire_expired_session(self, agent: UUID, state: AgentLane) -> None:
-        idle_for = self._clock.monotonic() - state.last_used
-        if (
-            state.session is not None
-            and idle_for >= self._policy.idle_ttl_seconds
-            and not state.session.background_work().pending_at(self.now().timestamp())
-        ):
+        if state.session is not None and agent in self._expired_sessions():
             async with state.uncut:
                 await self._close(agent, state, reason="idle session")
 
